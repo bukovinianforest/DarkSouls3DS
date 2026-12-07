@@ -1,0 +1,357 @@
+{
+  "additional_soul_items": [
+    {
+      "clip": 7501,
+      "consume_time": 1.899999976158142,
+      "effect": 3271,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 401,
+      "goods_use_anim": 9,
+      "name": "Large Soul of a Lost Undead",
+      "souls": 400
+    }
+  ],
+  "arrow": {
+    "attack": {
+      "IgnoreNotifyMissSwingForAI": 0,
+      "atkAttribute": 0,
+      "atkFire": 0,
+      "atkFireCorrection": 0,
+      "atkMag": 0,
+      "atkMagCorrection": 0,
+      "atkMaterial": 0,
+      "atkObj": 1,
+      "atkPhys": 85,
+      "atkPhysCorrection": 0,
+      "atkSize": 0,
+      "atkStam": 20,
+      "atkStamCorrection": 0,
+      "atkSuperArmor": 5,
+      "atkSuperArmorCorrection": 0,
+      "atkThrowEscape": 0,
+      "atkThrowEscapeCorrection": 0,
+      "atkThun": 0,
+      "atkThunCorrection": 0,
+      "atkType": 0,
+      "blowingCorrection": 0,
+      "defMaterial": 0,
+      "defSfxMaterial": 0,
+      "disableGuard": 0,
+      "disableHitSpEffect": 0,
+      "disableStaminaAttack": 0,
+      "dmgLevel": 8,
+      "guardAtkRate": 1,
+      "guardAtkRateCorrection": 0,
+      "guardBreakCorrection": 0,
+      "guardBreakRate": 0,
+      "guardCutCancelRate": 0,
+      "guardRate": 0,
+      "guardStaminaCutRate": 0,
+      "hit0_DmyPoly1": 0,
+      "hit0_DmyPoly2": 0,
+      "hit0_Radius": 0.0,
+      "hit0_hitType": 0,
+      "hit1_DmyPoly1": 0,
+      "hit1_DmyPoly2": 0,
+      "hit1_Radius": 0.0,
+      "hit1_hitType": 0,
+      "hit2_DmyPoly1": 0,
+      "hit2_DmyPoly2": 0,
+      "hit2_Radius": 0.0,
+      "hit2_hitType": 0,
+      "hit3_DmyPoly1": 0,
+      "hit3_DmyPoly2": 0,
+      "hit3_Radius": 0.0,
+      "hit3_hitType": 0,
+      "hitSourceType": 0,
+      "hitStopTime": 0.0,
+      "hti0_Priority": 0,
+      "hti1_Priority": 0,
+      "hti2_Priority": 0,
+      "hti3_Priority": 0,
+      "isArrowAtk": 1,
+      "isDisableNoDamage": 0,
+      "isGhostAtk": 0,
+      "knockbackDist": 0.20000000298023224,
+      "mapHitType": 1,
+      "repeatHitSfx": 0,
+      "spAttribute": 0,
+      "spEffectId0": 0,
+      "spEffectId1": 0,
+      "spEffectId2": 0,
+      "spEffectId3": 0,
+      "spEffectId4": 0,
+      "throwFlag": 0,
+      "throwTypeId": 0
+    },
+    "behavior_param": 225000300,
+    "bullet": {
+      "EmittePosType": 0,
+      "FollowType": 0,
+      "HitBulletID": -1,
+      "Material_AttackMaterial": 0,
+      "Material_AttackType": 2,
+      "Material_Size": 0,
+      "accelInRange": 2.0,
+      "accelOutRange": -2.0,
+      "accelTime": 0.0,
+      "atkAttribute": 3,
+      "atkId_Bullet": 25000,
+      "attachEffectType": 0,
+      "autoSearchNPCThinkID": 0,
+      "damageDamp": 0,
+      "dist": 40.0,
+      "dmgHitRecordLifeTime": 0.0,
+      "expDelay": 0.0,
+      "externalForce": 0.0,
+      "fireDamageDamp": 0,
+      "gravityInRange": 0.5,
+      "gravityOutRange": 9.0,
+      "hitRadius": 0.019999999552965164,
+      "hitRadiusMax": -1.0,
+      "homingAngle": 5,
+      "homingBeginDist": 0.0,
+      "hormingOffsetRange": 0.0,
+      "hormingStopRange": 0.0,
+      "initVellocity": 10.0,
+      "isAttackSFX": 1,
+      "isEndlessHit": 0,
+      "isHitBothTeam": 0,
+      "isHitDarkForceMagic": 0,
+      "isHitForceMagic": 1,
+      "isIgnoreMoveStateIfHitWater": 1,
+      "isIgnoreSfxIfHitWater": 0,
+      "isPenetrate": 0,
+      "isPenetrateMap": 0,
+      "isUseMultiDmyPolyIfPlace": 0,
+      "isUseSharedHitList": 0,
+      "knockbackDamp": 0,
+      "launchConditionType": 0,
+      "life": 30.0,
+      "lockShootLimitAng": 45,
+      "maxVellocity": 50.0,
+      "minVellocity": 0.0,
+      "numShoot": 1,
+      "prevVelocityDirRate": 0,
+      "sfxId_Bullet": 5001,
+      "sfxId_Flick": 5003,
+      "sfxId_Hit": 5002,
+      "shootAngle": 0,
+      "shootAngleInterval": 0,
+      "shootAngleXInterval": 0,
+      "shootAngleXZ": 0,
+      "shootInterval": 0.0,
+      "spAttribute": 1,
+      "spEffectIDForShooter": 0,
+      "spEffectId0": 0,
+      "spEffectId1": 0,
+      "spEffectId2": 0,
+      "spEffectId3": 0,
+      "spEffectId4": 0,
+      "spelDamageDamp": 0,
+      "spreadTime": 0.0,
+      "staminaDamp": 0,
+      "thunderDamageDamp": 0
+    },
+    "bullet_id": 25000,
+    "clips": {
+      "23000": [
+        {
+          "end": 1.7999999523162842,
+          "parameters": [
+            30,
+            0,
+            300,
+            0
+          ],
+          "time": 1.7666666507720947
+        }
+      ],
+      "23001": [
+        {
+          "end": 1.7999999523162842,
+          "parameters": [
+            30,
+            0,
+            300,
+            0
+          ],
+          "time": 1.7666666507720947
+        }
+      ]
+    }
+  },
+  "estus": {
+    "changeHpPoint": -300,
+    "changeHpRate": 0.0,
+    "effect": 3020,
+    "effectEndurance": 0.0,
+    "goods": 201,
+    "source_heal": 300
+  },
+  "humanity_items": [
+    {
+      "changeHpRate": -100.0,
+      "clip": 7501,
+      "consume_time": 1.899999976158142,
+      "effect": 3290,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 500,
+      "goods_use_anim": 9,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -1,
+      "humanity": 1,
+      "name": "Humanity",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7501,
+      "consume_time": 1.899999976158142,
+      "effect": 3291,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 501,
+      "goods_use_anim": 9,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -2,
+      "humanity": 2,
+      "name": "Twin Humanities",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    }
+  ],
+  "knight": {
+    "chara_init": 3001,
+    "slots": {
+      "equip_Armer": 391000,
+      "equip_Gaunt": 392000,
+      "equip_Helm": 390000,
+      "equip_Leg": 393000,
+      "equip_Wep_Left": 1452000,
+      "equip_Wep_Right": 202000
+    }
+  },
+  "map_treasures": [
+    {
+      "count": 1,
+      "entity": -1,
+      "flag": 51810070,
+      "goods": 400,
+      "lot": 1810070,
+      "part": "o0500_0007",
+      "position_msb": [
+        12.75,
+        199.22999572753906,
+        -58.95000076293945
+      ],
+      "position_runtime": [
+        12.75,
+        199.22999572753906,
+        58.95000076293945
+      ]
+    }
+  ],
+  "notes": [
+    "Raw source values. Damage normalization, ballistic integration and targeting remain runtime policies.",
+    "TAE type 2 words preserved: dummy 30, unknown 0, behavior judge 300, unknown 0."
+  ],
+  "roll": {
+    "clips": [
+      700,
+      701,
+      702,
+      703
+    ],
+    "cost": 30,
+    "esd_machine": 1,
+    "minimum_exclusive": true,
+    "minimum_stamina": 10,
+    "move_param": 0,
+    "negative_stamina_esd_machine": 0,
+    "negative_stamina_states": [
+      0
+    ],
+    "states": [
+      32,
+      33,
+      35,
+      34
+    ]
+  },
+  "schema": 1,
+  "soul_item": {
+    "clip": 7501,
+    "consume_time": 1.899999976158142,
+    "effect": 3270,
+    "esd_machine": 1,
+    "esd_state": 15,
+    "goods": 400,
+    "goods_use_anim": 9,
+    "name": "Soul of a Lost Undead",
+    "souls": 200
+  },
+  "source_files": [
+    {
+      "file": "chr/c0000.anibnd.dcx",
+      "sha256": "b3c90bbbeeb836aaa3e535761188b1562606d160d04d47e1f368a058e2d43137"
+    },
+    {
+      "file": "chr/c0000.esd.dcx",
+      "sha256": "85fc1eaa382b4e8eec166ca2516c19f34d1ce2c67130d623c48a7aa3431ce0f7"
+    },
+    {
+      "file": "chr/c2500.anibnd.dcx",
+      "sha256": "7ddd55dc830146b3b51c28091478e8109fee01dcab709b560dd6de76647574cf"
+    },
+    {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "sha256": "d9051999ea31aaffe77accad352985cc7629b791c115d28266ea20c8b36aa56e"
+    },
+    {
+      "file": "msg/ENGLISH/item.msgbnd.dcx",
+      "sha256": "20193b611fdf087da4d7d098f9ff754b0bb59f636519c483ba7960f77cfbf691"
+    },
+    {
+      "file": "msg/ENGLISH/menu.msgbnd.dcx",
+      "sha256": "0c9d6c7e6a12bf4ad7ab68ec1fd31419651667e7521f52f267c782e85967627b"
+    },
+    {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+    },
+    {
+      "file": "paramdef/paramdef.paramdefbnd.dcx",
+      "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+    }
+  ],
+  "weapons": {
+    "1452000": {
+      "attackBasePhysics": 64,
+      "enableGuard": 1,
+      "equipModelId": 1513,
+      "name": "Tower Kite Shield",
+      "physGuardCutRate": 100.0,
+      "staminaGuardDef": 58,
+      "wepmotionCategory": 48
+    },
+    "202000": {
+      "attackBasePhysics": 82,
+      "enableGuard": 1,
+      "equipModelId": 204,
+      "name": "Broadsword",
+      "physGuardCutRate": 50.0,
+      "staminaGuardDef": 32,
+      "wepmotionCategory": 23
+    }
+  }
+}

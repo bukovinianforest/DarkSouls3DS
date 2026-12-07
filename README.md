@@ -1,0 +1,169 @@
+# DarkSouls3DS
+
+Native Old Nintendo 3DS runtime with a custom citro3d/PICA200 renderer, streaming, collision,
+animation, gameplay and dual-screen UI. Its converter reads a locally installed
+**Dark Souls Remastered**. Gameplay and map support are under development; this is not a
+complete port of the game.
+
+Models, textures, animations, map geometry and audio are generated locally from your own PC
+installation. Original and converted game asset packs are excluded from the source release.
+Gameplay JSON, source tables, converter code and tests remain included.
+
+## Requirements
+
+| What | Why | Notes |
+|---|---|---|
+| Dark Souls Remastered (PC), unpacked as installed | source data | PTDE is detected but not supported yet |
+| devkitPro with `3ds-dev` (devkitARM, libctru, citro3d, picasso, tex3ds, 3dsxtool, smdhtool) | build + texture encoding | `DEVKITPRO` env var, `/opt/devkitpro`, or a symlink at `third_party/devkitpro` |
+| CMake ≥ 3.13, make | build | |
+| Python 3.13 via [uv](https://docs.astral.sh/uv/) | converter (Soulstruct 2.6 needs 3.13) | `scripts/setup_tools.sh` creates `tools/.venv` |
+| makerom (optional) | `.cia` packaging | auto-detected next to devkitPro or via `MAKEROM=` |
+
+## Build and convert a minimal scene
+
+The commands below convert a basic scene; `scripts/convert_gameplay_assets.sh` adds the gameplay
+data. `install_sd.sh` copies maps and the executable, not the full shared UI, dialogue and AI resources.
+
+```bash
+./scripts/setup_tools.sh                                   # once: Python environment
+./scripts/convert_assets.sh "/path/to/DARK SOULS REMASTERED" low
+./scripts/build.sh                                         # dist/DarkSouls3DS.3dsx (+ .elf, .smdh)
+./scripts/install_sd.sh /media/$USER/SDCARD low            # maps + .3dsx to sdmc:/3ds/DarkSouls3DS/
+```
+
+The converter is also usable directly:
+
+```bash
+tools/.venv/bin/python tools/asset_converter/convert.py --game-dir "/path/to/DARK SOULS REMASTERED" \
+    --map undead_asylum --target old3ds --quality low
+```
+
+It checks the inputs, detects the edition, finds the map's MSB/FLVER/TPF/HKX/NVM files, converts
+geometry, textures, collision and placement, skinned characters (`--characters c2500`, skeleton,
+HKX animations, TAE events, NpcParam weapon masks; `--char-anims` selects animation ids), validates the result and writes
+`assets/generated/<quality>/reports/<map>.report.{json,md}`. Re-running with unchanged inputs is a
+no-op; converted textures are cached in `build/convert-cache/`. The game folder is only read.
+
+Quality profiles: `ultra_low`, `low` (Old 3DS baseline), `balanced`, `high` (comparisons). They set
+texel density (px/m), texture caps, simplification error, LOD distance — see
+`tools/asset_converter/dsconv/profiles.py`.
+
+Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSouls3DS.cia`.
+
+## Controls
+
+Game mode (the default once `scripts/convert_gameplay_assets.sh` has run):
+
+| Input | Action |
+|---|---|
+| Circle Pad | move (relative to the camera; locked on: strafe round the target) |
+| B | tap: evade, hold: run, again while running: jump |
+| A | open the door / get onto the ladder in reach |
+| R / Y | light / heavy attack |
+| L (hold) | guard with the shield (blocks hits from in front for stamina) |
+| D-Pad up | lock onto the best target in view, again to release; none in view: camera behind the character |
+| D-Pad left / right | turn the camera |
+| D-Pad down | use the selected consumable |
+| START | pause; SELECT + START: exit |
+| SELECT | toggle the debug camera only when `dev_free_camera=1` is explicitly enabled |
+
+Debug view is opt-in: `dev_free_camera=1` permits SELECT during gameplay;
+`game=0` starts the renderer-only diagnostic mode.
+
+| Input | Action |
+|---|---|
+| Circle Pad | move |
+| L / R | turn |
+| D-Pad up/down | look up/down |
+| D-Pad left/right | speed − / + |
+| A / B | up / down (fly mode) |
+| Y | toggle fly / walk (walk uses the original collision: floors, stairs, walls) |
+| X | start/stop CSV profiling (`profile_<map>.csv`) |
+| SELECT | `game=0`: reset to the player start; gameplay debug camera: return to the Knight |
+| Touch bottom screen | `[groups]` original draw-group culling on/off · `[fog]` · `[markers]` · `[next]` jump to the next MSB player start / character |
+| START | exit |
+
+The bottom screen shows FPS, frame time, CPU time per stage (update, streaming, culling, GPU command
+submission), time blocked waiting for the GPU/vsync, citro3d's GPU drawing time, command buffer use,
+draw calls, triangles, vertices, visible/loaded chunks and blobs, memory (linear heap, heap, geometry,
+textures, VRAM), camera position/heading, current collision and environment.
+
+## `sdmc:/3ds/DarkSouls3DS/config.ini` (optional)
+
+```ini
+map=m18_01_00_00
+draw_distance=45     # metres; also the far-LOD streaming radius. With the fog wall the fog is complete at about 0.7 of it in view depth (31.6 m), where the screen corners reach it
+lod1_distance=24     # default: the converter profile's value
+fov=55
+fps=30               # frame cap
+budget_mb=20         # geometry memory budget (linear heap)
+stream_kb=128        # SD read budget per frame
+crc=1                # verify blob CRCs while streaming
+color565=0           # experimental 16-bit colour buffer; its only console test did not finish
+sort=chunk           # draw order: "chunk" (default, fewer matrix/buffer setups) or "material" (fewer texture binds)
+submit_split=0       # >0: experimental, start the GPU after every N opaque world draws instead of at frame end (not yet measured on hardware)
+fast_submit=0        # 1: world draws write citro3d's command words directly (same GPU commands, less CPU); 2: also compare with citro3d (diagnostic); not yet measured on hardware
+atmospheric_fog=1    # fog in the Full renderer: source fog zones from 18 m, full fog hiding the far edge at about 0.7 of draw_distance; 0: off. Fog gates are separate
+fog_wall=1           # with atmospheric_fog in Full: dense fog, opaque at about 0.7 of draw_distance; the frame is cleared to the fog colour and the sky and far background are neither drawn nor loaded; 0: sky and per-part fogs
+bench=0              # >0: automatic tour, seconds per waypoint -> bench_<map>.csv
+autoexit=0
+log_bench=0          # >0: logging benchmark, a ds3ds.log line every N frames, four every 10 N (time at exit)
+csv=0                # 1: start the profile and gameplay CSVs at startup (as X does)
+chars=1              # animated characters from maps/<map>/chars/ (converter --characters c2500)
+char_limit=0         # animate only the first N MSB instances (0 = all)
+anim_lod=1           # pose update rate by projected size (0: every visible actor every frame)
+full_roster=1        # Burg/Parish: every enemy is loaded and placed at map load and stays (0: residency units wake by distance, at most 2)
+ai_backread_m=55     # enemy AI runs within this distance of the player; quiet enemies 15 m farther park (0: every AI every frame)
+demo_char=0          # 1: integration example, an API-driven c2500 walking a circle in front of the start
+demo_nav=0           # 1: integration example, a c2500 walking navmesh paths (collision + navigation API)
+demo_api=0           # 1: integration example using every public API, rendered from an API camera
+bench_spatial=0      # 1: spatial query benchmark at startup -> spatial_<map>.csv + ds3ds.log
+camera_debug=1       # camera lines on the bottom screen (mode, target, distances, rays, time)
+start=x,y,z,yaw      # tests: the player's feet and facing instead of the MSB start
+data_root=sdmc:/3ds/DarkSouls3DS
+log_dir=sdmc:/3ds/DarkSouls3DS   # ds3ds.log, profile CSV, benchmark summary
+```
+
+## Tests
+
+```bash
+./scripts/run_tests.sh
+```
+
+- `tests/converter` (pytest): format parity with the C++ header, container/CRC/bounds rejection,
+  determinism, quantisation, 16-bit batch splitting, UV ranges, winding vs. the FLVER's own normals,
+  collision orientation under the player start, texture sizing, BC1 decode.
+- `tests/engine` (host build with AddressSanitizer + UBSan): loading, missing/truncated/garbage files,
+  every single-byte metadata corruption, corrupt blobs, allocation failures, streaming and texture
+  reference counts, incremental loading, draw groups/frustum/distance/LOD selection, collision
+  raycasts and walk mode, and the real converted map (streamed through all 38 MSB points).
+- `tests/runtime`, `tests/gameplay`, `tests/original_ai`, `tests/ui` and the other host suites: runtime
+  ownership, map modules, gameplay rules, enemy AI and the dual-screen UI.
+- Emulator: Azahar in Old 3DS mode (functional only; its timings are not Old 3DS timings).
+- Timing that matters is measured on a real Old 3DS.
+- `tools/validation/simulate_view.py` replays the benchmark tour offline with the runtime's visibility
+  logic and the console-fitted cost model (for ranking parameter changes before a hardware run).
+
+## Layout
+
+```
+src/engine             platform layer, assets, scene streaming, renderer, animation, camera,
+                       collision, navigation, combat volumes, audio, profiling
+src/gameplay           character controller, AI, combat rules, progression, cutscenes
+src/runtime            GameRuntime, MapSession, per-map modules
+src/app                GameApp, configuration, log
+src/ui, src/lighting, src/visuals   dual-screen UI, source lighting, surface effects
+shaders/               PICA200 vertex shaders
+third_party/lua50      Lua 5.0 (original enemy AI scripts)
+data/gameplay          derived numeric gameplay tables
+tools/asset_converter  convert.py + dsconv package
+tests/                 converter, engine, runtime and gameplay tests, synthetic fixture
+packaging/app.rsf      CIA description
+```
+
+## Legal
+
+Dark Souls and its game assets belong to their respective rights holders, including Bandai Namco
+and FromSoftware. This project is unofficial and is not affiliated with or endorsed by them or
+Nintendo. Generate game asset packs locally from your own installation and keep them out of public
+repositories and release attachments. Third-party components retain their own notices and licenses.

@@ -1,3 +1,62 @@
+# Keep original and converted game assets local. Gameplay JSON/source tables stay tracked.
+/content/
+/assets/generated/
+/build/
+/build-*/
+/dist/
+
+# Local toolchain links / Python environments
+/third_party/devkitpro
+/tools/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Emulator profiles and captures
+/scratch/
+*.3dsx
+*.elf
+*.smdh
+*.t3x
+*.dsm
+*.dsc
+*.dsu
+
+# Runtime asset packs and original game containers
+*.dsa
+*.dsb
+*.dsl
+*.dsn
+*.dsw
+*.dca
+*.dcc
+*.dai
+*.aip
+*.odlg
+*.bvh
+*.dcx
+*.bhd
+*.bdt
+*.flver
+*.tpf
+*.hkx
+*.fmg
+*.nvm
+*.msb
+*.emevd
+*.esd
+*.luabnd
+*.luac
+*.fsb
+*.fev
+*.cia
+
+# Local outputs and parallel worktrees
+/out/
+/.worktrees/
+/--help/
+
+# C++ build products (GitHub C++ template)
 # Prerequisites
 *.d
 

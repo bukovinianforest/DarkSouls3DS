@@ -1,0 +1,79 @@
+// Fog curves and the fog override Renderer::setFogOverride takes. Platform independent (no citro3d) so
+// tests/lighting checks the LUT values on the PC.
+#pragma once
+
+#include <cstdint>
+
+namespace ds {
+
+// fog(z) = max(density * ramp(begin, end, z), ramp(tail_begin, tail_end, z)), ramp = linear 0..1.
+// The tail is an engine fade over the end of the draw distance (tail_end <= tail_begin: none).
+struct FogCurve {
+    float color[3] = {0, 0, 0};  // display colour, 0..1
+    float begin = 0.0f, end = 1.0f;
+    float density = 0.0f;        // fog reached at `end`, 0..1
+    float tail_begin = 0.0f, tail_end = 0.0f;
+};
+
+constexpr int kFogLutEntries = 129;  // FogLut position i = 0..128 (citro3d's FogLut_FromArray layout)
+
+enum class FogDepthMode : uint8_t { Perspective, Linear };
+
+// View depth at LUT position (0..1). Perspective matches citro3d FogLut_CalcZ;
+// Linear matches C3D_DepthMap(false,-1/znear,0) with the same projection.
+inline float fogLutDepth(float depth, float znear, float zfar, FogDepthMode mode=FogDepthMode::Perspective) {
+    if(mode==FogDepthMode::Linear)return zfar+(znear-zfar)*depth;
+    return zfar * znear / (depth * (zfar - znear) + znear);
+}
+
+// PICA W buffering multiplies mapped z/w by clip.w. With the unchanged
+// citro3d perspective projection, scale=-1/near gives (far-view_z)/(far-near).
+// Use the matching linear LUT on every world/character/surface pass.
+inline float fogDepthScale(FogDepthMode mode,float znear) {
+    return mode==FogDepthMode::Linear ? -1.0f/znear : -1.0f;
+}
+
+float fogAmount(const FogCurve& c, float z);  // 0 = no fog, 1 = fog colour
+
+// Visibility (1 - fog) per LUT position for the projection AND depth-map mode.
+void fogVisibilityLut(const FogCurve& c, float znear, float zfar, float out[kFogLutEntries],
+                      FogDepthMode mode=FogDepthMode::Perspective);
+
+// The engine's own linear fog (RenderSettings fog_near..fog_far, full at fog_far) as a curve.
+FogCurve engineFogCurve(float fog_near, float fog_far, const float color[3]);
+
+// Full presentation policy, not a source-data rewrite. Keep zone hue/density differences and leave
+// nearby objects clear. Omit the opaque engine tail: it cannot conceal a draw-distance boundary
+// against the unfogged background pass, and would erase texture/lighting on distant silhouettes.
+FogCurve distanceFogCurve(const FogCurve& source);
+
+// Dense fog wall (owner request 2026-12-06, a PS1-style presentation choice, not source behaviour):
+// `source` plus an opaque ramp from the clear foreground (18 m, as distanceFogCurve) to `fog_far`.
+// Only valid when the frame is cleared to the fog colour and the sky/far background is not drawn;
+// then nothing beyond fog_far differs from the backdrop.
+FogCurve fogWallCurve(const FogCurve& source, float fog_far);
+
+// Geometry appears by distance from the camera, fog thickens by view depth. A point `d` away in a
+// corner of the screen is only d * fogEdgeDepthFactor deep, so fog that hides the far edge on the
+// whole screen must be complete at draw distance * this factor. fovy in degrees (the 240-pixel side
+// of the top screen), aspect = width / height. 1 for an unusable field of view.
+float fogEdgeDepthFactor(float fovy_deg, float aspect);
+
+// LUT bound for a curve with an opaque tail: one interval after fog_far accounts
+// for interpolation across the kink. This is NOT a visibility/culling bound:
+// even a fully fogged surface still occludes the unfogged background pass.
+inline float fogCompleteDepth(float fog_far, float znear, float zfar) { return fog_far + (zfar - znear) / 128.0f; }
+
+// What Renderer::setFogOverride draws with: a colour and the visibility per LUT position for the
+// renderer's projection/depth mode (RenderSettings znear/zfar/fog_depth). The renderer rebuilds its C3D_FogLut only when
+// `revision` (or the pointer) changes.
+struct FogOverride {
+    float color[3] = {0, 0, 0};
+    float visibility[kFogLutEntries] = {};
+    uint32_t revision = 0;
+};
+
+// citro3d FogLut_FromArray input: [0..127] values, [128..255] differences to the next value.
+void fogLutArray(const float visibility[kFogLutEntries], float data[256]);
+
+}  // namespace ds

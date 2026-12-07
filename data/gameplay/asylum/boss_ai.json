@@ -1,0 +1,281 @@
+{
+  "bands": [
+    {
+      "minimum_distance": 11.5,
+      "weights": {
+        "1": 70,
+        "2": 5,
+        "5": 10,
+        "7": 10,
+        "11": 5
+      }
+    },
+    {
+      "minimum_distance": 7.0,
+      "weights": {
+        "2": 15,
+        "3": 0,
+        "5": 35,
+        "7": 35,
+        "11": 15
+      }
+    },
+    {
+      "minimum_distance": 4.2,
+      "weights": {
+        "2": 45,
+        "3": 10,
+        "5": 0,
+        "7": 0,
+        "11": 45
+      }
+    },
+    {
+      "minimum_distance": 1.5,
+      "weights": {
+        "2": 20,
+        "3": 50,
+        "5": 5,
+        "7": 5,
+        "11": 20
+      }
+    },
+    {
+      "minimum_distance": 0.0,
+      "weights": {
+        "2": 0,
+        "3": 45,
+        "4": 45,
+        "5": 0,
+        "7": 0,
+        "11": 10
+      }
+    }
+  ],
+  "actions": [
+    {
+      "act": 1,
+      "clips": [
+        3007
+      ],
+      "approach_distance": 11.9,
+      "adjust_space": true,
+      "combo_thresholds": []
+    },
+    {
+      "act": 2,
+      "clips": [
+        3002,
+        3011,
+        3012
+      ],
+      "approach_distance": 6.6,
+      "adjust_space": true,
+      "combo_thresholds": [
+        10,
+        20
+      ]
+    },
+    {
+      "act": 3,
+      "clips": [
+        3006
+      ],
+      "approach_distance": 1.5,
+      "adjust_space": true,
+      "combo_thresholds": []
+    },
+    {
+      "act": 4,
+      "clips": [
+        3008
+      ],
+      "approach_distance": 0.0,
+      "adjust_space": true,
+      "combo_thresholds": []
+    },
+    {
+      "act": 5,
+      "clips": [
+        3000,
+        3010
+      ],
+      "approach_distance": 9.6,
+      "adjust_space": true,
+      "combo_thresholds": [
+        10
+      ]
+    },
+    {
+      "act": 6,
+      "clips": [
+        3014
+      ],
+      "approach_distance": 8.0,
+      "adjust_space": false,
+      "combo_thresholds": []
+    },
+    {
+      "act": 7,
+      "clips": [
+        3001
+      ],
+      "approach_distance": 8.0,
+      "adjust_space": true,
+      "combo_thresholds": []
+    },
+    {
+      "act": 8,
+      "clips": [
+        3004
+      ],
+      "approach_distance": 1.7,
+      "adjust_space": true,
+      "combo_thresholds": []
+    },
+    {
+      "act": 9,
+      "clips": [
+        3005
+      ],
+      "approach_distance": 1.0,
+      "adjust_space": true,
+      "combo_thresholds": []
+    },
+    {
+      "act": 11,
+      "clips": [
+        3003,
+        3013
+      ],
+      "approach_distance": 6.4,
+      "adjust_space": true,
+      "combo_thresholds": [
+        10
+      ]
+    },
+    {
+      "act": 12,
+      "clips": [
+        3020
+      ],
+      "approach_distance": 0.0,
+      "adjust_space": false,
+      "combo_thresholds": []
+    },
+    {
+      "act": 13,
+      "clips": [
+        3021
+      ],
+      "approach_distance": 0.0,
+      "adjust_space": false,
+      "combo_thresholds": []
+    },
+    {
+      "act": 14,
+      "clips": [
+        3022
+      ],
+      "approach_distance": 0.0,
+      "adjust_space": false,
+      "combo_thresholds": []
+    },
+    {
+      "act": 15,
+      "clips": [
+        3023
+      ],
+      "approach_distance": 0.0,
+      "adjust_space": false,
+      "combo_thresholds": []
+    }
+  ],
+  "goals": {
+    "after_no_move_percent": 80,
+    "side_seconds": 2.5,
+    "side_angle_degrees": [
+      15,
+      30
+    ],
+    "step_distance": 3.0,
+    "step_percent": 5,
+    "step_clip": 701,
+    "step_timeout": 5.0,
+    "item_distance": 15.0,
+    "item_percent": 15,
+    "item_far": 10.5,
+    "item_middle": 5.2
+  },
+  "omitted": [
+    "act16 POINT_INITIAL goal",
+    "native GOAL cancellation/interrupt perception timing"
+  ],
+  "approximations": [
+    "GetDist mapped to horizontal capsule surface gap",
+    "combo transitions wait for full clip end",
+    "SidewayMove uses source walk root motion and bounded target-facing",
+    "FindAttack/UseItem use visible runtime action edges; Damaged uses actual HP loss"
+  ],
+  "regions": [
+    {
+      "id": 1812350,
+      "box": [
+        3.200000047683716,
+        206.8000030517578,
+        28.5,
+        5.5,
+        5.0,
+        8.0
+      ]
+    },
+    {
+      "id": 1812351,
+      "box": [
+        -1.0,
+        205.0,
+        31.5,
+        2.0,
+        2.0,
+        2.0
+      ]
+    },
+    {
+      "id": 1812352,
+      "box": [
+        7.0,
+        205.0,
+        31.5,
+        2.0,
+        2.0,
+        2.0
+      ]
+    },
+    {
+      "id": 1812990,
+      "box": [
+        3.0999999046325684,
+        197.0,
+        18.700000762939453,
+        12.5,
+        14.699999809265137,
+        10.0
+      ]
+    },
+    {
+      "id": 1812996,
+      "box": [
+        3.0999999046325684,
+        197.0,
+        23.0,
+        12.5,
+        10.0,
+        8.0
+      ]
+    }
+  ],
+  "source": "script/m18_01_00_00.luabnd.dcx",
+  "source_sha256": "996fcd93b5bc960cf17cebdf18b75a5b8ec627d90d7ea0ac06f5a3af55910afc",
+  "chunk": "223200_battle.lua",
+  "chunk_sha256": "2f08e48ef9a0d1bc1737d25dde45ba742b80f778dc0553a8b4aa790203c761c7"
+}

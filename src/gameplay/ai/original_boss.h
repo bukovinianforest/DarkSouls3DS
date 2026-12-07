@@ -1,0 +1,41 @@
+#pragma once
+#include "original_ai.h"
+#include "gameplay/boss/asylum_demon_controller.h"
+namespace ds::gameplay {
+class OriginalBoss {
+public:
+    bool attach(OriginalAi& vm,AsylumDemonController& controller);
+    bool attachSource(OriginalAi&,AsylumDemonController&,const char* map,uint32_t entity,uint32_t goal,uint32_t think);
+    uint32_t ifCalls()const{return if_calls_;}
+    void advance(float dt){if(dt>0&&dt<1)seconds_+=dt;}
+    const char* error()const{return failed_?error_:nullptr;}
+    uint32_t decisions()const{return decisions_;}
+    uint32_t interruptCalls()const{return interrupt_calls_;}
+    uint32_t interruptResponses()const{return interrupt_responses_;}
+    const OriginalGoalCounters& goalCounters()const{return goal_counters_;}
+    const OriginalGoalPlan& queuedGoals()const{return pending_;}
+    uint8_t queuedCursor()const{return cursor_;}
+    void replan(){pending_={};cursor_=0;last_result_=0;}
+private:
+    static bool select(void*,const AsylumDemonInput&,AsylumAttackPlan&);
+    static bool interrupt(void*,const AsylumDemonInput&,uint32_t,AsylumAttackPlan&,bool&);
+    static void reset(void*);
+    static void complete(void*,int);
+    OriginalAiInput observation(const AsylumDemonInput&)const;
+    bool decode(const AsylumDemonInput&,AsylumAttackPlan&);
+    bool decodePlan(const AsylumDemonInput&,AsylumAttackPlan&);
+    bool conditionals(const AsylumDemonInput&);
+    OriginalAi* vm_=nullptr;
+    int actor_=-1,last_result_=0;
+    uint32_t entity_=1810800,think_=223200,if_calls_=0;
+    float seconds_=0;
+    bool failed_=false;
+    bool activated_=false;
+    uint32_t decisions_=0;
+    uint32_t interrupt_calls_=0,interrupt_responses_=0;
+    char error_[192]{};
+    OriginalGoalPlan pending_{};
+    OriginalGoalCounters goal_counters_{};
+    uint8_t cursor_=0;
+};
+}

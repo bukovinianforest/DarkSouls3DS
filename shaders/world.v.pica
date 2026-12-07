@@ -1,0 +1,70 @@
+; DarkSouls3DS static world vertex shader (PICA200).
+;
+; Vertex layout (see docs/FORMAT.md):
+;   v0 position  short3, quantized; dequantization is folded into `mvp` on the CPU
+;   v1 normal    byte3,  n * 127
+;   v2 color     ubyte4, vertex color (alpha = layer blend weight for 2-layer materials)
+;   v3 texcoord0 short2, diffuse UV * (1 / uvScale.x)
+;   v4 texcoord1 short2, lightmap UV * (1 / uvScale.y)
+;   v5 texcoord2 short2, second diffuse UV * (1 / uvScale.z) (fixed attribute for 1-layer formats)
+;
+; Ambient lighting is a first-order spherical harmonic fitted offline to the original EnvDif cube
+; maps; the CPU swaps shR/shG/shB when the camera moves into a collision with another environment.
+; The SH coefficients are pre-scaled by 0.5 so the fragment combiner can use a x2 scale for overbright.
+
+.fvec mvp[4]
+.fvec uvScale
+.fvec shR, shG, shB
+.fvec keyDirection, keyColor
+
+.constf consts(1.0, 0.0, 0.007874016, 0.003921569)
+.alias ones   consts.xxxx
+.alias zeros  consts.yyyy
+.alias inv127 consts.zzzz
+.alias inv255 consts.wwww
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+.out outtc1 texcoord1
+.out outtc2 texcoord2
+
+.alias inpos v0
+.alias innrm v1
+.alias inclr v2
+.alias intc0 v3
+.alias intc1 v4
+.alias intc2 v5
+
+.proc main
+	; Position: one matrix (projection * view * dequantize)
+	mov r0.xyz, inpos
+	mov r0.w,   ones
+	dp4 outpos.x, mvp[0], r0
+	dp4 outpos.y, mvp[1], r0
+	dp4 outpos.z, mvp[2], r0
+	dp4 outpos.w, mvp[3], r0
+
+	; Each 2D texture output consumes XY only. Write its register once, directly;
+	; the old temporary + MOV did the same UV multiplication twice as many instructions.
+	mul outtc0, uvScale.xxxx, intc0
+	mul outtc1, uvScale.yyyy, intc1
+	mul outtc2, uvScale.zzzz, intc2
+
+	; Ambient = max(0, SH(n)), n = normal/127; dph takes w = 1 for the constant SH term
+	mul r2.xyz, inv127, innrm
+	dph r3.x, r2, shR
+	dph r3.y, r2, shG
+	dph r3.z, r2, shB
+	dp3 r5.x, keyDirection, r2
+	max r5.x, zeros, r5.x
+	mad r3.xyz, r5.xxxx, keyColor, r3
+	max r3.xyz, zeros, r3
+
+	; Primary color = vertex color * ambient (alpha passes through)
+	mul r4, inv255, inclr
+	mul r4.xyz, r4, r3
+	min outclr, ones, r4
+
+	end
+.end

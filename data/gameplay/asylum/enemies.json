@@ -1,0 +1,7412 @@
+{
+ "schema": "ds-gameplay-data/1",
+ "dataset": "enemies",
+ "map": "m18_01_00_00",
+ "generator": {
+  "generator": "dsconv.gameplay/1",
+  "soulstruct": "2.6.0",
+  "python": "3.13"
+ },
+ "sources": [
+  {
+   "file": "DarkSoulsRemastered.exe",
+   "sha256": "7316a495985cf987d04843a629cd251f607ffa72b03ece25511dc69bc53dc71a"
+  },
+  {
+   "file": "chr/c2230.anibnd.dcx",
+   "sha256": "fb855ff7a769c79c6348cf4ba058164939dadab65488a9485881c4a4bafd42d8"
+  },
+  {
+   "file": "chr/c2232.anibnd.dcx",
+   "sha256": "59853e80eae0755206a0ddc67714d05cd15a886f5cf35065a4300451a3772fdc"
+  },
+  {
+   "file": "chr/c2500.anibnd.dcx",
+   "sha256": "7ddd55dc830146b3b51c28091478e8109fee01dcab709b560dd6de76647574cf"
+  },
+  {
+   "file": "chr/c2550.anibnd.dcx",
+   "sha256": "271961487eb78a8a7a618be53086519f56c638e644a527baa78d6c8daee03099"
+  },
+  {
+   "file": "chr/c2792.anibnd.dcx",
+   "sha256": "7b2b12d5dc38403e94532f925efcdad4219e1dec3c6174ac7ae604d29197d90a"
+  },
+  {
+   "file": "chr/c3490.anibnd.dcx",
+   "sha256": "cadcacbfec4bb42bca2fb19303a5766b6503058934a5dfa13ad523a929bcfe2b"
+  },
+  {
+   "file": "chr/c3491.anibnd.dcx",
+   "sha256": "150a00ffedb423948a201c13c29034141188dca1b65667684f9860796d223358"
+  },
+  {
+   "file": "event/common.emevd.dcx",
+   "sha256": "84758a6888d5ece12abed648b7390ff5427f9766ae66337c52df81d43347faa0"
+  },
+  {
+   "file": "event/m18_01_00_00.emevd.dcx",
+   "sha256": "9ca12188f5b6d5bd38fbfd116a4d9b0f0ca8063fcc8d042252b403d22e319665"
+  },
+  {
+   "file": "map/MapStudio/m18_01_00_00.msb",
+   "sha256": "d9051999ea31aaffe77accad352985cc7629b791c115d28266ea20c8b36aa56e"
+  },
+  {
+   "file": "msg/ENGLISH/item.msgbnd.dcx",
+   "sha256": "20193b611fdf087da4d7d098f9ff754b0bb59f636519c483ba7960f77cfbf691"
+  },
+  {
+   "file": "msg/ENGLISH/menu.msgbnd.dcx",
+   "sha256": "0c9d6c7e6a12bf4ad7ab68ec1fd31419651667e7521f52f267c782e85967627b"
+  },
+  {
+   "file": "param/GameParam/GameParam.parambnd.dcx",
+   "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+  },
+  {
+   "file": "paramdef/paramdef.paramdefbnd.dcx",
+   "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+  },
+  {
+   "file": "script/m18_01_00_00.luabnd.dcx",
+   "sha256": "996fcd93b5bc960cf17cebdf18b75a5b8ec627d90d7ea0ac06f5a3af55910afc"
+  },
+  {
+   "file": "script/talk/m18_01_00_00.talkesdbnd.dcx",
+   "sha256": "500a6719a5a60df07397c8e955996716c2a0d172a174640f06b2db0b0e806094"
+  }
+ ],
+ "text_policy": "No game text: names, descriptions, prompts and dialogue are referenced by FMG table and id. Aliases are developer handles (snake_case of the English name). The text is written only to the local output under assets/generated/gameplay_data/, which git ignores.",
+ "labels": [
+  "CONFIRMED",
+  "DERIVED",
+  "INFERRED",
+  "UNKNOWN"
+ ],
+ "rules": {
+  "event_flag": "INFERRED engine rule: an event's own flag (same id) is on once the event ends without RESTART. Evidence: events test ThisEventFlagEnabled() without setting their own flag (11810211, 11810110 before its EnableFlag).",
+  "slot_flag": "DERIVED: ThisEventSlotFlag* reads event id + slot. Evidence: the 7 slots of 11810100 receive ObjAct ids 11810100..11810106, which equal event id + slot.",
+  "lot_chain": "INFERRED engine rule: awarding item lot N also awards the consecutive rows N+1, N+2, ... (each skipped when its getItemFlagId is on). Evidence: 11810300 sets and clears the item flags of 1081 and 2661 as a group with 2660, which only matters if 1080 and 2660 also award their next rows.",
+  "conversation_rows": "INFERRED: a TalkToPlayer start row plays the consecutive TalkParam rows after it.",
+  "obj_act_default_param": "INFERRED: an MSB ObjAct with obj_act_param_id -1 uses the ObjActParam row of the object's model number (o8540 -> 8540). Rows 8540, 8541 and 8544 exist and only those models use -1; the other doors name 8537..8539 explicitly.",
+  "bonfire_spawn": "INFERRED pairing: bonfire object 18119NN, its talk character 18109NN and spawn point 18129NN share the suffix; the spawn point events are named as bonfire revival points.",
+  "runtime_coords": "DERIVED: runtime = (x, y, -z), yaw negated (dsconv.coords).",
+  "reinforce_level": "DERIVED: a weapon or armour id without its own EquipParam row is base id (id rounded down to a multiple of 100) + upgrade level, the level read from ReinforceParam row reinforceTypeId + level. Evidence: every EquipParamWeapon id is a multiple of 100 (1245 rows) and ReinforceParam rows come in runs reinforceTypeId + 0..n."
+ },
+ "characters": [
+  {
+   "role": "talk_dummy",
+   "msb_part": "c1000_0000",
+   "entity": 1810960,
+   "model": "c1000",
+   "npc_param": 100000,
+   "think_param": 1,
+   "talk_id": 181000,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0401B1",
+   "position_msb": [
+    3.1,
+    196.41,
+    7.44
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    3.1,
+    196.41,
+    -7.44
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 999,
+    "stamina": 100,
+    "getSoul": 0,
+    "teamType": 2,
+    "behaviorVariationId": 0,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.1,
+    "hitHeight": 0.3,
+    "weight": 0,
+    "turnVellocity": 0.0,
+    "item_lots": [],
+    "sp_effects": [],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 11000,
+    "battleGoalID": 11000,
+    "nearDist": 3.0,
+    "midDist": 6.0,
+    "farDist": 20.0,
+    "outDist": 30.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 9999,
+    "backhomeDist": 9998,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c1000_0000",
+      "entity": 1810960
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[100000]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[1]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": null
+  },
+  {
+   "role": "talk_dummy",
+   "msb_part": "c1000_0001",
+   "entity": 1810961,
+   "model": "c1000",
+   "npc_param": 100000,
+   "think_param": 1,
+   "talk_id": 181001,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0007B1",
+   "position_msb": [
+    33.34,
+    193.65,
+    -26.47
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    33.34,
+    193.65,
+    26.47
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 999,
+    "stamina": 100,
+    "getSoul": 0,
+    "teamType": 2,
+    "behaviorVariationId": 0,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.1,
+    "hitHeight": 0.3,
+    "weight": 0,
+    "turnVellocity": 0.0,
+    "item_lots": [],
+    "sp_effects": [],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 11000,
+    "battleGoalID": 11000,
+    "nearDist": 3.0,
+    "midDist": 6.0,
+    "farDist": 20.0,
+    "outDist": 30.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 9999,
+    "backhomeDist": 9998,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c1000_0001",
+      "entity": 1810961
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[100000]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[1]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": null
+  },
+  {
+   "role": "talk_dummy",
+   "msb_part": "c1000_0002",
+   "entity": 6450,
+   "model": "c1000",
+   "npc_param": 100000,
+   "think_param": 1,
+   "talk_id": 181645,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0052B1",
+   "position_msb": [
+    -11.48,
+    200.71,
+    -69.19
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    -11.48,
+    200.71,
+    69.19
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 999,
+    "stamina": 100,
+    "getSoul": 0,
+    "teamType": 2,
+    "behaviorVariationId": 0,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.1,
+    "hitHeight": 0.3,
+    "weight": 0,
+    "turnVellocity": 0.0,
+    "item_lots": [],
+    "sp_effects": [],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 11000,
+    "battleGoalID": 11000,
+    "nearDist": 3.0,
+    "midDist": 6.0,
+    "farDist": 20.0,
+    "outDist": 30.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 9999,
+    "backhomeDist": 9998,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c1000_0002",
+      "entity": 6450
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[100000]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[1]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": null
+  },
+  {
+   "role": "boss",
+   "msb_part": "c2230_0000",
+   "entity": 1810810,
+   "model": "c2230",
+   "npc_param": 223000,
+   "think_param": 223001,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [
+    "local:9e2ee6b272",
+    "local:c25dfca875"
+   ],
+   "draw_parent": "h0016B1",
+   "position_msb": [
+    3.31,
+    182.11,
+    -9.46
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    3.31,
+    182.11,
+    9.46
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 2100,
+    "stamina": 100,
+    "getSoul": 0,
+    "teamType": 1,
+    "behaviorVariationId": 22300,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 2.5,
+    "hitHeight": 7.5,
+    "weight": 500,
+    "turnVellocity": 120.0,
+    "item_lots": [
+     22300000
+    ],
+    "sp_effects": [
+     5300,
+     80000,
+     7014,
+     5151,
+     71100
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 223000,
+    "nearDist": 5.0,
+    "midDist": 10.0,
+    "farDist": 20.0,
+    "outDist": 40.0,
+    "eye_dist": 40,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 10,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2230_0000",
+      "entity": 1810810
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[223000]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[223001]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "game_area_param": {
+    "id": 1810810,
+    "bonusSoul_single": 20000,
+    "bonusSoul_multi": 20000,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "GameAreaParam[1810810]",
+       "fields": [
+        "bonusSoul_single",
+        "bonusSoul_multi"
+       ]
+      }
+     ]
+    }
+   },
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "223000_battle.lua",
+    "bytes": 11346,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2230/22300"
+  },
+  {
+   "role": "boss",
+   "msb_part": "c2232_0000",
+   "entity": 1810800,
+   "model": "c2232",
+   "npc_param": 223200,
+   "think_param": 223200,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0005B1",
+   "position_msb": [
+    3.0,
+    198.06,
+    -29.54
+   ],
+   "yaw_msb_deg": 180.0,
+   "position_runtime": [
+    3.0,
+    198.06,
+    29.54
+   ],
+   "yaw_runtime_rad": -3.14159,
+   "npc": {
+    "hp": 813,
+    "stamina": 100,
+    "getSoul": 0,
+    "teamType": 1,
+    "behaviorVariationId": 22320,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 2.5,
+    "hitHeight": 7.5,
+    "weight": 480,
+    "turnVellocity": 90.0,
+    "item_lots": [
+     22320000
+    ],
+    "sp_effects": [
+     5300,
+     80000,
+     7001,
+     5151,
+     71100
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 223200,
+    "nearDist": 3.0,
+    "midDist": 5.0,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 40,
+    "ear_dist": 10,
+    "nose_dist": 100,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 100,
+    "maxBackhomeDist": 9999,
+    "backhomeDist": 9998,
+    "backhomeBattleDist": 9999,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 1,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2232_0000",
+      "entity": 1810800
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[223200]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[223200]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "223200_battle.lua",
+    "bytes": 21229,
+    "format": "Lua 5.0 bytecode"
+   }
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0000",
+   "entity": 1810101,
+   "model": "c2500",
+   "npc_param": 250020,
+   "think_param": 250006,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": 9005,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0001B1",
+   "position_msb": [
+    -14.67,
+    185.305,
+    -23.074
+   ],
+   "yaw_msb_deg": -32.68,
+   "position_runtime": [
+    -14.67,
+    185.305,
+    23.074
+   ],
+   "yaw_runtime_rad": 0.57039,
+   "npc": {
+    "hp": 44,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002000
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250004,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0000",
+      "entity": 1810101
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250020]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250006]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250004_battle.lua",
+    "bytes": 4728,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0001",
+   "entity": 1810102,
+   "model": "c2500",
+   "npc_param": 250020,
+   "think_param": 250006,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": 9000,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0003B1",
+   "position_msb": [
+    -14.8,
+    189.071,
+    23.66
+   ],
+   "yaw_msb_deg": -30.0,
+   "position_runtime": [
+    -14.8,
+    189.071,
+    -23.66
+   ],
+   "yaw_runtime_rad": 0.5236,
+   "npc": {
+    "hp": 44,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002000
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250004,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0001",
+      "entity": 1810102
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250020]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250006]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250004_battle.lua",
+    "bytes": 4728,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0002",
+   "entity": 1810103,
+   "model": "c2500",
+   "npc_param": 250022,
+   "think_param": 250004,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h1101B1",
+   "position_msb": [
+    -7.76,
+    208.43,
+    -5.0
+   ],
+   "yaw_msb_deg": -180.0,
+   "position_runtime": [
+    -7.76,
+    208.43,
+    5.0
+   ],
+   "yaw_runtime_rad": 3.14159,
+   "npc": {
+    "hp": 69,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002200
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 90,
+    "BattleStartDist": 5,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0002",
+      "entity": 1810103
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250022]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250004]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0003",
+   "entity": 1810104,
+   "model": "c2500",
+   "npc_param": 250021,
+   "think_param": 250020,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h1400B1",
+   "position_msb": [
+    5.68,
+    208.934,
+    -36.76
+   ],
+   "yaw_msb_deg": 90.0,
+   "position_runtime": [
+    5.68,
+    208.934,
+    36.76
+   ],
+   "yaw_runtime_rad": -1.5708,
+   "npc": {
+    "hp": 69,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002100
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 4
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250005,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 25,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0003",
+      "entity": 1810104
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250021]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250020]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250005_battle.lua",
+    "bytes": 6551,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0005",
+   "entity": 1810106,
+   "model": "c2500",
+   "npc_param": 250020,
+   "think_param": 250006,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": 9006,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0001B1",
+   "position_msb": [
+    -15.0,
+    185.55,
+    -11.33
+   ],
+   "yaw_msb_deg": 90.0,
+   "position_runtime": [
+    -15.0,
+    185.55,
+    11.33
+   ],
+   "yaw_runtime_rad": -1.5708,
+   "npc": {
+    "hp": 44,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002000
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250004,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0005",
+      "entity": 1810106
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250020]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250006]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250004_battle.lua",
+    "bytes": 4728,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0006",
+   "entity": 1810107,
+   "model": "c2500",
+   "npc_param": 250020,
+   "think_param": 250006,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": 9008,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0000B1",
+   "position_msb": [
+    -8.09,
+    184.76,
+    -37.92
+   ],
+   "yaw_msb_deg": -90.0,
+   "position_runtime": [
+    -8.09,
+    184.76,
+    37.92
+   ],
+   "yaw_runtime_rad": 1.5708,
+   "npc": {
+    "hp": 44,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002000
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250004,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0006",
+      "entity": 1810107
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250020]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250006]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250004_battle.lua",
+    "bytes": 4728,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0007",
+   "entity": 1810108,
+   "model": "c2500",
+   "npc_param": 250020,
+   "think_param": 250006,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": 9010,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0002B1",
+   "position_msb": [
+    -19.66,
+    184.75,
+    -34.81
+   ],
+   "yaw_msb_deg": -90.0,
+   "position_runtime": [
+    -19.66,
+    184.75,
+    34.81
+   ],
+   "yaw_runtime_rad": 1.5708,
+   "npc": {
+    "hp": 44,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002000
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250004,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0007",
+      "entity": 1810108
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250020]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250006]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250004_battle.lua",
+    "bytes": 4728,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0009",
+   "entity": 1810110,
+   "model": "c2500",
+   "npc_param": 250022,
+   "think_param": 250005,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0014B1",
+   "position_msb": [
+    -3.65,
+    208.43,
+    -35.54
+   ],
+   "yaw_msb_deg": 100.0,
+   "position_runtime": [
+    -3.65,
+    208.43,
+    35.54
+   ],
+   "yaw_runtime_rad": -1.74533,
+   "npc": {
+    "hp": 69,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002200
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 12,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0009",
+      "entity": 1810110
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250022]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250005]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0010",
+   "entity": 1810111,
+   "model": "c2500",
+   "npc_param": 250022,
+   "think_param": 250005,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0014B1",
+   "position_msb": [
+    0.55,
+    208.933,
+    -36.46
+   ],
+   "yaw_msb_deg": 90.0,
+   "position_runtime": [
+    0.55,
+    208.933,
+    36.46
+   ],
+   "yaw_runtime_rad": -1.5708,
+   "npc": {
+    "hp": 69,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002200
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 12,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0010",
+      "entity": 1810111
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250022]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250005]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0011",
+   "entity": 1810112,
+   "model": "c2500",
+   "npc_param": 250021,
+   "think_param": 250021,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0008B1",
+   "position_msb": [
+    39.0,
+    194.43,
+    7.14
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    39.0,
+    194.43,
+    -7.14
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 69,
+    "stamina": 50,
+    "getSoul": 20,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": 5200,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002100
+    ],
+    "sp_effects": [
+     81111,
+     7001,
+     71111
+    ],
+    "display_mask": 4
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250005,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 40,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 40,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0011",
+      "entity": 1810112
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250021]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250021]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250005_battle.lua",
+    "bytes": 6551,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0012",
+   "entity": 1810201,
+   "model": "c2500",
+   "npc_param": 250023,
+   "think_param": 250010,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0050B1",
+   "position_msb": [
+    1.49,
+    197.46,
+    -49.49
+   ],
+   "yaw_msb_deg": 20.0,
+   "position_runtime": [
+    1.49,
+    197.46,
+    49.49
+   ],
+   "yaw_runtime_rad": -0.34907,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002300
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 2
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250001,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0012",
+      "entity": 1810201
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250023]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250010]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250001_battle.lua",
+    "bytes": 5929,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0013",
+   "entity": 1810202,
+   "model": "c2500",
+   "npc_param": 250023,
+   "think_param": 250010,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0050B1",
+   "position_msb": [
+    4.4,
+    197.29,
+    -47.05
+   ],
+   "yaw_msb_deg": -20.0,
+   "position_runtime": [
+    4.4,
+    197.29,
+    47.05
+   ],
+   "yaw_runtime_rad": 0.34907,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002300
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 2
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250001,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0013",
+      "entity": 1810202
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250023]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250010]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250001_battle.lua",
+    "bytes": 5929,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0014",
+   "entity": 1810203,
+   "model": "c2500",
+   "npc_param": 250023,
+   "think_param": 250010,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0050B1",
+   "position_msb": [
+    1.68,
+    197.03,
+    -42.72
+   ],
+   "yaw_msb_deg": -10.0,
+   "position_runtime": [
+    1.68,
+    197.03,
+    42.72
+   ],
+   "yaw_runtime_rad": 0.17453,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002300
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 2
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250001,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0014",
+      "entity": 1810203
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250023]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250010]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250001_battle.lua",
+    "bytes": 5929,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0015",
+   "entity": 1810204,
+   "model": "c2500",
+   "npc_param": 250023,
+   "think_param": 250010,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0051B1",
+   "position_msb": [
+    4.36,
+    198.15,
+    -40.02
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    4.36,
+    198.15,
+    40.02
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002300
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 2
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250001,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0015",
+      "entity": 1810204
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250023]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250010]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250001_battle.lua",
+    "bytes": 5929,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0016",
+   "entity": 1810205,
+   "model": "c2500",
+   "npc_param": 250025,
+   "think_param": 250000,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0005B1",
+   "position_msb": [
+    -6.08,
+    198.05,
+    -10.27
+   ],
+   "yaw_msb_deg": -30.0,
+   "position_runtime": [
+    -6.08,
+    198.05,
+    10.27
+   ],
+   "yaw_runtime_rad": 0.5236,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002500
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0016",
+      "entity": 1810205
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250025]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250000]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0017",
+   "entity": 1810206,
+   "model": "c2500",
+   "npc_param": 250025,
+   "think_param": 250000,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0005B1",
+   "position_msb": [
+    9.64,
+    198.15,
+    -7.64
+   ],
+   "yaw_msb_deg": 15.0,
+   "position_runtime": [
+    9.64,
+    198.15,
+    7.64
+   ],
+   "yaw_runtime_rad": -0.2618,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002500
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0017",
+      "entity": 1810206
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250025]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250000]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0018",
+   "entity": 1810207,
+   "model": "c2500",
+   "npc_param": 250025,
+   "think_param": 250004,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h1101B1",
+   "position_msb": [
+    -7.76,
+    208.43,
+    -5.0
+   ],
+   "yaw_msb_deg": -180.0,
+   "position_runtime": [
+    -7.76,
+    208.43,
+    5.0
+   ],
+   "yaw_runtime_rad": 3.14159,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002500
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 90,
+    "BattleStartDist": 5,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0018",
+      "entity": 1810207
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250025]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250004]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0019",
+   "entity": 1810208,
+   "model": "c2500",
+   "npc_param": 250024,
+   "think_param": 250020,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h1400B1",
+   "position_msb": [
+    5.68,
+    208.934,
+    -36.76
+   ],
+   "yaw_msb_deg": 90.0,
+   "position_runtime": [
+    5.68,
+    208.934,
+    36.76
+   ],
+   "yaw_runtime_rad": -1.5708,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002400
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 4
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250005,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 25,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0019",
+      "entity": 1810208
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250024]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250020]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250005_battle.lua",
+    "bytes": 6551,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0020",
+   "entity": 1810209,
+   "model": "c2500",
+   "npc_param": 250025,
+   "think_param": 250005,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0014B1",
+   "position_msb": [
+    -3.65,
+    208.43,
+    -35.54
+   ],
+   "yaw_msb_deg": 100.0,
+   "position_runtime": [
+    -3.65,
+    208.43,
+    35.54
+   ],
+   "yaw_runtime_rad": -1.74533,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002500
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 12,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0020",
+      "entity": 1810209
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250025]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250005]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2500_0021",
+   "entity": 1810210,
+   "model": "c2500",
+   "npc_param": 250025,
+   "think_param": 250005,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0014B1",
+   "position_msb": [
+    0.55,
+    208.933,
+    -36.46
+   ],
+   "yaw_msb_deg": 90.0,
+   "position_runtime": [
+    0.55,
+    208.933,
+    36.46
+   ],
+   "yaw_runtime_rad": -1.5708,
+   "npc": {
+    "hp": 53,
+    "stamina": 50,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 25000,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25002500
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 250000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 12,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2500_0021",
+      "entity": 1810210
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250025]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[250005]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "250000_battle.lua",
+    "bytes": 8741,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2500/25000"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2550_0000",
+   "entity": 1810113,
+   "model": "c2550",
+   "npc_param": 255030,
+   "think_param": 255005,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0015B1",
+   "position_msb": [
+    15.58,
+    208.43,
+    -23.14
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    15.58,
+    208.43,
+    23.14
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 85,
+    "stamina": 50,
+    "getSoul": 80,
+    "teamType": 0,
+    "behaviorVariationId": 25500,
+    "humanityLotId": 5220,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25503000
+    ],
+    "sp_effects": [
+     81111,
+     7003,
+     71111
+    ],
+    "display_mask": 6
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 255001,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 9,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2550_0000",
+      "entity": 1810113
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[255030]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[255005]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "first_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "255001_battle.lua",
+    "bytes": 11903,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2550/25500"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2550_0001",
+   "entity": 1810211,
+   "model": "c2550",
+   "npc_param": 255031,
+   "think_param": 255005,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0015B1",
+   "position_msb": [
+    15.58,
+    208.43,
+    -23.14
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    15.58,
+    208.43,
+    23.14
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 85,
+    "stamina": 50,
+    "getSoul": 150,
+    "teamType": 0,
+    "behaviorVariationId": 25500,
+    "humanityLotId": 5220,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25503100
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 6
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 255001,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 9,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2550_0001",
+      "entity": 1810211
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[255031]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[255005]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "255001_battle.lua",
+    "bytes": 11903,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2550/25500"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2550_0002",
+   "entity": 1810212,
+   "model": "c2550",
+   "npc_param": 255032,
+   "think_param": 255011,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0015B1",
+   "position_msb": [
+    12.69,
+    208.43,
+    -22.37
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    12.69,
+    208.43,
+    22.37
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 85,
+    "stamina": 50,
+    "getSoul": 150,
+    "teamType": 0,
+    "behaviorVariationId": 25500,
+    "humanityLotId": 5220,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.5,
+    "weight": 100,
+    "turnVellocity": 180.0,
+    "item_lots": [
+     25503200
+    ],
+    "sp_effects": [
+     81111,
+     7007,
+     71111
+    ],
+    "display_mask": 3
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 255000,
+    "nearDist": 1.5,
+    "midDist": 3.5,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 9,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 150,
+    "SoundTargetForgetTime": 150,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 1,
+    "enableNaviFlg_Door": 1,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2550_0002",
+      "entity": 1810212
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[255032]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[255011]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "255000_battle.lua",
+    "bytes": 16437,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2550/25500"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2792_0000",
+   "entity": 1810200,
+   "model": "c2792",
+   "npc_param": 279070,
+   "think_param": 279000,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0001B1",
+   "position_msb": [
+    -13.79,
+    185.25,
+    -41.16
+   ],
+   "yaw_msb_deg": 180.0,
+   "position_runtime": [
+    -13.79,
+    185.25,
+    41.16
+   ],
+   "yaw_runtime_rad": -3.14159,
+   "npc": {
+    "hp": 355,
+    "stamina": 160,
+    "getSoul": 1200,
+    "teamType": 0,
+    "behaviorVariationId": 27900,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.7,
+    "weight": 100,
+    "turnVellocity": 120.0,
+    "item_lots": [],
+    "sp_effects": [
+     5364,
+     7010,
+     71110
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 279000,
+    "nearDist": 2.0,
+    "midDist": 4.0,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2792_0000",
+      "entity": 1810200
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[279070]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[279000]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "279000_battle.lua",
+    "bytes": 13347,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2792/27900"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c2792_0001",
+   "entity": 1810213,
+   "model": "c2792",
+   "npc_param": 279070,
+   "think_param": 279000,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h0008B1",
+   "position_msb": [
+    38.95,
+    195.55,
+    21.11
+   ],
+   "yaw_msb_deg": 0.0,
+   "position_runtime": [
+    38.95,
+    195.55,
+    -21.11
+   ],
+   "yaw_runtime_rad": -0.0,
+   "npc": {
+    "hp": 355,
+    "stamina": 160,
+    "getSoul": 1200,
+    "teamType": 0,
+    "behaviorVariationId": 27900,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.4,
+    "hitHeight": 1.7,
+    "weight": 100,
+    "turnVellocity": 120.0,
+    "item_lots": [],
+    "sp_effects": [
+     5364,
+     7010,
+     71110
+    ],
+    "display_mask": 1
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 279000,
+    "nearDist": 2.0,
+    "midDist": 4.0,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 30,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c2792_0001",
+      "entity": 1810213
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[279070]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[279000]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "return_visit",
+   "phase_provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "279000_battle.lua",
+    "bytes": 13347,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c2792/27900"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c3490_0000",
+   "entity": 1813900,
+   "model": "c3490",
+   "npc_param": 349006,
+   "think_param": 349000,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h1100B1",
+   "position_msb": [
+    14.62,
+    208.43,
+    -1.15
+   ],
+   "yaw_msb_deg": 160.0,
+   "position_runtime": [
+    14.62,
+    208.43,
+    1.15
+   ],
+   "yaw_runtime_rad": -2.79253,
+   "npc": {
+    "hp": 62,
+    "stamina": 100,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 34900,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.2,
+    "hitHeight": 1.05,
+    "weight": 100,
+    "turnVellocity": 120.0,
+    "item_lots": [],
+    "sp_effects": [
+     91011,
+     7007,
+     71110
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 349000,
+    "nearDist": 2.0,
+    "midDist": 5.0,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 20,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c3490_0000",
+      "entity": 1813900
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[349006]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[349000]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "349000_battle.lua",
+    "bytes": 4505,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c3490/34900"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c3491_0000",
+   "entity": 1813901,
+   "model": "c3491",
+   "npc_param": 349106,
+   "think_param": 349100,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h1400B1",
+   "position_msb": [
+    3.14,
+    210.11,
+    -34.71
+   ],
+   "yaw_msb_deg": 180.0,
+   "position_runtime": [
+    3.14,
+    210.11,
+    34.71
+   ],
+   "yaw_runtime_rad": -3.14159,
+   "npc": {
+    "hp": 74,
+    "stamina": 100,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 34910,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.3,
+    "hitHeight": 1.16,
+    "weight": 100,
+    "turnVellocity": 120.0,
+    "item_lots": [
+     34910600
+    ],
+    "sp_effects": [
+     91011,
+     7007,
+     71110
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 349100,
+    "nearDist": 2.0,
+    "midDist": 5.0,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 20,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c3491_0000",
+      "entity": 1813901
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[349106]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[349100]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "349100_battle.lua",
+    "bytes": 6735,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c3491/34910"
+  },
+  {
+   "role": "enemy",
+   "msb_part": "c3491_0001",
+   "entity": 1813902,
+   "model": "c3491",
+   "npc_param": 349206,
+   "think_param": 349100,
+   "talk_id": null,
+   "chara_init": null,
+   "platoon": null,
+   "default_animation": null,
+   "damage_animation": null,
+   "patrol_regions": [],
+   "draw_parent": "h1400B1",
+   "position_msb": [
+    3.14,
+    210.11,
+    -34.71
+   ],
+   "yaw_msb_deg": 180.0,
+   "position_runtime": [
+    3.14,
+    210.11,
+    34.71
+   ],
+   "yaw_runtime_rad": -3.14159,
+   "npc": {
+    "hp": 74,
+    "stamina": 100,
+    "getSoul": 100,
+    "teamType": 0,
+    "behaviorVariationId": 34910,
+    "humanityLotId": -1,
+    "nameId": 0,
+    "hitRadius": 0.3,
+    "hitHeight": 1.16,
+    "weight": 100,
+    "turnVellocity": 120.0,
+    "item_lots": [
+     34920600
+    ],
+    "sp_effects": [
+     91011,
+     7007,
+     7100,
+     71110
+    ],
+    "display_mask": 0
+   },
+   "think": {
+    "logicId": 10000,
+    "battleGoalID": 349100,
+    "nearDist": 2.0,
+    "midDist": 5.0,
+    "farDist": 10.0,
+    "outDist": 20.0,
+    "eye_dist": 20,
+    "ear_dist": 10,
+    "nose_dist": 0,
+    "eye_angX": 120,
+    "eye_angY": 120,
+    "BattleStartDist": 20,
+    "maxBackhomeDist": 75,
+    "backhomeDist": 50,
+    "backhomeBattleDist": 6,
+    "SightTargetForgetTime": 600,
+    "SoundTargetForgetTime": 300,
+    "disablePathMove": 0,
+    "enableNaviFlg_Ladder": 0,
+    "enableNaviFlg_Door": 0,
+    "enableNaviFlg_Hole": 0
+   },
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Character c3491_0001",
+      "entity": 1813902
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[349206]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcThinkParam[349100]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "runtime_coords"
+   },
+   "phase": "always",
+   "phase_provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagEnabled",
+      "evs_line": 942
+     }
+    ],
+    "assumptions": [
+     "no event enables or disables it by visit"
+    ]
+   },
+   "name": null,
+   "ai_script": {
+    "file": "script/m18_01_00_00.luabnd.dcx",
+    "entry": "349100_battle.lua",
+    "bytes": 6735,
+    "format": "Lua 5.0 bytecode"
+   },
+   "tae": "c3491/34910"
+  }
+ ],
+ "variants": [
+  {
+   "npc_param": 223000,
+   "model": "c2230",
+   "entities": [
+    1810810
+   ],
+   "think_params": [
+    223001
+   ],
+   "hp": 2100,
+   "souls": 0,
+   "display_mask": 0,
+   "behavior_variation": 22300,
+   "item_lots": [
+    22300000
+   ],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[223000]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 223200,
+   "model": "c2232",
+   "entities": [
+    1810800
+   ],
+   "think_params": [
+    223200
+   ],
+   "hp": 813,
+   "souls": 0,
+   "display_mask": 0,
+   "behavior_variation": 22320,
+   "item_lots": [
+    22320000
+   ],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[223200]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 250020,
+   "model": "c2500",
+   "entities": [
+    1810101,
+    1810102,
+    1810106,
+    1810107,
+    1810108
+   ],
+   "think_params": [
+    250006
+   ],
+   "hp": 44,
+   "souls": 20,
+   "display_mask": 0,
+   "behavior_variation": 25000,
+   "item_lots": [
+    25002000
+   ],
+   "humanity_lot": 5200,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250020]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 250021,
+   "model": "c2500",
+   "entities": [
+    1810104,
+    1810112
+   ],
+   "think_params": [
+    250020,
+    250021
+   ],
+   "hp": 69,
+   "souls": 20,
+   "display_mask": 4,
+   "behavior_variation": 25000,
+   "item_lots": [
+    25002100
+   ],
+   "humanity_lot": 5200,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250021]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 250022,
+   "model": "c2500",
+   "entities": [
+    1810103,
+    1810110,
+    1810111
+   ],
+   "think_params": [
+    250004,
+    250005
+   ],
+   "hp": 69,
+   "souls": 20,
+   "display_mask": 1,
+   "behavior_variation": 25000,
+   "item_lots": [
+    25002200
+   ],
+   "humanity_lot": 5200,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250022]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 250023,
+   "model": "c2500",
+   "entities": [
+    1810201,
+    1810202,
+    1810203,
+    1810204
+   ],
+   "think_params": [
+    250010
+   ],
+   "hp": 53,
+   "souls": 100,
+   "display_mask": 2,
+   "behavior_variation": 25000,
+   "item_lots": [
+    25002300
+   ],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250023]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 250024,
+   "model": "c2500",
+   "entities": [
+    1810208
+   ],
+   "think_params": [
+    250020
+   ],
+   "hp": 53,
+   "souls": 100,
+   "display_mask": 4,
+   "behavior_variation": 25000,
+   "item_lots": [
+    25002400
+   ],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250024]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 250025,
+   "model": "c2500",
+   "entities": [
+    1810205,
+    1810206,
+    1810207,
+    1810209,
+    1810210
+   ],
+   "think_params": [
+    250000,
+    250004,
+    250005
+   ],
+   "hp": 53,
+   "souls": 100,
+   "display_mask": 1,
+   "behavior_variation": 25000,
+   "item_lots": [
+    25002500
+   ],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[250025]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 255030,
+   "model": "c2550",
+   "entities": [
+    1810113
+   ],
+   "think_params": [
+    255005
+   ],
+   "hp": 85,
+   "souls": 80,
+   "display_mask": 6,
+   "behavior_variation": 25500,
+   "item_lots": [
+    25503000
+   ],
+   "humanity_lot": 5220,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[255030]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 255031,
+   "model": "c2550",
+   "entities": [
+    1810211
+   ],
+   "think_params": [
+    255005
+   ],
+   "hp": 85,
+   "souls": 150,
+   "display_mask": 6,
+   "behavior_variation": 25500,
+   "item_lots": [
+    25503100
+   ],
+   "humanity_lot": 5220,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[255031]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 255032,
+   "model": "c2550",
+   "entities": [
+    1810212
+   ],
+   "think_params": [
+    255011
+   ],
+   "hp": 85,
+   "souls": 150,
+   "display_mask": 3,
+   "behavior_variation": 25500,
+   "item_lots": [
+    25503200
+   ],
+   "humanity_lot": 5220,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[255032]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 279070,
+   "model": "c2792",
+   "entities": [
+    1810200,
+    1810213
+   ],
+   "think_params": [
+    279000
+   ],
+   "hp": 355,
+   "souls": 1200,
+   "display_mask": 1,
+   "behavior_variation": 27900,
+   "item_lots": [],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[279070]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 349006,
+   "model": "c3490",
+   "entities": [
+    1813900
+   ],
+   "think_params": [
+    349000
+   ],
+   "hp": 62,
+   "souls": 100,
+   "display_mask": 0,
+   "behavior_variation": 34900,
+   "item_lots": [],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[349006]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 349106,
+   "model": "c3491",
+   "entities": [
+    1813901
+   ],
+   "think_params": [
+    349100
+   ],
+   "hp": 74,
+   "souls": 100,
+   "display_mask": 0,
+   "behavior_variation": 34910,
+   "item_lots": [
+    34910600
+   ],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[349106]"
+     }
+    ]
+   }
+  },
+  {
+   "npc_param": 349206,
+   "model": "c3491",
+   "entities": [
+    1813902
+   ],
+   "think_params": [
+    349100
+   ],
+   "hp": 74,
+   "souls": 100,
+   "display_mask": 0,
+   "behavior_variation": 34910,
+   "item_lots": [
+    34920600
+   ],
+   "humanity_lot": -1,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "NpcParam[349206]"
+     }
+    ]
+   }
+  }
+ ],
+ "lots": {
+  "22300000": {
+   "lot": 22300000,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "goods",
+     "item": 1070,
+     "count": 1,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[22300000]"
+     }
+    ]
+   }
+  },
+  "22320000": {
+   "lot": 22320000,
+   "exists": false,
+   "note": null,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[22320000]"
+     }
+    ],
+    "assumptions": [
+     "the row does not exist in this install; awarding it gives nothing (UNKNOWN runtime effect)"
+    ]
+   }
+  },
+  "25002000": {
+   "lot": 25002000,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25002000]"
+     }
+    ]
+   }
+  },
+  "5200": {
+   "lot": 5200,
+   "get_item_flag": null,
+   "rarity": 0,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "goods",
+     "item": 2,
+     "count": 1,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[5200]"
+     }
+    ]
+   }
+  },
+  "25002200": {
+   "lot": 25002200,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 98,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 203000,
+     "count": 1,
+     "base_point": 2,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25002200]"
+     }
+    ]
+   }
+  },
+  "25002100": {
+   "lot": 25002100,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 98,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 1200000,
+     "count": 1,
+     "base_point": 2,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25002100]"
+     }
+    ]
+   }
+  },
+  "25002300": {
+   "lot": 25002300,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25002300]"
+     }
+    ]
+   }
+  },
+  "25002500": {
+   "lot": 25002500,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 98,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 203000,
+     "count": 1,
+     "base_point": 2,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25002500]"
+     }
+    ]
+   }
+  },
+  "25002400": {
+   "lot": 25002400,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 98,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 1200000,
+     "count": 1,
+     "base_point": 2,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25002400]"
+     }
+    ]
+   }
+  },
+  "25503000": {
+   "lot": 25503000,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 97,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 201000,
+     "count": 1,
+     "base_point": 2,
+     "slot_flag": null
+    },
+    {
+     "slot": 3,
+     "category": "weapon",
+     "item": 1454000,
+     "count": 1,
+     "base_point": 1,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "chain": [
+    25503000,
+    25503001,
+    25503002,
+    25503003,
+    25503004
+   ],
+   "chain_rule": "lot_chain",
+   "chain_lots": [
+    {
+     "lot": 25503001,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 480000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503002,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 481000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503003,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 483000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503004,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 996,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "goods",
+       "item": 1000,
+       "count": 1,
+       "base_point": 4,
+       "slot_flag": null
+      }
+     ]
+    }
+   ],
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503000]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503001]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503002]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503003]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503004]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "lot_chain"
+   }
+  },
+  "5220": {
+   "lot": 5220,
+   "get_item_flag": null,
+   "rarity": 0,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "goods",
+     "item": 6,
+     "count": 1,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[5220]"
+     }
+    ]
+   }
+  },
+  "25503100": {
+   "lot": 25503100,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 97,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 201000,
+     "count": 1,
+     "base_point": 2,
+     "slot_flag": null
+    },
+    {
+     "slot": 3,
+     "category": "weapon",
+     "item": 1454000,
+     "count": 1,
+     "base_point": 1,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "chain": [
+    25503100,
+    25503101,
+    25503102,
+    25503103,
+    25503104
+   ],
+   "chain_rule": "lot_chain",
+   "chain_lots": [
+    {
+     "lot": 25503101,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 480000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503102,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 481000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503103,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 483000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503104,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 984,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "goods",
+       "item": 1000,
+       "count": 1,
+       "base_point": 16,
+       "slot_flag": null
+      }
+     ]
+    }
+   ],
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503100]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503101]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503102]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503103]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503104]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "lot_chain"
+   }
+  },
+  "25503200": {
+   "lot": 25503200,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 97,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 201000,
+     "count": 1,
+     "base_point": 2,
+     "slot_flag": null
+    },
+    {
+     "slot": 3,
+     "category": "weapon",
+     "item": 1454000,
+     "count": 1,
+     "base_point": 1,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "chain": [
+    25503200,
+    25503201,
+    25503202,
+    25503203,
+    25503204
+   ],
+   "chain_rule": "lot_chain",
+   "chain_lots": [
+    {
+     "lot": 25503201,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 480000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503202,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 481000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503203,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 99,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "protector",
+       "item": 483000,
+       "count": 1,
+       "base_point": 1,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 25503204,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "none",
+       "item": null,
+       "count": 0,
+       "base_point": 984,
+       "slot_flag": null
+      },
+      {
+       "slot": 2,
+       "category": "goods",
+       "item": 1000,
+       "count": 1,
+       "base_point": 16,
+       "slot_flag": null
+      }
+     ]
+    }
+   ],
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503200]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503201]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503202]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503203]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[25503204]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "lot_chain"
+   }
+  },
+  "34910600": {
+   "lot": 34910600,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "goods",
+     "item": 500,
+     "count": 1,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[34910600]"
+     }
+    ]
+   }
+  },
+  "34920600": {
+   "lot": 34920600,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "goods",
+     "item": 501,
+     "count": 1,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[34920600]"
+     }
+    ]
+   }
+  }
+ },
+ "models": {
+  "c2230/22300": {
+   "file": "chr/c2230.anibnd.dcx",
+   "tae_entry": "c2230.tae",
+   "tae_animations": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    1500,
+    1570,
+    1620,
+    1750,
+    1751,
+    2200,
+    2202,
+    2203,
+    2204,
+    2205,
+    2207,
+    2209,
+    2250,
+    2252,
+    2253,
+    2255,
+    2257,
+    2259,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3500
+   ],
+   "clips": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    1500,
+    1750,
+    2200,
+    2250,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3500
+   ],
+   "attack_windows": {
+    "3000": [
+     {
+      "start_s": 1.0,
+      "end_s": 1.5,
+      "behavior_judge": 100,
+      "behavior_param": 222300100,
+      "ref_type": 0,
+      "ref_id": 223000
+     }
+    ],
+    "3001": [
+     {
+      "start_s": 1.0333,
+      "end_s": 1.4333,
+      "behavior_judge": 110,
+      "behavior_param": 222300110,
+      "ref_type": 0,
+      "ref_id": 223003
+     }
+    ],
+    "3002": [
+     {
+      "start_s": 1.3667,
+      "end_s": 1.7333,
+      "behavior_judge": 120,
+      "behavior_param": 222300120,
+      "ref_type": 0,
+      "ref_id": 223006
+     }
+    ],
+    "3003": [
+     {
+      "start_s": 2.0333,
+      "end_s": 2.3333,
+      "behavior_judge": 130,
+      "behavior_param": 222300130,
+      "ref_type": 0,
+      "ref_id": 223007
+     }
+    ],
+    "3004": [
+     {
+      "start_s": 1.8667,
+      "end_s": 2.0667,
+      "behavior_judge": 140,
+      "behavior_param": 222300140,
+      "ref_type": 0,
+      "ref_id": 223008
+     }
+    ],
+    "3005": [
+     {
+      "start_s": 3.2333,
+      "end_s": 3.4667,
+      "behavior_judge": 150,
+      "behavior_param": 222300150,
+      "ref_type": 0,
+      "ref_id": 223009
+     },
+     {
+      "start_s": 3.5333,
+      "end_s": 4.1667,
+      "behavior_judge": 151,
+      "behavior_param": 222300151,
+      "ref_type": 0,
+      "ref_id": 223010
+     }
+    ],
+    "3007": [
+     {
+      "start_s": 3.1667,
+      "end_s": 3.2667,
+      "behavior_judge": 180,
+      "behavior_param": 222300180,
+      "ref_type": 0,
+      "ref_id": 223011
+     }
+    ]
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "chr/c2230.anibnd.dcx",
+      "record": "c2230.tae"
+     }
+    ],
+    "assumptions": [
+     "behaviour rows: BehaviorParam rows whose variationId equals the NpcParam behaviorVariationId (combat_data rule)"
+    ]
+   }
+  },
+  "c2500/25000": {
+   "file": "chr/c2500.anibnd.dcx",
+   "tae_entry": "c2500.tae",
+   "tae_animations": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    702,
+    703,
+    1500,
+    1510,
+    1520,
+    1521,
+    1560,
+    1570,
+    1571,
+    1610,
+    1620,
+    1621,
+    1750,
+    1751,
+    1760,
+    1770,
+    1771,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2080,
+    2081,
+    2082,
+    2083,
+    2100,
+    2200,
+    2202,
+    2203,
+    2204,
+    2205,
+    2207,
+    2209,
+    2250,
+    2252,
+    2253,
+    2255,
+    2257,
+    2259,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    2400,
+    2401,
+    2402,
+    2430,
+    2431,
+    2432,
+    2433,
+    2500,
+    2501,
+    2502,
+    2510,
+    2511,
+    2512,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3008,
+    3009,
+    3500,
+    7000,
+    7001,
+    7002,
+    7003,
+    7004,
+    7110,
+    7111,
+    7112,
+    7113,
+    7200,
+    7201,
+    7202,
+    7203,
+    7204,
+    7210,
+    7211,
+    7212,
+    7213,
+    7214,
+    7220,
+    7221,
+    7222,
+    7223,
+    7224,
+    7230,
+    7231,
+    7233,
+    7235,
+    7236,
+    7240,
+    7241,
+    7243,
+    7245,
+    7246,
+    7250,
+    7251,
+    9000,
+    9001,
+    9002,
+    9003,
+    9004,
+    9005,
+    9006,
+    9007,
+    9008,
+    9010,
+    9011,
+    9012,
+    9013,
+    9060,
+    10000,
+    10200,
+    10201,
+    10202,
+    10203,
+    10500,
+    10602,
+    10603,
+    10604,
+    10605,
+    10701,
+    10702,
+    10703,
+    11500,
+    11610,
+    11750,
+    11751,
+    11760,
+    11770,
+    12000,
+    12001,
+    12002,
+    12004,
+    12005,
+    12006,
+    12007,
+    12010,
+    12011,
+    12012,
+    12013,
+    12014,
+    12020,
+    12030,
+    12031,
+    12032,
+    12040,
+    12050,
+    12051,
+    12052,
+    12053,
+    12080,
+    12081,
+    12082,
+    12083,
+    12100,
+    12200,
+    12202,
+    12203,
+    12205,
+    12300,
+    12301,
+    12302,
+    12330,
+    12331,
+    12332,
+    12333,
+    12360,
+    12361,
+    12362,
+    12363,
+    12400,
+    12401,
+    12402,
+    12430,
+    12431,
+    12432,
+    12433,
+    12500,
+    12510,
+    13000,
+    13001,
+    13002,
+    13003,
+    13004,
+    13005,
+    13006,
+    13500,
+    17110,
+    17111,
+    17112,
+    17113,
+    23000,
+    23001
+   ],
+   "clips": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    702,
+    703,
+    1500,
+    1510,
+    1520,
+    1521,
+    1610,
+    1620,
+    1621,
+    1750,
+    1751,
+    1760,
+    1770,
+    1771,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2080,
+    2081,
+    2082,
+    2083,
+    2100,
+    2200,
+    2202,
+    2203,
+    2204,
+    2205,
+    2207,
+    2209,
+    2250,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    2400,
+    2430,
+    2431,
+    2432,
+    2433,
+    2500,
+    2501,
+    2510,
+    2511,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3008,
+    3009,
+    3500,
+    7000,
+    7001,
+    7002,
+    7003,
+    7004,
+    7110,
+    7111,
+    7112,
+    7113,
+    7200,
+    7201,
+    7202,
+    7203,
+    7204,
+    7210,
+    7211,
+    7212,
+    7213,
+    7214,
+    7220,
+    7221,
+    7222,
+    7223,
+    7224,
+    7230,
+    7231,
+    7233,
+    7235,
+    7236,
+    7240,
+    7241,
+    7243,
+    7245,
+    7246,
+    7250,
+    7251,
+    9000,
+    9001,
+    9002,
+    9003,
+    9004,
+    9005,
+    9006,
+    9007,
+    9008,
+    9010,
+    9011,
+    9012,
+    9013,
+    9060,
+    10000,
+    10200,
+    10201,
+    10202,
+    10203,
+    10500,
+    10602,
+    10603,
+    10604,
+    10605,
+    10701,
+    10702,
+    10703,
+    11500,
+    11610,
+    11750,
+    11751,
+    11760,
+    11770,
+    12000,
+    12001,
+    12002,
+    12004,
+    12005,
+    12006,
+    12007,
+    12010,
+    12011,
+    12012,
+    12013,
+    12014,
+    12020,
+    12030,
+    12031,
+    12032,
+    12040,
+    12050,
+    12051,
+    12052,
+    12053,
+    12080,
+    12081,
+    12082,
+    12083,
+    12100,
+    12200,
+    12202,
+    12203,
+    12205,
+    12300,
+    12301,
+    12302,
+    12330,
+    12331,
+    12332,
+    12333,
+    12360,
+    12361,
+    12362,
+    12363,
+    12400,
+    12430,
+    12431,
+    12432,
+    12433,
+    12500,
+    12510,
+    13000,
+    13001,
+    13002,
+    13003,
+    13004,
+    13005,
+    13006,
+    13500,
+    17110,
+    17111,
+    17112,
+    17113,
+    23000,
+    23001
+   ],
+   "attack_windows": {
+    "3000": [
+     {
+      "start_s": 0.9667,
+      "end_s": 1.1,
+      "behavior_judge": 100,
+      "behavior_param": 225000100,
+      "ref_type": 0,
+      "ref_id": 250000
+     }
+    ],
+    "3001": [
+     {
+      "start_s": 0.7,
+      "end_s": 0.8333,
+      "behavior_judge": 110,
+      "behavior_param": 225000110,
+      "ref_type": 0,
+      "ref_id": 250001
+     }
+    ],
+    "3002": [
+     {
+      "start_s": 0.9667,
+      "end_s": 1.1667,
+      "behavior_judge": 120,
+      "behavior_param": 225000120,
+      "ref_type": 0,
+      "ref_id": 250002
+     }
+    ],
+    "3003": [
+     {
+      "start_s": 1.0667,
+      "end_s": 1.2,
+      "behavior_judge": 130,
+      "behavior_param": 225000130,
+      "ref_type": 0,
+      "ref_id": 250003
+     }
+    ],
+    "3004": [
+     {
+      "start_s": 0.8333,
+      "end_s": 0.9667,
+      "behavior_judge": 140,
+      "behavior_param": 225000140,
+      "ref_type": 0,
+      "ref_id": 250004
+     }
+    ],
+    "3005": [
+     {
+      "start_s": 0.9,
+      "end_s": 1.0333,
+      "behavior_judge": 150,
+      "behavior_param": 225000150,
+      "ref_type": 0,
+      "ref_id": 250005
+     }
+    ],
+    "3006": [
+     {
+      "start_s": 0.9667,
+      "end_s": 1.1,
+      "behavior_judge": 150,
+      "behavior_param": 225000150,
+      "ref_type": 0,
+      "ref_id": 250005
+     }
+    ],
+    "3007": [
+     {
+      "start_s": 0.9667,
+      "end_s": 1.1,
+      "behavior_judge": 170,
+      "behavior_param": 225000170,
+      "ref_type": 0,
+      "ref_id": 250007
+     }
+    ],
+    "3008": [
+     {
+      "start_s": 1.0333,
+      "end_s": 1.1333,
+      "behavior_judge": 180,
+      "behavior_param": 225000180,
+      "ref_type": 0,
+      "ref_id": 250008
+     },
+     {
+      "start_s": 1.3333,
+      "end_s": 1.4333,
+      "behavior_judge": 180,
+      "behavior_param": 225000180,
+      "ref_type": 0,
+      "ref_id": 250008
+     },
+     {
+      "start_s": 1.6667,
+      "end_s": 1.7667,
+      "behavior_judge": 180,
+      "behavior_param": 225000180,
+      "ref_type": 0,
+      "ref_id": 250008
+     },
+     {
+      "start_s": 1.9333,
+      "end_s": 2.0333,
+      "behavior_judge": 180,
+      "behavior_param": 225000180,
+      "ref_type": 0,
+      "ref_id": 250008
+     },
+     {
+      "start_s": 2.2333,
+      "end_s": 2.3333,
+      "behavior_judge": 180,
+      "behavior_param": 225000180,
+      "ref_type": 0,
+      "ref_id": 250008
+     },
+     {
+      "start_s": 2.5,
+      "end_s": 2.6,
+      "behavior_judge": 180,
+      "behavior_param": 225000180,
+      "ref_type": 0,
+      "ref_id": 250008
+     }
+    ],
+    "13000": [
+     {
+      "start_s": 0.5667,
+      "end_s": 0.7,
+      "behavior_judge": 200,
+      "behavior_param": 225000200,
+      "ref_type": 0,
+      "ref_id": 250009
+     }
+    ],
+    "13001": [
+     {
+      "start_s": 0.3667,
+      "end_s": 0.5,
+      "behavior_judge": 210,
+      "behavior_param": 225000210,
+      "ref_type": 0,
+      "ref_id": 250010
+     }
+    ],
+    "13002": [
+     {
+      "start_s": 0.2667,
+      "end_s": 0.3667,
+      "behavior_judge": 220,
+      "behavior_param": 225000220,
+      "ref_type": 0,
+      "ref_id": 250011
+     },
+     {
+      "start_s": 0.4333,
+      "end_s": 0.5333,
+      "behavior_judge": 220,
+      "behavior_param": 225000220,
+      "ref_type": 0,
+      "ref_id": 250011
+     },
+     {
+      "start_s": 0.7333,
+      "end_s": 0.8333,
+      "behavior_judge": 220,
+      "behavior_param": 225000220,
+      "ref_type": 0,
+      "ref_id": 250011
+     },
+     {
+      "start_s": 1.1,
+      "end_s": 1.2333,
+      "behavior_judge": 220,
+      "behavior_param": 225000220,
+      "ref_type": 0,
+      "ref_id": 250011
+     }
+    ],
+    "13003": [
+     {
+      "start_s": 0.8667,
+      "end_s": 1.0,
+      "behavior_judge": 230,
+      "behavior_param": 225000230,
+      "ref_type": 0,
+      "ref_id": 250012
+     }
+    ],
+    "13004": [
+     {
+      "start_s": 0.9333,
+      "end_s": 1.0667,
+      "behavior_judge": 240,
+      "behavior_param": 225000240,
+      "ref_type": 0,
+      "ref_id": 250013
+     }
+    ],
+    "13005": [
+     {
+      "start_s": 1.0333,
+      "end_s": 1.1667,
+      "behavior_judge": 250,
+      "behavior_param": 225000250,
+      "ref_type": 0,
+      "ref_id": 250014
+     }
+    ],
+    "13006": [
+     {
+      "start_s": 0.6333,
+      "end_s": 0.8333,
+      "behavior_judge": 260,
+      "behavior_param": 225000260,
+      "ref_type": 0,
+      "ref_id": 250015
+     },
+     {
+      "start_s": 1.1667,
+      "end_s": 1.4,
+      "behavior_judge": 260,
+      "behavior_param": 225000260,
+      "ref_type": 0,
+      "ref_id": 250015
+     }
+    ]
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "chr/c2500.anibnd.dcx",
+      "record": "c2500.tae"
+     }
+    ],
+    "assumptions": [
+     "behaviour rows: BehaviorParam rows whose variationId equals the NpcParam behaviorVariationId (combat_data rule)"
+    ]
+   }
+  },
+  "c2550/25500": {
+   "file": "chr/c2550.anibnd.dcx",
+   "tae_entry": "c2550.tae",
+   "tae_animations": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    702,
+    703,
+    1500,
+    1510,
+    1520,
+    1521,
+    1560,
+    1570,
+    1571,
+    1610,
+    1620,
+    1621,
+    1750,
+    1751,
+    1760,
+    1770,
+    1771,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2080,
+    2081,
+    2082,
+    2083,
+    2100,
+    2200,
+    2202,
+    2203,
+    2204,
+    2205,
+    2207,
+    2209,
+    2250,
+    2252,
+    2253,
+    2255,
+    2257,
+    2259,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    2400,
+    2401,
+    2402,
+    2430,
+    2431,
+    2432,
+    2433,
+    2500,
+    2501,
+    2502,
+    2510,
+    2511,
+    2512,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3008,
+    3009,
+    3010,
+    3011,
+    3200,
+    3210,
+    3220,
+    3500,
+    7000,
+    7100,
+    7110,
+    7111,
+    7112,
+    7113,
+    7200,
+    7201,
+    7202,
+    7203,
+    7204,
+    7210,
+    7211,
+    7212,
+    7213,
+    7214,
+    7220,
+    7221,
+    7222,
+    7223,
+    7224,
+    7230,
+    7231,
+    7233,
+    7235,
+    7236,
+    7240,
+    7241,
+    7243,
+    7245,
+    7246,
+    7250,
+    7251,
+    7300,
+    9100,
+    9101,
+    9102,
+    9103,
+    9200,
+    9600,
+    9601,
+    9900,
+    9910,
+    9920,
+    9930,
+    13000,
+    13001,
+    13002,
+    13003,
+    13004,
+    13005,
+    23000,
+    23001,
+    23002,
+    23003
+   ],
+   "clips": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    702,
+    703,
+    1500,
+    1510,
+    1520,
+    1521,
+    1610,
+    1620,
+    1621,
+    1750,
+    1751,
+    1760,
+    1770,
+    1771,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2080,
+    2081,
+    2082,
+    2083,
+    2100,
+    2200,
+    2202,
+    2203,
+    2204,
+    2205,
+    2207,
+    2209,
+    2250,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    2400,
+    2430,
+    2431,
+    2432,
+    2433,
+    2500,
+    2501,
+    2510,
+    2511,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3008,
+    3009,
+    3010,
+    3200,
+    3210,
+    3220,
+    3500,
+    7000,
+    7100,
+    7110,
+    7111,
+    7112,
+    7113,
+    7200,
+    7201,
+    7202,
+    7203,
+    7204,
+    7210,
+    7211,
+    7212,
+    7213,
+    7220,
+    7221,
+    7222,
+    7223,
+    7230,
+    7231,
+    7233,
+    7235,
+    7236,
+    7240,
+    7241,
+    7243,
+    7245,
+    7246,
+    7250,
+    7251,
+    7300,
+    9100,
+    9101,
+    9102,
+    9103,
+    9200,
+    9600,
+    9601,
+    9900,
+    9910,
+    9920,
+    9930,
+    13000,
+    13001,
+    13002,
+    13003,
+    13004,
+    13005,
+    23000,
+    23001,
+    23002,
+    23003
+   ],
+   "attack_windows": {
+    "3000": [
+     {
+      "start_s": 0.8667,
+      "end_s": 0.9667,
+      "behavior_judge": 100,
+      "behavior_param": 225500100,
+      "ref_type": 0,
+      "ref_id": 255000
+     }
+    ],
+    "3001": [
+     {
+      "start_s": 1.1333,
+      "end_s": 1.3,
+      "behavior_judge": 110,
+      "behavior_param": 225500110,
+      "ref_type": 0,
+      "ref_id": 255001
+     }
+    ],
+    "3002": [
+     {
+      "start_s": 1.2667,
+      "end_s": 1.4333,
+      "behavior_judge": 120,
+      "behavior_param": 225500120,
+      "ref_type": 0,
+      "ref_id": 255002
+     }
+    ],
+    "3003": [
+     {
+      "start_s": 0.8667,
+      "end_s": 1.0333,
+      "behavior_judge": 130,
+      "behavior_param": 225500130,
+      "ref_type": 0,
+      "ref_id": 255003
+     }
+    ],
+    "3004": [
+     {
+      "start_s": 0.3667,
+      "end_s": 0.5333,
+      "behavior_judge": 140,
+      "behavior_param": 225500140,
+      "ref_type": 0,
+      "ref_id": 255004
+     }
+    ],
+    "3005": [
+     {
+      "start_s": 0.7,
+      "end_s": 0.8667,
+      "behavior_judge": 150,
+      "behavior_param": 225500150,
+      "ref_type": 0,
+      "ref_id": 255005
+     }
+    ],
+    "3006": [
+     {
+      "start_s": 0.5,
+      "end_s": 0.6667,
+      "behavior_judge": 160,
+      "behavior_param": 225500160,
+      "ref_type": 0,
+      "ref_id": 255006
+     }
+    ],
+    "3007": [
+     {
+      "start_s": 0.9333,
+      "end_s": 1.1333,
+      "behavior_judge": 170,
+      "behavior_param": 225500170,
+      "ref_type": 0,
+      "ref_id": 255007
+     },
+     {
+      "start_s": 1.7333,
+      "end_s": 1.9,
+      "behavior_judge": 170,
+      "behavior_param": 225500170,
+      "ref_type": 0,
+      "ref_id": 255007
+     },
+     {
+      "start_s": 2.5333,
+      "end_s": 2.7,
+      "behavior_judge": 170,
+      "behavior_param": 225500170,
+      "ref_type": 0,
+      "ref_id": 255007
+     }
+    ],
+    "3008": [
+     {
+      "start_s": 0.8667,
+      "end_s": 1.0667,
+      "behavior_judge": 180,
+      "behavior_param": 225500180,
+      "ref_type": 0,
+      "ref_id": 255008
+     }
+    ],
+    "3009": [
+     {
+      "start_s": 0.7667,
+      "end_s": 0.9,
+      "behavior_judge": 190,
+      "behavior_param": 225500190,
+      "ref_type": 0,
+      "ref_id": 255009
+     }
+    ],
+    "13000": [
+     {
+      "start_s": 0.8667,
+      "end_s": 0.9667,
+      "behavior_judge": 300,
+      "behavior_param": 225500300,
+      "ref_type": 0,
+      "ref_id": 255010
+     }
+    ],
+    "13001": [
+     {
+      "start_s": 0.7333,
+      "end_s": 0.8667,
+      "behavior_judge": 310,
+      "behavior_param": 225500310,
+      "ref_type": 0,
+      "ref_id": 255011
+     }
+    ],
+    "13002": [
+     {
+      "start_s": 0.9,
+      "end_s": 1.0,
+      "behavior_judge": 320,
+      "behavior_param": 225500320,
+      "ref_type": 0,
+      "ref_id": 255012
+     }
+    ],
+    "13003": [
+     {
+      "start_s": 0.8667,
+      "end_s": 0.9667,
+      "behavior_judge": 330,
+      "behavior_param": 225500330,
+      "ref_type": 0,
+      "ref_id": 255013
+     },
+     {
+      "start_s": 1.5333,
+      "end_s": 1.6333,
+      "behavior_judge": 330,
+      "behavior_param": 225500330,
+      "ref_type": 0,
+      "ref_id": 255013
+     }
+    ],
+    "13004": [
+     {
+      "start_s": 2.0333,
+      "end_s": 2.1667,
+      "behavior_judge": 340,
+      "behavior_param": 225500340,
+      "ref_type": 0,
+      "ref_id": 255014
+     }
+    ],
+    "13005": [
+     {
+      "start_s": 1.0333,
+      "end_s": 1.2333,
+      "behavior_judge": 350,
+      "behavior_param": 225500350,
+      "ref_type": 0,
+      "ref_id": 255015
+     }
+    ]
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "chr/c2550.anibnd.dcx",
+      "record": "c2550.tae"
+     }
+    ],
+    "assumptions": [
+     "behaviour rows: BehaviorParam rows whose variationId equals the NpcParam behaviorVariationId (combat_data rule)"
+    ]
+   }
+  },
+  "c2792/27900": {
+   "file": "chr/c2792.anibnd.dcx",
+   "tae_entry": "c2792.tae",
+   "tae_animations": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    702,
+    703,
+    1500,
+    1510,
+    1520,
+    1560,
+    1570,
+    1610,
+    1620,
+    1750,
+    1751,
+    1760,
+    1770,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2080,
+    2081,
+    2082,
+    2083,
+    2100,
+    2200,
+    2202,
+    2203,
+    2204,
+    2205,
+    2207,
+    2209,
+    2250,
+    2252,
+    2253,
+    2255,
+    2257,
+    2259,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    2400,
+    2401,
+    2402,
+    2430,
+    2431,
+    2432,
+    2433,
+    2500,
+    2501,
+    2502,
+    2510,
+    2511,
+    2512,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3500,
+    9100,
+    9101,
+    9102,
+    9103,
+    9200,
+    9600,
+    9601,
+    9900,
+    9910,
+    9920,
+    9930
+   ],
+   "clips": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    701,
+    702,
+    703,
+    1500,
+    1510,
+    1520,
+    1610,
+    1620,
+    1750,
+    1751,
+    1760,
+    1770,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2080,
+    2081,
+    2082,
+    2083,
+    2100,
+    2200,
+    2202,
+    2204,
+    2207,
+    2209,
+    2250,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    2400,
+    2430,
+    2431,
+    2432,
+    2433,
+    2500,
+    2501,
+    2510,
+    2511,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3500,
+    9100,
+    9101,
+    9102,
+    9103,
+    9200,
+    9600,
+    9601,
+    9900,
+    9910,
+    9920,
+    9930
+   ],
+   "attack_windows": {
+    "3000": [
+     {
+      "start_s": 0.6333,
+      "end_s": 0.8,
+      "behavior_judge": 100,
+      "behavior_param": 227900100,
+      "ref_type": 0,
+      "ref_id": 279000
+     }
+    ],
+    "3001": [
+     {
+      "start_s": 0.6667,
+      "end_s": 0.8,
+      "behavior_judge": 110,
+      "behavior_param": 227900110,
+      "ref_type": 0,
+      "ref_id": 279001
+     }
+    ],
+    "3002": [
+     {
+      "start_s": 0.6667,
+      "end_s": 0.8,
+      "behavior_judge": 120,
+      "behavior_param": 227900120,
+      "ref_type": 0,
+      "ref_id": 279002
+     }
+    ],
+    "3003": [
+     {
+      "start_s": 1.0,
+      "end_s": 1.1,
+      "behavior_judge": 130,
+      "behavior_param": 227900130,
+      "ref_type": 0,
+      "ref_id": 279003
+     }
+    ],
+    "3004": [
+     {
+      "start_s": 1.0667,
+      "end_s": 1.1667,
+      "behavior_judge": 140,
+      "behavior_param": 227900140,
+      "ref_type": 0,
+      "ref_id": 279004
+     }
+    ],
+    "3005": [
+     {
+      "start_s": 1.0,
+      "end_s": 1.1,
+      "behavior_judge": 150,
+      "behavior_param": 227900150,
+      "ref_type": 0,
+      "ref_id": 279005
+     }
+    ],
+    "3006": [
+     {
+      "start_s": 0.8,
+      "end_s": 0.8667,
+      "behavior_judge": 160,
+      "behavior_param": 227900160,
+      "ref_type": 0,
+      "ref_id": 279006
+     }
+    ],
+    "3007": [
+     {
+      "start_s": 1.0,
+      "end_s": 1.1667,
+      "behavior_judge": 170,
+      "behavior_param": 227900170,
+      "ref_type": 0,
+      "ref_id": 279007
+     }
+    ]
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "chr/c2792.anibnd.dcx",
+      "record": "c2792.tae"
+     }
+    ],
+    "assumptions": [
+     "behaviour rows: BehaviorParam rows whose variationId equals the NpcParam behaviorVariationId (combat_data rule)"
+    ]
+   }
+  },
+  "c3490/34900": {
+   "file": "chr/c3490.anibnd.dcx",
+   "tae_entry": "c3490.tae",
+   "tae_animations": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    1500,
+    1510,
+    1520,
+    1560,
+    1570,
+    1610,
+    1620,
+    1750,
+    1751,
+    1760,
+    1770,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2200,
+    2202,
+    2203,
+    2205,
+    2207,
+    2209,
+    2250,
+    2252,
+    2253,
+    2255,
+    2257,
+    2259,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    3000,
+    3001,
+    7060,
+    7061,
+    7062
+   ],
+   "clips": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    1500,
+    1750,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2014,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2200,
+    2202,
+    2205,
+    2207,
+    2209,
+    2250,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    3000,
+    3001,
+    7060,
+    7061,
+    7062
+   ],
+   "attack_windows": {},
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "chr/c3490.anibnd.dcx",
+      "record": "c3490.tae"
+     }
+    ],
+    "assumptions": [
+     "behaviour rows: BehaviorParam rows whose variationId equals the NpcParam behaviorVariationId (combat_data rule)"
+    ]
+   }
+  },
+  "c3491/34910": {
+   "file": "chr/c3491.anibnd.dcx",
+   "tae_entry": "c3491.tae",
+   "tae_animations": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    1500,
+    1510,
+    1520,
+    1560,
+    1570,
+    1610,
+    1620,
+    1750,
+    1751,
+    1760,
+    1770,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2020,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2200,
+    2202,
+    2203,
+    2205,
+    2207,
+    2209,
+    2250,
+    2252,
+    2253,
+    2255,
+    2257,
+    2259,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    2360,
+    2361,
+    2362,
+    2363,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3500
+   ],
+   "clips": [
+    0,
+    200,
+    201,
+    202,
+    203,
+    500,
+    602,
+    603,
+    604,
+    605,
+    1500,
+    1750,
+    2000,
+    2001,
+    2002,
+    2004,
+    2005,
+    2006,
+    2007,
+    2014,
+    2030,
+    2031,
+    2032,
+    2040,
+    2050,
+    2051,
+    2052,
+    2053,
+    2200,
+    2202,
+    2205,
+    2207,
+    2209,
+    2250,
+    2300,
+    2301,
+    2302,
+    2330,
+    2331,
+    2332,
+    2333,
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3500
+   ],
+   "attack_windows": {
+    "3000": [
+     {
+      "start_s": 0.7667,
+      "end_s": 0.9333,
+      "behavior_judge": 100,
+      "behavior_param": 234910100,
+      "ref_type": 0,
+      "ref_id": 349100
+     }
+    ],
+    "3001": [
+     {
+      "start_s": 0.9667,
+      "end_s": 1.1667,
+      "behavior_judge": 110,
+      "behavior_param": 234910110,
+      "ref_type": 0,
+      "ref_id": 349101
+     }
+    ],
+    "3002": [
+     {
+      "start_s": 1.6333,
+      "end_s": 1.8,
+      "behavior_judge": 120,
+      "behavior_param": 234910120,
+      "ref_type": 0,
+      "ref_id": 349102
+     }
+    ]
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "chr/c3491.anibnd.dcx",
+      "record": "c3491.tae"
+     }
+    ],
+    "assumptions": [
+     "behaviour rows: BehaviorParam rows whose variationId equals the NpcParam behaviorVariationId (combat_data rule)"
+    ]
+   }
+  }
+ },
+ "events": [
+  {
+   "event": 11810850,
+   "slot": 0,
+   "character": 1810200,
+   "what": "On death: AwardItemLot (host only); later loads disable and kill the character (slot flag on)",
+   "item_lot": 27907000,
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810850 slot 0",
+      "instruction": "AwardItemLot",
+      "evs_line": 919
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "slot_flag"
+   }
+  },
+  {
+   "event": 11810850,
+   "slot": 1,
+   "character": 1810213,
+   "what": "On death: AwardItemLot (host only); later loads disable and kill the character (slot flag on)",
+   "item_lot": 27907000,
+   "provenance": {
+    "label": "DERIVED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810850 slot 1",
+      "instruction": "AwardItemLot",
+      "evs_line": 919
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "slot_flag"
+   }
+  },
+  {
+   "event": 11810320,
+   "character": 1810810,
+   "what": "Before 11810000: invincible and AICommand 10; after 11810000: vulnerable, AICommand -1",
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810320",
+      "instruction": "EnableInvincibility",
+      "evs_line": 858
+     }
+    ],
+    "assumptions": [
+     "what AI command 10 does is in the compiled Lua battle goal (UNKNOWN)"
+    ]
+   }
+  },
+  {
+   "event": 11815382,
+   "character": 1810810,
+   "what": "Fight start when the player is in region 1812896; boss health bar name 2231",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagDisabled(11810000))",
+     "FlagEnabled(11810900)"
+    ],
+    [
+     "not (FlagDisabled(11810000))",
+     "not (FlagEnabled(11810900))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815382"
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810900,
+   "character": 1810810,
+   "what": "On death: KillBoss(1810810), fog 1811890 off, ladder 1811141 registered",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagDisabled(11810000))",
+     "not (FlagEnabled(11810900))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810900"
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815384,
+   "character": 1810810,
+   "what": "BGM 1813801 after 16 and 11815382 when the player is in region 1812890",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagDisabled(11810000))",
+     "not (FlagEnabled(11810900))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815384"
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815380,
+   "character": 1810810,
+   "what": "Fog entry for the Stray Demon (regions 1812898 / 1812897)",
+   "started": false,
+   "started_when": null,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815380"
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815090,
+   "character": 1810900,
+   "what": "After 11810000, enabled while world tendency (BlackWorldTendency) > 50; killed when <= 50",
+   "in_msb": false,
+   "started": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815090",
+      "instruction": "EnableCharacter",
+      "evs_line": 236
+     }
+    ]
+   }
+  }
+ ],
+ "missing_references": [
+  {
+   "entity": 1022100,
+   "event": 11810000,
+   "slot": 0,
+   "instruction": "PlayCutscene",
+   "argument": "move_to_region",
+   "event_started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810000 slot 0",
+      "instruction": "PlayCutscene",
+      "evs_line": 553
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "entity 1022100",
+      "note": "not in the MSB"
+     }
+    ]
+   }
+  },
+  {
+   "entity": 1022121,
+   "event": 11810150,
+   "slot": 0,
+   "instruction": "PlayCutscene",
+   "argument": "move_to_region",
+   "event_started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810150 slot 0",
+      "instruction": "PlayCutscene",
+      "evs_line": 585
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "entity 1022121",
+      "note": "not in the MSB"
+     }
+    ]
+   }
+  },
+  {
+   "entity": 1810900,
+   "event": 11815090,
+   "slot": null,
+   "instruction": "DisableCharacter",
+   "argument": "character",
+   "event_started": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815090",
+      "instruction": "DisableCharacter",
+      "evs_line": 226
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "entity 1810900",
+      "note": "not in the MSB"
+     }
+    ]
+   }
+  },
+  {
+   "entity": 1810900,
+   "event": 11815090,
+   "slot": null,
+   "instruction": "EnableCharacter",
+   "argument": "character",
+   "event_started": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815090",
+      "instruction": "EnableCharacter",
+      "evs_line": 236
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "entity 1810900",
+      "note": "not in the MSB"
+     }
+    ]
+   }
+  },
+  {
+   "entity": 1810900,
+   "event": 11815090,
+   "slot": null,
+   "instruction": "Kill",
+   "argument": "character",
+   "event_started": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815090",
+      "instruction": "Kill",
+      "evs_line": 240
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "entity 1810900",
+      "note": "not in the MSB"
+     }
+    ]
+   }
+  },
+  {
+   "entity": 1812898,
+   "event": 11815380,
+   "slot": null,
+   "instruction": "ActionButton",
+   "argument": "anchor_entity",
+   "event_started": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815380",
+      "instruction": "ActionButton",
+      "evs_line": 463
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "entity 1812898",
+      "note": "not in the MSB"
+     }
+    ]
+   }
+  },
+  {
+   "entity": 1812897,
+   "event": 11815380,
+   "slot": null,
+   "instruction": "FaceEntity",
+   "argument": "target_entity",
+   "event_started": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815380",
+      "instruction": "FaceEntity",
+      "evs_line": 477
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "entity 1812897",
+      "note": "not in the MSB"
+     }
+    ]
+   }
+  }
+ ],
+ "phase_rule": {
+  "event": 11810350,
+  "first_visit": [
+   1810101,
+   1810102,
+   1810103,
+   1810104,
+   1810106,
+   1810107,
+   1810108,
+   1810110,
+   1810111,
+   1810112,
+   1810113
+  ],
+  "return_visit": [
+   1810200,
+   1810201,
+   1810202,
+   1810203,
+   1810204,
+   1810205,
+   1810206,
+   1810207,
+   1810208,
+   1810209,
+   1810210,
+   1810211,
+   1810212,
+   1810213
+  ],
+  "provenance": {
+   "label": "DERIVED",
+   "sources": [
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810350",
+     "instruction": "FlagEnabled",
+     "evs_line": 942
+    }
+   ],
+   "assumptions": [
+    "control flow of event 11810350 (see visit_phases)"
+   ]
+  }
+ }
+}

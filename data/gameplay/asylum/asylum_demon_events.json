@@ -1,0 +1,1643 @@
+{
+ "schema": "ds-gameplay-data/1",
+ "dataset": "asylum_demon_events",
+ "map": "m18_01_00_00",
+ "generator": {
+  "generator": "dsconv.gameplay/1",
+  "soulstruct": "2.6.0",
+  "python": "3.13"
+ },
+ "sources": [
+  {
+   "file": "DarkSoulsRemastered.exe",
+   "sha256": "7316a495985cf987d04843a629cd251f607ffa72b03ece25511dc69bc53dc71a"
+  },
+  {
+   "file": "chr/c2230.anibnd.dcx",
+   "sha256": "fb855ff7a769c79c6348cf4ba058164939dadab65488a9485881c4a4bafd42d8"
+  },
+  {
+   "file": "chr/c2232.anibnd.dcx",
+   "sha256": "59853e80eae0755206a0ddc67714d05cd15a886f5cf35065a4300451a3772fdc"
+  },
+  {
+   "file": "chr/c2500.anibnd.dcx",
+   "sha256": "7ddd55dc830146b3b51c28091478e8109fee01dcab709b560dd6de76647574cf"
+  },
+  {
+   "file": "chr/c2550.anibnd.dcx",
+   "sha256": "271961487eb78a8a7a618be53086519f56c638e644a527baa78d6c8daee03099"
+  },
+  {
+   "file": "chr/c2792.anibnd.dcx",
+   "sha256": "7b2b12d5dc38403e94532f925efcdad4219e1dec3c6174ac7ae604d29197d90a"
+  },
+  {
+   "file": "chr/c3490.anibnd.dcx",
+   "sha256": "cadcacbfec4bb42bca2fb19303a5766b6503058934a5dfa13ad523a929bcfe2b"
+  },
+  {
+   "file": "chr/c3491.anibnd.dcx",
+   "sha256": "150a00ffedb423948a201c13c29034141188dca1b65667684f9860796d223358"
+  },
+  {
+   "file": "event/common.emevd.dcx",
+   "sha256": "84758a6888d5ece12abed648b7390ff5427f9766ae66337c52df81d43347faa0"
+  },
+  {
+   "file": "event/m18_01_00_00.emevd.dcx",
+   "sha256": "9ca12188f5b6d5bd38fbfd116a4d9b0f0ca8063fcc8d042252b403d22e319665"
+  },
+  {
+   "file": "map/MapStudio/m18_01_00_00.msb",
+   "sha256": "d9051999ea31aaffe77accad352985cc7629b791c115d28266ea20c8b36aa56e"
+  },
+  {
+   "file": "msg/ENGLISH/item.msgbnd.dcx",
+   "sha256": "20193b611fdf087da4d7d098f9ff754b0bb59f636519c483ba7960f77cfbf691"
+  },
+  {
+   "file": "msg/ENGLISH/menu.msgbnd.dcx",
+   "sha256": "0c9d6c7e6a12bf4ad7ab68ec1fd31419651667e7521f52f267c782e85967627b"
+  },
+  {
+   "file": "param/GameParam/GameParam.parambnd.dcx",
+   "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+  },
+  {
+   "file": "paramdef/paramdef.paramdefbnd.dcx",
+   "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+  },
+  {
+   "file": "script/m18_01_00_00.luabnd.dcx",
+   "sha256": "996fcd93b5bc960cf17cebdf18b75a5b8ec627d90d7ea0ac06f5a3af55910afc"
+  },
+  {
+   "file": "script/talk/m18_01_00_00.talkesdbnd.dcx",
+   "sha256": "500a6719a5a60df07397c8e955996716c2a0d172a174640f06b2db0b0e806094"
+  }
+ ],
+ "text_policy": "No game text: names, descriptions, prompts and dialogue are referenced by FMG table and id. Aliases are developer handles (snake_case of the English name). The text is written only to the local output under assets/generated/gameplay_data/, which git ignores.",
+ "labels": [
+  "CONFIRMED",
+  "DERIVED",
+  "INFERRED",
+  "UNKNOWN"
+ ],
+ "rules": {
+  "event_flag": "INFERRED engine rule: an event's own flag (same id) is on once the event ends without RESTART. Evidence: events test ThisEventFlagEnabled() without setting their own flag (11810211, 11810110 before its EnableFlag).",
+  "slot_flag": "DERIVED: ThisEventSlotFlag* reads event id + slot. Evidence: the 7 slots of 11810100 receive ObjAct ids 11810100..11810106, which equal event id + slot.",
+  "lot_chain": "INFERRED engine rule: awarding item lot N also awards the consecutive rows N+1, N+2, ... (each skipped when its getItemFlagId is on). Evidence: 11810300 sets and clears the item flags of 1081 and 2661 as a group with 2660, which only matters if 1080 and 2660 also award their next rows.",
+  "conversation_rows": "INFERRED: a TalkToPlayer start row plays the consecutive TalkParam rows after it.",
+  "obj_act_default_param": "INFERRED: an MSB ObjAct with obj_act_param_id -1 uses the ObjActParam row of the object's model number (o8540 -> 8540). Rows 8540, 8541 and 8544 exist and only those models use -1; the other doors name 8537..8539 explicitly.",
+  "bonfire_spawn": "INFERRED pairing: bonfire object 18119NN, its talk character 18109NN and spawn point 18129NN share the suffix; the spawn point events are named as bonfire revival points.",
+  "runtime_coords": "DERIVED: runtime = (x, y, -z), yaw negated (dsconv.coords).",
+  "reinforce_level": "DERIVED: a weapon or armour id without its own EquipParam row is base id (id rounded down to a multiple of 100) + upgrade level, the level read from ReinforceParam row reinforceTypeId + level. Evidence: every EquipParamWeapon id is a multiple of 100 (1245 rows) and ReinforceParam rows come in runs reinforceTypeId + 0..n."
+ },
+ "boss": {
+  "role": "boss",
+  "msb_part": "c2232_0000",
+  "entity": 1810800,
+  "model": "c2232",
+  "npc_param": 223200,
+  "think_param": 223200,
+  "talk_id": null,
+  "chara_init": null,
+  "platoon": null,
+  "default_animation": null,
+  "damage_animation": null,
+  "patrol_regions": [],
+  "draw_parent": "h0005B1",
+  "position_msb": [
+   3.0,
+   198.06,
+   -29.54
+  ],
+  "yaw_msb_deg": 180.0,
+  "position_runtime": [
+   3.0,
+   198.06,
+   29.54
+  ],
+  "yaw_runtime_rad": -3.14159,
+  "npc": {
+   "hp": 813,
+   "stamina": 100,
+   "getSoul": 0,
+   "teamType": 1,
+   "behaviorVariationId": 22320,
+   "humanityLotId": -1,
+   "nameId": 0,
+   "hitRadius": 2.5,
+   "hitHeight": 7.5,
+   "weight": 480,
+   "turnVellocity": 90.0,
+   "item_lots": [
+    22320000
+   ],
+   "sp_effects": [
+    5300,
+    80000,
+    7001,
+    5151,
+    71100
+   ],
+   "display_mask": 0
+  },
+  "think": {
+   "logicId": 10000,
+   "battleGoalID": 223200,
+   "nearDist": 3.0,
+   "midDist": 5.0,
+   "farDist": 10.0,
+   "outDist": 20.0,
+   "eye_dist": 40,
+   "ear_dist": 10,
+   "nose_dist": 100,
+   "eye_angX": 120,
+   "eye_angY": 120,
+   "BattleStartDist": 100,
+   "maxBackhomeDist": 9999,
+   "backhomeDist": 9998,
+   "backhomeBattleDist": 9999,
+   "SightTargetForgetTime": 600,
+   "SoundTargetForgetTime": 300,
+   "disablePathMove": 1,
+   "enableNaviFlg_Ladder": 0,
+   "enableNaviFlg_Door": 0,
+   "enableNaviFlg_Hole": 0
+  },
+  "provenance": {
+   "label": "DERIVED",
+   "sources": [
+    {
+     "file": "map/MapStudio/m18_01_00_00.msb",
+     "record": "Character c2232_0000",
+     "entity": 1810800
+    },
+    {
+     "file": "param/GameParam/GameParam.parambnd.dcx",
+     "record": "NpcParam[223200]"
+    },
+    {
+     "file": "param/GameParam/GameParam.parambnd.dcx",
+     "record": "NpcThinkParam[223200]"
+    }
+   ],
+   "evidence_label": "CONFIRMED",
+   "rule": "runtime_coords"
+  },
+  "name": {
+   "fmg": "NPC_name",
+   "id": 2232,
+   "file": "msg/ENGLISH/item.msgbnd.dcx"
+  },
+  "game_area_param": {
+   "id": 1810800,
+   "bonusSoul_single": 2000,
+   "bonusSoul_multi": 2000,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "GameAreaParam[1810800]",
+      "fields": [
+       "bonusSoul_single",
+       "bonusSoul_multi"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "verified_ids": {
+  "model_c2232": {
+   "value": "c2232",
+   "ok": true,
+   "source": {
+    "file": "map/MapStudio/m18_01_00_00.msb",
+    "record": "Character c2232_0000",
+    "entity": 1810800
+   }
+  },
+  "hp_813": {
+   "value": 813,
+   "ok": true,
+   "source": {
+    "file": "param/GameParam/GameParam.parambnd.dcx",
+    "record": "NpcParam[223200]",
+    "fields": [
+     "hp"
+    ]
+   }
+  },
+  "standby_9000": {
+   "value": 9000,
+   "ok": true,
+   "source": {
+    "file": "event/m18_01_00_00.emevd.dcx",
+    "record": "event 11810310",
+    "instruction": "SetStandbyAnimationSettings",
+    "evs_line": 386
+   }
+  },
+  "entrance_9060": {
+   "value": 9060,
+   "ok": true,
+   "source": {
+    "file": "event/m18_01_00_00.emevd.dcx",
+    "record": "event 11810310",
+    "instruction": "ForceAnimation",
+    "evs_line": 394
+   }
+  },
+  "attack_3000": {
+   "value": [
+    {
+     "start_s": 1.7,
+     "end_s": 1.8,
+     "behavior_judge": 100,
+     "behavior_param": 222320100,
+     "ref_type": 0,
+     "ref_id": 223200
+    },
+    {
+     "start_s": 1.7667,
+     "end_s": 1.8667,
+     "behavior_judge": 101,
+     "behavior_param": 222320101,
+     "ref_type": 0,
+     "ref_id": 223201
+    }
+   ],
+   "ok": true,
+   "source": {
+    "file": "chr/c2232.anibnd.dcx",
+    "record": "animation 3000"
+   }
+  },
+  "attack_3008": {
+   "value": [
+    {
+     "start_s": 3.7,
+     "end_s": 3.8667,
+     "behavior_judge": 180,
+     "behavior_param": 222320180,
+     "ref_type": 0,
+     "ref_id": 223212
+    },
+    {
+     "start_s": 3.8667,
+     "end_s": 4.1,
+     "behavior_judge": 181,
+     "behavior_param": 222320181,
+     "ref_type": 0,
+     "ref_id": 223213
+    }
+   ],
+   "ok": true,
+   "source": {
+    "file": "chr/c2232.anibnd.dcx",
+    "record": "animation 3008"
+   }
+  },
+  "death_2200": {
+   "value": 2200,
+   "ok": true,
+   "label": "INFERRED",
+   "note": "the clip exists; no event plays it (events referencing 2200/2250: none); its use as the death animation is a reading of the id"
+  },
+  "dead_pose_2250": {
+   "value": 2250,
+   "ok": true,
+   "label": "INFERRED",
+   "note": "clip exists; not referenced by events"
+  },
+  "completion_flag_16": {
+   "value": 16,
+   "ok": true,
+   "source": {
+    "file": "event/m18_01_00_00.emevd.dcx",
+    "record": "event 11810001",
+    "instruction": "EnableFlag",
+    "evs_line": 316
+   }
+  }
+ },
+ "events": [
+  {
+   "event": 11810310,
+   "rest": "RestartOnRest",
+   "what": "Boss entrance: standby 9000 at region 1812305 until the player enters 1812996; then 11810314, SpEffect 4160, animation 9060, nest 1812300, fog 1811990 and VFX 1811991 on",
+   "started": true,
+   "started_when": [
+    []
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810310",
+      "instruction": "SetStandbyAnimationSettings",
+      "evs_line": 386
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810310",
+      "instruction": "ForceAnimation",
+      "evs_line": 394
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810310",
+      "instruction": "CharacterInsideRegion",
+      "evs_line": 389
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810310",
+      "instruction": "EnableFlag",
+      "evs_line": 391
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810310",
+      "instruction": "SetNest",
+      "evs_line": 396
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810310",
+      "instruction": "EnableObject",
+      "evs_line": 397
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810311,
+   "rest": "ContinueOnRest",
+   "what": "First encounter starts (player in 1812996, 16 / 11815390 / 11810315 off): 11810315 on, 11810112 off, front gate 1811111 animation 3, side door 1811115 animation 1",
+   "started": true,
+   "started_when": [
+    []
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810311",
+      "instruction": "EnableFlag",
+      "evs_line": 411
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810311",
+      "instruction": "DisableFlag",
+      "evs_line": 412
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810312,
+   "rest": "ContinueOnRest",
+   "what": "Escape: 11810315 on and the player stands on collision 1813120: 11810315 off, 11810312 on, front gate activation off, respawn 1812961, save, collision 1813121 on while door 1811115 plays animation 3",
+   "started": true,
+   "started_when": [
+    []
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810312",
+      "instruction": "PlayerStandingOnCollision",
+      "evs_line": 422
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810312",
+      "instruction": "EnableFlag",
+      "evs_line": 427
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810312",
+      "instruction": "SetRespawnPoint",
+      "evs_line": 429
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810313,
+   "rest": "ContinueOnRest",
+   "what": "After the escape (11810312) and with 61810105 on: action button 10010400 at the front gate 1811111",
+   "started": true,
+   "started_when": [
+    []
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810313",
+      "instruction": "FlagEnabled",
+      "evs_line": 442
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815390,
+   "rest": "ContinueOnRest",
+   "what": "Fog entry from the balcony side (action button 10010403 at region 1812998 through fog 1811990): boss moved to 1812301, player animation 7410, side door 1811115 animation 3, front gate animation 3 if 11810112",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagEnabled(16))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815390",
+      "instruction": "ActionButton",
+      "evs_line": 247
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815392,
+   "rest": "RestartOnRest",
+   "what": "Boss AI on when the player enters 1812996 (before 11810310), 1812990 (after) or 11815393 is on; with 16 on the boss is disabled and killed",
+   "started": true,
+   "started_when": [
+    [
+     "FlagEnabled(16)"
+    ],
+    [
+     "not (FlagEnabled(16))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815392",
+      "instruction": "EnableAI",
+      "evs_line": 304
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815393,
+   "rest": "ContinueOnRest",
+   "what": "Boss battle start notice when the player is in 1812996 or 1812350 (16 off)",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagEnabled(16))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815393",
+      "instruction": "NotifyBossBattleStart",
+      "evs_line": 280
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815394,
+   "rest": "ContinueOnRest",
+   "what": "BGM 1813800 and boss health bar (name 2232) when 11810310 and 11815392 are on and the player is in 1812990 or 1812350",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagEnabled(16))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815394",
+      "instruction": "EnableBossHealthBar",
+      "evs_line": 345
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815394",
+      "instruction": "EnableSoundEvent",
+      "evs_line": 344
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815395,
+   "rest": "ContinueOnRest",
+   "what": "BGM and health bar off when the player leaves 1812990 (not through the fog) or the boss dies",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagEnabled(16))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815395",
+      "instruction": "DisableBossHealthBar",
+      "evs_line": 366
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810001,
+   "rest": "ContinueOnRest",
+   "what": "Defeat: HP <= 0, then CharacterDead: flag 16, KillBoss(1810800), fog and VFX off, front gate animation 1, side door animation 1 if 11810312, front gate activation off",
+   "started": true,
+   "started_when": [
+    [
+     "not (FlagEnabled(16))"
+    ]
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810001",
+      "instruction": "CharacterDead",
+      "evs_line": 314
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810001",
+      "instruction": "EnableFlag",
+      "evs_line": 316
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810001",
+      "instruction": "KillBoss",
+      "evs_line": 317
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810300,
+   "rest": "ContinueOnRest",
+   "what": "Reward routing: at first load 50000081, 50001661 and 11810301 on; if the boss dies while 16 and 11810090 are off, 50000081 and 50001661 off and 50001660 on",
+   "started": true,
+   "started_when": [
+    []
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810300",
+      "instruction": "EnableFlag",
+      "evs_line": 898
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810300",
+      "instruction": "DisableFlag",
+      "evs_line": 896
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810300",
+      "instruction": "DisableFlag",
+      "evs_line": 897
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810300",
+      "instruction": "FlagDisabled",
+      "evs_line": 891
+     }
+    ]
+   }
+  }
+ ],
+ "constructor_state_restore": {
+  "statements": [
+   {
+    "instruction": "DisableFlag",
+    "args": {
+     "flag": 11810310
+    },
+    "guards": [
+     "FlagDisabled(11810312)"
+    ],
+    "evs_line": 120
+   },
+   {
+    "instruction": "DisableFlag",
+    "args": {
+     "flag": 11810314
+    },
+    "guards": [
+     "FlagDisabled(11810312)"
+    ],
+    "evs_line": 121
+   },
+   {
+    "instruction": "DisableObjectActivation",
+    "args": {
+     "obj": 1811111,
+     "obj_act_id": -1
+    },
+    "guards": [
+     "FlagEnabled(61810105)"
+    ],
+    "evs_line": 124
+   },
+   {
+    "instruction": "Event_11815392",
+    "args": {},
+    "guards": [
+     "FlagEnabled(16)"
+    ],
+    "evs_line": 127
+   },
+   {
+    "instruction": "DisableObject",
+    "args": {
+     "obj": 1811990
+    },
+    "guards": [
+     "FlagEnabled(16)"
+    ],
+    "evs_line": 128
+   },
+   {
+    "instruction": "DeleteVFX",
+    "args": {
+     "vfx_id": 1811991,
+     "erase_root_only": false
+    },
+    "guards": [
+     "FlagEnabled(16)"
+    ],
+    "evs_line": 129
+   },
+   {
+    "instruction": "EndOfAnimation",
+    "args": {
+     "obj": 1811115,
+     "animation_id": 1
+    },
+    "guards": [
+     "FlagEnabled(16)"
+    ],
+    "evs_line": 130
+   },
+   {
+    "instruction": "EndOfAnimation",
+    "args": {
+     "obj": 1811111,
+     "animation_id": 1
+    },
+    "guards": [
+     "FlagEnabled(16)"
+    ],
+    "evs_line": 131
+   },
+   {
+    "instruction": "DisableObjectActivation",
+    "args": {
+     "obj": 1811111,
+     "obj_act_id": -1
+    },
+    "guards": [
+     "FlagEnabled(16)"
+    ],
+    "evs_line": 132
+   },
+   {
+    "instruction": "Event_11815390",
+    "args": {},
+    "guards": [
+     "not (FlagEnabled(16))"
+    ],
+    "evs_line": 134
+   },
+   {
+    "instruction": "Event_11815393",
+    "args": {},
+    "guards": [
+     "not (FlagEnabled(16))"
+    ],
+    "evs_line": 135
+   },
+   {
+    "instruction": "Event_11815392",
+    "args": {},
+    "guards": [
+     "not (FlagEnabled(16))"
+    ],
+    "evs_line": 136
+   },
+   {
+    "instruction": "Event_11810001",
+    "args": {},
+    "guards": [
+     "not (FlagEnabled(16))"
+    ],
+    "evs_line": 137
+   },
+   {
+    "instruction": "Event_11815394",
+    "args": {},
+    "guards": [
+     "not (FlagEnabled(16))"
+    ],
+    "evs_line": 138
+   },
+   {
+    "instruction": "Event_11815395",
+    "args": {},
+    "guards": [
+     "not (FlagEnabled(16))"
+    ],
+    "evs_line": 139
+   }
+  ],
+  "provenance": {
+   "label": "CONFIRMED",
+   "sources": [
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 0"
+    }
+   ]
+  }
+ },
+ "objects": [
+  {
+   "entity": 1811111,
+   "in_msb": true,
+   "msb_type": "Object",
+   "msb_name": "o8541_0001",
+   "model": "o8541",
+   "position_msb": [
+    3.186,
+    198.078,
+    -4.033
+   ],
+   "position_runtime": [
+    3.186,
+    198.078,
+    4.033
+   ]
+  },
+  {
+   "entity": 1811115,
+   "in_msb": true,
+   "msb_type": "Object",
+   "msb_name": "o8542_0000",
+   "model": "o8542",
+   "position_msb": [
+    15.375,
+    198.376,
+    -25.527
+   ],
+   "position_runtime": [
+    15.375,
+    198.376,
+    25.527
+   ]
+  },
+  {
+   "entity": 1811110,
+   "in_msb": true,
+   "msb_type": "Object",
+   "msb_name": "o8544_0000",
+   "model": "o8544",
+   "position_msb": [
+    3.186,
+    198.078,
+    -33.415
+   ],
+   "position_runtime": [
+    3.186,
+    198.078,
+    33.415
+   ]
+  },
+  {
+   "entity": 1811990,
+   "in_msb": true,
+   "msb_type": "Object",
+   "msb_name": "o8950_0000",
+   "model": "o8950",
+   "position_msb": [
+    3.162,
+    209.736,
+    -34.265
+   ],
+   "position_runtime": [
+    3.162,
+    209.736,
+    34.265
+   ]
+  },
+  {
+   "entity": 1812305,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:a9c65548a5",
+   "position_msb": [
+    3.59,
+    226.15,
+    -36.62
+   ],
+   "position_runtime": [
+    3.59,
+    226.15,
+    36.62
+   ],
+   "shape": {
+    "box": {
+     "width": 0.1,
+     "depth": 0.1,
+     "height": 1.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    180.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1812300,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:8b1a896640",
+   "position_msb": [
+    3.0,
+    197.98,
+    -29.54
+   ],
+   "position_runtime": [
+    3.0,
+    197.98,
+    29.54
+   ],
+   "shape": {
+    "box": {
+     "width": 0.1,
+     "depth": 0.1,
+     "height": 1.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    180.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1812301,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:23a9ed6e25",
+   "position_msb": [
+    3.0,
+    197.98,
+    -27.0
+   ],
+   "position_runtime": [
+    3.0,
+    197.98,
+    27.0
+   ],
+   "shape": {
+    "box": {
+     "width": 0.1,
+     "depth": 0.1,
+     "height": 1.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1812996,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:96a99d9037",
+   "position_msb": [
+    3.1,
+    197.0,
+    -23.0
+   ],
+   "position_runtime": [
+    3.1,
+    197.0,
+    23.0
+   ],
+   "shape": {
+    "box": {
+     "width": 25.0,
+     "depth": 20.0,
+     "height": 8.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1812990,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:c4079aff19",
+   "position_msb": [
+    3.1,
+    197.0,
+    -18.7
+   ],
+   "position_runtime": [
+    3.1,
+    197.0,
+    18.7
+   ],
+   "shape": {
+    "box": {
+     "width": 25.0,
+     "depth": 29.4,
+     "height": 10.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1812350,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:e30e90cd67",
+   "position_msb": [
+    3.2,
+    206.8,
+    -28.5
+   ],
+   "position_runtime": [
+    3.2,
+    206.8,
+    28.5
+   ],
+   "shape": {
+    "box": {
+     "width": 11.0,
+     "depth": 10.0,
+     "height": 8.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1812998,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:6845e96f6c",
+   "position_msb": [
+    3.2,
+    209.0,
+    -34.8
+   ],
+   "position_runtime": [
+    3.2,
+    209.0,
+    34.8
+   ],
+   "shape": {
+    "box": {
+     "width": 3.0,
+     "depth": 1.5,
+     "height": 2.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1812997,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:adecd5d384",
+   "position_msb": [
+    3.2,
+    209.0,
+    -27.6
+   ],
+   "position_runtime": [
+    3.2,
+    209.0,
+    27.6
+   ],
+   "shape": {
+    "box": {
+     "width": 0.1,
+     "depth": 0.1,
+     "height": 1.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "entity": 1813120,
+   "in_msb": true,
+   "msb_type": "Collision",
+   "msb_name": "h0006B1",
+   "model": "h0006B1",
+   "position_msb": [
+    0.0,
+    200.0,
+    0.0
+   ],
+   "position_runtime": [
+    0.0,
+    200.0,
+    -0.0
+   ]
+  },
+  {
+   "entity": 1813121,
+   "in_msb": true,
+   "msb_type": "Collision",
+   "msb_name": "h0550B1_0000",
+   "model": "h0550B1",
+   "position_msb": [
+    0.0,
+    200.0,
+    0.0
+   ],
+   "position_runtime": [
+    0.0,
+    200.0,
+    -0.0
+   ]
+  },
+  {
+   "entity": 1812400,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:6f3a872f69",
+   "position_msb": [
+    3.13,
+    197.36,
+    -22.11
+   ],
+   "position_runtime": [
+    3.13,
+    197.36,
+    22.11
+   ],
+   "shape": {
+    "sphere": {
+     "radius": 2.5
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ ],
+ "tae": {
+  "file": "chr/c2232.anibnd.dcx",
+  "tae_entry": "c2232.tae",
+  "tae_animations": [
+   0,
+   200,
+   201,
+   202,
+   203,
+   500,
+   602,
+   603,
+   604,
+   605,
+   701,
+   1500,
+   1570,
+   1620,
+   1750,
+   1751,
+   2200,
+   2202,
+   2203,
+   2204,
+   2205,
+   2207,
+   2209,
+   2250,
+   2252,
+   2253,
+   2255,
+   2257,
+   2259,
+   2520,
+   2521,
+   2522,
+   3000,
+   3001,
+   3002,
+   3003,
+   3004,
+   3005,
+   3006,
+   3007,
+   3008,
+   3009,
+   3010,
+   3011,
+   3012,
+   3013,
+   3014,
+   3020,
+   3021,
+   3022,
+   3023,
+   3500,
+   9000,
+   9060
+  ],
+  "clips": [
+   0,
+   200,
+   201,
+   202,
+   203,
+   500,
+   602,
+   603,
+   604,
+   605,
+   701,
+   1500,
+   1750,
+   2200,
+   2250,
+   2520,
+   2521,
+   2522,
+   3000,
+   3001,
+   3002,
+   3003,
+   3004,
+   3005,
+   3006,
+   3007,
+   3008,
+   3009,
+   3010,
+   3011,
+   3012,
+   3013,
+   3014,
+   3020,
+   3021,
+   3022,
+   3023,
+   3500,
+   9000,
+   9060
+  ],
+  "attack_windows": {
+   "3000": [
+    {
+     "start_s": 1.7,
+     "end_s": 1.8,
+     "behavior_judge": 100,
+     "behavior_param": 222320100,
+     "ref_type": 0,
+     "ref_id": 223200
+    },
+    {
+     "start_s": 1.7667,
+     "end_s": 1.8667,
+     "behavior_judge": 101,
+     "behavior_param": 222320101,
+     "ref_type": 0,
+     "ref_id": 223201
+    }
+   ],
+   "3001": [
+    {
+     "start_s": 2.2333,
+     "end_s": 2.4,
+     "behavior_judge": 110,
+     "behavior_param": 222320110,
+     "ref_type": 0,
+     "ref_id": 223202
+    },
+    {
+     "start_s": 2.4,
+     "end_s": 2.5333,
+     "behavior_judge": 111,
+     "behavior_param": 222320111,
+     "ref_type": 0,
+     "ref_id": 223203
+    }
+   ],
+   "3002": [
+    {
+     "start_s": 1.1667,
+     "end_s": 1.4333,
+     "behavior_judge": 120,
+     "behavior_param": 222320120,
+     "ref_type": 0,
+     "ref_id": 223204
+    }
+   ],
+   "3003": [
+    {
+     "start_s": 1.5,
+     "end_s": 1.7333,
+     "behavior_judge": 130,
+     "behavior_param": 222320130,
+     "ref_type": 0,
+     "ref_id": 223205
+    }
+   ],
+   "3004": [
+    {
+     "start_s": 1.0667,
+     "end_s": 1.3,
+     "behavior_judge": 140,
+     "behavior_param": 222320140,
+     "ref_type": 0,
+     "ref_id": 223206
+    }
+   ],
+   "3005": [
+    {
+     "start_s": 1.4,
+     "end_s": 1.8,
+     "behavior_judge": 150,
+     "behavior_param": 222320150,
+     "ref_type": 0,
+     "ref_id": 223207
+    }
+   ],
+   "3006": [
+    {
+     "start_s": 1.5,
+     "end_s": 1.7333,
+     "behavior_judge": 160,
+     "behavior_param": 222320160,
+     "ref_type": 0,
+     "ref_id": 223208
+    },
+    {
+     "start_s": 1.7333,
+     "end_s": 1.8667,
+     "behavior_judge": 161,
+     "behavior_param": 222320161,
+     "ref_type": 0,
+     "ref_id": 223209
+    }
+   ],
+   "3007": [
+    {
+     "start_s": 1.6,
+     "end_s": 1.6667,
+     "behavior_judge": 170,
+     "behavior_param": 222320170,
+     "ref_type": 0,
+     "ref_id": 223210
+    },
+    {
+     "start_s": 1.6667,
+     "end_s": 1.8,
+     "behavior_judge": 171,
+     "behavior_param": 222320171,
+     "ref_type": 0,
+     "ref_id": 223211
+    }
+   ],
+   "3008": [
+    {
+     "start_s": 3.7,
+     "end_s": 3.8667,
+     "behavior_judge": 180,
+     "behavior_param": 222320180,
+     "ref_type": 0,
+     "ref_id": 223212
+    },
+    {
+     "start_s": 3.8667,
+     "end_s": 4.1,
+     "behavior_judge": 181,
+     "behavior_param": 222320181,
+     "ref_type": 0,
+     "ref_id": 223213
+    }
+   ],
+   "3010": [
+    {
+     "start_s": 2.5667,
+     "end_s": 2.7333,
+     "behavior_judge": 200,
+     "behavior_param": 222320200,
+     "ref_type": 0,
+     "ref_id": 223220
+    },
+    {
+     "start_s": 2.7333,
+     "end_s": 2.9,
+     "behavior_judge": 201,
+     "behavior_param": 222320201,
+     "ref_type": 0,
+     "ref_id": 223221
+    }
+   ],
+   "3011": [
+    {
+     "start_s": 1.0333,
+     "end_s": 1.2333,
+     "behavior_judge": 220,
+     "behavior_param": 222320220,
+     "ref_type": 0,
+     "ref_id": 223230
+    }
+   ],
+   "3012": [
+    {
+     "start_s": 1.7,
+     "end_s": 1.9333,
+     "behavior_judge": 230,
+     "behavior_param": 222320230,
+     "ref_type": 0,
+     "ref_id": 223235
+    },
+    {
+     "start_s": 1.9333,
+     "end_s": 2.1,
+     "behavior_judge": 231,
+     "behavior_param": 222320231,
+     "ref_type": 0,
+     "ref_id": 223236
+    }
+   ],
+   "3013": [
+    {
+     "start_s": 1.7,
+     "end_s": 1.9333,
+     "behavior_judge": 240,
+     "behavior_param": 222320240,
+     "ref_type": 0,
+     "ref_id": 223240
+    },
+    {
+     "start_s": 1.9333,
+     "end_s": 2.0667,
+     "behavior_judge": 241,
+     "behavior_param": 222320241,
+     "ref_type": 0,
+     "ref_id": 223241
+    }
+   ],
+   "3014": [
+    {
+     "start_s": 1.6333,
+     "end_s": 1.8667,
+     "behavior_judge": 260,
+     "behavior_param": 222320260,
+     "ref_type": 0,
+     "ref_id": 223260
+    },
+    {
+     "start_s": 1.7,
+     "end_s": 1.9,
+     "behavior_judge": 251,
+     "behavior_param": 222320251,
+     "ref_type": 0,
+     "ref_id": 223251
+    },
+    {
+     "start_s": 1.9667,
+     "end_s": 2.1667,
+     "behavior_judge": 252,
+     "behavior_param": 222320252,
+     "ref_type": 0,
+     "ref_id": 223252
+    },
+    {
+     "start_s": 1.9667,
+     "end_s": 2.1667,
+     "behavior_judge": 253,
+     "behavior_param": 222320253,
+     "ref_type": 0,
+     "ref_id": 223253
+    }
+   ],
+   "3023": [
+    {
+     "start_s": 1.9,
+     "end_s": 2.0667,
+     "behavior_judge": 250,
+     "behavior_param": 222320250,
+     "ref_type": 0,
+     "ref_id": 223250
+    },
+    {
+     "start_s": 2.8,
+     "end_s": 3.1,
+     "behavior_judge": 251,
+     "behavior_param": 222320251,
+     "ref_type": 0,
+     "ref_id": 223251
+    },
+    {
+     "start_s": 3.1667,
+     "end_s": 3.3667,
+     "behavior_judge": 252,
+     "behavior_param": 222320252,
+     "ref_type": 0,
+     "ref_id": 223252
+    },
+    {
+     "start_s": 3.1667,
+     "end_s": 3.3667,
+     "behavior_judge": 253,
+     "behavior_param": 222320253,
+     "ref_type": 0,
+     "ref_id": 223253
+    }
+   ]
+  }
+ },
+ "rewards": {
+  "on_flag_16": [
+   {
+    "lot": 2660,
+    "get_item_flag": 50001660,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 2011,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "chain": [
+     2660,
+     2661
+    ],
+    "chain_rule": "lot_chain",
+    "chain_lots": [
+     {
+      "lot": 2661,
+      "get_item_flag": 50001661,
+      "rarity": 2,
+      "slots": [
+       {
+        "slot": 1,
+        "category": "weapon",
+        "item": 852000,
+        "count": 1,
+        "base_point": 100,
+        "slot_flag": null
+       }
+      ]
+     }
+    ],
+    "note": "common 970 slot 21",
+    "provenance": {
+     "label": "INFERRED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[2660]"
+      },
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[2661]"
+      }
+     ],
+     "evidence_label": "CONFIRMED",
+     "rule": "lot_chain"
+    }
+   },
+   {
+    "lot": 9000,
+    "get_item_flag": null,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 500,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "note": "common 970 slot 21, 5 s later",
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[9000]"
+      }
+     ]
+    }
+   }
+  ],
+  "npc_lot": {
+   "lot": 22320000,
+   "exists": false,
+   "note": "NpcParam 223200 itemLotId_1",
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[22320000]"
+     }
+    ],
+    "assumptions": [
+     "the row does not exist in this install; awarding it gives nothing (UNKNOWN runtime effect)"
+    ]
+   }
+  },
+  "routing": "11810300: first-encounter kill (16 and 11810090 off) clears 50000081 / 50001661 and sets 50001660, so lot 2660 skips the key row and gives row 2661 (weapon 852000), and Oscar's lot 1080 chain gives row 1081 (Big Pilgrim's Key)",
+  "routing_label": "INFERRED",
+  "provenance": {
+   "label": "INFERRED",
+   "sources": [
+    {
+     "file": "event/common.emevd.dcx",
+     "record": "event 970 slot 21",
+     "instruction": "AwardItemLot",
+     "evs_line": 861
+    },
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810300"
+    }
+   ],
+   "evidence_label": "CONFIRMED",
+   "rule": "lot_chain"
+  }
+ }
+}

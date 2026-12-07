@@ -1,0 +1,62 @@
+#pragma once
+#include "gameplay/testing/seam_residency_input.h"
+#include "gameplay/testing/death_humanity_input.h"
+#include "player_session.h"
+#include "finite_audio.h"
+#include "gameplay/testing/burg_combat_test.h"
+#include "gameplay/testing/crow_return_input.h"
+#include "gameplay/progression/progression_state.h"
+#include "gameplay/progression/save_location.h"
+#include "gameplay/progression/save_worker_3ds.h"
+namespace ds::app { class GameApp; }
+namespace ds::runtime {
+using namespace ds::gameplay;
+class GameRuntime;
+class PersistentSession {
+public:
+    bool prepare(ds::app::GameApp& app);
+    const char* initialMap(const char* configured) const;
+private:
+#ifdef DS_RUNTIME_INPUT_HOST
+    friend class RuntimeInputHarness;
+#endif
+    friend class GameRuntime;
+    // Map modules (runtime/maps) are runtime implementation with the same access as GameRuntime.
+    friend class AsylumModule;
+    friend class BurgSeamModule;
+    friend class BurgModule;
+    friend class FirelinkModule;
+    // Input-only acceptance state survives natural map-session replacement.
+    BurgCombatTest burg_finalization_input_;
+    DeathHumanityInput death_humanity_input_;
+    CrowReturnInput crow_return_input_;
+    bool crow_fixture_placed_=false;
+    bool prepared_ = false, worker_started_ = false, checkpoint_ready_ = false;
+    // A failed first departure is retried on Continue, not every rollback frame.
+    bool crow_departure_attempted_ = false;
+    // Live transfer intent only: ordinary reloads never replay an arrival scene.
+    uint32_t crow_return_arrival_ = 0;
+    uint32_t homeward_arrival_ = 0;
+    ProgressionState map_transfer_before_{}; // shared bounded rollback snapshot; never a second progression owner
+    uint32_t blocked_seam_map_=0;
+    char checkpoint_map_[16] = "m18_01_00_00";
+    PlayerSession player_;
+    FiniteAudio finite_audio;
+    ProgressionState progression{};
+    bool taurus_fixture_placed=false; // initial isolated acceptance spawn only; never persisted
+    bool merchant_fixture_placed=false;
+    bool optional_fixture_placed=false;
+    bool critical_input_sent=false; // one diagnostic R1 per application, never saved
+    gameplay::SeamResidencyInput seam_residency_input; // development HID only, not saved
+    AsylumSaveData save_data{};
+    char progression_save_path[256] = {};
+    bool progression_save_enabled{};
+    SaveMigration save_migration{};
+    bool progression_save_loaded{};
+    ProgressionSaveWorker save_worker{};
+    uint32_t progression_save_attempted_revision{};
+    uint32_t progression_save_written_revision{};
+    uint32_t save_failures_seen{};
+    uint64_t save_retry_after{};
+};
+}

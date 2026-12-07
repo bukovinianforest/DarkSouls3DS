@@ -1,0 +1,114 @@
+; DarkSouls3DS skinned character vertex shader (PICA200), up to 4 bone influences per vertex.
+;
+; Vertex layout (docs/FORMAT.md, dsf::kSkinnedStride = 24):
+;   v0 position  short4 (w unused), model space bind pose, dequantised with dqScale/dqOffset
+;   v1 normal    byte4, n * 127
+;   v2 bones     ubyte4, palette slot * 3 (row offset into `bones`)
+;   v3 weights   ubyte4, sum = 255
+;   v4 texcoord0 short2 * uvScale.x
+;
+; Optional key light (src/lighting, Renderer::setCharacterKeyLight): ambient += keyColor * max(0, n.L)
+; with L = uvScale.yzw (model space, towards the light). keyColor = 0 (the default) leaves the SH result
+; unchanged. The 96 float uniforms are all used: mvp 4, uvScale, shR/G/B, dqScale/dqOffset, keyColor,
+; bones 84, consts.
+;
+; `bones` holds the current batch's palette: 28 matrices of 3 rows (skin = model * inverse bind),
+; uploaded by the CPU per batch. `mvp` = projection * view * character world matrix.
+
+.fvec mvp[4]
+.fvec uvScale
+.fvec shR, shG, shB
+.fvec dqScale, dqOffset
+.fvec keyColor
+.fvec bones[84]
+
+.constf consts(1.0, 0.0, 0.007874016, 0.003921569)
+.alias ones   consts.xxxx
+.alias zeros  consts.yyyy
+.alias inv127 consts.zzzz
+.alias inv255 consts.wwww
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+
+.alias inpos v0
+.alias innrm v1
+.alias inidx v2
+.alias inwgt v3
+.alias intc0 v4
+
+.proc main
+	; model-space bind position (w = 1) and normal (read by dp3 only)
+	mul r0.xyz, dqScale, inpos
+	add r0.xyz, dqOffset, r0
+	mov r0.w, ones
+	mul r1.xyz, inv127, innrm
+	mul r2, inv255, inwgt          ; weights
+
+	; influences 0 and 1
+	mova a0.xy, inidx
+	dp4 r3.x, bones[a0.x+0], r0
+	dp4 r3.y, bones[a0.x+1], r0
+	dp4 r3.z, bones[a0.x+2], r0
+	mul r6.xyz, r2.xxxx, r3
+	dp3 r3.x, bones[a0.x+0], r1
+	dp3 r3.y, bones[a0.x+1], r1
+	dp3 r3.z, bones[a0.x+2], r1
+	mul r7.xyz, r2.xxxx, r3
+	dp4 r3.x, bones[a0.y+0], r0
+	dp4 r3.y, bones[a0.y+1], r0
+	dp4 r3.z, bones[a0.y+2], r0
+	mad r6.xyz, r2.yyyy, r3, r6
+	dp3 r3.x, bones[a0.y+0], r1
+	dp3 r3.y, bones[a0.y+1], r1
+	dp3 r3.z, bones[a0.y+2], r1
+	mad r7.xyz, r2.yyyy, r3, r7
+
+	; influences 2 and 3
+	mova a0.xy, inidx.zwzw
+	dp4 r3.x, bones[a0.x+0], r0
+	dp4 r3.y, bones[a0.x+1], r0
+	dp4 r3.z, bones[a0.x+2], r0
+	mad r6.xyz, r2.zzzz, r3, r6
+	dp3 r3.x, bones[a0.x+0], r1
+	dp3 r3.y, bones[a0.x+1], r1
+	dp3 r3.z, bones[a0.x+2], r1
+	mad r7.xyz, r2.zzzz, r3, r7
+	dp4 r3.x, bones[a0.y+0], r0
+	dp4 r3.y, bones[a0.y+1], r0
+	dp4 r3.z, bones[a0.y+2], r0
+	mad r6.xyz, r2.wwww, r3, r6
+	dp3 r3.x, bones[a0.y+0], r1
+	dp3 r3.y, bones[a0.y+1], r1
+	dp3 r3.z, bones[a0.y+2], r1
+	mad r7.xyz, r2.wwww, r3, r7
+
+	; clip-space position
+	mov r6.w, ones
+	dp4 outpos.x, mvp[0], r6
+	dp4 outpos.y, mvp[1], r6
+	dp4 outpos.z, mvp[2], r6
+	dp4 outpos.w, mvp[3], r6
+
+	mul r4.xy, uvScale.xx, intc0
+	mov outtc0, r4
+
+	; ambient = max(0, SH(n)); the world matrix is a rotation about Y plus translation, so the
+	; model-space normal is rotated into world space through mvp-independent uniforms by the CPU:
+	; shR/G/B are pre-rotated into model space for this character.
+	dp3 r5.x, r7, r7
+	rsq r5.x, r5.x
+	mul r7.xyz, r5.xxxx, r7
+	dph r4.x, r7, shR
+	dph r4.y, r7, shG
+	dph r4.z, r7, shB
+	; key light: + keyColor * max(0, dot(n, uvScale.yzw))
+	dp3 r5.x, uvScale.yzw, r7
+	max r5.x, zeros, r5.x
+	mad r4.xyz, r5.xxxx, keyColor, r4
+	max r4.xyz, zeros, r4
+	mov r4.w, ones
+	min outclr, ones, r4
+	end
+.end

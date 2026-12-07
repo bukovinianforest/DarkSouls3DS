@@ -1,0 +1,439 @@
+{
+ "schema": "ds-gameplay-data/1",
+ "dataset": "level_exit",
+ "map": "m18_01_00_00",
+ "generator": {
+  "generator": "dsconv.gameplay/1",
+  "soulstruct": "2.6.0",
+  "python": "3.13"
+ },
+ "sources": [
+  {
+   "file": "DarkSoulsRemastered.exe",
+   "sha256": "7316a495985cf987d04843a629cd251f607ffa72b03ece25511dc69bc53dc71a"
+  },
+  {
+   "file": "chr/c2230.anibnd.dcx",
+   "sha256": "fb855ff7a769c79c6348cf4ba058164939dadab65488a9485881c4a4bafd42d8"
+  },
+  {
+   "file": "chr/c2232.anibnd.dcx",
+   "sha256": "59853e80eae0755206a0ddc67714d05cd15a886f5cf35065a4300451a3772fdc"
+  },
+  {
+   "file": "chr/c2500.anibnd.dcx",
+   "sha256": "7ddd55dc830146b3b51c28091478e8109fee01dcab709b560dd6de76647574cf"
+  },
+  {
+   "file": "chr/c2550.anibnd.dcx",
+   "sha256": "271961487eb78a8a7a618be53086519f56c638e644a527baa78d6c8daee03099"
+  },
+  {
+   "file": "chr/c2792.anibnd.dcx",
+   "sha256": "7b2b12d5dc38403e94532f925efcdad4219e1dec3c6174ac7ae604d29197d90a"
+  },
+  {
+   "file": "chr/c3490.anibnd.dcx",
+   "sha256": "cadcacbfec4bb42bca2fb19303a5766b6503058934a5dfa13ad523a929bcfe2b"
+  },
+  {
+   "file": "chr/c3491.anibnd.dcx",
+   "sha256": "150a00ffedb423948a201c13c29034141188dca1b65667684f9860796d223358"
+  },
+  {
+   "file": "event/common.emevd.dcx",
+   "sha256": "84758a6888d5ece12abed648b7390ff5427f9766ae66337c52df81d43347faa0"
+  },
+  {
+   "file": "event/m18_01_00_00.emevd.dcx",
+   "sha256": "9ca12188f5b6d5bd38fbfd116a4d9b0f0ca8063fcc8d042252b403d22e319665"
+  },
+  {
+   "file": "map/MapStudio/m18_01_00_00.msb",
+   "sha256": "d9051999ea31aaffe77accad352985cc7629b791c115d28266ea20c8b36aa56e"
+  },
+  {
+   "file": "msg/ENGLISH/item.msgbnd.dcx",
+   "sha256": "20193b611fdf087da4d7d098f9ff754b0bb59f636519c483ba7960f77cfbf691"
+  },
+  {
+   "file": "msg/ENGLISH/menu.msgbnd.dcx",
+   "sha256": "0c9d6c7e6a12bf4ad7ab68ec1fd31419651667e7521f52f267c782e85967627b"
+  },
+  {
+   "file": "param/GameParam/GameParam.parambnd.dcx",
+   "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+  },
+  {
+   "file": "paramdef/paramdef.paramdefbnd.dcx",
+   "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+  },
+  {
+   "file": "script/m18_01_00_00.luabnd.dcx",
+   "sha256": "996fcd93b5bc960cf17cebdf18b75a5b8ec627d90d7ea0ac06f5a3af55910afc"
+  },
+  {
+   "file": "script/talk/m18_01_00_00.talkesdbnd.dcx",
+   "sha256": "500a6719a5a60df07397c8e955996716c2a0d172a174640f06b2db0b0e806094"
+  }
+ ],
+ "text_policy": "No game text: names, descriptions, prompts and dialogue are referenced by FMG table and id. Aliases are developer handles (snake_case of the English name). The text is written only to the local output under assets/generated/gameplay_data/, which git ignores.",
+ "labels": [
+  "CONFIRMED",
+  "DERIVED",
+  "INFERRED",
+  "UNKNOWN"
+ ],
+ "rules": {
+  "event_flag": "INFERRED engine rule: an event's own flag (same id) is on once the event ends without RESTART. Evidence: events test ThisEventFlagEnabled() without setting their own flag (11810211, 11810110 before its EnableFlag).",
+  "slot_flag": "DERIVED: ThisEventSlotFlag* reads event id + slot. Evidence: the 7 slots of 11810100 receive ObjAct ids 11810100..11810106, which equal event id + slot.",
+  "lot_chain": "INFERRED engine rule: awarding item lot N also awards the consecutive rows N+1, N+2, ... (each skipped when its getItemFlagId is on). Evidence: 11810300 sets and clears the item flags of 1081 and 2661 as a group with 2660, which only matters if 1080 and 2660 also award their next rows.",
+  "conversation_rows": "INFERRED: a TalkToPlayer start row plays the consecutive TalkParam rows after it.",
+  "obj_act_default_param": "INFERRED: an MSB ObjAct with obj_act_param_id -1 uses the ObjActParam row of the object's model number (o8540 -> 8540). Rows 8540, 8541 and 8544 exist and only those models use -1; the other doors name 8537..8539 explicitly.",
+  "bonfire_spawn": "INFERRED pairing: bonfire object 18119NN, its talk character 18109NN and spawn point 18129NN share the suffix; the spawn point events are named as bonfire revival points.",
+  "runtime_coords": "DERIVED: runtime = (x, y, -z), yaw negated (dsconv.coords).",
+  "reinforce_level": "DERIVED: a weapon or armour id without its own EquipParam row is base id (id rounded down to a multiple of 100) + upgrade level, the level read from ReinforceParam row reinforceTypeId + level. Evidence: every EquipParamWeapon id is a multiple of 100 (1245 rows) and ReinforceParam rows come in runs reinforceTypeId + 0..n."
+ },
+ "exit_door": {
+  "object": {
+   "entity": 1811110,
+   "in_msb": true,
+   "msb_type": "Object",
+   "msb_name": "o8544_0000",
+   "model": "o8544",
+   "position_msb": [
+    3.186,
+    198.078,
+    -33.415
+   ],
+   "position_runtime": [
+    3.186,
+    198.078,
+    33.415
+   ]
+  },
+  "obj_act_id": 11810110,
+  "obj_act_param": 8544,
+  "requirement": {
+   "kind": "goods",
+   "id": 2011
+  },
+  "pass_flag": 11810110,
+  "prompt": {
+   "fmg": "Event_text",
+   "id": 10010400,
+   "file": "msg/ENGLISH/menu.msgbnd.dcx"
+  },
+  "failed_message": {
+   "fmg": "Event_text",
+   "id": 10010163,
+   "file": "msg/ENGLISH/menu.msgbnd.dcx"
+  },
+  "after_open_dialog": {
+   "fmg": "Event_text",
+   "id": 10010870,
+   "file": "msg/ENGLISH/menu.msgbnd.dcx"
+  },
+  "opened_flag": 11810110,
+  "on_reload": "activation disabled, EndOfAnimation(1811110, 1)",
+  "provenance": {
+   "label": "INFERRED",
+   "sources": [
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810110",
+     "instruction": "ObjectActivated",
+     "evs_line": 660
+    },
+    {
+     "file": "map/MapStudio/m18_01_00_00.msb",
+     "record": "local:0e4c15fdd3"
+    },
+    {
+     "file": "param/GameParam/GameParam.parambnd.dcx",
+     "record": "ObjActParam[8544]"
+    }
+   ],
+   "evidence_label": "CONFIRMED",
+   "rule": "obj_act_default_param"
+  }
+ },
+ "exit_trigger": {
+  "event": 11810000,
+  "region": {
+   "entity": 1812000,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:a89304cff0",
+   "position_msb": [
+    3.5,
+    210.0,
+    -96.0
+   ],
+   "position_runtime": [
+    3.5,
+    210.0,
+    96.0
+   ],
+   "shape": {
+    "box": {
+     "width": 5.0,
+     "depth": 10.0,
+     "height": 5.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "sequence": [
+   {
+    "cutscene": 180125
+   },
+   {
+    "cutscene": 100225,
+    "game_map": "FIRELINK_SHRINE",
+    "move_to_region": 1022100
+   },
+   {
+    "enable_flag": 11810000
+   },
+   {
+    "respawn_point": 1022960
+   },
+   {
+    "save": true
+   },
+   {
+    "achievement": 28
+   }
+  ],
+  "boss_backread": "DisableBackread(1810800) before the cutscenes; re-enabled if 16 is off",
+  "requires_boss_defeat_in_event": false,
+  "provenance": {
+   "label": "CONFIRMED",
+   "sources": [
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810000",
+     "instruction": "CharacterInsideRegion",
+     "evs_line": 547
+    },
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810000",
+     "instruction": "PlayCutscene",
+     "evs_line": 552
+    },
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810000",
+     "instruction": "PlayCutscene",
+     "evs_line": 553
+    },
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810000",
+     "instruction": "EnableFlag",
+     "evs_line": 558
+    },
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810000",
+     "instruction": "SetRespawnPoint",
+     "evs_line": 559
+    }
+   ],
+   "assumptions": [
+    "the event itself does not test flag 16; reaching region 1812000 through door 1811110 is a reading of the map layout (INFERRED, see progression areas)"
+   ]
+  }
+ },
+ "return_nest": {
+  "event": 11810150,
+  "region": {
+   "entity": 1812001,
+   "in_msb": true,
+   "msb_type": "Region",
+   "msb_name": "local:8681a2242e",
+   "position_msb": [
+    2.67,
+    212.0,
+    -96.18
+   ],
+   "position_runtime": [
+    2.67,
+    212.0,
+    96.18
+   ],
+   "shape": {
+    "box": {
+     "width": 2.0,
+     "depth": 2.0,
+     "height": 2.0
+    }
+   },
+   "rotation_msb": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "object": {
+   "entity": 1811300,
+   "in_msb": true,
+   "msb_type": "Object",
+   "msb_name": "o8550",
+   "model": "o8550",
+   "position_msb": [
+    2.738,
+    212.681,
+    -95.834
+   ],
+   "position_runtime": [
+    2.738,
+    212.681,
+    95.834
+   ]
+  },
+  "requires": [
+   11810000
+  ],
+  "cutscenes": [
+   180126,
+   100226
+  ],
+  "move_to_region": 1022121,
+  "scope": "out of scope (travel to Firelink Shrine)",
+  "provenance": {
+   "label": "CONFIRMED",
+   "sources": [
+    {
+     "file": "event/m18_01_00_00.emevd.dcx",
+     "record": "event 11810150",
+     "instruction": "ActionButton",
+     "evs_line": 574
+    }
+   ]
+  }
+ },
+ "after_exit": [
+  {
+   "event": 11810350,
+   "effect": "return-visit characters and the Peculiar Doll treasure (1811650) enabled; first-visit characters and the cell key corpse (1811600) disabled; 11810211 off",
+   "started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810350",
+      "instruction": "FlagDisabled",
+      "evs_line": 925
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810220,
+   "effect": "floor collapse at region 1812400 (hall) becomes possible",
+   "started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810220",
+      "instruction": "FlagEnabled",
+      "evs_line": 837
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810531,
+   "effect": "Hollow Oscar 6024 enabled if Oscar died (1073)",
+   "started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810531",
+      "instruction": "FlagEnabled",
+      "evs_line": 1129
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810320,
+   "effect": "Stray Demon 1810810 loses invincibility",
+   "started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810320",
+      "instruction": "FlagEnabled",
+      "evs_line": 855
+     }
+    ]
+   }
+  },
+  {
+   "event": 11815090,
+   "effect": "would enable character 1810900 while BlackWorldTendency > 50; the event is never started and 1810900 is not in the MSB, so it has no effect",
+   "started": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815090",
+      "instruction": "FlagEnabled",
+      "evs_line": 228
+     }
+    ]
+   }
+  },
+  {
+   "event": 11810150,
+   "effect": "crow nest object 1811300 enabled; action button at 1812001 returns to Firelink Shrine",
+   "started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810150",
+      "instruction": "FlagDisabled",
+      "evs_line": 567
+     }
+    ]
+   }
+  },
+  {
+   "event": 0,
+   "effect": "Stray Demon fight events start on load only when 11810000 is on",
+   "started": true,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 0",
+      "instruction": "FlagDisabled",
+      "evs_line": 144
+     }
+    ]
+   }
+  }
+ ],
+ "out_of_scope": [
+  "Firelink Shrine (m10_02) regions 1022100, 1022121 and respawn 1022960 are not in this MSB"
+ ]
+}

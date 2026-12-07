@@ -1,0 +1,147 @@
+#include "game_runtime.h"
+namespace ds::runtime {
+using namespace ds::app;
+bool GameRuntime::beginCrowTransfer(bool arrival) {
+    return beginCrowScene(arrival?100225:180125);
+}
+bool GameRuntime::beginCrowScene(uint32_t scene) {
+    renderer.waitIdle();
+    renderer.beginFrame();renderer.drawFade(1.0f);renderer.endFrame();renderer.waitIdle();
+    // A crow camera replaces the gameplay view. Release its streamed geometry
+    // before loading the pose cache: total free linear RAM can be sufficient
+    // while those blobs leave no contiguous space for a 3.9/5.4 MB DCA file.
+    // unloadAll retains scene metadata, collision, actors and progression.
+    const uint32_t previous_geometry=map_.scene.geometryBytes();
+    map_.scene.unloadAll();
+    renderer.waitIdle(); // SceneBackend defers GPU buffer/texture releases.
+    logf("crow preparation: reclaimed_geometry=%lu linear_free=%lu normal_used=%lu",
+         (unsigned long)previous_geometry,(unsigned long)linearSpaceFree(),
+         (unsigned long)mallinfo().uordblks);
+    char directory[224],path[256];
+    snprintf(directory,sizeof(directory),"%s/cinematics/c3510",map_.map_dir);
+    snprintf(path,sizeof(path),"%s/c3510.dsa",directory);
+    const CharacterData* crest=nullptr;
+    for(int i=0;i<map_.actors.model_count;++i)
+        if(!strcmp(map_.actors.models[i].name,"n6270"))crest=&map_.actors.models[i].data;
+    bool nest_ready=true;
+    const char* failed_stage="player binding";
+    LoadError load_error=LoadError::None;
+    if(scene==180130) {
+        snprintf(path,sizeof(path),"%s/cinematics/o8550/o8550.dsa",map_.map_dir);
+        char textures[224];snprintf(textures,sizeof(textures),"%s/cinematics/o8550",map_.map_dir);
+        failed_stage="nest DSA";
+        load_error=loadCharacter(path,&map_.crow_nest_data);
+        nest_ready=load_error==LoadError::None;
+        if(nest_ready) {failed_stage="nest GPU";nest_ready=renderer.loadCharacter(map_.crow_nest_data,textures,&map_.crow_nest_gpu);}
+    }
+    snprintf(path,sizeof(path),"%s/c3510.dsa",directory);
+    bool ready=game_mode && map_.actors.player_model>=0 && nest_ready;
+    if(ready) {failed_stage="crow DSA";load_error=loadCharacter(path,&map_.crow_data);ready=load_error==LoadError::None;}
+    if(ready) {failed_stage="crow GPU";ready=renderer.loadCharacter(map_.crow_data,directory,&map_.crow_gpu);}
+    if(ready) {failed_stage="source playback";ready=map_.crow_transfer.startScene(map_.map_dir,scene,
+        &map_.actors.models[map_.actors.player_model].data,&map_.crow_data,crest,map_.cameras,
+        scene==180130?&map_.crow_nest_data:nullptr);}
+    if(!ready) {
+        logf("crow scene=%lu unavailable stage=%s load_error=%u: %s; source state retained",
+             (unsigned long)scene,failed_stage,unsigned(load_error),map_.crow_transfer.error());
+        map_.crow_transfer.shutdown(map_.cameras);renderer.freeCharacter(&map_.crow_gpu);freeCharacter(&map_.crow_data);
+        renderer.freeCharacter(&map_.crow_nest_gpu);freeCharacter(&map_.crow_nest_data);
+        // A rejected destination must still leave the current map drawable.
+        follow.reset(player.position(),player.yaw(),&cameraCollision());preloadMap();fade_in=kFadeIn;
+        return false;
+    }
+    paused=false;opening_handoff=false;fixed_clock.reset();combat_input.clear();releaseLock(LockLoss::Reset);
+    pending_roll=pending_jump=b_tracking=b_jump_press=false;bow_aim.reset();ui.clearDialogue();
+    map_.actors.sound_count=0;
+    logf("crow scene=%lu start cut=%lu duration=%.3f pose_bytes=%lu crow_gpu=%lu; gameplay suspended",
+         (unsigned long)map_.crow_transfer.scene(),(unsigned long)map_.crow_transfer.cut(),map_.crow_transfer.duration(),
+         (unsigned long)map_.crow_transfer.residentBytes(),(unsigned long)map_.crow_gpu.gpu_bytes);
+    logf("crow memory scene=%lu normal_used=%lu linear_free=%lu vram_free=%lu nest_gpu=%lu player_checkpoint=%lu",
+         (unsigned long)scene,(unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree(),
+         (unsigned long)vramSpaceFree(),(unsigned long)map_.crow_nest_gpu.gpu_bytes,(unsigned long)active_respawn_entity);
+    // Same current-view streaming preloader; no second map or cinematic rendering pipeline.
+    preloadMap();frame_start=ticks();
+    return true;
+}
+void GameRuntime::finishCrowTransfer() {
+    const uint32_t scene=map_.crow_transfer.scene();
+    const bool completed=map_.crow_transfer.state()==CrowTransfer::State::Finished;
+    logf("crow scene=%lu finish status=%u reason=%s",(unsigned long)map_.crow_transfer.scene(),
+         unsigned(map_.crow_transfer.state()),map_.crow_transfer.error());
+    renderer.waitIdle();
+    for(uint32_t voice=0;voice<map_.sound_backend.voiceCount();++voice)map_.sound_backend.stop(voice);
+    map_.audio.update();
+    map_.crow_transfer.shutdown(map_.cameras);renderer.freeCharacter(&map_.crow_gpu);freeCharacter(&map_.crow_data);
+    renderer.freeCharacter(&map_.crow_nest_gpu);freeCharacter(&map_.crow_nest_data);
+    logf("crow released scene=%lu pose_bytes=%lu crow_gpu=%lu nest_gpu=%lu normal_used=%lu linear_free=%lu",
+         (unsigned long)scene,(unsigned long)map_.crow_transfer.residentBytes(),(unsigned long)map_.crow_gpu.gpu_bytes,
+         (unsigned long)map_.crow_nest_gpu.gpu_bytes,(unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree());
+    map_.scfg.geometry_budget=gameplay_geometry_budget;
+    fixed_clock.reset();combat_input.clear();frame_start=ticks();
+    if(scene==180125 || scene==100230 || scene==180126) {
+        map_.crow_nest.abort(player);
+        if(completed) {
+            saveProgression(true);persistent_.map_transfer_before_=persistent_.progression;
+            persistent_.crow_return_arrival_=scene==180125?100225:scene==100230?180130:100226;
+            const char* destination=world_maps::name(scene==100230?world_maps::Asylum:world_maps::Firelink);
+            const uint32_t region=scene==180125?1022960:scene==100230?1812110:1022121;
+            if(maps_ && persistent_.player_.canTravel() &&
+               maps_->requestTransition(destination,region,player.position(),player.yaw())) {
+                logf("crow return: source transport queued scene=%lu destination=%s region=%lu checkpoint=%lu",
+                     (unsigned long)scene,destination,(unsigned long)region,(unsigned long)active_respawn_entity);
+                return;
+            }
+            persistent_.crow_return_arrival_=0;
+        }
+        follow.reset(player.position(),player.yaw(),&cameraCollision());preloadMap();fade_in=kFadeIn;
+        logf("crow return: departure failed; progression and departure anchor preserved");return;
+    }
+    if(scene==100225 || scene==180130 || scene==100226) {
+        if(completed && scene!=100225)map_.crow_completed_scene=scene;
+        follow.reset(player.position(),player.yaw(),&cameraCollision());preloadMap();fade_in=kFadeIn;
+        logf("crow return: arrival scene=%lu completed=%u position=(%.4f %.4f %.4f) yaw=%.6f checkpoint=%lu",
+             (unsigned long)scene,unsigned(completed),player.position().x,player.position().y,player.position().z,
+             player.yaw(),(unsigned long)active_respawn_entity);
+        return;
+    }
+}
+void GameRuntime::drawCrowTransfer(Frame& f) {
+    for(unsigned i=0;i<4;++i) {
+        const auto& pose=map_.crow_transfer.pose(i);if(!pose.visible)continue;
+        const CharacterGpu* gpu=&map_.crow_gpu;
+        if(i==0)gpu=&map_.actors.models[map_.actors.player_model].gpu;
+        if(i==2)for(int j=0;j<map_.actors.model_count;++j)
+            if(&map_.actors.models[j].data==pose.model)gpu=&map_.actors.models[j].gpu;
+        if(i==3)gpu=&map_.crow_nest_gpu;
+        CharacterDisplayMask mask=0;
+        if(i==0)mask=playerAppearanceMask(equipmentDisplayMask(persistent_.progression),
+                                         persistent_.progression.human());
+        renderer.drawCharacter(*gpu,pose.skin,transformMatrix(pose.root),f.eye,f.camera_view,
+                               map_.scene.data().envs[f.env].sh,mask,&rstats);
+    }
+}
+void GameRuntime::updateCrowNest(Frame& f) {
+    if(map_.crow_completed_scene) {
+        if(map_.crow_completed_scene==180130 && !persistent_.progression.setFlag(11020000))
+            logf("crow return: completion flag storage failed");
+        logf("crow return: source completion boundary scene=%lu flag11020000=%u; checkpoint retained=%lu",
+             (unsigned long)map_.crow_completed_scene,unsigned(persistent_.progression.flag(11020000)),
+             (unsigned long)active_respawn_entity);
+        map_.crow_completed_scene=0;saveProgression(true);
+    }
+    auto& nest=map_.crow_nest;const auto before=nest.phase();
+    const uint32_t map=world_maps::id(cfg.map);
+    const bool gameplay_ui=!ui.menuOpen() && !ui.dialogueActive() && !map_.bonfire_menu.active();
+    const bool a=gameplay_ui && (f.down&KEY_A)!=0;
+    if(nest.busy()) {nest.tick(f.dt,a,persistent_.progression,player);f.down&=~KEY_A;}
+    else if(a && nest.available(map,persistent_.progression,player)) {
+        if(nest.interact(map,persistent_.progression,player)) {
+            f.down&=~KEY_A;combat_input.clear();releaseLock(LockLoss::Reset);
+        }
+    }
+    map_.crow_nest_hint=gameplay_ui && (nest.available(map,persistent_.progression,player) || nest.phase()==CrowNest::Phase::Wait);
+    if(before!=nest.phase())logf("crow nest event map=%lu phase=%u->%u action=%lu time=%.4f temporary11025060=%u A=%u position=(%.4f %.4f %.4f)",
+        (unsigned long)map,unsigned(before),unsigned(nest.phase()),(unsigned long)player.actionClipId(),
+        player.actionClipTime(),unsigned(nest.temporaryFlag()),unsigned(a),player.position().x,player.position().y,player.position().z);
+}
+}

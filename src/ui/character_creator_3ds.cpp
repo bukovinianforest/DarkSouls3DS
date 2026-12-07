@@ -1,0 +1,132 @@
+#include "character_creator_3ds.h"
+#include "app/input_devices_3ds.h"
+#include "ui_renderer_3ds.h"
+#include "engine/renderer/renderer.h"
+#include "engine/anim/animation.h"
+#include "gameplay/character/player_appearance.h"
+#include "gameplay/combat/equipment_combat.h"
+#include "app/app_log.h"
+#include <3ds.h>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <malloc.h>
+namespace ds::ui {
+namespace {
+// One renderer, one actor, one animation instance. No Scene streaming or gameplay runtime.
+struct Preview {
+    Renderer& renderer;
+    CharacterData data{};CharacterGpu gpu{};AnimationSystem animation;AnimHandle handle{};
+    SceneData empty{};dsf::MapInfo backdrop{};
+    unsigned loads=0;uint32_t peak=0;
+    explicit Preview(Renderer& r):renderer(r){}
+    void clear() {
+        renderer.waitIdle();animation.shutdown();handle={};renderer.freeCharacter(&gpu);freeCharacter(&data);
+    }
+    ~Preview(){clear();renderer.clearCharacterKeyLight();renderer.setSourceTone({});renderer.unbindScene();
+        ds::app::logf("creation preview released actors=0 animation_owned=%lu data=%lu gpu=%lu loads=%u peak_owned=%lu linear_free=%lu",
+            (unsigned long)animation.memory().total(),(unsigned long)data.size,(unsigned long)gpu.gpu_bytes,loads,(unsigned long)peak,(unsigned long)linearSpaceFree());}
+    bool initialize() {
+        std::snprintf(backdrop.map_id,sizeof(backdrop.map_id),"preview");
+        backdrop.fog_color[0]=.055f;backdrop.fog_color[1]=.065f;backdrop.fog_color[2]=.080f;
+        empty.info=&backdrop;RenderSettings settings;settings.fog=false;settings.fovy_deg=35;
+        renderer.setSourceTone({});return renderer.bindScene(&empty,"",settings);
+    }
+    bool load(const char* root,unsigned hair,uint16_t face) {
+        clear();char dir[256],path[300];
+        int n=std::snprintf(dir,sizeof(dir),"%s/ui/creator/hair%u",root,hair);
+        if(n<0||n>=int(sizeof(dir)))return false;
+        char filename[40];if(!gameplay::playerAppearanceFile(filename,sizeof(filename),0,face))return false;
+        std::snprintf(path,sizeof(path),"%s/%s.dsa",dir,filename);
+        if(loadCharacter(path,&data)!=LoadError::None || !renderer.loadCharacter(data,dir,&gpu)) {clear();return false;}
+        // A grey fallback is not a valid character-creation preview.
+        for(unsigned i=0;i<data.texture_count;++i)if(!gpu.tex_ok[i]){clear();return false;}
+        AnimSystemConfig cfg;cfg.max_instances=1;cfg.max_models=1;cfg.event_capacity=32;
+        if(!animation.init(cfg)){clear();return false;}
+        int model=animation.registerModel(&data),idle=animation.findClip(model,0);
+        handle=animation.create(model);AnimPlayParams p;p.loop=AnimLoop::Loop;
+        if(idle<0 || !animation.play(handle,idle,p)){clear();return false;}
+        animation.setLodInput(handle,true,240);++loads;
+        const uint32_t owned=data.size+gpu.gpu_bytes+animation.memory().total();if(owned>peak)peak=owned;
+        ds::app::logf("creation preview hair=%u idle=0 data=%lu gpu=%lu animation=%lu owned=%lu peak=%lu linear_free=%lu heap_used=%lu",
+            hair,(unsigned long)data.size,(unsigned long)gpu.gpu_bytes,(unsigned long)animation.memory().total(),
+            (unsigned long)owned,(unsigned long)peak,(unsigned long)linearSpaceFree(),(unsigned long)mallinfo().uordblks);
+        return true;
+    }
+    bool supports(uint16_t source_class) const {
+        const auto* profile=gameplay::creation_source::profile(source_class);if(!profile)return false;
+        uint64_t bits=0;for(unsigned i=0;i<data.material_count;++i)if(data.materials[i].reserved && data.materials[i].reserved<=64)bits|=1ull<<(data.materials[i].reserved-1);
+        uint64_t required=gameplay::equipmentDisplayMask(profile->weapon,profile->shield)&~kCharacterMaskEnabled;
+        for(auto id:profile->armor)required|=1ull<<gameplay::creation_source::armorBit(id);
+        return (bits&required)==required;
+    }
+    void draw(const CharacterCreator& menu,float dt) {
+        animation.update(dt);animation.evaluate();AnimEvent events[32];animation.takeEvents(events,32);
+        const Vec3 eye(0,menu.closeup()?1.65f:1.0f,menu.closeup()?1.05f:3.6f);
+        // Renderer SH order is directional XYZ, constant W (shader dph).
+        const float sh[3][4]={{0,.08f,0,.65f},{0,.08f,0,.65f},{0,.08f,0,.65f}};
+        const float direction[]={-.4f,.65f,.6f},color[]={.35f,.34f,.32f};renderer.setCharacterKeyLight(direction,color);
+        const auto& profile=*gameplay::creation_source::profile(menu.draft().source_class);
+        uint64_t gear=gameplay::equipmentDisplayMask(profile.weapon,profile.shield);
+        for(unsigned i=0;i<4;++i)if(i || menu.helmet())gear|=1ull<<gameplay::creation_source::armorBit(profile.armor[i]);
+        RenderStats stats{};renderer.drawCharacter(gpu,animation.skinMatrices(handle),Vec3(0,0,0),menu.yaw(),eye,0,0,sh,
+            gameplay::playerAppearanceMask(gear,true),&stats);
+    }
+};
+}
+CreationResult runCharacterCreator3ds(Renderer& renderer,UiRenderer3ds& ui,const char* root,
+    gameplay::CharacterDraft* draft,float autoexit,char* error,size_t cap,app::InputDevices* devices) {
+    std::unique_ptr<CharacterCreator> menu(new(std::nothrow) CharacterCreator());
+    if(!menu){std::snprintf(error,cap,"Character menu allocation failed. Old progress preserved.");return CreationResult::Error;}
+    UiSkin skin;char skin_path[256];
+    std::snprintf(skin_path,sizeof(skin_path),"%s/ui/ui_original.dsu",root);
+    if(skin.loadFile(skin_path)!=SkinError::None || !menu->setSkin(skin)) {
+        std::snprintf(error,cap,"Original character menu assets unavailable. Old progress preserved.");
+        return CreationResult::Error;
+    }
+    renderer.waitIdle();
+    if(!ui.setSkin(&skin)) {
+        std::snprintf(error,cap,"Character menu texture upload failed. Old progress preserved.");
+        return CreationResult::Error;
+    }
+    skin.releasePageData();
+    struct SkinCleanup {Renderer& r;UiRenderer3ds& ui;~SkinCleanup(){r.waitIdle();ui.setSkin(nullptr);}} skin_cleanup{renderer,ui};
+    ds::app::logf("creation source UI file=%s resident=%lu linear=%lu pages=%lu",skin_path,
+        (unsigned long)skin.residentBytes(),(unsigned long)ui.stats().skin_linear_bytes,(unsigned long)skin.pageCount());
+    Preview preview(renderer);
+    const bool context_ready=preview.initialize();
+    bool ready=context_ready && preview.load(root,0,menu->draft().face);
+    if(!ready){std::snprintf(error,cap,"Character assets unavailable. Cancel to preserve your old progress.");menu->error(error);}
+    unsigned hair=0;uint16_t face=menu->draft().face;const u64 start=svcGetSystemTick();u64 previous=start;
+    hidScanInput();
+    while(aptMainLoop()) {
+        if(aptCheckHomePressRejected())return CreationResult::Quit;
+        app::DeviceInput keys;if(devices)keys=devices->scan();else{hidScanInput();keys.down=hidKeysDown();keys.held=hidKeysHeld();}
+        const u32 down=keys.down,held=keys.held;
+        if((held&(KEY_SELECT|KEY_START))==(KEY_SELECT|KEY_START))return CreationResult::Cancel;
+        const u64 now=svcGetSystemTick();float dt=float(double(now-previous)/SYSCLOCK_ARM11);previous=now;if(dt>.1f)dt=.1f;
+        if(autoexit>0&&double(now-start)/SYSCLOCK_ARM11>=autoexit)return CreationResult::Cancel;
+        TitleInput input{};input.up=down&KEY_DUP;input.down=down&KEY_DDOWN;input.left=down&KEY_DLEFT;input.right=down&KEY_DRIGHT;
+        input.accept=down&KEY_A;input.back=down&KEY_B;input.touch=down&KEY_TOUCH;
+        if(input.touch){touchPosition p;hidTouchRead(&p);input.touch_x=p.px;input.touch_y=p.py;}
+        if(held&KEY_L)menu->rotate(-dt*1.6f);
+        if(held&KEY_R)menu->rotate(dt*1.6f);
+        const auto result=menu->update(input);
+        if(menu->draft().hair!=hair || menu->draft().face!=face) {
+            hair=menu->draft().hair;face=menu->draft().face;
+            ready=context_ready && preview.load(root,hair,face);
+            if(!ready){
+                std::snprintf(error,cap,"Appearance unavailable. Choose another style or cancel. Old progress preserved.");menu->error(error);
+            }
+            previous=svcGetSystemTick();
+        }
+        if(result==CreationResult::Confirm){if(ready && preview.supports(menu->draft().source_class)){if(draft)*draft=menu->draft();return result;}menu->error(error);}
+        if(result==CreationResult::Cancel)return result;
+        if(ready && !preview.supports(menu->draft().source_class))menu->error("Class outfit unavailable. Choose another class or cancel. Old progress preserved.");
+        renderer.beginFrame();if(ready && preview.supports(menu->draft().source_class))preview.draw(*menu,dt);renderer.finishWorld();
+        ui.renderOverlay(menu->upper());ui.renderLowerOverlay(menu->lower());renderer.endFrame();
+    }
+    return CreationResult::Cancel;
+}
+}

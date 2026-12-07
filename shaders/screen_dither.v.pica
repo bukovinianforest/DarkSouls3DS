@@ -1,0 +1,23 @@
+; GPU-only colour resolve. Input and output use the existing tilted framebuffer axes.
+; Sample the 240x400 subrectangle of a 256x512 texture at pixel centres.
+.constf constants(1.0, 0.0, -0.5, 0.5)
+.constf scales(0.46875, 0.390625, 15.0, 25.0)
+.out position position
+.out color color
+.out tc0 texcoord0
+.out tc1 texcoord1
+.proc main
+    mov r0, constants.yyyy
+    mov r0.xy, v0
+    mov r0.z, constants.z
+    mov r0.w, constants.x
+    mov position, r0
+    mov color, constants.xxxx
+    add r0.xy, constants.xx, v0
+    mov r1, constants.yyyy
+    mul r1.xy, scales.xy, r0.xy
+    mov tc0, r1
+    mul r1.xy, scales.zw, r0.xy
+    mov tc1, r1
+    end
+.end

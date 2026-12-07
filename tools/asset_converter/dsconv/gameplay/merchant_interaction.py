@@ -1,0 +1,105 @@
+"""Pinned merchant range guards and the native Talk query8 arithmetic contract."""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import re
+import struct
+from . import dialogue_data as D, native_damage
+from .sources import Sources
+
+PROGRAMS = {
+    101623: '8989951c8260cbddd069ff4a0542d3860ab4fb3bbe4ff9569d67278fbf0f3bee',
+    102624: '568883d7ebc302cbda88e60510fe4798d1e1407a90134b7f780f2d1154d11828',
+}
+WITNESSES = (
+    ('query_dispatch', 0x4d8090, 0x4d8102, '2571ea747f04ce610e900a531e7499908811d96aa5da1adeaed938986b0f1fdc'),
+    ('query8_case', 0x4d8496, 0x4d84c4, '8a2aaacfd8d589372c595d41ffb08094c5a43644dacdb551984d901f96def11d'),
+    ('query8', 0x4da1a0, 0x4da3c0, 'f994e54e32b9e418cf5b139c9489c3037b53893b625095bbb2d95062f87fd304'),
+    ('distance', 0x4d9fa0, 0x4da03f, '3c6e9cd408dc4cdc96a2cf8a86c70121631a6c2c8f2f726e87b0e99a447d25d2'),
+    ('player', 0x372850, 0x372868, '2e9f605cfd31d9180fd5ef7ea3f7d6092696e65ddcba31ba2c8fd7128c870ce6'),
+    ('position', 0x31f920, 0x31f93b, '035cb736c3f2afcf935fd3152cd59ab93852f013b0b2408c96c65d8d51126538'),
+    ('forward', 0x31fe40, 0x31fe59, '631b53128f22969d44e238f4b92be540a578d9422c17aaf18deb4f6737cbd494'),
+    ('forward_thunk', 0x2da5cb9, 0x2da5cd1, '6650c7285aa0fce6956d2fcb03dd43bc0b836ae96e872dc62db33065be439f90'),
+    ('forward_return', 0x2f1d30b, 0x2f1d323, 'd98390be7a4db64136766eb8239f97d45f911abda1c015ef841d20938545d132'),
+    ('forward_transform', 0x37af90, 0x37afd5, '4f8c2ec47adf1adf2f3a91a36fce66383028d69502d21a61e239cf83bf6221c8'),
+    ('rotation', 0x193720, 0x1937cc, 'ea82eb0c3894d3e05f9d274e6e8a7c7c8cce7beb525212a04bb98a5bb31e164e'),
+    ('sin_cos', 0x1938f0, 0x193a46, 'cf0dfbd2dbf067ff8a2473683dcb1abc0e7261c102bc61301321721fc1b8d258'),
+)
+
+
+def native_source(path):
+    _, _, raw = native_damage.read_supported(path)
+    witnesses = []
+    for name, start, end, expected in WITNESSES:
+        digest = hashlib.sha256(raw(start, end-start)).hexdigest()
+        if digest != expected:
+            raise ValueError(f'unreviewed merchant query witness: {name}')
+        witnesses.append(dict(name=name, rva=start, end_rva=end, sha256=digest))
+    if struct.unpack('<I', raw(0x4d9bd0+8*4, 4))[0] != 0x4d8496:
+        raise ValueError('unreviewed Talk query8 dispatch')
+    scale = struct.unpack('<f', raw(0x12af43c, 4))[0]
+    if scale != 57.295780181884766:
+        raise ValueError('unreviewed Talk query8 scale')
+    return dict(executable_sha256=native_damage.SUPPORTED_SHA256, witnesses=witnesses,
+                metric_scale=scale, direction='normalize(self_position - player_position)',
+                forward='player negative transform-Z column; zero extra Y rotation',
+                metric='(1 - ((forward.x*d.x + d.y*d.y) + forward.z*d.z))*scale',
+                zero_direction_metric=scale, scope='Talk query1/8, not acos or NPC facing')
+
+
+def bound(script, states, operator):
+    values = set()
+    for state in states:
+        found = set()
+        for transition in script.states[state].transitions:
+            distance = re.search(r'GetDistanceToPlayer\(\) '+operator+r' (\d+)', transition.condition)
+            metric = re.search(r'GetRelativeAngleBetweenPlayerAndSelf\(\) '+operator+r' (\d+)', transition.condition)
+            if distance and metric:
+                found.add((int(distance[1]), int(metric[1])))
+        if len(found) != 1:
+            raise ValueError(f'unreviewed merchant guard at state{state}')
+        values.update(found)
+    if len(values) != 1:
+        raise ValueError('merchant states have different range guards')
+    return next(iter(values))
+
+
+def extract(game):
+    src = Sources.open(game)
+    native = native_source(src.path('DarkSoulsRemastered.exe'))
+    profiles = []
+    for map_id, talk, entity, entry, menu, shop, speech in (
+        ('m10_01_00_00', 101623, 6230, 19, 6, 4, (1,15,16,29,31,35,38,41,43,47,48,49,55,57,59,71,73)),
+        ('m10_02_00_00', 102624, 6240, 17, 5, 3, (14,27,52,39,40,43,44,45)),
+    ):
+        script = D.load_talk_scripts(src, map_id)[talk]
+        if hashlib.sha256(script.esp.encode()).hexdigest() != PROGRAMS[talk]:
+            raise ValueError('merchant Talk program changed; review range guards')
+        start, start_metric = bound(script, [entry], '<=')
+        spoken, stop_metric = bound(script, speech, '>')
+        menu_range, menu_metric = bound(script, [menu], '>')
+        shop_range, shop_metric = bound(script, [shop], '>')
+        if stop_metric != menu_metric or stop_metric != shop_metric:
+            raise ValueError('merchant stage metrics differ')
+        profiles.append(dict(entity=entity, talk=talk, start=start, speech=spoken,
+                             menu=menu_range, shop=shop_range, start_metric=start_metric,
+                             stop_metric=stop_metric, supported_spoken_states=list(speech)))
+    return dict(schema=1, native=native, profiles=profiles, sources=src.manifest())
+
+
+def header(data):
+    text='// Generated by dsconv.gameplay.merchant_interaction. Numeric source contract.\n#pragma once\nnamespace ds::gameplay::talk_geometry_source {\n'
+    text+='struct Range { float start,speech,menu,shop,start_metric,stop_metric; };\n'
+    text+=f"constexpr float kMetricScale={data['native']['metric_scale']:.15f}f;\n"
+    for name, row in zip(('Male','Female'), data['profiles']):
+        text+=f'constexpr Range k{name}={{'+','.join(str(row[k]) for k in ('start','speech','menu','shop','start_metric','stop_metric'))+'};\n'
+    return text+'}\n'
+
+
+if __name__ == '__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('game',type=Path);p.add_argument('out',type=Path);p.add_argument('header',type=Path)
+    a=p.parse_args();data=extract(a.game);a.out.mkdir(parents=True,exist_ok=True)
+    (a.out/'source.json').write_text(json.dumps(data,indent=2)+'\n');a.header.write_text(header(data))
+    print('Merchant range/query source verified; generated numeric contract')

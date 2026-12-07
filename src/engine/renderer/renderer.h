@@ -1,0 +1,301 @@
+// PICA200 renderer (citro3d): one vertex shader, four fragment-combiner setups, state-sorted batches.
+#pragma once
+
+#include <3ds.h>
+#include <citro3d.h>
+
+#include <cstdint>
+#include "geometry_allocation_trace.h"
+#include "../platform/linear_memory_observer.h"
+
+#include "../anim/character.h"
+#include "../math3d.h"
+#include "../scene/scene.h"
+#include "fog_curve.h"
+#include "render_debug.h"
+#include "texture_cache.h"
+#include "render_style.h"
+#include "render_settings.h"
+#include "screen_dither_3ds.h"
+#include "stereo_view.h"
+
+namespace dsl {
+struct LightZone;  // src/lighting/lighting_types.h
+}  // namespace dsl
+
+namespace ds {
+
+class LightingSystem;  // src/lighting (optional source lighting); the engine only borrows it
+
+enum class SceneDrawPass : uint8_t { All, Opaque, Transparent };
+
+struct RenderStats {
+    uint32_t draw_calls = 0;
+    uint32_t triangles = 0;
+    uint32_t vertices = 0;
+    uint32_t texture_binds = 0;
+    uint32_t matrix_uploads = 0;
+    uint32_t state_changes = 0;
+    uint32_t buffer_setups = 0;
+    uint32_t char_draws = 0;
+    uint32_t char_triangles = 0;
+    uint32_t invalid_draws = 0;
+};
+
+// GPU copy of a character: vertex/index data in linear memory and its textures.
+struct CharacterGpu {
+    const CharacterData* data = nullptr;
+    uint8_t* vdat = nullptr;
+    C3D_Tex* textures = nullptr;
+    uint8_t* tex_ok = nullptr;          // 1: loaded and owned here, 2: shared from a texture donor
+    uint32_t gpu_bytes = 0;
+    uint64_t* material_ids = nullptr; // CPU source keys; owned/freed with this GPU upload
+};
+
+class Renderer : public SceneBackend {
+public:
+    // rgb565: 16-bit colour buffer (half the fill/transfer bandwidth of RGBA8, slight banding).
+    bool init(bool rgb565 = false);
+    bool init(bool rgb565, const RenderStyleSettings& style, bool source_tone=false);
+    void setSourceTone(const SourceTone& tone){tone_=tone.supported()?tone:SourceTone();}
+    void shutdown();
+
+    bool bindScene(const SceneData* scene, const char* texture_dir, const RenderSettings& settings);
+    // Vertical field of view used from the next draw on (e.g. the active Camera API camera).
+    void setFov(float fovy_deg) { settings_.fovy_deg = fovy_deg; }
+    float fov() const { return settings_.fovy_deg; }
+    const Mat4& lastWorldView()const{return last_world_view_;}
+    float lastWorldFov()const{return last_world_fov_;}
+    void unbindScene();
+
+    // Returns the time (ms) spent blocked in C3D_FrameBegin waiting for the previous GPU frame/vsync.
+    float beginFrame();
+    void setStereoSlider(float slider) { stereo_half_=stereoHalfSeparation(slider); }
+    float stereoHalf() const { return stereo_half_; }
+    unsigned eyeCount() const { return stereo_half_>0 ? 2u : 1u; }
+    // Finish the left eye without swapping the display, then wait before
+    // reusing the same render target, command buffer and dynamic vertex buffers.
+    float beginRightEye();
+    void drawScene(const Scene& scene, const DrawList& list, const Vec3& eye, float yaw, float pitch,
+                   const float sh[3][4], RenderStats* stats);
+    // Optional split lets characters/effects precede world transparency. All retains the old API.
+    // Transparent adds counters; All/Opaque start a new RenderStats sample.
+    void drawScene(const Scene& scene, const DrawList& list, const Mat4& view, const float sh[3][4], RenderStats* stats,
+                   SceneDrawPass pass=SceneDrawPass::All);
+    void endFrame();
+    // Resolve PSX scene colour before the upper HUD; idempotent, no-op in Standard.
+    // endFrame also resolves when a caller has no HUD (e.g. the graphics preview).
+    void finishWorld(RenderStats* stats=nullptr);
+
+    // Characters (skinned on the PICA200). Draw after drawScene, before endFrame.
+    // texture_donor (a loaded character, its directory donor_dir): a texture with the same entry
+    // whose .t3x file holds the same bytes uses the donor's GPU texture (tex_ok 2) instead of a
+    // second copy. The donor deletes it, so free this character first or together with the donor.
+    bool loadCharacter(const CharacterData& c, const char* dir, CharacterGpu* out,
+                       const CharacterGpu* texture_donor = nullptr, const char* donor_dir = nullptr);
+    void freeCharacter(CharacterGpu* g);
+    // `skin` = per-bone skin matrices from evaluatePose; world = translate(pos) * rotateY(yaw).
+    // disp_mask: NpcParam modelDispMask | 0x80000000 (0 = draw every part); parts are materials whose
+    // reserved field holds 1 + mask bit.
+    void drawCharacter(const CharacterGpu& g, const Mat34* skin, const Vec3& pos, float yaw, const Vec3& eye,
+                       float cam_yaw, float cam_pitch, const float sh[3][4], CharacterDisplayMask disp_mask, RenderStats* stats);
+    // Same with a full world matrix (translate * rotate * uniform scale), e.g. CharDrawItem::world.
+    void drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat34& world, const Vec3& eye, float cam_yaw,
+                       float cam_pitch, const float sh[3][4], CharacterDisplayMask disp_mask, RenderStats* stats);
+    void drawCharacter(const CharacterGpu& g, const Mat34* skin, const Vec3& pos, float yaw, const Vec3& eye,
+                       const Mat4& view, const float sh[3][4], CharacterDisplayMask disp_mask, RenderStats* stats);
+    void drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat34& world, const Vec3& eye,
+                       const Mat4& view, const float sh[3][4], CharacterDisplayMask disp_mask, RenderStats* stats);
+    // Optional key light for the following drawCharacter calls (src/lighting): colour * max(0, n.L), added
+    // to the SH per vertex. `dir` is world space, unit, towards the light. Without one (the default, or
+    // after clearCharacterKeyLight) characters are lit exactly as before: SH only.
+    void setCharacterKeyLight(const float dir[3], const float color[3]);
+    void clearCharacterKeyLight();
+    // Optional fog overrides (src/lighting): the world's (drawScene) and the characters' (drawCharacter;
+    // nullptr: the world's). The pointers are read during the draws of this frame; the LUT is rebuilt only
+    // when an override's revision changes. nullptr, nullptr = the renderer's own fog (RenderSettings).
+    void setFogOverride(const FogOverride* world, const FogOverride* characters);
+    // Optional DSL world-part bindings. Allocates/cache-builds once per map;
+    // the caller retains LightingSystem until unbindScene/setWorldLighting(nullptr).
+    bool setWorldLighting(const LightingSystem* lighting);
+    void enableWorldLighting(bool enabled) { world_lighting_enabled_=enabled; }
+    // Darkens the whole view towards black by `alpha` (0..1): draw last, before endFrame (death fade).
+    void drawFade(float alpha);
+    // Waits for outstanding GPU work (empty frame) and releases deferred memory; used before shutdown.
+    void waitIdle();
+    // Between frames: waits until the GPU has finished the frames already handed to it, as
+    // beginFrame and a texture copy outside a frame do; returns the wait in ms (0 without the
+    // citro3d queue hook, see citro3d_queue_3ds.h).
+    float waitGpu();
+    // Opt-in early GPU start (config submit_split). citro3d hands a frame's commands to the GPU only
+    // in C3D_FrameEnd, so the CPU submission and the GPU execution of one frame never overlap. With
+    // draws > 0, the opaque world pass is split off every `draws` draw calls (at most
+    // kMaxSubmitSplits times) and citro3d's GX queue is started at the first split, so the GPU draws
+    // while the CPU still submits. The CPU data cache is flushed as C3D_FrameEnd(0) would flush it,
+    // before the GPU starts and again before the rest of the frame. 0 (the default) keeps citro3d's
+    // behaviour. Returns false and stays off when the queue is unavailable (see citro3d_queue_3ds.h)
+    // or the screen dither is active. While on, C3D_GetDrawingTime covers only the work after
+    // C3D_FrameEnd.
+    static constexpr uint32_t kMaxSubmitSplits = 12;  // citro3d's GX queue holds 32 entries per frame
+    bool setSubmitSplit(uint32_t draws);
+    uint32_t submitSplit() const { return submit_split_draws_; }
+    // World draws (drawScene) that change only textures, the vertex buffer and vertex uniforms write
+    // citro3d's own command words directly (citro3d_fast_draw_3ds.h): same GPU commands, less ARM11 time.
+    // 0 = always through citro3d. 1 = on. 2 = on, and every drawScene pass also runs through citro3d
+    // first and compares the two command streams word for word and citro3d's state after them
+    // (diagnostic, about twice the submit time; passes split by setSubmitSplit are not compared; see
+    // fastSubmitStats). Only the 3DS executable with the reviewed citro3d archive has the shortcut:
+    // returns the mode in effect (0 when unavailable).
+    int setFastSubmit(int mode);
+    int fastSubmit() const { return fast_submit_; }
+    // Since setFastSubmit: world draws, how many took the shortcut, and (fast_submit=2) the comparison.
+    struct FastSubmitStats {
+        uint64_t draws = 0, fast_draws = 0, checked_words = 0;
+        uint32_t checked_passes = 0, mismatched_passes = 0;
+        uint32_t first_bad_pass = 0, first_bad_draw = 0, first_bad_word = 0;  // first mismatching pass (1-based)
+        uint32_t first_bad_value[2] = {};                                     // citro3d's word, the shortcut's
+        // citro3d state after the pass (Citro3dFastDraw::compareState): passes that differ, the first one
+        uint32_t state_mismatched_passes = 0, first_state_pass = 0, first_state_offset = 0;
+    };
+    const FastSubmitStats& fastSubmitStats() const { return fast_stats_; }
+
+    // SceneBackend
+    void* allocGeometry(uint32_t size) override;
+    bool geometryPendingRelease(uint32_t cell,int lod,uint32_t size) const override {
+        if(!deferred_count_)return false;
+        const bool waited=allocation_wait_trace_.observedThisOrPreviousFrame(cell,lod,allocation_frame_);
+        if(waited)return false;
+        return shouldDeferGeometry(size,deferred_count_,observeLinearMemory(),waited);
+    }
+    uint32_t geometryCapacity() const override {
+        const auto memory=observeLinearMemory();
+        return memory.complete?memory.largest:~uint32_t(0);
+    }
+    bool geometryReleaseBlocks(void* const* blobs,uint32_t count,uint32_t* blocks) const override {
+        return observeLinearReleaseBlocks(blobs,count,blocks);
+    }
+    void freeGeometry(void* p) override;
+    void geometryWritten(void* p, uint32_t size) override;
+    void geometryEvent(ResourceOp op,uint32_t cell,int lod,void* p,uint32_t size) override;
+    const ResourceTrace& resources()const{return resource_trace_;}
+    bool acquireTexture(uint32_t index) override { return textures_.acquire(index); }
+    void releaseTexture(uint32_t index) override { textures_.release(index); }
+    bool texturePending(uint32_t index) const override { return textures_.importPending(index); }
+    bool textureReady(uint32_t index) const override { return textures_.ready(index); }
+    bool holdTexture(uint32_t index) override { return textures_.hold(index); }
+    bool beginTextureRead(uint32_t index, TextureRead* read) override { return textures_.beginBackgroundRead(index, read); }
+    void finishTextureRead(uint32_t index, bool ok, uint32_t bytes, bool used_fallback) override {
+        textures_.finishBackgroundRead(index, ok, bytes, used_fallback);
+    }
+
+    TextureCache& textures() { return textures_; }
+    const TextureCache& textures() const { return textures_; }
+    uint32_t geometryBytes() const { return geometry_bytes_; }
+    uint32_t geometryAllocFailures() const { return alloc_failures_; }
+    const GeometryAllocationTrace& geometryFailures() const { return allocation_trace_; }
+    const GeometryAllocationTrace& geometryWaits() const { return allocation_wait_trace_; }
+    uint32_t geometryCapacitySkips() const { return capacity_skips_; }
+    const RenderSettings& settings() const { return settings_; }
+    renderlab::Owner& tuning(){return tuning_;}
+    const renderlab::Owner& tuning()const{return tuning_;}
+    uint64_t worldMaterialKey(uint32_t index)const{return scene_&&index<scene_->material_count&&material_ids_?material_ids_[index]:0;}
+    const RenderStyleSettings& style() const { return style_; }
+    const FogOverride* worldFogOverride()const{return fog_world_;}
+    uint32_t missingStyleTextures()const{return missing_style_textures_+textures_.missingStyleTextures();}
+    void setFog(bool on) { settings_.fog = on; }
+    // Development builds only. False means the build contains no diagnostic overrides.
+    bool setDiagnostics(const RenderDebugSettings& settings);
+
+private:
+    void setupTexEnv(int type);
+    void setupAttribs(int vertex_format);
+    void drawSceneList(const Scene& scene, const DrawList& list, const Mat4& view, const float sh[3][4], RenderStats* stats,
+                       SceneDrawPass pass, bool fast);
+    void setupFog();
+    void bindFog(const FogOverride* o, C3D_FogLut* lut, uint32_t* built, const FogOverride** built_ptr, bool set_color);
+    void flushDeferred();
+    void refreshTuning(bool changed);
+    void splitSubmit();
+    void rebuildWorldFog();
+    uint32_t fallbackFogColor()const;
+    static uint32_t packFogColor(const float color[3]);  // C3D_FogColor layout 0xBBGGRR
+    void bindRgbGain(float gain);
+
+    C3D_RenderTarget* target_ = nullptr;
+    float stereo_half_=0;
+    void beginEye(bool right);
+    DVLB_s* dvlb_ = nullptr;
+    shaderProgram_s program_{};
+    int loc_mvp_ = -1, loc_uv_ = -1, loc_sh_[3] = {-1, -1, -1};
+    int loc_world_key_dir_=-1,loc_world_key_color_=-1;
+    const LightingSystem* world_lighting_=nullptr;
+    bool world_lighting_enabled_=true;
+    const dsl::LightZone** world_zones_=nullptr;
+    struct WorldFogCache { C3D_FogLut lut,background_lut; uint32_t color=0; bool active=false; };
+    WorldFogCache* world_fogs_=nullptr;
+    uint32_t world_fog_count_=0;
+    DVLB_s* skin_dvlb_ = nullptr;
+    shaderProgram_s skin_program_{};
+    int sk_mvp_ = -1, sk_uv_ = -1, sk_sh_[3] = {-1, -1, -1}, sk_dqs_ = -1, sk_dqo_ = -1, sk_bones_ = -1;
+    int sk_key_ = -1;
+    C3D_FogLut fog_lut_;
+    // lighting overrides (all off by default)
+    bool has_key_ = false;
+    float key_dir_[3] = {0, 0, 0}, key_color_[3] = {0, 0, 0};
+    const FogOverride* fog_world_ = nullptr;
+    const FogOverride* fog_chars_ = nullptr;
+    C3D_FogLut fog_world_lut_, fog_chars_lut_;
+    uint32_t fog_world_rev_ = 0, fog_chars_rev_ = 0;
+    const FogOverride* fog_world_built_ = nullptr;
+    const FogOverride* fog_chars_built_ = nullptr;
+    bool fog_color_overridden_ = false;  // the GPU fog colour is an override's, not the scene's
+    int16_t* fade_quad_ = nullptr;  // linear memory: 4 corners in clip space (short4)
+    TextureCache textures_;
+    const SceneData* scene_ = nullptr;
+    RenderSettings settings_;
+    renderlab::Owner tuning_;
+    uint64_t* material_ids_=nullptr;
+    renderlab::MaterialState* material_states_=nullptr;
+    const FogOverride* tune_world_source_=nullptr;
+    const FogOverride* tune_char_source_=nullptr;
+    const FogOverride* tune_world_built_=nullptr;
+    const FogOverride* tune_char_built_=nullptr;
+    uint32_t tune_world_rev_=~0u,tune_char_rev_=~0u;
+    FogOverride tuned_world_,tuned_chars_,tuned_fallback_;
+#if DS_RENDER_DIAGNOSTICS
+    RenderDebugSettings debug_;
+#endif
+    uint32_t geometry_bytes_ = 0;
+    uint32_t alloc_failures_ = 0;
+    uint32_t allocation_frame_ = 0;
+    GeometryAllocationTrace allocation_trace_;
+    GeometryAllocationTrace allocation_wait_trace_;
+    uint32_t capacity_skips_=0;
+    ResourceTrace resource_trace_;
+    Mat4 last_world_view_{};
+    float last_world_fov_=0;
+    // Blobs freed by the scene while the GPU may still read the previous frame's command list;
+    // released after C3D_FrameBegin has waited for the GPU.
+    void** deferred_geometry_ = nullptr;   // capacity 2 * cell_count (each blob freed at most once per frame)
+    uint32_t deferred_capacity_ = 0, deferred_count_ = 0;
+    bool c3d_ready_ = false;
+    uint32_t submit_split_draws_ = 0, submit_draws_ = 0;  // setSubmitSplit; draws since the last split
+    uint8_t submit_splits_ = 0;                            // this frame
+    bool submit_early_ = false;                            // this frame's GX queue is already running
+    bool fast_layout_ok_ = false;                          // citro3d accepted by Citro3dFastDraw::verifyLayout
+    int fast_submit_ = 0;                                  // setFastSubmit
+    uint32_t fast_draws_ = 0, list_draws_ = 0;             // last drawSceneList: shortcut draws, all draws
+    FastSubmitStats fast_stats_;
+    bool rgb565_ = false;
+    RenderStyleSettings style_;
+    ScreenDither screen_dither_;
+    SourceTone tone_;
+    int loc_snap_=-1;
+    FogOverride style_world_,style_chars_,style_fallback_;
+    const FogOverride* source_world_=nullptr;
+    const FogOverride* source_chars_=nullptr;
+    uint32_t source_world_rev_=~0u,source_chars_rev_=~0u;
+    uint32_t missing_style_textures_=0;
+};
+
+}  // namespace ds

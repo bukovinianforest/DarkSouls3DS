@@ -1,0 +1,368 @@
+#include "game_runtime.h"
+namespace ds::runtime {
+using namespace ds::app;
+void GameRuntime::render(Frame& frame_state) {
+    // --- render ---------------------------------------------------------------------------
+    if (map_.lighting_on) {
+        map_.lighting.update(frame_state.part, frame_state.dt);
+        renderer.setFogOverride(map_.lighting.worldFog(), map_.lighting.characterFog());
+        renderer.setSourceTone(map_.lighting.sourceTone());
+    }
+    // A texture read that this frame's streaming update saw finish is imported here
+    // (StreamConfig::defer_texture_imports): its copy waits for the GPU's previous frame, as
+    // beginFrame does, instead of holding up the frame's CPU work after the update. The GPU wait
+    // counts as wait_ms, the import itself as stream_ms.
+    float import_wait = 0.0f;
+    if (map_.scene.textureImportReady()) {
+        import_wait = renderer.waitGpu();
+        map_.scene.finishTextureImport(&map_.sstats, ticks, kTicksPerMs);
+    }
+    frame_state.wait_ms= import_wait + renderer.beginFrame();
+    // As beginFrame's deferred geometry: the previous frame, the last to draw a unit that
+    // slept in this frame's update, has completed here.
+    releaseResidencyGpu(&map_.actors, &renderer);
+    captureRenderLab();
+    // These explicitly isolated movie scenarios capture an already presented
+    // source pose. Wall time includes SD preparation and can otherwise capture
+    // the final gameplay buffer before the movie's first submitted frame.
+    const bool crow_capture=cfg.dev_crow_input==1 || cfg.dev_crow_input==2 || (cfg.dev_crow_input==6 && world_maps::id(cfg.map)==world_maps::Asylum);
+    const bool world_capture=cfg.dev_crow_input==6 && world_maps::id(cfg.map)==world_maps::Firelink;
+    const bool burg_world_capture=cfg.dev_burg_input==40;
+    const bool tower_capture=TaurusTowerInput::enabled(cfg.dev_burg_input);
+    const bool victory_capture=BurgInputTest::victory(cfg.dev_burg_input);
+    const bool critical_capture=BurgInputTest::combatFixture(cfg.dev_burg_input);
+    const bool moveset_capture=BurgInputTest::movesetFixture(cfg.dev_burg_input);
+    bool moveset_pose=false;
+    if(moveset_capture && map_.actors.player_model>=0){
+        const auto& data=map_.actors.models[map_.actors.player_model].data;const uint32_t id=player.actionClipId();const int index=animationIndex(data,id);
+        const float time=index>=0?player.actionClipTime()*data.anims[index].duration:0;
+        const auto* kick=moveset_source::kick(id);
+        float hit_start=0,hit_end=0;const bool hit_bound=index>=0 && attackWindow(data,index,&hit_start,&hit_end);
+        moveset_pose=kick?time>=kick->start+.04f && time<kick->end:
+            (id==233600 || id==234600)?hit_bound && time>=hit_start+.02f && time<hit_end:
+            cfg.dev_burg_input==55?(id>=234000 && id<=234002 && player.actionClipTime()>.25f):
+            cfg.dev_burg_input==66?id==233001 && player.actionClipTime()>.25f:
+            cfg.dev_burg_input==67?player.state()==CharacterState::Rolling && player.stateTime()>.1f:false;
+        if(cfg.dev_burg_input==59 || cfg.dev_burg_input==64)moveset_pose=development_.moveset_input.phase()>=2;
+        if(cfg.dev_burg_input==57)moveset_pose&=development_.moveset_input.guardImpactObserved();
+        moveset_pose|=development_.moveset_input.failed() || development_.moveset_input.complete();
+    }
+    const bool capture_due=victory_capture ? (development_.victory_input.captureReady() || development_.victory_input.failed())
+                           : tower_capture ? (development_.tower_input.captureReady() || development_.tower_input.failed())
+                           : burg_world_capture ? (development_.burg_world_input.complete() || development_.burg_world_input.failed())
+                           : critical_capture ? (map_.actors.critical.active()?map_.actors.critical.clock.time>=1.0f:
+                               ((player.actionClipId()==233500 || player.actionClipId()==233900) && player.actionClipTime()>=.15f) ||
+                               development_.critical_seconds>=8.f)
+                           : moveset_capture ? moveset_pose
+                           : crow_capture ? (map_.crow_transfer.active() && map_.crow_transfer.time()>=2.0f)
+                           : world_capture ? persistent_.crow_return_input_.world().complete()
+                                           : msSince(run_start)>=cfg.screenshot_after*1000.0f;
+    if (!screenshot_attempted && cfg.screenshot_after > 0.0f && capture_due) {
+        screenshot_attempted = true;
+        screenshot_saved = snapshotScreens(&screenshot);
+        if(crow_capture)logf("crow native capture: scene=%lu source_time=%.6f; previous submitted frame",
+                            (unsigned long)map_.crow_transfer.scene(),map_.crow_transfer.time());
+        if(world_capture)logf("crow ordinary route native capture: actual nest reached; previous submitted frame");
+        if(burg_world_capture)logf("Burg ordinary route native capture: complete=%u failed=%u reason=%s; previous submitted frame",
+            unsigned(development_.burg_world_input.complete()),unsigned(development_.burg_world_input.failed()),development_.burg_world_input.reason());
+        if(tower_capture)logf("Taurus tower native capture: landed=%u failed=%u reason=%s; previous submitted frame",
+            unsigned(development_.tower_input.captureReady()),unsigned(development_.tower_input.failed()),development_.tower_input.reason());
+        if(moveset_capture)logf("moveset native capture: mode=%d clip=%lu action_time=%.6f state=%u SP=%.6f phase=%u failed=%u; previous submitted frame",cfg.dev_burg_input,(unsigned long)player.actionClipId(),player.actionClipTime(),unsigned(player.state()),player.stamina(),development_.moveset_input.phase(),unsigned(development_.moveset_input.failed()));
+        // Snapshot reads the previously submitted display buffer, not this frame's moving camera.
+        const auto& v=renderer.lastWorldView();
+        logf("screenshot previous world view: fovy=%.9g near=%.9g far=%.9g matrix=%.9g,%.9g,%.9g,%.9g;%.9g,%.9g,%.9g,%.9g;%.9g,%.9g,%.9g,%.9g;%.9g,%.9g,%.9g,%.9g",
+            renderer.lastWorldFov(),renderer.settings().znear,renderer.settings().zfar,
+            v.m[0][0],v.m[0][1],v.m[0][2],v.m[0][3],v.m[1][0],v.m[1][1],v.m[1][2],v.m[1][3],
+            v.m[2][0],v.m[2][1],v.m[2][2],v.m[2][3],v.m[3][0],v.m[3][1],v.m[3][2],v.m[3][3]);
+        logf("screenshot capture: %s (both display buffers copied; file output deferred to shutdown)",
+             screenshot_saved ? "buffered" : "failed");
+    }
+    frame_state.t0 = ticks();
+    const auto& body=player.settings();
+    const auto& projection=renderer.settings();
+    const bool was_player_hidden=local_player_visibility.hidden();
+    const bool draw_local_player=local_player_visibility.update(
+        game_mode && !frame_state.active_camera && !map_.crow_transfer.active(),
+        frame_state.eye,player.position(),body.radius,body.height,projection.znear,
+        projection.fovy_deg,400.0f/240.0f,follow.settings().probe_radius);
+    if(was_player_hidden!=local_player_visibility.hidden())
+        logf("local player presentation: frame=%lu hidden=%u eye=(%.5f %.5f %.5f) feet=(%.5f %.5f %.5f) distance=%.5f",
+             (unsigned long)frame,unsigned(local_player_visibility.hidden()),frame_state.eye.x,frame_state.eye.y,frame_state.eye.z,
+             player.position().x,player.position().y,player.position().z,follow.collisionDistance());
+    if(map_.surfaces_ready)map_.surfaces.advance(paused ? 0.0f : frame_state.dt);
+    frame_state.ui_upper_ms=0;
+    frame_state.cmdbuf=0;
+    RenderStats total{};
+    for(unsigned eye=0;eye<renderer.eyeCount();++eye) {
+        if(eye)frame_state.wait_ms+=renderer.beginRightEye();
+        renderEye(frame_state,draw_local_player,eye==0);
+        frame_state.cmdbuf=std::max(frame_state.cmdbuf,C3D_GetCmdBufUsage());
+        total.draw_calls+=rstats.draw_calls;
+        total.triangles+=rstats.triangles;
+        total.vertices+=rstats.vertices;
+        total.texture_binds+=rstats.texture_binds;
+        total.matrix_uploads+=rstats.matrix_uploads;
+        total.state_changes+=rstats.state_changes;
+        total.buffer_setups+=rstats.buffer_setups;
+        total.char_draws+=rstats.char_draws;
+        total.char_triangles+=rstats.char_triangles;
+        total.invalid_draws+=rstats.invalid_draws;
+    }
+    rstats=total;
+    if (ui_active && !map_.crow_transfer.active()) {
+        uint64_t ui_t0 = ticks();
+        if(!renderLabOpen())frame_state.ui_lower_drawn = ui_renderer.renderLowerScreen(ui) ? 1u : 0u;
+        frame_state.ui_lower_ms = msSince(ui_t0);
+    }
+    if(ui_active && map_.crow_transfer.active()) {
+        // Clear through the existing lower-screen backend; no stale inventory during a movie.
+        ds::ui::DrawCmd command{};ds::ui::UiDrawList black;
+        black.attach({&command,1,nullptr,0,nullptr,0});black.rect(0,0,320,240,0xff000000u);
+        ui_renderer.renderLowerOverlay(black);
+    }
+    frame_state.cmdbuf=std::max(frame_state.cmdbuf,C3D_GetCmdBufUsage());
+    drawRenderLab(frame_state);
+    renderer.endFrame();
+    finishRenderLabFrame();
+    frame_state.submit_ms= msSince(frame_state.t0);
+
+}
+
+void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool primary) {
+    // Per character: the zone's source lighting + torches + key light, or the scene SH as before.
+    lighting::CharacterLight char_light;
+    auto charSh = [&](const Vec3& feet, bool boss) -> const float(*)[4] {
+        if (map_.lighting_on && map_.lighting.characterLight(feet + Vec3(0, boss ? 2.5f : 0.9f, 0), map_.scene.data().envs[frame_state.env].sh,
+                                                   &char_light)) {
+            renderer.setCharacterKeyLight(char_light.key_dir, char_light.key_color);
+            return char_light.sh;
+        }
+        renderer.clearCharacterKeyLight();
+        return map_.scene.data().envs[frame_state.env].sh;
+    };
+    const Mat4 render_view=(frame_state.active_camera || renderLabFrozen()) ? frame_state.camera_view : viewMatrix(frame_state.eye,frame_state.view_yaw,frame_state.view_pitch);
+    const FogOverride* surface_fog=renderer.worldFogOverride();
+    renderer.drawScene(map_.scene,map_.dl,render_view,map_.scene.data().envs[frame_state.env].sh,&rstats,SceneDrawPass::Opaque);
+    if(map_.surfaces_ready && cfg.contact_shadows && game_mode && !map_.crow_transfer.active()) {
+        ds::visuals::ShadowCaster casters[ds::visuals::SurfaceEffects::kMaxShadows];
+        float distance[ds::visuals::SurfaceEffects::kMaxShadows]{};uint32_t count=0;
+        if(player.health()>0)casters[count++]={player.position(),ds::visuals::SurfaceEffects::kHumanoidShadowRadius};
+        const uint32_t player_count=count;
+        auto addCaster=[&](const Vec3& feet,float radius) {
+            const float d=length(feet-frame_state.eye);if(d>18)return;
+            uint32_t at=count;
+            while(at>player_count && d<distance[at-1])--at;
+            if(at>=ds::visuals::SurfaceEffects::kMaxShadows)return;
+            if(count<ds::visuals::SurfaceEffects::kMaxShadows)++count;
+            for(uint32_t j=count-1;j>at;--j){casters[j]=casters[j-1];distance[j]=distance[j-1];}
+            casters[at]={feet,radius};distance[at]=d;
+        };
+        for(int i=0;i<map_.actors.actor_count;++i) {
+            const auto& actor=map_.actors.actors[i];
+            if(!actor.aliveForGameplay() || !map_.actors.world.onScreen(actor.ch))continue;
+            const char* name=map_.actors.models[actor.model].name;
+            if(strncmp(name,"c",1) || actor.progression_key==0)continue;
+            addCaster(actorFeet(&map_.actors,i),!strcmp(name,"c2232") ? 1.5f : ds::visuals::SurfaceEffects::kHumanoidShadowRadius);
+        }
+        if(map_.actors.asylum_boss_spawned && map_.actors.asylum_boss_controller.hp()>0 &&
+           map_.actors.world.onScreen(map_.actors.asylum_boss.handle()))addCaster(map_.actors.asylum_boss.feet(),1.5f);
+        map_.surfaces.drawShadows(casters,count,map_.col_query,map_.coll,render_view,frame_state.vp,renderer.settings(),surface_fog,
+                             map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
+    }
+    {
+        CharDrawItem items[kMaxWorldInstances];
+        // Map props remain drawable even in camera-only playback or if REMO actor loading fails.
+        uint32_t n = map_.actors.world.buildDrawList(items, kMaxWorldInstances);
+        for (uint32_t k = 0; k < n; k++) {
+            for (int mi = 0; mi < map_.actors.model_count; mi++)
+                if (map_.actors.models[mi].world_model == items[k].model) {
+                    if(map_.crow_transfer.active() && map_.crow_transfer.scene()==100225 && !strcmp(map_.actors.models[mi].name,"n6270"))continue;
+                    const Mat34& w = items[k].world;
+                    // Knight attachment bits are an offline packing convention, independent
+                    // of NPC source display masks. Other c0000 instances retain their outfit.
+                    CharacterDisplayMask display_mask=!strcmp(map_.actors.models[mi].name,"c0000")
+                        ? knightNpcDisplayMask(items[k].disp_mask) : items[k].disp_mask;
+                    if (!strcmp(map_.actors.models[mi].name, "c0000")) {
+                        // REMO player/corpse parts follow the player form. Oscar and other
+                        // source c0000 NPCs keep their human face independently of the player.
+                        bool player_instance = false;
+                        for (const auto& slot : map_.extra_remo_actors)
+                            if (slot.player_appearance && slot.skin && slot.skin == items[k].skin)
+                                player_instance = true;
+                        if(player_instance)display_mask=equipmentDisplayMask(persistent_.progression);
+                        display_mask = playerAppearanceMask(display_mask, !player_instance || persistent_.progression.human());
+                    }
+                    const float(*sh)[4] = charSh(Vec3(w.m[0][3], w.m[1][3], w.m[2][3]), mi == map_.actors.asylum_boss_model);
+                    if (frame_state.active_camera)
+                        renderer.drawCharacter(map_.actors.models[mi].gpu, items[k].skin, items[k].world, frame_state.eye,
+                                               frame_state.camera_view, sh, display_mask, &rstats);
+                    else
+                        renderer.drawCharacter(map_.actors.models[mi].gpu, items[k].skin, items[k].world, frame_state.eye,
+                                               frame_state.view_yaw, frame_state.view_pitch, sh, display_mask, &rstats);
+                }
+        }
+    }
+    if(map_.crow_transfer.active())drawCrowTransfer(frame_state);
+    if (game_mode && !map_.crow_transfer.active() && draw_local_player) {
+        const Model& m = map_.actors.models[map_.actors.player_model];
+        CharacterDisplayMask equipment_mask=equipmentDisplayMask(persistent_.progression,persistent_.progression.weapon()==bow_source::kWeapon || persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
+        if (!strcmp(m.name, "c0000")) {
+            equipment_mask = playerAppearanceMask(equipment_mask, persistent_.progression.human());
+            if (!player_appearance_logged || rendered_player_human != persistent_.progression.human()) {
+                rendered_player_human = persistent_.progression.human();
+                player_appearance_logged = true;
+                logf("player appearance: %s, mask=%016llx frame=%lu",
+                     rendered_player_human ? "Human" : "Hollow", (unsigned long long)equipment_mask,
+                     (unsigned long)frame);
+            }
+        }
+        const float(*sh)[4] = charSh(player.position(), false);
+        // c2500 and c0000 forward locomotion is game -Z (runtime +Z); gameplay headings use runtime -Z.
+        if (frame_state.active_camera)
+            renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                   frame_state.camera_view, sh, equipment_mask, &rstats);
+        else
+            renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                   frame_state.view_yaw, frame_state.view_pitch, sh, equipment_mask, &rstats);
+    }
+    if(map_.surfaces_ready && cfg.water)
+        map_.surfaces.drawWater(render_view,frame_state.vp,renderer.settings(),surface_fog,map_.scene.data().info->fog_color,
+                           map_.scene.data().envs[frame_state.env].sh,renderer.textures().dummy(),&rstats);
+    if(map_.surfaces_ready && map_.lighting_on) {
+        uint32_t lit=0;
+        for(uint32_t i=0;i<map_.light_data.flame_count;++i)
+            if(persistent_.progression.flag(map_.light_data.flames[i].lit_flag))lit|=1u<<i;
+        // Compose map and encounter emitters into the existing single bounded
+        // pass. One GPU-buffer upload avoids reusing its storage twice in a frame.
+        dsl::FlameRecord flames[dsl::kMaxFlames];
+        unsigned count=std::min(map_.light_data.flame_count,dsl::kMaxFlames);
+        for(unsigned i=0;i<count;++i)flames[i]=map_.light_data.flames[i];
+        if(count && map_.actors.hellkite_fire.active())for(unsigned i=0;i<map_.actors.hellkite_flame_count && count<dsl::kMaxFlames;++i) {
+            auto& f=flames[count];f=map_.light_data.flames[0];
+            const auto& p=map_.actors.hellkite_flames[i];f.pos[0]=p.x;f.pos[1]=p.y;f.pos[2]=p.z;
+            // Presentation policy: upright fire rises from the source path
+            // height. Subtracting the damage radius buried half the atlas in
+            // the bridge. A two-diameter billboard makes this reused bonfire
+            // atlas readable as a breath wave; the damage sphere is unchanged.
+            const float diameter=2*map_.actors.hellkite_fire.profile().radius;
+            f.width=f.height=2*diameter;f.entity=1011060;lit|=1u<<count++;
+        }
+        // Burg burning corpses: the source draws entity-less MSB VFX 100101/100102, multi-texture
+        // FFX the port does not interpret. Presentation policy: the bonfire atlas rises from each
+        // VFX region point, one hazard-sphere diameter wide and tall, always lit.
+        if(count && map_.actors.burg_fire_owner>=0)for(const auto& h:gameplay::burg_fire::kHazards) {
+            if(count>=dsl::kMaxFlames)break;
+            auto& f=flames[count];f=map_.light_data.flames[0];
+            f.pos[0]=h.flame.x;f.pos[1]=h.flame.y;f.pos[2]=h.flame.z;
+            f.width=f.height=2*h.radius;f.entity=h.object;lit|=1u<<count++;
+        }
+        map_.surfaces.drawBonfires(flames,count,lit,render_view,frame_state.vp,
+                                  renderer.settings(),surface_fog,map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
+    }
+    if(primary && map_.surfaces_ready && game_mode && frame%300u==0) {
+        const auto& sf=map_.surfaces.frameInfo();const Vec3 feet=player.position();
+        logf("visual submit frame=%lu player=(%.3f %.3f %.3f) shadow_candidates=%lu supported=%lu ground_misses=%lu rejected_sectors=%lu shadow_vertices=%lu first_ground=(%.3f %.3f %.3f) alpha=%.3f water_patches=%lu shadow_queries=%lu clipped_rays=%lu receiver_overflows=%lu",
+             (unsigned long)frame,feet.x,feet.y,feet.z,(unsigned long)sf.shadow_candidates,
+             (unsigned long)sf.shadow_casters,(unsigned long)sf.shadow_ground_misses,
+             (unsigned long)sf.shadow_rejected_sectors,(unsigned long)sf.shadow_vertices,
+             sf.first_shadow_ground.x,sf.first_shadow_ground.y,sf.first_shadow_ground.z,
+             sf.first_shadow_alpha,(unsigned long)sf.water_patches,
+             (unsigned long)sf.shadow_queries,(unsigned long)sf.shadow_clipped_rays,(unsigned long)sf.shadow_receiver_overflows);
+    }
+    if(map_.surfaces_ready && game_mode)
+        map_.surfaces.drawProjectiles(map_.actors.projectiles,render_view,renderer.settings(),surface_fog,
+                                      map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
+    if(map_.surfaces_ready && game_mode) {
+        Mat34 hand{};const Mat34* held=nullptr;auto& a=map_.actors;
+        if(bomb_use.active() && bomb_use.style()==0 && a.player_model>=0 && a.scratch_model) { // Lob items only: no skull model
+            const auto& cd=a.models[a.player_model].data;
+            CharTransform t;t.position=player.position();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
+            const Mat34 world=transformMatrix(t);const PoseSource pose{nullptr,{},a.scratch_model};
+            for(unsigned i=0;i<cd.dummy_count;++i)if(cd.dummies[i].ref_id==17) {
+                Vec3 point;Mat34 bone;
+                if(pose.bone(cd.dummies[i].bone,&bone) && dummyWorldPosition(cd,i,pose,world,&point)) {
+                    hand=mul34(world,bone);hand.m[0][3]=point.x;hand.m[1][3]=point.y;hand.m[2][3]=point.z;held=&hand;
+                }
+                break;
+            }
+        }
+        map_.surfaces.drawBombs(a.projectiles,render_view,renderer.settings(),surface_fog,
+            map_.scene.data().info->fog_color,renderer.textures().dummy(),held,bomb_use.goods()==297?1:0,bomb_use.elapsed(),&rstats);
+    }
+    renderer.drawScene(map_.scene,map_.dl,render_view,map_.scene.data().envs[frame_state.env].sh,&rstats,SceneDrawPass::Transparent);
+    if(map_.surfaces_ready && game_mode && map_.surfaces.treasuresReady()) {
+        auto& a=map_.actors;
+        auto treasures=visuals::treasurePresentation(persistent_.progression,
+            a.starting_cell_corpse && a.world.visible(a.starting_cell_corpse));
+        for(unsigned j=0;j<treasures.count;++j) {
+            auto& point=treasures.points[j];if(!point.entity)continue;
+            for(int i=0;i<a.actor_count;++i) {
+                const auto& actor=a.actors[i];
+                if(actor.progression_key!=point.entity || !actor.dead || !a.world.visible(actor.ch) || actor.model<0)continue;
+                const auto& model=a.models[actor.model];Mat34 bone;
+                if(model.treasure_bone>=0 && a.world.boneWorldTransform(actor.ch,model.treasure_bone,&bone)) {
+                    const auto& p=model.treasure_local;
+                    point.position={bone.m[0][0]*p.x+bone.m[0][1]*p.y+bone.m[0][2]*p.z+bone.m[0][3],
+                        bone.m[1][0]*p.x+bone.m[1][1]*p.y+bone.m[1][2]*p.z+bone.m[1][3],
+                        bone.m[2][0]*p.x+bone.m[2][1]*p.y+bone.m[2][2]*p.z+bone.m[2][3]};
+                }
+                break;
+            }
+        }
+        const auto coating=playerCoatingFrame();
+        const auto& effect=persistent_.player_.effects().coating();
+        map_.surfaces.drawTreasures(treasures,render_view,renderer.settings(),surface_fog,
+            map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats,coating);
+        if(primary && cfg.combat_log && coating.count && frame%120u==0)
+            logf("coating visual goods=%lu weapon=%lu dummy206=%u age=%.6f first=(%.6f %.6f %.6f) frame=%lu",
+                (unsigned long)effect.goods,(unsigned long)effect.weapon,coating.count,coating.age,
+                coating.points[0].x,coating.points[0].y,coating.points[0].z,(unsigned long)frame);
+        if(primary && cfg.combat_log && frame%120u==0 && treasure_witnesses<16) {
+            ++treasure_witnesses;
+            logf("treasure witness frame=%lu map=%lu count=%u unsupported=%u overflow=%u recovery=%u saved_drops=%u",
+                (unsigned long)frame,(unsigned long)persistent_.progression.currentMap(),treasures.count,treasures.unsupported,
+                treasures.overflow,unsigned(persistent_.progression.recoveryOnCurrentMap()),unsigned(persistent_.progression.enemyLootCount()));
+            logf("treasure camera eye=(%.4f %.4f %.4f) feet=(%.4f %.4f %.4f) yaw=%.4f pitch=%.4f fov=%.4f",
+                 frame_state.eye.x,frame_state.eye.y,frame_state.eye.z,player.position().x,player.position().y,player.position().z,
+                 frame_state.view_yaw,frame_state.view_pitch,frame_state.view_fov);
+            for(unsigned j=0;j<treasures.count && j<3;++j){const auto& t=treasures.points[j];
+                logf("treasure anchor entity=%lu lot=%lu recovery=%u xyz=(%.5f %.5f %.5f)",
+                     (unsigned long)t.entity,(unsigned long)t.lot,unsigned(t.recovery),t.position.x,t.position.y,t.position.z);}
+
+        }
+    }
+    if(map_.surfaces_ready && game_mode) {
+        if(primary){frame_state.fog_gates={};map_module_.get().prepareVisuals(*this,frame_state);}
+        const auto& gates=frame_state.fog_gates;
+        map_.surfaces.drawGates(gates,render_view,renderer.settings(),surface_fog,
+            map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
+        if(primary && cfg.combat_log && gates.count && fog_witnesses<64 && frame%30u==0) {
+            ++fog_witnesses;const auto feet=player.position();
+            logf("fog witness frame=%lu eye=%.6f,%.6f,%.6f yaw=%.6f pitch=%.6f fov=%.3f feet=%.6f,%.6f,%.6f player_yaw=%.6f age=%.6f,%.6f enabled=%u,%u keys=%lu,%lu count=%u grounded=%u clip=%lu time=%.6f",
+                (unsigned long)frame,frame_state.eye.x,frame_state.eye.y,frame_state.eye.z,frame_state.view_yaw,frame_state.view_pitch,frame_state.view_fov,
+                feet.x,feet.y,feet.z,player.yaw(),map_.surfaces.gateAge(gates.instances[0].entity),map_.surfaces.gateAge(gates.instances[1].entity),
+                unsigned(gates.instances[0].enabled),unsigned(gates.instances[1].enabled),(unsigned long)gates.instances[0].entity,(unsigned long)gates.instances[1].entity,gates.count,
+                unsigned(player.grounded()),(unsigned long)player.actionClipId(),player.actionClipTime());
+        }
+    }
+    if(rstats.invalid_draws && (last_invalid_draw_report==~0u || frame-last_invalid_draw_report>=60u)) {
+        logf("renderer rejected invalid draw ranges: frame=%lu count=%lu",
+             (unsigned long)frame,(unsigned long)rstats.invalid_draws);
+        last_invalid_draw_report=frame;
+    }
+    if(game_mode && !map_.crow_transfer.active()) {
+        // Fade covers water, shadows, characters and transparency; HUD remains on top.
+        float fade = fade_in / kFadeIn;
+        if (dead_time >= 0)
+            fade = (dead_time - player.combatSettings().death_time - kDeathHold) / kDeathFade;
+        renderer.drawFade(fade);
+    }
+    renderer.clearCharacterKeyLight();
+    renderer.finishWorld(&rstats);
+    if (ui_active && !map_.crow_transfer.active()) {
+        uint64_t ui_t0 = ticks();
+        ui_renderer.renderUpperHud(ui);
+        frame_state.ui_upper_ms += msSince(ui_t0);
+    }
+}
+}

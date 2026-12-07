@@ -1,0 +1,56 @@
+// Generated from local DSR by dsconv.gameplay.player_bombs.
+#pragma once
+#include <cstdint>
+namespace ds::gameplay::bomb_source {
+constexpr uint32_t kClip=7550,kDummy=17;
+constexpr float kRelease=1.166666627f;
+// Goods animation type 3 (Lob) and 2 (Throw): c0000 ESD machine 1 states 4/3.
+struct Style { uint32_t clip,dummy; float release; };
+constexpr Style kStyles[]={
+{7550,17,1.166666627f},
+{7540,1,1.033333302f},
+};
+// lure: life of an unarmed child whose SpEffect is the lure (stateInfo 176); 0 = none.
+struct Item { uint32_t goods,bullet,child,attack; float speed,minimum,maximum,acceleration,gravity,range,lifetime,radius,pitch,blast,blast_max,spread,life,fire,stamina,poise; uint8_t level; bool unblockable; uint8_t style; float lure; };
+constexpr Item kItems[]={
+{292,110,111,1052,15.000000000f,15.000000000f,50.000000000f,-8.000000000f,12.000000000f,0.000000000f,4.000000000f,0.100000001f,5.000000000f,0.400000006f,1.399999976f,0.600000024f,0.600000024f,180.000000000f,30.000000000f,20.000000000f,2,false,0,0.000000000f},
+{297,115,116,1054,15.000000000f,15.000000000f,50.000000000f,-8.000000000f,12.000000000f,0.000000000f,4.000000000f,0.100000001f,5.000000000f,0.400000006f,1.399999976f,0.600000024f,0.600000024f,250.000000000f,30.000000000f,20.000000000f,3,false,0,0.000000000f},
+{294,120,121,0,15.000000000f,12.000000000f,50.000000000f,-8.000000000f,12.000000000f,0.000000000f,4.000000000f,0.079999998f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,5.000000000f,0.000000000f,0.000000000f,0.000000000f,0,false,1,5.000000000f},
+};
+inline const Item* item(uint32_t id) { for(const auto& x:kItems)if(x.goods==id)return &x;return nullptr; }
+struct Guard { uint32_t npc; float cut; };
+constexpr Guard kGuards[]={
+{120100,0.000000000f},
+{120101,0.000000000f},
+{223200,0.000000000f},
+{225000,0.000000000f},
+{250000,0.000000000f},
+{250020,0.000000000f},
+{250021,0.000000000f},
+{250022,0.000000000f},
+{250023,0.000000000f},
+{250024,0.000000000f},
+{250025,0.000000000f},
+{254000,45.000000000f},
+{254001,45.000000000f},
+{254002,0.000000000f},
+{254010,45.000000000f},
+{254011,45.000000000f},
+{254012,0.000000000f},
+{255000,80.000000000f},
+{255001,80.000000000f},
+{255002,80.000000000f},
+{255010,80.000000000f},
+{255030,80.000000000f},
+{255031,80.000000000f},
+{255032,80.000000000f},
+{255040,80.000000000f},
+{255041,80.000000000f},
+{255042,80.000000000f},
+{279000,85.000000000f},
+{279001,85.000000000f},
+{279070,85.000000000f},
+{346000,0.000000000f},
+};
+inline float fireGuard(uint32_t npc) { for(const auto& x:kGuards)if(x.npc==npc)return x.cut;return -1; }
+}

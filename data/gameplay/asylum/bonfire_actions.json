@@ -1,0 +1,76 @@
+{
+  "completion_gate": 11810000,
+  "curse_flag": 751,
+  "kindle_ritual": {
+    "animation": 7699,
+    "callback": "OnEvent_BonfireLvUp -> Util_RequestLevelUp",
+    "chunk_sha256": {
+      "0": "fc398d6ba358c4e8bef38c6c8002a9861fc8582371e7b70684d60ef57b7cfd37",
+      "1": "88ccaf0039dbdeb5a8089bff1e2a507274cff40f97c3bbb2ec5fc0efb55ca51e"
+    },
+    "commit_time": 3.6666667461395264,
+    "confidence": "VERIFIED",
+    "leave": 7702,
+    "note": "Source resets randomAnimOffset to 0 on Kindle. Other seated variants and FootIK are not emulated.",
+    "request": 10,
+    "seated": 7701,
+    "source": "eventCommon/global_event Lua_BonfireInjectAnim + a00 TAE7699 event231"
+  },
+  "max_level": 4,
+  "normal_max_level": 2,
+  "policy": {
+    "charges_per_level": 5,
+    "humanity_cost": 1,
+    "label": "INFERRED",
+    "note": "Explicit port rule: one counter Humanity and five charges per level. Reverse cost follows ChangePlayerStats; native Kindle/refill implementation has not been recovered."
+  },
+  "reverse_ritual": {
+    "animation": 7697,
+    "commit_time": 3.5,
+    "confidence": "VERIFIED",
+    "seated": 7701,
+    "seated_time": 6.299999952316284,
+    "source": "common EMEVD763 + t181000 states66/54"
+  },
+  "rite_flag": 257,
+  "sources": [
+    {
+      "file": "chr/c0000.anibnd.dcx",
+      "sha256": "b3c90bbbeeb836aaa3e535761188b1562606d160d04d47e1f368a058e2d43137"
+    },
+    {
+      "file": "event/common.emevd.dcx",
+      "sha256": "84758a6888d5ece12abed648b7390ff5427f9766ae66337c52df81d43347faa0"
+    },
+    {
+      "file": "msg/ENGLISH/item.msgbnd.dcx",
+      "sha256": "20193b611fdf087da4d7d098f9ff754b0bb59f636519c483ba7960f77cfbf691"
+    },
+    {
+      "file": "msg/ENGLISH/menu.msgbnd.dcx",
+      "sha256": "0c9d6c7e6a12bf4ad7ab68ec1fd31419651667e7521f52f267c782e85967627b"
+    },
+    {
+      "file": "script/eventCommon.luabnd.dcx",
+      "sha256": "d45e5c0cce6102195e89e725bfcecbe99d6d028289367484ba89ad8f0ce43816"
+    },
+    {
+      "file": "script/talk/m18_01_00_00.talkesdbnd.dcx",
+      "sha256": "500a6719a5a60df07397c8e955996716c2a0d172a174640f06b2db0b0e806094"
+    }
+  ],
+  "talk": 181000,
+  "text": {
+    "10010722": "No humanity",
+    "10010723": "Cannot kindle any further",
+    "10010724": "Cannot kindle further without the secret rite",
+    "10010725": "Cannot kindle while Hollowed",
+    "10010730": "You are not Hollow",
+    "10010731": "No humanity",
+    "10010732": "Offer humanity and reverse Hollowing?",
+    "10010736": "Cannot reverse Hollowing while cursed",
+    "10010741": "Offer humanity and kindle flame?",
+    "15000170": "Kindle",
+    "15000270": "Reverse Hollowing"
+  }
+}

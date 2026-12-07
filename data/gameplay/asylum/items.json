@@ -1,0 +1,7434 @@
+{
+ "schema": "ds-gameplay-data/1",
+ "dataset": "items",
+ "map": "m18_01_00_00",
+ "generator": {
+  "generator": "dsconv.gameplay/1",
+  "soulstruct": "2.6.0",
+  "python": "3.13"
+ },
+ "sources": [
+  {
+   "file": "DarkSoulsRemastered.exe",
+   "sha256": "7316a495985cf987d04843a629cd251f607ffa72b03ece25511dc69bc53dc71a"
+  },
+  {
+   "file": "chr/c2230.anibnd.dcx",
+   "sha256": "fb855ff7a769c79c6348cf4ba058164939dadab65488a9485881c4a4bafd42d8"
+  },
+  {
+   "file": "chr/c2232.anibnd.dcx",
+   "sha256": "59853e80eae0755206a0ddc67714d05cd15a886f5cf35065a4300451a3772fdc"
+  },
+  {
+   "file": "chr/c2500.anibnd.dcx",
+   "sha256": "7ddd55dc830146b3b51c28091478e8109fee01dcab709b560dd6de76647574cf"
+  },
+  {
+   "file": "chr/c2550.anibnd.dcx",
+   "sha256": "271961487eb78a8a7a618be53086519f56c638e644a527baa78d6c8daee03099"
+  },
+  {
+   "file": "chr/c2792.anibnd.dcx",
+   "sha256": "7b2b12d5dc38403e94532f925efcdad4219e1dec3c6174ac7ae604d29197d90a"
+  },
+  {
+   "file": "chr/c3490.anibnd.dcx",
+   "sha256": "cadcacbfec4bb42bca2fb19303a5766b6503058934a5dfa13ad523a929bcfe2b"
+  },
+  {
+   "file": "chr/c3491.anibnd.dcx",
+   "sha256": "150a00ffedb423948a201c13c29034141188dca1b65667684f9860796d223358"
+  },
+  {
+   "file": "event/common.emevd.dcx",
+   "sha256": "84758a6888d5ece12abed648b7390ff5427f9766ae66337c52df81d43347faa0"
+  },
+  {
+   "file": "event/m18_01_00_00.emevd.dcx",
+   "sha256": "9ca12188f5b6d5bd38fbfd116a4d9b0f0ca8063fcc8d042252b403d22e319665"
+  },
+  {
+   "file": "map/MapStudio/m18_01_00_00.msb",
+   "sha256": "d9051999ea31aaffe77accad352985cc7629b791c115d28266ea20c8b36aa56e"
+  },
+  {
+   "file": "msg/ENGLISH/item.msgbnd.dcx",
+   "sha256": "20193b611fdf087da4d7d098f9ff754b0bb59f636519c483ba7960f77cfbf691"
+  },
+  {
+   "file": "msg/ENGLISH/menu.msgbnd.dcx",
+   "sha256": "0c9d6c7e6a12bf4ad7ab68ec1fd31419651667e7521f52f267c782e85967627b"
+  },
+  {
+   "file": "param/GameParam/GameParam.parambnd.dcx",
+   "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+  },
+  {
+   "file": "paramdef/paramdef.paramdefbnd.dcx",
+   "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+  },
+  {
+   "file": "script/m18_01_00_00.luabnd.dcx",
+   "sha256": "996fcd93b5bc960cf17cebdf18b75a5b8ec627d90d7ea0ac06f5a3af55910afc"
+  },
+  {
+   "file": "script/talk/m18_01_00_00.talkesdbnd.dcx",
+   "sha256": "500a6719a5a60df07397c8e955996716c2a0d172a174640f06b2db0b0e806094"
+  }
+ ],
+ "text_policy": "No game text: names, descriptions, prompts and dialogue are referenced by FMG table and id. Aliases are developer handles (snake_case of the English name). The text is written only to the local output under assets/generated/gameplay_data/, which git ignores.",
+ "labels": [
+  "CONFIRMED",
+  "DERIVED",
+  "INFERRED",
+  "UNKNOWN"
+ ],
+ "rules": {
+  "event_flag": "INFERRED engine rule: an event's own flag (same id) is on once the event ends without RESTART. Evidence: events test ThisEventFlagEnabled() without setting their own flag (11810211, 11810110 before its EnableFlag).",
+  "slot_flag": "DERIVED: ThisEventSlotFlag* reads event id + slot. Evidence: the 7 slots of 11810100 receive ObjAct ids 11810100..11810106, which equal event id + slot.",
+  "lot_chain": "INFERRED engine rule: awarding item lot N also awards the consecutive rows N+1, N+2, ... (each skipped when its getItemFlagId is on). Evidence: 11810300 sets and clears the item flags of 1081 and 2661 as a group with 2660, which only matters if 1080 and 2660 also award their next rows.",
+  "conversation_rows": "INFERRED: a TalkToPlayer start row plays the consecutive TalkParam rows after it.",
+  "obj_act_default_param": "INFERRED: an MSB ObjAct with obj_act_param_id -1 uses the ObjActParam row of the object's model number (o8540 -> 8540). Rows 8540, 8541 and 8544 exist and only those models use -1; the other doors name 8537..8539 explicitly.",
+  "bonfire_spawn": "INFERRED pairing: bonfire object 18119NN, its talk character 18109NN and spawn point 18129NN share the suffix; the spawn point events are named as bonfire revival points.",
+  "runtime_coords": "DERIVED: runtime = (x, y, -z), yaw negated (dsconv.coords).",
+  "reinforce_level": "DERIVED: a weapon or armour id without its own EquipParam row is base id (id rounded down to a multiple of 100) + upgrade level, the level read from ReinforceParam row reinforceTypeId + level. Evidence: every EquipParamWeapon id is a multiple of 100 (1245 rows) and ReinforceParam rows come in runs reinforceTypeId + 0..n."
+ },
+ "key_items": [
+  {
+   "category": "goods",
+   "id": 2010,
+   "alias": "dungeon_cell_key",
+   "name": {
+    "fmg": "Item_name",
+    "id": 2010,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2010,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4056,
+    "iconId": 2079,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2010]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 2012,
+   "alias": "undead_asylum_f2_east_key",
+   "name": {
+    "fmg": "Item_name",
+    "id": 2012,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2012,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4058,
+    "iconId": 2081,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2012]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 2016,
+   "alias": "undead_asylum_f2_west_key",
+   "name": {
+    "fmg": "Item_name",
+    "id": 2016,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2016,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4060,
+    "iconId": 2105,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2016]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 2011,
+   "alias": "big_pilgrims_key",
+   "name": {
+    "fmg": "Item_name",
+    "id": 2011,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2011,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4062,
+    "iconId": 2080,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2011]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 384,
+   "alias": "peculiar_doll",
+   "name": {
+    "fmg": "Item_name",
+    "id": 384,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 384,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4051,
+    "iconId": 2146,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[384]"
+     }
+    ]
+   }
+  }
+ ],
+ "estus": [
+  {
+   "category": "goods",
+   "id": 200,
+   "alias": "estus_flask",
+   "name": {
+    "fmg": "Item_name",
+    "id": 200,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 200,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 0,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": 201,
+    "sortId": 1,
+    "iconId": 2004,
+    "goodsUseAnim": 254,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[200]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 201,
+   "alias": "estus_flask",
+   "name": {
+    "fmg": "Item_name",
+    "id": 201,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 201,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 20,
+    "refCategory": 2,
+    "refId": 3020,
+    "replaceItemId": 200,
+    "sortId": 2,
+    "iconId": 2005,
+    "goodsUseAnim": 10,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[201]"
+     }
+    ]
+   }
+  }
+ ],
+ "doors": [
+  {
+   "object": {
+    "entity": 1811100,
+    "in_msb": true,
+    "msb_type": "Object",
+    "msb_name": "o8540_0000",
+    "model": "o8540",
+    "position_msb": [
+     -15.352,
+     185.239,
+     -18.932
+    ],
+    "position_runtime": [
+     -15.352,
+     185.239,
+     18.932
+    ]
+   },
+   "obj_act_id": 11810100,
+   "msb_obj_act": {
+    "name": "local:f663e32bfa",
+    "obj_act_flag": 61810100,
+    "obj_act_state": 1,
+    "obj_act_param_id": -1
+   },
+   "obj_act_param": 8540,
+   "obj_act_param_rule": "obj_act_default_param",
+   "requirement": {
+    "kind": "goods",
+    "id": 2010
+   },
+   "pass_flag": 11810100,
+   "prompt": {
+    "fmg": "Event_text",
+    "id": 10010400,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "failed_message": {
+    "fmg": "Event_text",
+    "id": 10010163,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "after_open_dialog": {
+    "fmg": "Event_text",
+    "id": 10010869,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "player_animation": 7110,
+   "opened_flag": 11810100,
+   "slot_flag": 11810100,
+   "constructor_disables_activation": true,
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 0",
+      "instruction": "ObjectActivated",
+      "evs_line": 621
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 0",
+      "instruction": "EnableFlag",
+      "evs_line": 623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:94d068dc66"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ObjActParam[8540]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "assumptions": [
+     "pass_flag (spQualifiedPassEventFlag) semantics are not stated: INFERRED to waive the requirement"
+    ],
+    "rule": "obj_act_default_param"
+   }
+  },
+  {
+   "object": {
+    "entity": 1811101,
+    "in_msb": true,
+    "msb_type": "Object",
+    "msb_name": "o8540_0001",
+    "model": "o8540",
+    "position_msb": [
+     -15.352,
+     185.239,
+     -32.442
+    ],
+    "position_runtime": [
+     -15.352,
+     185.239,
+     32.442
+    ]
+   },
+   "obj_act_id": 11810101,
+   "msb_obj_act": {
+    "name": "local:14ce8963c7",
+    "obj_act_flag": 61810101,
+    "obj_act_state": 1,
+    "obj_act_param_id": -1
+   },
+   "obj_act_param": 8540,
+   "obj_act_param_rule": "obj_act_default_param",
+   "requirement": {
+    "kind": "goods",
+    "id": 2010
+   },
+   "pass_flag": 11810100,
+   "prompt": {
+    "fmg": "Event_text",
+    "id": 10010400,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "failed_message": {
+    "fmg": "Event_text",
+    "id": 10010163,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "after_open_dialog": {
+    "fmg": "Event_text",
+    "id": 10010869,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "player_animation": 7110,
+   "opened_flag": 11810101,
+   "slot_flag": 11810101,
+   "constructor_disables_activation": true,
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 1",
+      "instruction": "ObjectActivated",
+      "evs_line": 621
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 1",
+      "instruction": "EnableFlag",
+      "evs_line": 623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:2b017f196f"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ObjActParam[8540]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "assumptions": [
+     "pass_flag (spQualifiedPassEventFlag) semantics are not stated: INFERRED to waive the requirement"
+    ],
+    "rule": "obj_act_default_param"
+   }
+  },
+  {
+   "object": {
+    "entity": 1811102,
+    "in_msb": true,
+    "msb_type": "Object",
+    "msb_name": "o8540_0002",
+    "model": "o8540",
+    "position_msb": [
+     -12.187,
+     185.239,
+     -39.205
+    ],
+    "position_runtime": [
+     -12.187,
+     185.239,
+     39.205
+    ]
+   },
+   "obj_act_id": 11810102,
+   "msb_obj_act": {
+    "name": "local:27fc0f5b24",
+    "obj_act_flag": 61810102,
+    "obj_act_state": 1,
+    "obj_act_param_id": -1
+   },
+   "obj_act_param": 8540,
+   "obj_act_param_rule": "obj_act_default_param",
+   "requirement": {
+    "kind": "goods",
+    "id": 2010
+   },
+   "pass_flag": 11810100,
+   "prompt": {
+    "fmg": "Event_text",
+    "id": 10010400,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "failed_message": {
+    "fmg": "Event_text",
+    "id": 10010163,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "after_open_dialog": {
+    "fmg": "Event_text",
+    "id": 10010869,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "player_animation": 7110,
+   "opened_flag": 11810102,
+   "slot_flag": 11810102,
+   "constructor_disables_activation": true,
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 2",
+      "instruction": "ObjectActivated",
+      "evs_line": 621
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 2",
+      "instruction": "EnableFlag",
+      "evs_line": 623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:36671130ec"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ObjActParam[8540]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "assumptions": [
+     "pass_flag (spQualifiedPassEventFlag) semantics are not stated: INFERRED to waive the requirement"
+    ],
+    "rule": "obj_act_default_param"
+   }
+  },
+  {
+   "object": {
+    "entity": 1811103,
+    "in_msb": true,
+    "msb_type": "Object",
+    "msb_name": "o8540_0003",
+    "model": "o8540",
+    "position_msb": [
+     -14.499,
+     185.239,
+     -42.467
+    ],
+    "position_runtime": [
+     -14.499,
+     185.239,
+     42.467
+    ]
+   },
+   "obj_act_id": 11810103,
+   "msb_obj_act": {
+    "name": "local:da9baf212e",
+    "obj_act_flag": 61810103,
+    "obj_act_state": 1,
+    "obj_act_param_id": -1
+   },
+   "obj_act_param": 8540,
+   "obj_act_param_rule": "obj_act_default_param",
+   "requirement": {
+    "kind": "goods",
+    "id": 2010
+   },
+   "pass_flag": 11810100,
+   "prompt": {
+    "fmg": "Event_text",
+    "id": 10010400,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "failed_message": {
+    "fmg": "Event_text",
+    "id": 10010163,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "after_open_dialog": {
+    "fmg": "Event_text",
+    "id": 10010869,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "player_animation": 7110,
+   "opened_flag": 11810103,
+   "slot_flag": 11810103,
+   "constructor_disables_activation": false,
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 3",
+      "instruction": "ObjectActivated",
+      "evs_line": 621
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 3",
+      "instruction": "EnableFlag",
+      "evs_line": 623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:a5b728c56e"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ObjActParam[8540]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "assumptions": [
+     "pass_flag (spQualifiedPassEventFlag) semantics are not stated: INFERRED to waive the requirement"
+    ],
+    "rule": "obj_act_default_param"
+   }
+  },
+  {
+   "object": {
+    "entity": 1811104,
+    "in_msb": true,
+    "msb_type": "Object",
+    "msb_name": "o8540_0004",
+    "model": "o8540",
+    "position_msb": [
+     14.993,
+     208.405,
+     -21.601
+    ],
+    "position_runtime": [
+     14.993,
+     208.405,
+     21.601
+    ]
+   },
+   "obj_act_id": 11810104,
+   "msb_obj_act": {
+    "name": "local:b7a35f2464",
+    "obj_act_flag": 61810104,
+    "obj_act_state": 1,
+    "obj_act_param_id": 8539
+   },
+   "obj_act_param": 8539,
+   "obj_act_param_rule": null,
+   "requirement": {
+    "kind": "goods",
+    "id": 2016
+   },
+   "pass_flag": 11810104,
+   "prompt": {
+    "fmg": "Event_text",
+    "id": 10010400,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "failed_message": {
+    "fmg": "Event_text",
+    "id": 10010163,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "after_open_dialog": {
+    "fmg": "Event_text",
+    "id": 10010875,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "player_animation": 7110,
+   "opened_flag": 11810104,
+   "slot_flag": 11810104,
+   "constructor_disables_activation": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 4",
+      "instruction": "ObjectActivated",
+      "evs_line": 621
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 4",
+      "instruction": "EnableFlag",
+      "evs_line": 623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:d113a7c767"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ObjActParam[8539]"
+     }
+    ],
+    "assumptions": [
+     "pass_flag (spQualifiedPassEventFlag) semantics are not stated: INFERRED to waive the requirement"
+    ]
+   }
+  },
+  {
+   "object": {
+    "entity": 1811105,
+    "in_msb": true,
+    "msb_type": "Object",
+    "msb_name": "o8540_0005",
+    "model": "o8540",
+    "position_msb": [
+     -9.343,
+     196.061,
+     -1.414
+    ],
+    "position_runtime": [
+     -9.343,
+     196.061,
+     1.414
+    ]
+   },
+   "obj_act_id": 11810105,
+   "msb_obj_act": {
+    "name": "local:73bd77012c",
+    "obj_act_flag": 61810105,
+    "obj_act_state": 1,
+    "obj_act_param_id": 8538
+   },
+   "obj_act_param": 8538,
+   "obj_act_param_rule": null,
+   "requirement": {
+    "kind": "speffect",
+    "id": 4150
+   },
+   "pass_flag": null,
+   "prompt": {
+    "fmg": "Event_text",
+    "id": 10010400,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "failed_message": {
+    "fmg": "Event_text",
+    "id": 10010161,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "after_open_dialog": null,
+   "player_animation": 7110,
+   "opened_flag": 11810105,
+   "slot_flag": 11810105,
+   "constructor_disables_activation": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 5",
+      "instruction": "ObjectActivated",
+      "evs_line": 621
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 5",
+      "instruction": "EnableFlag",
+      "evs_line": 623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:84a2907cbb"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ObjActParam[8538]"
+     }
+    ],
+    "assumptions": [
+     "pass_flag (spQualifiedPassEventFlag) semantics are not stated: INFERRED to waive the requirement"
+    ]
+   }
+  },
+  {
+   "object": {
+    "entity": 1811106,
+    "in_msb": true,
+    "msb_type": "Object",
+    "msb_name": "o8540_06",
+    "model": "o8540",
+    "position_msb": [
+     -8.595,
+     208.432,
+     -8.648
+    ],
+    "position_runtime": [
+     -8.595,
+     208.432,
+     8.648
+    ]
+   },
+   "obj_act_id": 11810106,
+   "msb_obj_act": {
+    "name": "local:2ba7e7cdbb",
+    "obj_act_flag": 61810106,
+    "obj_act_state": 1,
+    "obj_act_param_id": 8537
+   },
+   "obj_act_param": 8537,
+   "obj_act_param_rule": null,
+   "requirement": {
+    "kind": "goods",
+    "id": 2012
+   },
+   "pass_flag": 11810106,
+   "prompt": {
+    "fmg": "Event_text",
+    "id": 10010400,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "failed_message": {
+    "fmg": "Event_text",
+    "id": 10010163,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "after_open_dialog": {
+    "fmg": "Event_text",
+    "id": 10010871,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "player_animation": 7110,
+   "opened_flag": 11810106,
+   "slot_flag": 11810106,
+   "constructor_disables_activation": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 6",
+      "instruction": "ObjectActivated",
+      "evs_line": 621
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810100 slot 6",
+      "instruction": "EnableFlag",
+      "evs_line": 623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:0c812f0009"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ObjActParam[8537]"
+     }
+    ],
+    "assumptions": [
+     "pass_flag (spQualifiedPassEventFlag) semantics are not stated: INFERRED to waive the requirement"
+    ]
+   }
+  }
+ ],
+ "treasures": [
+  {
+   "msb_event": "takara",
+   "part": "o0500_0000",
+   "part_entity": 1811600,
+   "lots": [
+    {
+     "lot": 1810000,
+     "get_item_flag": 51810000,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "goods",
+       "item": 2010,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810000]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara",
+      "entity": 1811600
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "takara",
+   "part": null,
+   "part_entity": null,
+   "lots": [
+    {
+     "lot": 1810020,
+     "exists": false,
+     "note": null,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810020]"
+       }
+      ],
+      "assumptions": [
+       "the row does not exist in this install; awarding it gives nothing (UNKNOWN runtime effect)"
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara"
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "takara",
+   "part": null,
+   "part_entity": null,
+   "lots": [
+    {
+     "lot": 1810030,
+     "exists": false,
+     "note": null,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810030]"
+       }
+      ],
+      "assumptions": [
+       "the row does not exist in this install; awarding it gives nothing (UNKNOWN runtime effect)"
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara"
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "takara",
+   "part": "o0500_0004",
+   "part_entity": null,
+   "lots": [
+    {
+     "lot": 1810040,
+     "exists": false,
+     "note": null,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810040]"
+       }
+      ],
+      "assumptions": [
+       "the row does not exist in this install; awarding it gives nothing (UNKNOWN runtime effect)"
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara"
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "takara",
+   "part": "o0500_0005",
+   "part_entity": null,
+   "lots": [
+    {
+     "lot": 1810050,
+     "exists": false,
+     "note": null,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810050]"
+       }
+      ],
+      "assumptions": [
+       "the row does not exist in this install; awarding it gives nothing (UNKNOWN runtime effect)"
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara"
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "takara",
+   "part": "o0500_0006",
+   "part_entity": null,
+   "lots": [
+    {
+     "lot": 1810060,
+     "get_item_flag": 51810060,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "accessory",
+       "item": 125,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810060]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara"
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "takara",
+   "part": "o0500_0007",
+   "part_entity": null,
+   "lots": [
+    {
+     "lot": 1810070,
+     "get_item_flag": 51810070,
+     "rarity": 1,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "goods",
+       "item": 400,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810070]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara"
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "takara",
+   "part": "o0500_0008",
+   "part_entity": 1811650,
+   "lots": [
+    {
+     "lot": 1810080,
+     "get_item_flag": 51810080,
+     "rarity": 3,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "goods",
+       "item": 384,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810080]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": true,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "Treasure takara",
+      "entity": 1811650
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:1a2dbb898a",
+   "part": "o0500_0023",
+   "part_entity": 1811602,
+   "lots": [
+    {
+     "lot": 1810110,
+     "get_item_flag": 51810110,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1450000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810110]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:2522940b23",
+      "entity": 1811602
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:31bdec343d",
+   "part": "o0500_0024",
+   "part_entity": 1811604,
+   "lots": [
+    {
+     "lot": 1810130,
+     "get_item_flag": 51810130,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1452000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810130]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:4090d060ce",
+      "entity": 1811604
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:6e87871a6e",
+   "part": "o0500_0025",
+   "part_entity": 1811606,
+   "lots": [
+    {
+     "lot": 1810150,
+     "get_item_flag": 51810150,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1408000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810150]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:70746a4cbc",
+      "entity": 1811606
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:79bd26ba66",
+   "part": "o0500_0026",
+   "part_entity": 1811608,
+   "lots": [
+    {
+     "lot": 1810170,
+     "get_item_flag": 51810170,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1404000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810170]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:3201eec0e5",
+      "entity": 1811608
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:a39b9ee055",
+   "part": "o0500_0027",
+   "part_entity": 1811610,
+   "lots": [
+    {
+     "lot": 1810190,
+     "get_item_flag": 51810190,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1462000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810190]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:1005d18c90",
+      "entity": 1811610
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:0604cbecaa",
+   "part": "o0500_0028",
+   "part_entity": 1811612,
+   "lots": [
+    {
+     "lot": 1810210,
+     "get_item_flag": 51810210,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1402000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810210]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:09f7e8db01",
+      "entity": 1811612
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:580d27a4f2",
+   "part": "o0500_0029",
+   "part_entity": 1811615,
+   "lots": [
+    {
+     "lot": 1810240,
+     "get_item_flag": 51810240,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1403000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810240]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:c8d2a31d85",
+      "entity": 1811615
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:7cd03c73f1",
+   "part": "o0500_0030",
+   "part_entity": 1811618,
+   "lots": [
+    {
+     "lot": 1810270,
+     "get_item_flag": 51810270,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1406000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810270]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:ff55faded2",
+      "entity": 1811618
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:10b6a3b9eb",
+   "part": "o0500_0031",
+   "part_entity": 1811621,
+   "lots": [
+    {
+     "lot": 1810300,
+     "get_item_flag": 51810300,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1400000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810300]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:defa74a39a",
+      "entity": 1811621
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:61d078d6ea",
+   "part": "o0500_0032",
+   "part_entity": 1811624,
+   "lots": [
+    {
+     "lot": 1810330,
+     "get_item_flag": 51810330,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1409000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810330]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:5193da409d",
+      "entity": 1811624
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:e289bf481b",
+   "part": "o0500_0033",
+   "part_entity": 1811601,
+   "lots": [
+    {
+     "lot": 1810100,
+     "get_item_flag": 51810100,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 201000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810100]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:6c5ae84a02",
+      "entity": 1811601
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:317ea8ee43",
+   "part": "o0500_0034",
+   "part_entity": 1811603,
+   "lots": [
+    {
+     "lot": 1810120,
+     "get_item_flag": 51810120,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 202000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810120]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:57f9f45702",
+      "entity": 1811603
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:3b0ffbbf16",
+   "part": "o0500_0035",
+   "part_entity": 1811605,
+   "lots": [
+    {
+     "lot": 1810140,
+     "get_item_flag": 51810140,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 400000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810140]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:c92e193ea4",
+      "entity": 1811605
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:b2140fa63d",
+   "part": "o0500_0036",
+   "part_entity": 1811607,
+   "lots": [
+    {
+     "lot": 1810160,
+     "get_item_flag": 51810160,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 103000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810160]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:6ca899b7d7",
+      "entity": 1811607
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:7aab4067a5",
+   "part": "o0500_0037",
+   "part_entity": 1811609,
+   "lots": [
+    {
+     "lot": 1810180,
+     "get_item_flag": 51810180,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 701000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810180]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:d086468def",
+      "entity": 1811609
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:c656e81f23",
+   "part": "o0500_0038",
+   "part_entity": 1811611,
+   "lots": [
+    {
+     "lot": 1810200,
+     "get_item_flag": 51810200,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 200000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810200]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:d0c96ef057",
+      "entity": 1811611
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:0938a07f5a",
+   "part": "o0500_0039",
+   "part_entity": 1811614,
+   "lots": [
+    {
+     "lot": 1810230,
+     "get_item_flag": 51810230,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 100000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810230]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:008e5388a3",
+      "entity": 1811614
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:70f149d281",
+   "part": "o0500_0040",
+   "part_entity": 1811617,
+   "lots": [
+    {
+     "lot": 1810260,
+     "get_item_flag": 51810260,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 700000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810260]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:2e58e14ead",
+      "entity": 1811617
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:fce61d77c5",
+   "part": "o0500_0041",
+   "part_entity": 1811620,
+   "lots": [
+    {
+     "lot": 1810290,
+     "get_item_flag": 51810290,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 801000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810290]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:8394ef86e0",
+      "entity": 1811620
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:cf0723948e",
+   "part": "o0500_0042",
+   "part_entity": 1811623,
+   "lots": [
+    {
+     "lot": 1810320,
+     "get_item_flag": 51810320,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 800000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810320]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:6e94219f88",
+      "entity": 1811623
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:3df2b0e0fe",
+   "part": "o0500_0043",
+   "part_entity": 1811613,
+   "lots": [
+    {
+     "lot": 1810220,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1200000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "chain": [
+      1810220,
+      1810221
+     ],
+     "chain_rule": "lot_chain",
+     "chain_lots": [
+      {
+       "lot": 1810221,
+       "get_item_flag": 51810220,
+       "rarity": 4,
+       "slots": [
+        {
+         "slot": 1,
+         "category": "weapon",
+         "item": 2000000,
+         "count": 30,
+         "base_point": 100,
+         "slot_flag": null
+        }
+       ]
+      }
+     ],
+     "provenance": {
+      "label": "INFERRED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810220]"
+       },
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ],
+      "evidence_label": "CONFIRMED",
+      "rule": "lot_chain"
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:003249cf6f",
+      "entity": 1811613
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:6f4644de6f",
+   "part": "o0500_0044",
+   "part_entity": 1811616,
+   "lots": [
+    {
+     "lot": 1810250,
+     "get_item_flag": 51810250,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1300000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810250]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:de1ea79e93",
+      "entity": 1811616
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:20a2b1e557",
+   "part": "o0500_0045",
+   "part_entity": 1811619,
+   "lots": [
+    {
+     "lot": 1810280,
+     "get_item_flag": 51810280,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1330000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810280]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:542eb350d5",
+      "entity": 1811619
+     }
+    ]
+   }
+  },
+  {
+   "msb_event": "local:2b85cf0b1b",
+   "part": "o0500_0046",
+   "part_entity": 1811622,
+   "lots": [
+    {
+     "lot": 1810310,
+     "get_item_flag": 51810310,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1361000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810310]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "hidden": false,
+   "in_chest": false,
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:2f274d29eb",
+      "entity": 1811622
+     }
+    ]
+   }
+  }
+ ],
+ "rewards": {
+  "oscar_gift_lots": [
+   {
+    "lot": 1082,
+    "get_item_flag": 50000082,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 201,
+      "count": 5,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "note": "common 911 slot 8 on flag 11810590",
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[1082]"
+      }
+     ]
+    }
+   },
+   {
+    "lot": 1080,
+    "get_item_flag": 50000080,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 2012,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "chain": [
+     1080,
+     1081,
+     1082
+    ],
+    "chain_rule": "lot_chain",
+    "chain_lots": [
+     {
+      "lot": 1081,
+      "get_item_flag": 50000081,
+      "rarity": 2,
+      "slots": [
+       {
+        "slot": 1,
+        "category": "goods",
+        "item": 2011,
+        "count": 1,
+        "base_point": 100,
+        "slot_flag": null
+       }
+      ]
+     },
+     {
+      "lot": 1082,
+      "get_item_flag": 50000082,
+      "rarity": 2,
+      "slots": [
+       {
+        "slot": 1,
+        "category": "goods",
+        "item": 201,
+        "count": 5,
+        "base_point": 100,
+        "slot_flag": null
+       }
+      ]
+     }
+    ],
+    "note": "common 911 slot 9 on flag 11810591",
+    "provenance": {
+     "label": "INFERRED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[1080]"
+      },
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[1081]"
+      },
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[1082]"
+      }
+     ],
+     "evidence_label": "CONFIRMED",
+     "rule": "lot_chain"
+    }
+   }
+  ],
+  "oscar_corpse_lot": {
+   "lot": 6020,
+   "get_item_flag": 50000080,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "goods",
+     "item": 2012,
+     "count": 1,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "chain": [
+    6020,
+    6021,
+    6022
+   ],
+   "chain_rule": "lot_chain",
+   "chain_lots": [
+    {
+     "lot": 6021,
+     "get_item_flag": 50000081,
+     "rarity": 0,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "goods",
+       "item": 2011,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ]
+    },
+    {
+     "lot": 6022,
+     "get_item_flag": 50000082,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "goods",
+       "item": 201,
+       "count": 5,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ]
+    }
+   ],
+   "note": "NpcParam 6020 itemLotId_1",
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[6020]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[6021]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[6022]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "lot_chain"
+   }
+  },
+  "hollow_oscar_lot": {
+   "lot": 7020,
+   "get_item_flag": 50007020,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "weapon",
+     "item": 1456000,
+     "count": 1,
+     "base_point": 100,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "note": "NpcParam 6021 itemLotId_1",
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[7020]"
+     }
+    ]
+   }
+  },
+  "asylum_demon_lots": [
+   {
+    "lot": 2660,
+    "get_item_flag": 50001660,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 2011,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "chain": [
+     2660,
+     2661
+    ],
+    "chain_rule": "lot_chain",
+    "chain_lots": [
+     {
+      "lot": 2661,
+      "get_item_flag": 50001661,
+      "rarity": 2,
+      "slots": [
+       {
+        "slot": 1,
+        "category": "weapon",
+        "item": 852000,
+        "count": 1,
+        "base_point": 100,
+        "slot_flag": null
+       }
+      ]
+     }
+    ],
+    "note": "common 970 slot 21 on flag 16",
+    "provenance": {
+     "label": "INFERRED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[2660]"
+      },
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[2661]"
+      }
+     ],
+     "evidence_label": "CONFIRMED",
+     "rule": "lot_chain"
+    }
+   },
+   {
+    "lot": 9000,
+    "get_item_flag": null,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 500,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "note": "common 970 slot 21, 5 s later",
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[9000]"
+      }
+     ]
+    }
+   }
+  ],
+  "stray_demon_lots": [
+   {
+    "lot": 9000,
+    "get_item_flag": null,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 500,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "note": "common 970 slot 22 on flag 11810900",
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[9000]"
+      }
+     ]
+    }
+   },
+   {
+    "lot": 9030,
+    "get_item_flag": null,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 330,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "note": "common 970 slot 22, 5 s later",
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[9030]"
+      }
+     ]
+    }
+   },
+   {
+    "lot": 22300000,
+    "get_item_flag": null,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1070,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "note": "NpcParam 223000 itemLotId_1",
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[22300000]"
+      }
+     ]
+    }
+   }
+  ],
+  "black_knight_lot": {
+   "lot": 27907000,
+   "get_item_flag": null,
+   "rarity": 2,
+   "slots": [
+    {
+     "slot": 1,
+     "category": "none",
+     "item": null,
+     "count": 0,
+     "base_point": 75,
+     "slot_flag": null
+    },
+    {
+     "slot": 2,
+     "category": "weapon",
+     "item": 310000,
+     "count": 1,
+     "base_point": 20,
+     "slot_flag": null
+    },
+    {
+     "slot": 3,
+     "category": "weapon",
+     "item": 1474000,
+     "count": 1,
+     "base_point": 5,
+     "slot_flag": null
+    }
+   ],
+   "exists": true,
+   "chain": [
+    27907000,
+    27907001
+   ],
+   "chain_rule": "lot_chain",
+   "chain_lots": [
+    {
+     "lot": 27907001,
+     "get_item_flag": null,
+     "rarity": 2,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "goods",
+       "item": 1060,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ]
+    }
+   ],
+   "note": "11810850 slots 0/1 on death of 1810200 / 1810213",
+   "provenance": {
+    "label": "INFERRED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[27907000]"
+     },
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "ItemLotParam[27907001]"
+     }
+    ],
+    "evidence_label": "CONFIRMED",
+    "rule": "lot_chain"
+   }
+  }
+ },
+ "class_treasures": [
+  {
+   "slot": 0,
+   "class_type": 0,
+   "treasure_objects": [
+    1811601,
+    1811602
+   ],
+   "lots": [
+    {
+     "lot": 1810100,
+     "get_item_flag": 51810100,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 201000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810100]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810110,
+     "get_item_flag": 51810110,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1450000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810110]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 0"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:6c5ae84a02",
+      "entity": 1811601
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:2522940b23",
+      "entity": 1811602
+     }
+    ]
+   }
+  },
+  {
+   "slot": 1,
+   "class_type": 1,
+   "treasure_objects": [
+    1811603,
+    1811604
+   ],
+   "lots": [
+    {
+     "lot": 1810120,
+     "get_item_flag": 51810120,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 202000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810120]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810130,
+     "get_item_flag": 51810130,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1452000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810130]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 1"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:57f9f45702",
+      "entity": 1811603
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:4090d060ce",
+      "entity": 1811604
+     }
+    ]
+   }
+  },
+  {
+   "slot": 2,
+   "class_type": 2,
+   "treasure_objects": [
+    1811605,
+    1811606
+   ],
+   "lots": [
+    {
+     "lot": 1810140,
+     "get_item_flag": 51810140,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 400000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810140]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810150,
+     "get_item_flag": 51810150,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1408000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810150]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 2"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:c92e193ea4",
+      "entity": 1811605
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:70746a4cbc",
+      "entity": 1811606
+     }
+    ]
+   }
+  },
+  {
+   "slot": 3,
+   "class_type": 3,
+   "treasure_objects": [
+    1811607,
+    1811608
+   ],
+   "lots": [
+    {
+     "lot": 1810160,
+     "get_item_flag": 51810160,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 103000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810160]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810170,
+     "get_item_flag": 51810170,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1404000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810170]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 3"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:6ca899b7d7",
+      "entity": 1811607
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:3201eec0e5",
+      "entity": 1811608
+     }
+    ]
+   }
+  },
+  {
+   "slot": 4,
+   "class_type": 4,
+   "treasure_objects": [
+    1811609,
+    1811610
+   ],
+   "lots": [
+    {
+     "lot": 1810180,
+     "get_item_flag": 51810180,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 701000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810180]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810190,
+     "get_item_flag": 51810190,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1462000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810190]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 4"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:d086468def",
+      "entity": 1811609
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:1005d18c90",
+      "entity": 1811610
+     }
+    ]
+   }
+  },
+  {
+   "slot": 5,
+   "class_type": 5,
+   "treasure_objects": [
+    1811611,
+    1811612,
+    1811613
+   ],
+   "lots": [
+    {
+     "lot": 1810200,
+     "get_item_flag": 51810200,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 200000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810200]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810210,
+     "get_item_flag": 51810210,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1402000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810210]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810220,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1200000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "chain": [
+      1810220,
+      1810221
+     ],
+     "chain_rule": "lot_chain",
+     "chain_lots": [
+      {
+       "lot": 1810221,
+       "get_item_flag": 51810220,
+       "rarity": 4,
+       "slots": [
+        {
+         "slot": 1,
+         "category": "weapon",
+         "item": 2000000,
+         "count": 30,
+         "base_point": 100,
+         "slot_flag": null
+        }
+       ]
+      }
+     ],
+     "provenance": {
+      "label": "INFERRED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810220]"
+       },
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ],
+      "evidence_label": "CONFIRMED",
+      "rule": "lot_chain"
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 5"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:d0c96ef057",
+      "entity": 1811611
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:09f7e8db01",
+      "entity": 1811612
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:003249cf6f",
+      "entity": 1811613
+     }
+    ]
+   }
+  },
+  {
+   "slot": 6,
+   "class_type": 6,
+   "treasure_objects": [
+    1811614,
+    1811615,
+    1811616
+   ],
+   "lots": [
+    {
+     "lot": 1810230,
+     "get_item_flag": 51810230,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 100000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810230]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810240,
+     "get_item_flag": 51810240,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1403000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810240]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810250,
+     "get_item_flag": 51810250,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1300000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810250]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 6"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:008e5388a3",
+      "entity": 1811614
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:c8d2a31d85",
+      "entity": 1811615
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:de1ea79e93",
+      "entity": 1811616
+     }
+    ]
+   }
+  },
+  {
+   "slot": 7,
+   "class_type": 7,
+   "treasure_objects": [
+    1811617,
+    1811618,
+    1811619
+   ],
+   "lots": [
+    {
+     "lot": 1810260,
+     "get_item_flag": 51810260,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 700000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810260]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810270,
+     "get_item_flag": 51810270,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1406000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810270]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810280,
+     "get_item_flag": 51810280,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1330000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810280]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 7"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:2e58e14ead",
+      "entity": 1811617
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:ff55faded2",
+      "entity": 1811618
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:542eb350d5",
+      "entity": 1811619
+     }
+    ]
+   }
+  },
+  {
+   "slot": 8,
+   "class_type": 8,
+   "treasure_objects": [
+    1811620,
+    1811621,
+    1811622
+   ],
+   "lots": [
+    {
+     "lot": 1810290,
+     "get_item_flag": 51810290,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 801000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810290]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810300,
+     "get_item_flag": 51810300,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1400000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810300]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810310,
+     "get_item_flag": 51810310,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1361000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810310]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810221,
+     "get_item_flag": 51810220,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 2000000,
+       "count": 30,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810221]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 8"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:8394ef86e0",
+      "entity": 1811620
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:defa74a39a",
+      "entity": 1811621
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:2f274d29eb",
+      "entity": 1811622
+     }
+    ]
+   }
+  },
+  {
+   "slot": 9,
+   "class_type": 9,
+   "treasure_objects": [
+    1811623,
+    1811624
+   ],
+   "lots": [
+    {
+     "lot": 1810320,
+     "get_item_flag": 51810320,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 800000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810320]"
+       }
+      ]
+     }
+    },
+    {
+     "lot": 1810330,
+     "get_item_flag": 51810330,
+     "rarity": 4,
+     "slots": [
+      {
+       "slot": 1,
+       "category": "weapon",
+       "item": 1409000,
+       "count": 1,
+       "base_point": 100,
+       "slot_flag": null
+      }
+     ],
+     "exists": true,
+     "provenance": {
+      "label": "CONFIRMED",
+      "sources": [
+       {
+        "file": "param/GameParam/GameParam.parambnd.dcx",
+        "record": "ItemLotParam[1810330]"
+       }
+      ]
+     }
+    }
+   ],
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810400 slot 9"
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:6e94219f88",
+      "entity": 1811623
+     },
+     {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "record": "local:5193da409d",
+      "entity": 1811624
+     }
+    ]
+   }
+  }
+ ],
+ "snuggly_trades": [
+  {
+   "slot": 0,
+   "offer": {
+    "category": "goods",
+    "id": 111
+   },
+   "trade_flag": 11810601,
+   "done_flag": 51810800,
+   "reward_lot": {
+    "lot": 3000,
+    "get_item_flag": 51810800,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 274,
+      "count": 2,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3000]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 0"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 0"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 1,
+   "offer": {
+    "category": "goods",
+    "id": 270
+   },
+   "trade_flag": 11810602,
+   "done_flag": 51810810,
+   "reward_lot": {
+    "lot": 3010,
+    "get_item_flag": 51810810,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1130,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3010]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 1"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 1"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 2,
+   "offer": {
+    "category": "goods",
+    "id": 271
+   },
+   "trade_flag": 11810603,
+   "done_flag": 51810820,
+   "reward_lot": {
+    "lot": 3020,
+    "get_item_flag": 51810820,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1130,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3020]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 2"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 2"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 3,
+   "offer": {
+    "category": "goods",
+    "id": 272
+   },
+   "trade_flag": 11810604,
+   "done_flag": 51810830,
+   "reward_lot": {
+    "lot": 3030,
+    "get_item_flag": 51810830,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1130,
+      "count": 2,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3030]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 3"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 3"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 4,
+   "offer": {
+    "category": "goods",
+    "id": 275
+   },
+   "trade_flag": 11810605,
+   "done_flag": 51810840,
+   "reward_lot": {
+    "lot": 3040,
+    "get_item_flag": 51810840,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1110,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3040]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 4"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 4"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 5,
+   "offer": {
+    "category": "goods",
+    "id": 293
+   },
+   "trade_flag": 11810606,
+   "done_flag": 51810850,
+   "reward_lot": {
+    "lot": 3050,
+    "get_item_flag": 51810850,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1120,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3050]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 5"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 5"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 6,
+   "offer": {
+    "category": "goods",
+    "id": 350
+   },
+   "trade_flag": 11810607,
+   "done_flag": 51810860,
+   "reward_lot": {
+    "lot": 3060,
+    "get_item_flag": 51810860,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "accessory",
+      "item": 126,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3060]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 6"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 6"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 7,
+   "offer": {
+    "category": "goods",
+    "id": 500
+   },
+   "trade_flag": 11810607,
+   "done_flag": 51810860,
+   "reward_lot": {
+    "lot": 3060,
+    "get_item_flag": 51810860,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "accessory",
+      "item": 126,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3060]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 7"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 6"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 8,
+   "offer": {
+    "category": "goods",
+    "id": 370
+   },
+   "trade_flag": 11810608,
+   "done_flag": 51810870,
+   "reward_lot": {
+    "lot": 3070,
+    "get_item_flag": 51810870,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1120,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3070]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 8"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 7"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 9,
+   "offer": {
+    "category": "goods",
+    "id": 375
+   },
+   "trade_flag": 11810609,
+   "done_flag": 51810880,
+   "reward_lot": {
+    "lot": 3080,
+    "get_item_flag": 51810880,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1050,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3080]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 9"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 8"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 10,
+   "offer": {
+    "category": "goods",
+    "id": 376
+   },
+   "trade_flag": 11810610,
+   "done_flag": 51810890,
+   "reward_lot": {
+    "lot": 3090,
+    "get_item_flag": 51810890,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 374,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3090]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 10"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 9"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 11,
+   "offer": {
+    "category": "goods",
+    "id": 380
+   },
+   "trade_flag": 11810611,
+   "done_flag": 51810900,
+   "reward_lot": {
+    "lot": 3100,
+    "get_item_flag": 51810900,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1030,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3100]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 11"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 10"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 12,
+   "offer": {
+    "category": "goods",
+    "id": 385
+   },
+   "trade_flag": 11810612,
+   "done_flag": 51810910,
+   "reward_lot": {
+    "lot": 3110,
+    "get_item_flag": 51810910,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1040,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3110]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 12"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 11"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 13,
+   "offer": {
+    "category": "goods",
+    "id": 501
+   },
+   "trade_flag": 11810613,
+   "done_flag": 51810920,
+   "reward_lot": {
+    "lot": 3120,
+    "get_item_flag": 51810920,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "accessory",
+      "item": 127,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3120]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 13"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 12"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 14,
+   "offer": {
+    "category": "weapon",
+    "id": 1330000
+   },
+   "trade_flag": 11810614,
+   "done_flag": 51810930,
+   "reward_lot": {
+    "lot": 3130,
+    "get_item_flag": 51810930,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1060,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3130]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 14"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 13"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 15,
+   "offer": {
+    "category": "weapon",
+    "id": 1332000
+   },
+   "trade_flag": 11810615,
+   "done_flag": 51810940,
+   "reward_lot": {
+    "lot": 3140,
+    "get_item_flag": 51810940,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 1100,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3140]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 15"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 14"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 16,
+   "offer": {
+    "category": "weapon",
+    "id": 1396000
+   },
+   "trade_flag": 11810616,
+   "done_flag": 51810950,
+   "reward_lot": {
+    "lot": 3150,
+    "get_item_flag": 51810950,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "accessory",
+      "item": 124,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3150]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 16"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 15"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 17,
+   "offer": {
+    "category": "protector",
+    "id": 190000
+   },
+   "trade_flag": 11810617,
+   "done_flag": 51810960,
+   "reward_lot": {
+    "lot": 3160,
+    "get_item_flag": 51810960,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "accessory",
+      "item": 137,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3160]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 17"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 16"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 18,
+   "offer": {
+    "category": "protector",
+    "id": 290000
+   },
+   "trade_flag": 11810618,
+   "done_flag": 51810970,
+   "reward_lot": {
+    "lot": 3170,
+    "get_item_flag": 51810970,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "accessory",
+      "item": 143,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3170]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 18"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 17"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 19,
+   "offer": {
+    "category": "protector",
+    "id": 560000
+   },
+   "trade_flag": 11810619,
+   "done_flag": 51810980,
+   "reward_lot": {
+    "lot": 3180,
+    "get_item_flag": 51810980,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "weapon",
+      "item": 852000,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3180]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 19"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 18"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 20,
+   "offer": {
+    "category": "accessory",
+    "id": 130
+   },
+   "trade_flag": 11810620,
+   "done_flag": 51810990,
+   "reward_lot": {
+    "lot": 3190,
+    "get_item_flag": 51810990,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 240,
+      "count": 2,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3190]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 20"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 19"
+     }
+    ]
+   }
+  },
+  {
+   "slot": 21,
+   "offer": {
+    "category": "goods",
+    "id": 711
+   },
+   "trade_flag": 11810621,
+   "done_flag": 51811000,
+   "reward_lot": {
+    "lot": 3200,
+    "get_item_flag": 51811000,
+    "rarity": 2,
+    "slots": [
+     {
+      "slot": 1,
+      "category": "goods",
+      "item": 3740,
+      "count": 1,
+      "base_point": 100,
+      "slot_flag": null
+     }
+    ],
+    "exists": true,
+    "provenance": {
+     "label": "CONFIRMED",
+     "sources": [
+      {
+       "file": "param/GameParam/GameParam.parambnd.dcx",
+       "record": "ItemLotParam[3200]"
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11810641 slot 21"
+     },
+     {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "record": "event 11815110 slot 20"
+     }
+    ]
+   }
+  }
+ ],
+ "item_catalog": [
+  {
+   "category": "accessory",
+   "id": 124,
+   "alias": "ring_of_fog",
+   "name": {
+    "fmg": "Accessory_name",
+    "id": 124,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Accessory_description",
+    "id": 124,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamAccessory[124]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "accessory",
+   "id": 125,
+   "alias": "rusted_iron_ring",
+   "name": {
+    "fmg": "Accessory_name",
+    "id": 125,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Accessory_description",
+    "id": 125,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamAccessory[125]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "accessory",
+   "id": 126,
+   "alias": "ring_of_sacrifice",
+   "name": {
+    "fmg": "Accessory_name",
+    "id": 126,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Accessory_description",
+    "id": 126,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamAccessory[126]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "accessory",
+   "id": 127,
+   "alias": "rare_ring_of_sacrifice",
+   "name": {
+    "fmg": "Accessory_name",
+    "id": 127,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Accessory_description",
+    "id": 127,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamAccessory[127]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "accessory",
+   "id": 130,
+   "alias": "ring_of_the_sun_princess",
+   "name": {
+    "fmg": "Accessory_name",
+    "id": 130,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Accessory_description",
+    "id": 130,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamAccessory[130]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "accessory",
+   "id": 137,
+   "alias": "old_witchs_ring",
+   "name": {
+    "fmg": "Accessory_name",
+    "id": 137,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Accessory_description",
+    "id": 137,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamAccessory[137]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "accessory",
+   "id": 143,
+   "alias": "ring_of_favor_and_protection",
+   "name": {
+    "fmg": "Accessory_name",
+    "id": 143,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Accessory_description",
+    "id": 143,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamAccessory[143]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 2,
+   "alias": null,
+   "name": {
+    "fmg": "Item_name",
+    "id": 2,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "UNKNOWN",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2]"
+     }
+    ],
+    "assumptions": [
+     "no param row for this id"
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 6,
+   "alias": null,
+   "name": {
+    "fmg": "Item_name",
+    "id": 6,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 6,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "UNKNOWN",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[6]"
+     }
+    ],
+    "assumptions": [
+     "no param row for this id"
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 111,
+   "alias": "cracked_red_eye_orb",
+   "name": {
+    "fmg": "Item_name",
+    "id": 111,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 111,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 11,
+    "replaceItemId": -1,
+    "sortId": 22,
+    "iconId": 2006,
+    "goodsUseAnim": 6,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[111]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 201,
+   "alias": "estus_flask",
+   "name": {
+    "fmg": "Item_name",
+    "id": 201,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 201,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 20,
+    "refCategory": 2,
+    "refId": 3020,
+    "replaceItemId": 200,
+    "sortId": 2,
+    "iconId": 2005,
+    "goodsUseAnim": 10,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[201]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 240,
+   "alias": "divine_blessing",
+   "name": {
+    "fmg": "Item_name",
+    "id": 240,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 240,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 1,
+    "refId": 220,
+    "replaceItemId": -1,
+    "sortId": 43,
+    "iconId": 2012,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[240]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 270,
+   "alias": "bloodred_moss_clump",
+   "name": {
+    "fmg": "Item_name",
+    "id": 270,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 270,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 1,
+    "refId": 170,
+    "replaceItemId": -1,
+    "sortId": 38,
+    "iconId": 2015,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[270]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 271,
+   "alias": "purple_moss_clump",
+   "name": {
+    "fmg": "Item_name",
+    "id": 271,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 271,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 1,
+    "refId": 180,
+    "replaceItemId": -1,
+    "sortId": 39,
+    "iconId": 2016,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[271]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 272,
+   "alias": "blooming_purple_moss_clump",
+   "name": {
+    "fmg": "Item_name",
+    "id": 272,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 272,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 1,
+    "refId": 190,
+    "replaceItemId": -1,
+    "sortId": 40,
+    "iconId": 2017,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[272]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 274,
+   "alias": "purging_stone",
+   "name": {
+    "fmg": "Item_name",
+    "id": 274,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 274,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3090,
+    "replaceItemId": -1,
+    "sortId": 41,
+    "iconId": 2019,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[274]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 275,
+   "alias": "egg_vermifuge",
+   "name": {
+    "fmg": "Item_name",
+    "id": 275,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 275,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3091,
+    "replaceItemId": -1,
+    "sortId": 42,
+    "iconId": 2013,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[275]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 293,
+   "alias": "dung_pie",
+   "name": {
+    "fmg": "Item_name",
+    "id": 293,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 293,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 1,
+    "refId": 150,
+    "replaceItemId": -1,
+    "sortId": 48,
+    "iconId": 2024,
+    "goodsUseAnim": 2,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[293]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 330,
+   "alias": "homeward_bone",
+   "name": {
+    "fmg": "Item_name",
+    "id": 330,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 330,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3220,
+    "replaceItemId": -1,
+    "sortId": 56,
+    "iconId": 2034,
+    "goodsUseAnim": 6,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[330]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 350,
+   "alias": "humanity",
+   "name": {
+    "fmg": "Item_name",
+    "id": 350,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 350,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 4,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3231,
+    "replaceItemId": -1,
+    "sortId": 100,
+    "iconId": 2066,
+    "goodsUseAnim": 9,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[350]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 370,
+   "alias": "prism_stone",
+   "name": {
+    "fmg": "Item_name",
+    "id": 370,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 370,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 1,
+    "refId": 130,
+    "replaceItemId": -1,
+    "sortId": 57,
+    "iconId": 2042,
+    "goodsUseAnim": 7,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[370]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 374,
+   "alias": "souvenir_of_reprisal",
+   "name": {
+    "fmg": "Item_name",
+    "id": 374,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 374,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 24,
+    "iconId": 2032,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[374]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 375,
+   "alias": "sunlight_medal",
+   "name": {
+    "fmg": "Item_name",
+    "id": 375,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 375,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 19,
+    "iconId": 2035,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[375]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 376,
+   "alias": "pendant",
+   "name": {
+    "fmg": "Item_name",
+    "id": 376,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 376,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 104,
+    "iconId": 2037,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[376]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 380,
+   "alias": "rubbish",
+   "name": {
+    "fmg": "Item_name",
+    "id": 380,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 380,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 106,
+    "iconId": 2038,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[380]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 384,
+   "alias": "peculiar_doll",
+   "name": {
+    "fmg": "Item_name",
+    "id": 384,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 384,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4051,
+    "iconId": 2146,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[384]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 385,
+   "alias": "dried_finger",
+   "name": {
+    "fmg": "Item_name",
+    "id": 385,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 385,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 0,
+    "maxNum": 1,
+    "refCategory": 2,
+    "refId": 28,
+    "replaceItemId": -1,
+    "sortId": 111,
+    "iconId": 2129,
+    "goodsUseAnim": 6,
+    "isDeposit": 1,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[385]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 400,
+   "alias": "soul_of_a_lost_undead",
+   "name": {
+    "fmg": "Item_name",
+    "id": 400,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 400,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3270,
+    "replaceItemId": -1,
+    "sortId": 65,
+    "iconId": 2045,
+    "goodsUseAnim": 9,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[400]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 500,
+   "alias": "humanity",
+   "name": {
+    "fmg": "Item_name",
+    "id": 500,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 500,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3290,
+    "replaceItemId": -1,
+    "sortId": 101,
+    "iconId": 2112,
+    "goodsUseAnim": 9,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[500]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 501,
+   "alias": "twin_humanities",
+   "name": {
+    "fmg": "Item_name",
+    "id": 501,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 501,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3291,
+    "replaceItemId": -1,
+    "sortId": 102,
+    "iconId": 2113,
+    "goodsUseAnim": 9,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[501]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 711,
+   "alias": "soul_of_manus",
+   "name": {
+    "fmg": "Item_name",
+    "id": 711,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 711,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 0,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 2,
+    "refId": 3321,
+    "replaceItemId": -1,
+    "sortId": 91,
+    "iconId": 2156,
+    "goodsUseAnim": 9,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[711]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1000,
+   "alias": "titanite_shard",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1001,
+    "iconId": 2090,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1030,
+   "alias": "titanite_chunk",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1030,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1030,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1003,
+    "iconId": 2093,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1030]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1040,
+   "alias": "blue_titanite_chunk",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1040,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1040,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1006,
+    "iconId": 2094,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1040]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1050,
+   "alias": "white_titanite_chunk",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1050,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1050,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1010,
+    "iconId": 2095,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1050]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1060,
+   "alias": "red_titanite_chunk",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1060,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1060,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1008,
+    "iconId": 2096,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1060]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1070,
+   "alias": "titanite_slab",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1070,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1070,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1004,
+    "iconId": 2097,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1070]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1100,
+   "alias": "red_titanite_slab",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1100,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1100,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1009,
+    "iconId": 2100,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1100]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1110,
+   "alias": "dragon_scale",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1110,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1110,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1014,
+    "iconId": 2111,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1110]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1120,
+   "alias": "demon_titanite",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1120,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1120,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1013,
+    "iconId": 2036,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1120]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 1130,
+   "alias": "twinkling_titanite",
+   "name": {
+    "fmg": "Item_name",
+    "id": 1130,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 1130,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 2,
+    "isConsume": 1,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 1012,
+    "iconId": 2123,
+    "goodsUseAnim": 0,
+    "isDeposit": 1,
+    "isDrop": 1
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[1130]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 2010,
+   "alias": "dungeon_cell_key",
+   "name": {
+    "fmg": "Item_name",
+    "id": 2010,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2010,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4056,
+    "iconId": 2079,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2010]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 2011,
+   "alias": "big_pilgrims_key",
+   "name": {
+    "fmg": "Item_name",
+    "id": 2011,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2011,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4062,
+    "iconId": 2080,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2011]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 2012,
+   "alias": "undead_asylum_f2_east_key",
+   "name": {
+    "fmg": "Item_name",
+    "id": 2012,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 2012,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 1,
+    "isConsume": 1,
+    "maxNum": 1,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 4058,
+    "iconId": 2081,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[2012]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "goods",
+   "id": 3740,
+   "alias": "pursuers",
+   "name": {
+    "fmg": "Item_name",
+    "id": 3740,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Item_description",
+    "id": 3740,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "goods": {
+    "goodsType": 5,
+    "isConsume": 0,
+    "maxNum": 99,
+    "refCategory": 0,
+    "refId": -1,
+    "replaceItemId": -1,
+    "sortId": 3028,
+    "iconId": 3071,
+    "goodsUseAnim": 0,
+    "isDeposit": 0,
+    "isDrop": 0
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamGoods[3740]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "protector",
+   "id": 190000,
+   "alias": "sunlight_maggot",
+   "name": {
+    "fmg": "Armor_name",
+    "id": 190000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Armor_description",
+    "id": 190000,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamProtector[190000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "protector",
+   "id": 290000,
+   "alias": "xanthous_crown",
+   "name": {
+    "fmg": "Armor_name",
+    "id": 290000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Armor_description",
+    "id": 290000,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamProtector[290000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "protector",
+   "id": 480000,
+   "alias": "hollow_soldier_helm",
+   "name": {
+    "fmg": "Armor_name",
+    "id": 480000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Armor_description",
+    "id": 480000,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamProtector[480000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "protector",
+   "id": 481000,
+   "alias": "hollow_soldier_armor",
+   "name": {
+    "fmg": "Armor_name",
+    "id": 481000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Armor_description",
+    "id": 481000,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamProtector[481000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "protector",
+   "id": 483000,
+   "alias": "hollow_soldier_waistcloth",
+   "name": {
+    "fmg": "Armor_name",
+    "id": 483000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Armor_description",
+    "id": 483000,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamProtector[483000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "protector",
+   "id": 560000,
+   "alias": "sack",
+   "name": {
+    "fmg": "Armor_name",
+    "id": 560000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Armor_description",
+    "id": 560000,
+    "file": "msg/ENGLISH/menu.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamProtector[560000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 100000,
+   "alias": "dagger",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 100000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 100000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[100000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 103000,
+   "alias": "bandits_knife",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 103000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 103000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[103000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 200000,
+   "alias": "shortsword",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 200000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 200000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[200000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 201000,
+   "alias": "longsword",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 201000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 201000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[201000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 202000,
+   "alias": "broadsword",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 202000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 202000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[202000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 203000,
+   "alias": "broken_straight_sword",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 203000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 203000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[203000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 310000,
+   "alias": "black_knight_sword",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 310000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 310000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[310000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 400000,
+   "alias": "scimitar",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 400000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 400000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[400000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 700000,
+   "alias": "hand_axe",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 700000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 700000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[700000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 701000,
+   "alias": "battle_axe",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 701000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 701000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[701000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 800000,
+   "alias": "club",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 800000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 800000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[800000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 801000,
+   "alias": "mace",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 801000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 801000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[801000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 852000,
+   "alias": "demons_great_hammer",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 852000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 852000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[852000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1200000,
+   "alias": "short_bow",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1200000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1200000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1200000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1300000,
+   "alias": "sorcerers_catalyst",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1300000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1300000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1300000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1330000,
+   "alias": "pyromancy_flame",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1330000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1330000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1330000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1332000,
+   "alias": "pyromancy_flame",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1332000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1332000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1332000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1361000,
+   "alias": "canvas_talisman",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1361000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1361000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1361000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1396000,
+   "alias": "skull_lantern",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1396000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1396000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1396000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1400000,
+   "alias": "east_west_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1400000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1400000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1400000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1402000,
+   "alias": "large_leather_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1402000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1402000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1402000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1403000,
+   "alias": "small_leather_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1403000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1403000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1403000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1404000,
+   "alias": "target_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1404000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1404000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1404000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1406000,
+   "alias": "cracked_round_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1406000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1406000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1406000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1408000,
+   "alias": "leather_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1408000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1408000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1408000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1409000,
+   "alias": "plank_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1409000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1409000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1409000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1450000,
+   "alias": "heater_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1450000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1450000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1450000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1452000,
+   "alias": "tower_kite_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1452000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1452000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1452000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1454000,
+   "alias": "hollow_soldier_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1454000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1454000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1454000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1456000,
+   "alias": "crest_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1456000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1456000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1456000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1462000,
+   "alias": "spider_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1462000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1462000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1462000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 1474000,
+   "alias": "black_knight_shield",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 1474000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 1474000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[1474000]"
+     }
+    ]
+   }
+  },
+  {
+   "category": "weapon",
+   "id": 2000000,
+   "alias": "standard_arrow",
+   "name": {
+    "fmg": "Weapon_name",
+    "id": 2000000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "description": {
+    "fmg": "Weapon_description",
+    "id": 2000000,
+    "file": "msg/ENGLISH/item.msgbnd.dcx"
+   },
+   "provenance": {
+    "label": "CONFIRMED",
+    "sources": [
+     {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "record": "EquipParamWeapon[2000000]"
+     }
+    ]
+   }
+  }
+ ]
+}

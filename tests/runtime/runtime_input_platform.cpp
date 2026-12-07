@@ -1,0 +1,96 @@
+// Host boundary implementations for services which are outside this input-only test.
+#include "runtime/game_runtime.h"
+#include <cstdlib>
+#include <cstdio>
+namespace { [[noreturn]] void unexpected(const char* name){std::fprintf(stderr,"unexpected host service: %s\n",name);std::abort();} }
+namespace ds::app {
+// The fixture supplies normalized HID edges. Physical Old/New/CPP transport is
+// covered separately by input_devices tests and never acquired by this target.
+DeviceInput InputDevices::scan(){return {hidKeysHeld(),hidKeysDown(),hidKeysUp(),{},false};}
+void GameApp::shutdown() {}
+void* allocateRemoBytes(size_t bytes){return std::malloc(bytes);}
+void releaseRemoBytes(void* p){std::free(p);}
+void logf(const char* fmt,...){va_list ap;va_start(ap,fmt);std::vprintf(fmt,ap);std::putchar('\n');va_end(ap);}
+void AppLog::stop(uint32_t,uint32_t){if(started_)unexpected("AppLog initialized in input test");}
+}
+namespace ds {
+void* Renderer::allocGeometry(uint32_t){unexpected("GPU allocation");}
+void Renderer::freeGeometry(void*){unexpected("GPU free");}
+void Renderer::geometryWritten(void*,uint32_t){unexpected("GPU upload");}
+void Renderer::geometryEvent(ResourceOp,uint32_t,int,void*,uint32_t){unexpected("GPU event");}
+bool TextureCache::acquire(uint32_t){unexpected("texture acquire");}
+void TextureCache::release(uint32_t){unexpected("texture release");}
+bool TextureCache::importPending(uint32_t)const{return false;} // nothing is acquired here
+bool TextureCache::ready(uint32_t)const{unexpected("texture ready");}
+bool TextureCache::hold(uint32_t){unexpected("texture hold");}
+bool TextureCache::beginBackgroundRead(uint32_t,TextureRead*){unexpected("texture read");}
+void TextureCache::finishBackgroundRead(uint32_t,bool,uint32_t,bool){unexpected("texture read");}
+void Ndsp3dsBackend::shutdown(){if(ready_)unexpected("DSP acquired");}
+bool Ndsp3dsBackend::upload(const SoundBankData&){unexpected("DSP upload");}
+void Ndsp3dsBackend::release(){unexpected("DSP release");}
+bool Ndsp3dsBackend::start(uint32_t,uint32_t,float,float){unexpected("DSP start");}
+bool Ndsp3dsBackend::startLoop(uint32_t,uint32_t,float,float){unexpected("DSP loop start");}
+void Ndsp3dsBackend::setGains(uint32_t,float,float){unexpected("DSP gains");}
+void Ndsp3dsBackend::stop(uint32_t){unexpected("DSP stop");}
+bool Ndsp3dsBackend::playing(uint32_t)const{unexpected("DSP playing");}
+void Ndsp3dsStreamer::shutdown(){if(ready_)unexpected("streamer acquired");}
+bool Ndsp3dsStreamer::start(uint32_t,uint32_t,uint32_t){unexpected("stream start");}
+bool Ndsp3dsStreamer::startIntroLoop(uint32_t,uint32_t,uint32_t){unexpected("stream intro");}
+bool Ndsp3dsStreamer::startOneShot(uint32_t,uint32_t){unexpected("stream oneshot");}
+void Ndsp3dsStreamer::stop(uint32_t){unexpected("stream stop");}
+void Ndsp3dsStreamer::setGains(uint32_t,const float[4]){unexpected("stream gains");}
+void Ndsp3dsStreamer::pump(){unexpected("stream pump");}
+void ThreadedBlobReader::stop(){if(thread_)unexpected("reader acquired");}
+bool ThreadedBlobReader::submit(const SceneData*,uint32_t,int,uint8_t*,bool){unexpected("reader submit");}
+bool ThreadedBlobReader::submitFile(const TextureRead&){unexpected("reader file");}
+int ThreadedBlobReader::poll(){unexpected("reader poll");}
+void ThreadedBlobReader::wait(){unexpected("reader wait");}
+bool ThreadedBlobReader::enqueue(const SceneData*,uint32_t,int,uint8_t*,bool){unexpected("reader enqueue");}
+int ThreadedBlobReader::pollQueued(uint32_t){unexpected("reader queue poll");}
+}
+namespace ds::gameplay {
+OriginalAi::~OriginalAi(){if(impl_)unexpected("AI VM acquired in input-only fixture");}
+const OriginalAiData* OriginalAi::data()const{unexpected("AI input observation");}
+size_t OriginalAi::memoryBytes()const{unexpected("AI memory observation in isolated input fixture");}
+bool OriginalAiData::contains(uint32_t,Vec3,bool&)const{unexpected("AI region observation");}
+}
+namespace ds::runtime {
+void MapSession::shutdown(){if(coll.data || coll_bvh.data || world.valid())unexpected("host collision fixture not released");}
+void MapSession::releaseRemoObjects(){unexpected("REMO objects");}
+void GameRuntime::shutdown(bool){if(initialized_ || activated_)unexpected("full runtime initialized in input-only fixture");}
+void GameRuntime::updateLockAndInteractions(Frame& f){updateCrowNest(f);} // Actual source nest lifecycle, no actor/door fixture.
+void GameRuntime::releaseLock(LockLoss reason){lock.release(reason);follow.clearLockTarget();}
+bool GameRuntime::beginConsumable(uint32_t,bool){unexpected("consumable input");}
+bool GameRuntime::commitHomeward(uint32_t){unexpected("Homeward commit");}
+bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction&){unexpected("equipment transaction outside input-only fixture");}
+void GameRuntime::configurePlayerItems(){unexpected("equipment change");}
+void GameRuntime::refreshPlayerStats(bool){unexpected("stats change");}
+bool GameRuntime::nearBonfire(uint32_t)const{unexpected("bonfire interaction");}
+void GameRuntime::respawn(const char*){unexpected("respawn");}
+void GameRuntime::saveProgression(bool){unexpected("save mutation");}
+Vec3 actorFeet(const Actors*,int){unexpected("actor body");}
+int asylumDoorIndex(const Actors&,uint32_t){unexpected("Asylum door");}
+uint32_t asylumDoorEntity(const char*){unexpected("Asylum entity");}
+int bindPlayerEvades(Actors*,CharacterController&,const SourceActionInputs&,unsigned){unexpected("evade binding");}
+void bindPlayerReactionWindows(Actors*,CharacterController&,const SourceActionInputs&,uint32_t){unexpected("guard binding");}
+void placeAtEntity(FreeCamera*,const dsf::Entity&){unexpected("entity placement");}
+bool playerEquipmentPresent(const CharacterData&,uint32_t,bool){unexpected("equipment presence");}
+void printOverlayStatic(bool,bool){}
+bool publishOscarDialogue(ds::ui::DualScreenUI&,const OscarController&,const OscarDialogueBank&){unexpected("Oscar dialogue");}
+bool startPlayerAttack(Actors*,CharacterController*,uint32_t,bool,float,uint32_t,const CharacterStats&,uint32_t){unexpected("attack");}
+int enemyAiForActor(const Actors*,int){unexpected("NPC query outside input-only fixture");}
+bool GameRuntime::startPlayerHandSwitch(){unexpected("stance switch outside input-only fixture");}
+void GameRuntime::applyPlayerHandMode(){unexpected("hand mode outside input-only fixture");}
+void GameRuntime::advancePlayerHands(float,uint32_t,float,bool){
+    // The real polling loop visits this lifecycle even without an equipped
+    // animation owner. Exercise that inactive boundary; fail if a test attempts
+    // to use this input-only fixture as a hand-animation implementation.
+    if(persistent_.player_.hands().running())unexpected("active hand lifecycle outside input-only fixture");
+}
+bool startPlayerBackstab(Actors*,CharacterController&,uint32_t,uint32_t,const CharacterStats&,const CollisionQuery&,const WorldCollision&){return false;}
+bool startPlayerRiposte(Actors*,CharacterController&,uint32_t,uint32_t,const CharacterStats&,const CollisionQuery&,const WorldCollision&){unexpected("riposte outside input-only fixture");}
+bool startPlayerParry(Actors*,CharacterController&,uint32_t,uint32_t,const CharacterStats&){unexpected("parry outside input-only fixture");}
+bool startPlayerBackstep(Actors*,CharacterController&,uint32_t,uint32_t,const CharacterStats&){unexpected("backstep outside input-only fixture");}
+int nearestTarget(const Actors*,const Vec3&,float*){unexpected("NPC query outside input-only fixture");}
+
+}

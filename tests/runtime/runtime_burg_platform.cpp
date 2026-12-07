@@ -1,0 +1,106 @@
+// M7.5 CPU world host boundary: GPU/DSP/APT/physical I/O are not modeled.
+// All actor, AI, event, damage and movement code is linked from production sources.
+#include "runtime/game_runtime.h"
+#include <cstdlib>
+#include <cstdio>
+#include <unordered_map>
+namespace host_graphics {static std::unordered_map<void*,uint32_t> blobs;static size_t live=0,peak=0;size_t liveBytes(){return live;}size_t peakBytes(){return peak;}}
+namespace { [[noreturn]] void unexpected(const char* name){std::fprintf(stderr,"unexpected host service: %s\n",name);std::abort();} }
+namespace ds::app {
+// Normalized HOST HID edges; no emulated physical input-device service.
+DeviceInput InputDevices::scan(){return {hidKeysHeld(),hidKeysDown(),hidKeysUp(),{},false};}
+
+#ifndef DS_GAMEAPP_STARTUP_HOST
+void GameApp::shutdown() {}
+#endif
+void* allocateRemoBytes(size_t bytes){return std::malloc(bytes);}
+void releaseRemoBytes(void* p){std::free(p);}
+#ifndef DS_GAMEAPP_STARTUP_HOST
+void logf(const char* fmt,...){va_list ap;va_start(ap,fmt);std::vprintf(fmt,ap);std::putchar('\n');va_end(ap);}
+void AppLog::stop(uint32_t,uint32_t){if(started_)unexpected("AppLog initialized in input test");}
+#endif
+}
+namespace ds {
+void* Renderer::allocGeometry(uint32_t bytes){void* p=nullptr;if(posix_memalign(&p,16,bytes))return nullptr;host_graphics::blobs[p]=bytes;host_graphics::live+=bytes;host_graphics::peak=std::max(host_graphics::peak,host_graphics::live);return p;}
+void Renderer::freeGeometry(void* p){if(!p)return;auto it=host_graphics::blobs.find(p);if(it==host_graphics::blobs.end())unexpected("unowned geometry free");host_graphics::live-=it->second;host_graphics::blobs.erase(it);std::free(p);}
+void Renderer::geometryWritten(void*,uint32_t){} // CPU surrogate: no PICA200 execution or cache flush.
+void Renderer::geometryEvent(ResourceOp,uint32_t,int,void*,uint32_t){}
+bool TextureCache::acquire(uint32_t){return true;} // Texture pixel upload is outside CPU acceptance.
+void TextureCache::release(uint32_t){}
+bool TextureCache::importPending(uint32_t)const{return false;} // acquire never refuses here
+bool TextureCache::ready(uint32_t)const{return true;} // acquire completes at once here
+bool TextureCache::hold(uint32_t){return true;}
+bool TextureCache::beginBackgroundRead(uint32_t,TextureRead*){return false;}
+void TextureCache::finishBackgroundRead(uint32_t,bool,uint32_t,bool){}
+void Ndsp3dsBackend::shutdown(){if(ready_)unexpected("DSP acquired");}
+bool Ndsp3dsBackend::upload(const SoundBankData&){unexpected("DSP upload");}
+void Ndsp3dsBackend::release(){unexpected("DSP release");}
+bool Ndsp3dsBackend::start(uint32_t,uint32_t,float,float){unexpected("DSP start");}
+bool Ndsp3dsBackend::startLoop(uint32_t,uint32_t,float,float){unexpected("DSP loop start");}
+void Ndsp3dsBackend::setGains(uint32_t,float,float){unexpected("DSP gains");}
+void Ndsp3dsBackend::stop(uint32_t){unexpected("DSP stop");}
+bool Ndsp3dsBackend::playing(uint32_t)const{unexpected("DSP playing");}
+void Ndsp3dsStreamer::shutdown(){if(ready_)unexpected("streamer acquired");}
+bool Ndsp3dsStreamer::start(uint32_t,uint32_t,uint32_t){unexpected("stream start");}
+bool Ndsp3dsStreamer::startIntroLoop(uint32_t,uint32_t,uint32_t){unexpected("stream intro");}
+bool Ndsp3dsStreamer::startOneShot(uint32_t,uint32_t){unexpected("stream oneshot");}
+void Ndsp3dsStreamer::stop(uint32_t){unexpected("stream stop");}
+void Ndsp3dsStreamer::setGains(uint32_t,const float[4]){unexpected("stream gains");}
+void Ndsp3dsStreamer::pump(){unexpected("stream pump");}
+void ThreadedBlobReader::stop(){if(thread_)unexpected("reader acquired");}
+bool ThreadedBlobReader::submit(const SceneData*,uint32_t,int,uint8_t*,bool){unexpected("reader submit");}
+bool ThreadedBlobReader::submitFile(const TextureRead&){unexpected("reader file");}
+ThreadedBlobReader::FileStats ThreadedBlobReader::fileStats()const{if(thread_)unexpected("reader stats after acquisition");return {};}
+int ThreadedBlobReader::poll(){unexpected("reader poll");}
+void ThreadedBlobReader::wait(){unexpected("reader wait");}
+bool ThreadedBlobReader::enqueue(const SceneData*,uint32_t,int,uint8_t*,bool){unexpected("reader enqueue");}
+int ThreadedBlobReader::pollQueued(uint32_t){unexpected("reader queue poll");}
+}
+
+namespace ds {
+bool Renderer::bindScene(const SceneData*,const char*,const RenderSettings&){return true;}
+void Renderer::unbindScene(){}
+bool Renderer::setDiagnostics(const RenderDebugSettings&){return false;}
+bool Renderer::setSubmitSplit(uint32_t draws){return !draws;} // no GX queue on the host
+int Renderer::setFastSubmit(int){return 0;} // no citro3d command buffer on the host
+bool Renderer::loadCharacter(const CharacterData& data,const char*,CharacterGpu* gpu,const CharacterGpu*,const char*){*gpu={};gpu->data=&data;return true;}
+void Renderer::freeCharacter(CharacterGpu* gpu){*gpu={};}
+void Renderer::waitIdle(){}
+bool Renderer::setWorldLighting(const LightingSystem*){return true;}
+void Renderer::setFogOverride(const FogOverride*,const FogOverride*){}
+bool ThreadedBlobReader::start(const char*){unexpected("background geometry reads");}
+}
+namespace ds::runtime {
+#ifndef DS_GAMEAPP_STARTUP_HOST
+// Map modules reference the crow transfer through virtual hooks (Firelink
+// activation, first Asylum departure). These CPU fixtures never call activate()
+// or run(), so its GPU fade and streaming preload are not modeled.
+void GameRuntime::preloadMap(){unexpected("streaming preload");}
+#endif
+}
+#ifndef DS_GAMEAPP_STARTUP_HOST
+namespace ds {
+float Renderer::beginFrame(){unexpected("GPU frame");}
+void Renderer::drawFade(float){unexpected("GPU fade");}
+void Renderer::endFrame(){unexpected("GPU frame");}
+}
+#endif
+
+namespace ds::visuals {void SurfaceEffects::shutdown(){if(ready()||waterReady()||flameReady())unexpected("surface GPU owner acquired");}}
+
+namespace ds::app {
+void fatalScreen(Renderer*,bool,const Config&,const char* message,const char* detail){std::fprintf(stderr,"HOST fatal: %s %s\n",message,detail);std::abort();}
+bool writeSnapshotPpm(const char*,const u8*,u16,u16,GSPGPU_FramebufferFormat){unexpected("framebuffer write");}
+void releaseSnapshotScreens(ScreenSnapshot* s){if(s->top||s->bottom)unexpected("framebuffer owner acquired");}
+}
+namespace ds {
+StreamReadStats Ndsp3dsStreamer::readStats()const{if(ready_)unexpected("stream stats after DSP acquisition");return {};}
+float Ndsp3dsStreamer::starvedMs()const{if(ready_)unexpected("stream stats after DSP acquisition");return 0;}
+ThreadedBlobReader::ReadStats ThreadedBlobReader::readStats()const{if(thread_)unexpected("reader stats after acquisition");return {};}
+}
+
+// Frozen Opus E API boundary for CPU-only runtime tests.
+namespace ds {
+bool ThreadedBlobReader::resume(const SceneData*,uint32_t,int,uint8_t*,bool,uint32_t){unexpected("reader resume");}
+TextureCache::ImportStats TextureCache::importStats()const{return {};}
+}

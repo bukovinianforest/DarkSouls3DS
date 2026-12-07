@@ -1,0 +1,60 @@
+{
+  "clips": {
+    "blocked": 3220,
+    "startup": 3200,
+    "success": 3210
+  },
+  "effect": {
+    "changeHpPoint": 0,
+    "changeHpRate": -40.0,
+    "effectEndurance": 0.0,
+    "heal_fraction": 0.4,
+    "hpRecoverRate": 1.0,
+    "maxHpRate": 1.0,
+    "motionInterval": 0.0,
+    "paramdef_description": "最大HPの何%分を毎秒加算（または減算）するかを設定",
+    "stateInfo": 0
+  },
+  "esd": {
+    "blend": 0.1,
+    "blocked_effect": 3151,
+    "blocked_state": 151,
+    "blocked_state_type": 154,
+    "completion_state": 0,
+    "machine": 1,
+    "startup_state": 149,
+    "success_state": 150
+  },
+  "event": {
+    "effect": 5460,
+    "end": 1.5333333015441895,
+    "time": 1.5,
+    "type": 302
+  },
+  "goal": 255001,
+  "limitations": [
+    "No general SpEffect engine or dynamic 3151 application.",
+    "Native throw, layered-chain and ESD cancellation priority remain unsupported."
+  ],
+  "model": "c2550",
+  "request": 3200,
+  "schema": 1,
+  "sources": [
+    {
+      "file": "chr/c2550.anibnd.dcx",
+      "sha256": "271961487eb78a8a7a618be53086519f56c638e644a527baa78d6c8daee03099"
+    },
+    {
+      "file": "chr/enemyCommon.esd.dcx",
+      "sha256": "7efdd88a657cd2d759ac3e1deed79fe48dc176df4651523d0834711f09ea7b8a"
+    },
+    {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+    },
+    {
+      "file": "paramdef/paramdef.paramdefbnd.dcx",
+      "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+    }
+  ]
+}

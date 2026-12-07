@@ -1,0 +1,1241 @@
+#include "actor_integration.h"
+#include "segmented_key_owner.h"
+#include "gameplay/character/locomotion_source_tables.h"
+#include "gameplay/character/creation_motion_source_tables.h"
+#include "gameplay/progression/optional_encounters.h"
+#include "gameplay/progression/actor_residency_tables.h"
+#include "gameplay/progression/source_object_transform.h"
+#include "gameplay/progression/world_maps.h"
+#include "app/app_platform.h"
+#include "visuals/treasure_source_tables.h"
+#include <new>
+#include <malloc.h>
+namespace ds::runtime {
+using namespace ds::app;
+
+namespace {
+struct ContextKeys {
+    const CharacterData* source=nullptr;
+    uint32_t next=0;
+    size_t linear_bytes=0,normal_bytes=0;
+    bool player=false,compact=false;
+    size_t extra_linear=0;              // a residency unit's linear_keys budget still unused
+    ResidencyKeyBlocks* record=nullptr; // a residency unit's blocks, for its wakes
+};
+bool contextMotion(uint32_t id,bool player) {
+    // Phase2.7's five additional source player motions follow the existing
+    // linear-key policy too. Retaining them on normal heap prevented source
+    // lighting/Taurus Lua allocations on repeated Burg visits (C6 evidence).
+    // IDs are model-local: Hollow7000-family keys are not new player keys.
+    if(player && ds::gameplay::locomotion_source::additionalClip(id))return true;
+    // New class keys join the same established owner as earlier added moves.
+    // Without admission they crowd normal-heap REMO actors/draw-list startup.
+    if(player && ds::gameplay::creation_motion_source::additionalClip(id))return true;
+    if(player)switch(id){case 7000:case 7001:case 7002:case 7005:case 7521:return true;}
+    // Keep all newly converted2H keys on the established segmented linear
+    // owner. Retaining this242048B family on normal heap starved the source
+    // Burg lighting allocation; optional geometry admission handles linear
+    // pressure before the SDK allocator without discarding source keys.
+    switch(id){case 100000:case 100200:case 100201:case 100202:case 100203:case 100500:return true;}
+    switch(id) {
+        case 233201:case 485100:case 680:case 690:case 695:case 696:case 697:
+        case 233500:case 233600:case 233900:
+        // Newly source-bound Knight context keys retain the accepted linear
+        // owner; adding1.24MiB to the already tight normal heap is not safe.
+        case 233100:case 234000:case 234001:case 234002:case 234300:case 234301:case 234310:
+        case 234100:case 234500:case 234600:case 234800:case 234801:case 234810:case 234900:
+        case 30:case 40:case 86:case 91:case 5:case 104:case 150:case 151:case 152:
+        case 2050:case 12050:case 22050:
+        case 9930:case 19930:case 2510:case 12510:return true;
+        default:return false;
+    }
+}
+void* allocateContextKeys(size_t bytes,void* user) {
+    auto& owner=*static_cast<ContextKeys*>(user);const auto& data=*owner.source;
+    // cloneSegmentedCharacter allocates once per distinct source key range.
+    while(owner.next<data.anim_count) {
+        const uint32_t index=owner.next++;const auto& clip=data.anims[index];bool shared=false;
+        for(uint32_t i=0;i<index;++i)shared|=data.anims[i].key_offset==clip.key_offset && data.anims[i].frame_count==clip.frame_count;
+        if(shared)continue;
+        const uint64_t expected=owner.compact?compactClipKeyBytes(data,index):
+                                uint64_t(clip.frame_count)*data.info->track_count*sizeof(dsf::AnimKey);
+        if(bytes!=expected)return nullptr;
+        bool linear=contextMotion(clip.id,owner.player);const size_t requested=bytes+sizeof(AmbushKeyBlock);
+        // A unit's linear_keys budget moves further clips to linear memory, in clip order, while
+        // each fits in what is left of it.
+        const bool extra=!linear && requested<=owner.extra_linear;
+        if(extra){linear=true;owner.extra_linear-=requested;}
+        auto* block=static_cast<AmbushKeyBlock*>(linear?linearAlloc(requested):std::malloc(requested));
+        if(!block)return nullptr;block->linear=linear;
+        (linear?owner.linear_bytes:owner.normal_bytes)+=requested;
+        if(auto* record=owner.record) {
+            if(record->count<ResidencyKeyBlocks::kMax)record->block[record->count++]=uint32_t(requested)|(linear?ResidencyKeyBlocks::kLinear:0);
+            else record->overflow=true;
+            if(extra)record->extra_linear+=uint32_t(requested);
+        }
+        return block+1;
+    }
+    return nullptr;
+}
+// A residency wake hands its reader the blocks reserveResidentModelKeys took, in the map load's
+// order: each clip's keys go to the pool they were in and take exactly the bytes they took then.
+void* allocateWakeKeys(size_t bytes,void* user) {
+    auto& owner=*static_cast<ResidencyKeyOwner*>(user);
+    if(!owner.blocks || owner.next>=owner.blocks->count)return nullptr;
+    if(bytes+sizeof(AmbushKeyBlock)!=(owner.blocks->block[owner.next]&~ResidencyKeyBlocks::kLinear))return nullptr;
+    void* block=owner.reserved[owner.next];owner.reserved[owner.next++]=nullptr; // the reader owns it now
+    return static_cast<AmbushKeyBlock*>(block)+1;
+}
+void* allocateWakeScratch(size_t bytes) { return std::malloc(bytes); }
+const Model* loadedModel(const Actors* A,const char* name) {
+    for(int i=0;i<A->model_count;++i)if(!strcmp(A->models[i].name,name))return &A->models[i];
+    return nullptr;
+}
+// owned (optional, a context-key load): normal and linear key bytes, then the file size.
+// extra_linear_keys and record (a residency unit's context-key load): its linear_keys budget, and
+// where its key blocks are recorded.
+LoadError loadFragmentedBurgCharacter(const char* path,CharacterData* out,bool context_keys=false,bool ambush_keys=false,bool player_keys=false,size_t normal_key_budget=512u<<10,const CharacterData* key_donor=nullptr,bool compact_keys=false,uint32_t* owned=nullptr,size_t extra_linear_keys=0,ResidencyKeyBlocks* record=nullptr) {
+    FILE* file=std::fopen(path,"rb");if(!file)return LoadError::FileNotFound;
+    long size=0;LoadError result=LoadError::Truncated;uint8_t* bytes=nullptr;
+    if(!std::fseek(file,0,SEEK_END) && (size=std::ftell(file))>=long(sizeof(dsf::FileHeader)) && uint64_t(size)<=UINT32_MAX) {
+        bytes=static_cast<uint8_t*>(linearAlloc(size_t(size)));
+        if(!bytes)result=LoadError::OutOfMemory;
+        else if((result=readAt(file,0,bytes,uint32_t(size)))==LoadError::None) {
+            CharacterData source;
+            if((result=parseCharacter(bytes,uint32_t(size),&source))==LoadError::None) {
+                const uint32_t key_bytes=uint32_t(uint64_t(source.key_count)*sizeof(dsf::AnimKey));
+                const auto heap=mallinfo();
+                logf("DSA clone stage=before-core file=%s allocator=malloc core_bytes=%lu key_bytes=%lu mesh_bytes=%lu clips=%lu normal_used=%lu arena_free=%lu linear_free=%lu",
+                    path,(unsigned long)(source.size-key_bytes),(unsigned long)key_bytes,(unsigned long)source.vdat_size,
+                    (unsigned long)source.anim_count,(unsigned long)heap.uordblks,(unsigned long)heap.fordblks,(unsigned long)linearSpaceFree());
+                ContextKeys owner{&source};
+                owner.player=player_keys;owner.compact=compact_keys;
+                owner.extra_linear=extra_linear_keys;owner.record=record;
+                if(record)*record=ResidencyKeyBlocks();
+                uint32_t compact_saved=0;
+                if(ambush_keys) {
+                    // Preserve the existing c2550 ownership policy even when a
+                    // contiguous normal-heap source blob would not fit. Decode
+                    // once from the temporary linear owner, then retain exactly
+                    // the same keys/budget as the ordinary successful path.
+                    // Critical receiving clip2500 uses the previously accepted
+                    // all-linear ambush budget; legacy assets retain512 KiB on
+                    // normal heap. No fallback may silently change this owner.
+                    size_t remaining=animationIndex(source,2500)>=0?0:normal_key_budget;
+                    const size_t budget=remaining;
+                    uint32_t borrowed=0;
+                    result=cloneSegmentedCharacter(source,out,allocateAmbushKeys,releaseAmbushKeys,&remaining,key_donor,&borrowed,compact_keys,&compact_saved);
+                    logf("Burg ambush source owner=mixed result=%s bytes=%lu normal_key_bytes=%lu temporary_linear=%ld",
+                        loadErrorString(result),(unsigned long)(uint64_t(source.key_count)*sizeof(dsf::AnimKey)),
+                        (unsigned long)(budget-remaining),size);
+                    if(key_donor)logf("Burg shared animation keys: file=%s result=%s borrowed_bytes=%lu",
+                        path,loadErrorString(result),(unsigned long)borrowed);
+                } else result=context_keys?cloneSegmentedCharacter(source,out,allocateContextKeys,releaseAmbushKeys,&owner,nullptr,nullptr,compact_keys,&compact_saved):cloneSegmentedCharacter(source,out);
+                if(context_keys)logf("context animation ownership file=%s result=%s new_linear=%lu retained_normal=%lu temporary=%ld extra_linear=%lu blocks=%u",
+                    path,loadErrorString(result),(unsigned long)owner.linear_bytes,(unsigned long)owner.normal_bytes,size,
+                    (unsigned long)(record?record->extra_linear:0),unsigned(record?record->count:0));
+                if(owned && context_keys && result==LoadError::None)
+                    {owned[0]=uint32_t(owner.normal_bytes);owned[1]=uint32_t(owner.linear_bytes);owned[2]=uint32_t(size);}
+                if(compact_keys)logf("compact animation keys: file=%s result=%s saved_bytes=%lu",
+                    path,loadErrorString(result),(unsigned long)compact_saved);
+            }
+        }
+    }
+    std::fclose(file);linearFree(bytes);
+    logf("Burg fragmented DSA: file=%s bytes=%ld result=%s temporary_linear_released=1 heap=%lu free=%lu linear=%lu",
+         path,size,loadErrorString(result),(unsigned long)mallinfo().uordblks,(unsigned long)mallinfo().fordblks,(unsigned long)linearSpaceFree());
+    return result;
+}
+// The bridge models' ambush owner (no normal-heap budget, every key block linear) without the
+// whole-file linear copy: Hellkite's 9.7 MB file beside its 6.7 MB of compact keys left 300 KB of
+// linear memory at the peak. Each clip is read from the file through one scratch block the size of
+// the largest clip and stored exactly as the cloned path stores it.
+LoadError loadStreamedBridgeCharacter(const char* path,CharacterData* out,bool compact_keys) {
+    size_t remaining=0;uint32_t saved=0,scratch=0;
+    const LoadError result=loadSegmentedCharacter(path,out,allocateAmbushKeys,releaseAmbushKeys,&remaining,
+        linearAlloc,linearFree,nullptr,nullptr,compact_keys,&saved,&scratch);
+    if(compact_keys)logf("compact animation keys: file=%s result=%s saved_bytes=%lu",path,loadErrorString(result),(unsigned long)saved);
+    logf("Burg streamed DSA: file=%s result=%s scratch_linear=%lu key_bytes=%lu heap=%lu free=%lu linear=%lu",
+         path,loadErrorString(result),(unsigned long)scratch,
+         (unsigned long)(result==LoadError::None?uint64_t(out->key_count)*sizeof(dsf::AnimKey):0),
+         (unsigned long)mallinfo().uordblks,(unsigned long)mallinfo().fordblks,(unsigned long)linearSpaceFree());
+    return result;
+}
+// Hellkite's tail (c3431) ships a byte-identical copy of the dragon's texture: whichever of the two
+// loads second uses the first one's GPU texture. Both stay loaded together and are freed together.
+const Model* hellkiteTextureDonor(const Actors* A,const char* name) {
+    if(!strcmp(name,"c3430"))return loadedModel(A,"c3431");
+    if(!strcmp(name,"c3431"))return loadedModel(A,"c3430");
+    return nullptr;
+}
+}
+int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_t* max_bones) {
+    if (A->model_count >= kMaxModels) return -1;
+    Model& m = A->models[A->model_count];
+    snprintf(m.name, sizeof(m.name), "%.15s", name);
+    char mdir[256], path[300];
+    snprintf(mdir, sizeof(mdir), "%s/%s", dir, m.name);
+    char appearance[40];
+    if(!strcmp(name,"c0000") && !playerAppearanceFile(appearance,sizeof(appearance),A->player_hair,A->player_face))return -1;
+    snprintf(path, sizeof(path), "%s/%s.dsa", mdir, !strcmp(name,"c0000")?appearance:m.name);
+    auto memory_stage=[&](const char* stage) {
+        const auto heap=mallinfo();const auto anim=A->anim.memory();
+        logf("NPC memory stage=%s model=%s data=%lu gpu=%lu anim_owned=%lu heap=%lu arena_free=%lu linear_free=%lu vram_free=%lu normal_capacity=%lu normal_arena=%lu",
+            stage,name,(unsigned long)m.data.size,(unsigned long)m.gpu.gpu_bytes,(unsigned long)anim.total(),
+            (unsigned long)heap.uordblks,(unsigned long)heap.fordblks,(unsigned long)linearSpaceFree(),(unsigned long)vramSpaceFree(),(unsigned long)envGetHeapSize(),(unsigned long)heap.arena);
+    };
+    memory_stage("before-model");
+    // The Phase2 native rejection measured Lua startup at31127856 B with576 B
+    // arena free. Keep only the additional context/reaction keys on the existing
+    // explicit linear owner. Original keys, geometry and GPU owners are retained.
+    // Decode from a temporary linear blob so cloning never duplicates all keys
+    // on the already tight normal heap. This happens once per map model load.
+    // A residency unit (actor_residency_tables.h) sleeps by releasing per-clip key blocks, so a
+    // newly listed model joins this segmented owner too (the Parish knight and boar).
+    const auto* unit_source=A->fragmented_character_loads?gameplay::actor_residency::unitFor(A->residency.map,name):nullptr;
+    const bool residency_unit=unit_source!=nullptr;
+    ResidencyKeyBlocks* key_record=residency_unit?&A->residency.loading:nullptr;
+    const size_t extra_linear_keys=residency_unit?unit_source->linear_keys:0;
+    A->residency.loading_model=-1;
+    const bool context_keys=!strcmp(name,"c0000") || !strcmp(name,"c2500") ||
+                            !strcmp(name,"c2540") || !strcmp(name,"c2792") || residency_unit;
+    // RC3.1 native NCCH: the restored roster plus live Taurus exhausted the
+    // Old3DS normal heap during Lua attachment (only14/33 NPCs admitted).
+    // Reuse the existing per-clip mixed owner for Taurus too. Its512 KiB
+    // normal budget retains every original key; the remaining keys use linear
+    // memory with the same recorded allocator and symmetric map cleanup.
+    // The first bridge native load measured only22KiB arena free before
+    // lighting/preload. Reuse the existing segmented linear-key owner for the
+    // two added models; no mesh/texture/GPU ownership or source key is removed.
+    const bool bridge_keys=A->fragmented_character_loads && (!strcmp(name,"c3430") || !strcmp(name,"c1201"));
+    // Old 3DS console, full Burg roster: Solaire's copy of the keys exhausted the
+    // normal heap. 52 of its clips are byte-identical to the Knight's and borrow them;
+    // the rest use the linear key owner. No source key or clip changes.
+    const bool solaire_keys=A->fragmented_character_loads && !strcmp(name,"n6001");
+    const Model* key_donor=solaire_keys?loadedModel(A,"c0000"):nullptr;
+    const size_t normal_key_budget=bridge_keys||solaire_keys?0:512u<<10;
+    const bool ambush_keys=bridge_keys || solaire_keys || (A->fragmented_character_loads &&
+                           (!strcmp(name,"c2550") || !strcmp(name,"c2250")));
+    // The expanded Crestfallen motion set must use the existing segmented
+    // owner too: repeated Firelink visits can fragment normal heap despite
+    // sufficient aggregate free bytes. Keep every source clip and mesh.
+    const bool neutral_keys=!strcmp(name,"n6270") || !strcmp(name,"n6001");
+    const bool player_keys=!strcmp(name,"c0000");
+    // Player keys are identical across maps. Retaining dense constant tracks in
+    // Asylum/Firelink wastes both heaps before REMO/streaming starts (2.94 MB in
+    // the current 161-clip player). Reuse Burg's lossless representation and the
+    // same per-clip allocator; do not keep a second player/animation owner.
+    const bool compact_keys=A->fragmented_character_loads || player_keys;
+    // Bridge keys stream per clip; a file that path declines for a reason other than memory still
+    // loads through the whole-file path below.
+    LoadError err=bridge_keys?loadStreamedBridgeCharacter(path,&m.data,compact_keys):LoadError::None;
+    if(!bridge_keys || (err!=LoadError::None && err!=LoadError::OutOfMemory))
+        err = context_keys || ambush_keys || neutral_keys?loadFragmentedBurgCharacter(path,&m.data,context_keys,ambush_keys,player_keys,normal_key_budget,key_donor?&key_donor->data:nullptr,compact_keys,m.loaded_bytes,extra_linear_keys,key_record):loadCharacter(path, &m.data);
+    if(err==LoadError::OutOfMemory && A->fragmented_character_loads && name[0]=='c')
+        err=loadFragmentedBurgCharacter(path,&m.data,context_keys,ambush_keys,player_keys,normal_key_budget,nullptr,compact_keys,m.loaded_bytes,extra_linear_keys,key_record);
+    if (err != LoadError::None) {
+        logf("character %s: %s", path, loadErrorString(err));
+        return -1;
+    }
+    m.residency_unit=-1;
+    m.key_owner=context_keys && !ambush_keys && !neutral_keys && !bridge_keys && m.data.clip_keys &&
+                !m.data.borrowed_clip_keys ? ModelKeyOwner::Context : ModelKeyOwner::Other;
+    if(key_record && m.key_owner==ModelKeyOwner::Context)A->residency.loading_model=A->model_count;
+    memory_stage("after-data");
+    // The reviewed zero-poise kick reaction is required in this asset version.
+    // Missing source receiving motion must not silently become an idle pose.
+    // Original c2500 has a00/a01_2050; c2550/c2540 only a00_2050.
+    // The shared actorAnimationId resolver selects the available source family.
+    const unsigned kick_variants=!strcmp(name,"c2500")?2:(!strcmp(name,"c2550")||!strcmp(name,"c2540"))?1:0;
+    for(unsigned v=0;v<kick_variants;++v)if(animationIndex(m.data,2050+10000*v)<0){
+        logf("character %s: required source kick receiving clip=%lu missing",name,(unsigned long)(2050+10000*v));
+        freeCharacter(&m.data);return -1;
+    }
+    const Model* texture_donor=hellkiteTextureDonor(A,name);
+    char donor_dir[256]="";
+    if(texture_donor)snprintf(donor_dir,sizeof(donor_dir),"%s/%s",dir,texture_donor->name);
+    if (!r->loadCharacter(m.data, mdir, &m.gpu, texture_donor?&texture_donor->gpu:nullptr, donor_dir)) {
+        logf("character %s: out of GPU memory", m.name);
+        freeCharacter(&m.data);
+        return -1;
+    }
+    memory_stage("after-gpu");
+    uint32_t ready_textures=0;
+    if(m.gpu.tex_ok)for(uint32_t i=0;i<m.data.texture_count;++i)ready_textures+=m.gpu.tex_ok[i]!=0;
+    logf("character texture residency: model=%s observed=%u declared=%lu ready=%lu missing=%lu gpu_bytes=%lu",
+        name,unsigned(m.gpu.tex_ok!=nullptr),(unsigned long)m.data.texture_count,(unsigned long)ready_textures,
+        (unsigned long)(m.gpu.tex_ok?m.data.texture_count-ready_textures:0),(unsigned long)m.gpu.gpu_bytes);
+    if(texture_donor) {
+        uint32_t shared=0,shared_bytes=0;
+        for(uint32_t i=0;m.gpu.tex_ok && i<m.data.texture_count;++i)
+            if(m.gpu.tex_ok[i]==2){++shared;shared_bytes+=m.data.textures[i].gpu_bytes;}
+        logf("character texture shared: model=%s donor=%s shared=%lu bytes=%lu",name,texture_donor->name,
+             (unsigned long)shared,(unsigned long)shared_bytes);
+    }
+
+    // Every successful upload has an independent GPU vertex/index owner.
+    // Compact CPU staging before animation/scene registration can borrow it.
+    // Keep source metadata, keys, root motion, TAE and combat volumes intact.
+    {
+        const auto before=m.data.vdat_size;
+        const auto released=releaseCharacterUploadData(&m.data);
+        logf("Burg character upload owner model=%s cpu_mesh=%lu released=%lu gpu_mesh=%lu heap=%lu arena_free=%lu",
+             name,(unsigned long)before,(unsigned long)released,(unsigned long)m.gpu.gpu_bytes,
+             (unsigned long)mallinfo().uordblks,(unsigned long)mallinfo().fordblks);
+    }
+    m.world_model = A->world.addModel(&m.data, m.name);
+    if (m.world_model < 0) {
+        logf("character %s: animation model registration failed", m.name);
+        r->freeCharacter(&m.gpu);
+        freeCharacter(&m.data);
+        return -1;
+    }
+    memory_stage("after-animation-register");
+    if ((m.data.attack_count || m.data.dummy_count) &&
+        !trackVolumeBones(A->anim,A->world.animationModel(m.world_model),m.data))
+        logf("character %s: could not track all source combat/audio dummy bones",m.name);
+    m.treasure_bone=-1;
+    for(const auto& source:visuals::treasure_source::kDummies)if(!strcmp(source.model,m.name)) {
+        const int model=A->world.animationModel(m.world_model);
+        const int bone=A->anim.findBone(model,source.bone);
+        if(bone>=0 && A->anim.trackBone(model,bone)){m.treasure_bone=bone;m.treasure_local=vec3(source.local);}
+        break;
+    }
+    *max_bones = m.data.bone_count > *max_bones ? m.data.bone_count : *max_bones;
+    return A->model_count++;
+}
+
+void boundResidentModel(const Actors* A,int model,ResidencyUnitState* unit) {
+    const Model& m=A->models[model];const CharacterData& c=m.data;const uint32_t tracks=c.info->track_count;
+    uint64_t normal=0,linear=0,textures=0;uint32_t largest=0;
+    for(uint32_t i=0;i<c.anim_count;++i) {
+        const auto& clip=c.anims[i];bool shared=false;
+        for(uint32_t j=0;j<i;++j)shared|=c.anims[j].key_offset==clip.key_offset && c.anims[j].frame_count==clip.frame_count;
+        if(shared)continue;
+        const uint32_t bytes=clip.frame_count*tracks*uint32_t(sizeof(dsf::AnimKey));largest=bytes>largest?bytes:largest;
+        (contextMotion(clip.id,false)?linear:normal)+=bytes+sizeof(AmbushKeyBlock);
+    }
+    for(uint32_t t=0;t<c.texture_count;++t)textures+=c.textures[t].gpu_bytes;
+    const uint64_t keys=uint64_t(c.key_count)*sizeof(dsf::AnimKey);
+    // The map load's own figures when it has them: compact keys as stored, the whole file's core
+    // (the retained metadata is smaller) and the uploaded mesh (its CPU copy may be released).
+    const bool loaded=m.loaded_bytes[2]>keys;
+    unit->key_normal_bytes=loaded?m.loaded_bytes[0]:uint32_t(normal);unit->key_linear_bytes=loaded?m.loaded_bytes[1]:uint32_t(linear);
+    unit->scratch_bytes=largest;unit->texture_bytes=uint32_t(textures);
+    unit->mesh_bytes=m.gpu.gpu_bytes>textures?uint32_t(m.gpu.gpu_bytes-textures):c.vdat_size;
+    unit->core_bytes=uint32_t((loaded?m.loaded_bytes[2]:c.size)-keys); // size counts the file's keys
+}
+
+bool reserveResidentModelKeys(Actors* A,int u) {
+    auto& R=A->residency;const ResidencyUnitState& unit=R.units[u];const ResidencyKeyBlocks& keys=unit.keys;
+    auto& owner=R.key_owner;releaseResidencyReservation(&owner);owner=ResidencyKeyOwner();owner.blocks=&keys;
+    // Largest first, so the large blocks take the large holes: the probes of the reader's core and
+    // scratch blocks, then the keys.
+    void* core=std::malloc(unit.core_bytes);void* scratch=core?std::malloc(unit.scratch_bytes):nullptr;
+    const char* failed=!core?"core":!scratch?"scratch":nullptr;uint32_t failed_bytes=!core?unit.core_bytes:unit.scratch_bytes;
+    uint64_t taken=0; // blocks already taken, a bit each
+    for(int n=0;n<keys.count && !failed;++n) {
+        int pick=-1;
+        for(int i=0;i<keys.count;++i)if(!(taken>>i&1u) && (pick<0 || (keys.block[i]&~ResidencyKeyBlocks::kLinear)>(keys.block[pick]&~ResidencyKeyBlocks::kLinear)))pick=i;
+        taken|=uint64_t(1)<<pick;
+        const bool linear=keys.block[pick]&ResidencyKeyBlocks::kLinear;const uint32_t bytes=keys.block[pick]&~ResidencyKeyBlocks::kLinear;
+        auto* block=static_cast<AmbushKeyBlock*>(linear?linearAlloc(bytes):std::malloc(bytes));
+        if(!block){failed=linear?"linear-keys":"normal-keys";failed_bytes=bytes;break;}
+        block->linear=linear;owner.reserved[pick]=block;
+        (linear?owner.linear_bytes:owner.normal_bytes)+=bytes;
+    }
+    // begin allocates the core block, then the scratch block, into the holes the probes leave.
+    std::free(scratch);std::free(core);
+    if(failed) {
+        const auto heap=mallinfo();
+        logf("Burg residency reserve unit=%s result=fail block=%s bytes=%lu taken_normal=%lu taken_linear=%lu heap=%lu arena_free=%lu linear_free=%lu",
+            A->models[unit.model].name,failed,(unsigned long)failed_bytes,(unsigned long)owner.normal_bytes,(unsigned long)owner.linear_bytes,
+            (unsigned long)heap.uordblks,(unsigned long)heap.fordblks,(unsigned long)linearSpaceFree());
+        releaseResidencyReservation(&owner);owner=ResidencyKeyOwner();
+        return false;
+    }
+    return true;
+}
+
+void releaseResidencyReservation(ResidencyKeyOwner* owner) {
+    if(!owner->blocks)return;
+    for(int i=0;i<owner->blocks->count;++i)if(owner->reserved[i]){releaseAmbushKeys(static_cast<AmbushKeyBlock*>(owner->reserved[i])+1);owner->reserved[i]=nullptr;}
+}
+
+LoadError beginResidentModelKeys(Actors* A,int model) {
+    auto& R=A->residency;
+    if(model<0 || model>=A->model_count || A->models[model].key_owner!=ModelKeyOwner::Context || !R.key_owner.blocks)return LoadError::BadReference;
+    const Model& m=A->models[model];
+    char path[300];snprintf(path,sizeof(path),"%s/%s/%s.dsa",R.chars_dir,m.name,m.name);
+    // The streamed reader holds one clip at a time: the whole-file linear copy of a map load
+    // need not fit beside the streamed world. Its compact choice is the map load's. Its key
+    // blocks are the ones reserveResidentModelKeys took.
+    const LoadError result=R.stream.begin(path,allocateWakeKeys,releaseAmbushKeys,&R.key_owner,allocateWakeScratch,std::free,nullptr,true);
+    logf("Burg residency keys stage=begin file=%s result=%s read=%lu scratch=%lu heap=%lu linear_free=%lu",path,loadErrorString(result),
+        (unsigned long)R.stream.bytesRead(),(unsigned long)R.stream.scratchBytes(),(unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree());
+    return result;
+}
+
+LoadError stepResidentModelKeys(Actors* A,uint32_t byte_budget,bool* done) {
+    auto& R=A->residency;const uint32_t before=R.stream.bytesRead();
+    LoadError result=R.stream.step(byte_budget,&R.fresh,done);
+    // Every reserved block handed out: the file has the clips its map load had.
+    if(result==LoadError::None && *done && R.key_owner.blocks && R.key_owner.next!=R.key_owner.blocks->count)result=LoadError::BadReference;
+    if(result==LoadError::None && *done && R.waking>=0) {
+        auto& unit=R.units[R.waking];
+        unit.key_normal_bytes=uint32_t(R.key_owner.normal_bytes);unit.key_linear_bytes=uint32_t(R.key_owner.linear_bytes);
+        unit.scratch_bytes=R.stream.scratchBytes();unit.mesh_bytes=R.fresh.vdat_size;
+        unit.core_bytes=uint32_t(R.fresh.size-uint64_t(R.fresh.key_count)*sizeof(dsf::AnimKey)); // size counts the file's keys
+    }
+    if(result!=LoadError::None || *done)
+        logf("Burg residency keys stage=read result=%s step_read=%lu normal=%lu linear=%lu compact_saved=%lu scratch=%lu heap=%lu linear_free=%lu",
+            loadErrorString(result),(unsigned long)(R.stream.bytesRead()-before),(unsigned long)R.key_owner.normal_bytes,
+            (unsigned long)R.key_owner.linear_bytes,(unsigned long)R.stream.compactSaved(),(unsigned long)R.stream.scratchBytes(),
+            (unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree());
+    return result;
+}
+
+void loadDoors(Actors* A, Renderer* r, DIR* d, const char* dir, const Config& cfg, CollisionWorld* collision,
+               const ProgressionState* progression, uint32_t* max_bones) {
+    if (!A->doors.init(&A->world, &A->anim, collision, kMaxDoors)) {
+        logf("doors: door system init failed");
+        return;
+    }
+    uint32_t bound = 0;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        int mi = loadModel(A, r, dir, e->d_name, max_bones);
+        if (mi < 0) continue;
+        const Model& m = A->models[mi];
+        if (!strcmp(m.name, "o8530")) {
+            const int anim_model = A->world.animationModel(m.world_model);
+            const int clip = A->anim.findClip(anim_model, 0);
+            AnimClipInfo ci{};
+            A->asylum_boulder_root_bone = A->anim.findBone(anim_model, "o1330_00");
+            if (clip >= 0 && A->anim.clipInfo(anim_model, clip, &ci)) A->asylum_boulder_duration = ci.duration;
+            if (A->asylum_boulder_root_bone < 0 || A->asylum_boulder_duration <= 0.0f)
+                logf("rolling boulder source binding incomplete: bone=%d clip0 duration=%.3f",
+                     A->asylum_boulder_root_bone, A->asylum_boulder_duration);
+        }
+        uint32_t placed = 0;
+        for (uint32_t i = 0; i < m.data.instance_count; i++) {
+            const dsf::CharInstance& in = m.data.instances[i];
+            CharTransform t;
+            t.position = vec3(in.pos);
+            quatFromYaw(in.yaw, t.rotation);
+            const bool source_rotation=sourceObjectRotation(world_maps::id(cfg.map),uint32_t(in.entity_id),in.name,t.rotation);
+            CharHandle ch = A->world.create(m.world_model, t);
+            if (!ch) break;
+            A->world.setDrawGroups(ch, in.draw_groups);
+            A->world.setName(ch, in.name);
+            if(source_rotation)logf("source chest MSB rotation entity=%ld part=%s quaternion=(%.9f %.9f %.9f %.9f) before DoorSystem binding",
+                (long)in.entity_id,in.name,t.rotation[0],t.rotation[1],t.rotation[2],t.rotation[3]);
+            if (!strcmp(m.name,"o8549")) {
+                if (strcmp(in.name,"o8549_0000") || in.entity_id!=-1) {
+                    A->world.destroy(ch);logf("REMO-only o8549: source binding rejected");continue;
+                }
+                A->remo_only_object=ch;A->world.setVisible(ch,false);++placed;
+                continue; // no standalone animation, gameplay interaction, AI or collision action
+            }
+            if (!strcmp(m.name, "o0500")) {
+                const AnimHandle ah = A->world.animation(ch);
+                const int clip = A->anim.findClip(A->anim.modelOf(ah),10); // MSB o0500_0000.default_animation
+                AnimPlayParams p;
+                p.loop = AnimLoop::Once; p.speed = 0.0f; p.start_time = 0.0f;
+                if (in.entity_id != kStartingTreasureEntity || strcmp(in.name,"o0500_0000") ||
+                    clip < 0 || !A->anim.play(ah,clip,p)) {
+                    A->world.destroy(ch);
+                    logf("starting corpse: source entity/name/animation 10 binding failed");
+                    continue;
+                }
+                A->starting_cell_corpse = ch;
+                A->world.setVisible(ch,!progression || !progression->flag(kAsylumCompletionFlag));
+                placed++;
+                logf("starting corpse: entity 1811600 part o0500_0000 MSB clip 10 at %.3f %.3f %.3f yaw %.3f; visible=%u",
+                     in.pos[0],in.pos[1],in.pos[2],in.yaw,unsigned(A->world.visible(ch)));
+                continue; // treasure prop, not a door, NPC, combat target or REMO stand-in
+            }
+            if (!strcmp(m.name, "o8530") && (in.entity_id == 1811215 || in.entity_id == 1811216)) {
+                AnimClipInfo ci{};
+                const AnimHandle ah = A->world.animation(ch);
+                // This object is driven by a gameplay event and its bone transform is also used
+                // for the source wall contact check. It must keep sampling even when the camera
+                // frustum culls the rolling ball or its parked replacement.
+                A->anim.setForcedLod(ah, 0);
+                if (!A->anim.clipInfo(A->anim.modelOf(ah), A->anim.findClip(A->anim.modelOf(ah), 0), &ci)) {
+                    A->world.destroy(ch);
+                    logf("rolling boulder entity %lu: source clip 0 missing", (unsigned long)in.entity_id);
+                    continue;
+                }
+                AnimPlayParams p;
+                p.loop = AnimLoop::Once;
+                p.speed = 0.0f;
+                p.start_time = in.entity_id == 1811216 && progression && progression->flag(11810211)
+                                   ? ci.duration : 0.0f;
+                if (!A->anim.play(ah, A->anim.findClip(A->anim.modelOf(ah), 0), p)) {
+                    A->world.destroy(ch);
+                    logf("rolling boulder entity %lu: source clip 0 could not be initialized",
+                         (unsigned long)in.entity_id);
+                    continue;
+                }
+                const bool complete = progression && progression->flag(11810211);
+                if (in.entity_id == 1811215) A->asylum_boulder_moving = ch;
+                else A->asylum_boulder_parked = ch;
+                A->world.setVisible(ch, in.entity_id == 1811215 ? !complete : complete);
+                placed++;
+                logf("rolling boulder instance entity %lu loaded at %.2f %.2f %.2f clip 0 duration %.2f visible=%u",
+                     (unsigned long)in.entity_id, in.pos[0], in.pos[1], in.pos[2], ci.duration,
+                     unsigned(A->world.visible(ch)));
+                continue;
+            }
+            if (!strcmp(m.name,"o1208")) {
+                const auto ah=A->world.animation(ch);const int clip=A->anim.findClip(A->anim.modelOf(ah),0);AnimClipInfo ci;
+                const bool completed=progression && progression->flag(11010100);
+                AnimPlayParams p;p.loop=AnimLoop::Once;p.speed=0;
+                if(in.entity_id!=1011149 || strcmp(in.name,"o1208") || clip<0 || !A->anim.clipInfo(A->anim.modelOf(ah),clip,&ci)) {
+                    A->world.destroy(ch);logf("source ladder1011149: object identity/clip0 unavailable");continue;
+                }
+                p.start_time=completed?ci.duration:0;
+                if(!A->anim.play(ah,clip,p)){A->world.destroy(ch);logf("source ladder1011149: rest pose rejected");continue;}
+                A->anim.setForcedLod(ah,0);A->source_shortcut_ladder=ch;++placed;
+                logf("source ladder1011149: source clip0 duration=%.6f restored_end=%u collision=original-HKX-unchanged",ci.duration,unsigned(completed));
+                continue; // event-owned prop, never a generic DoorSystem door
+            }
+            int door = A->doors.add(ch, !strcmp(m.name,"o0110")); // source chest body collision remains enabled
+            bound += door >= 0 && A->doors.collisionPart(door) >= 0 ? 1 : 0;
+            placed++;
+        }
+        logf("door model %s: %lu instances, %lu batches, %.1f KiB GPU", m.name, (unsigned long)placed,
+             (unsigned long)m.data.batch_count, m.gpu.gpu_bytes / 1024.0f);
+    }
+    uint32_t opened = cfg.doors_open ? A->doors.openAll() : 0;
+    logf("doors: %lu (%lu bound to collision parts)%s", (unsigned long)A->doors.count(), (unsigned long)bound,
+         opened ? ", all opened (doors=open)" : "");
+}
+
+void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, CollisionWorld* collision,
+                const ProgressionState* progression) {
+    A->hellkite_model=A->hellkite_tail_model=-1;A->hellkite_ai_attached=false;
+    A->hellkite_controller=AsylumDemonController{};A->hellkite_ai=OriginalBoss{};
+    char ai_path[256];snprintf(ai_path,sizeof(ai_path),"%s/ai/original.dai",cfg.data_root);
+    if(cfg.original_ai) {
+        // Taurus shares this source VM and is attached after the ordinary NPCs.
+        const uint32_t capacity=world_maps::is(cfg.map,world_maps::Burg)?uint32_t(kMaxEnemyAi+2):24u;
+        if(A->original_ai.load(ai_path,capacity)) {
+            logf("original AI: bounded actor capacity=%lu",(unsigned long)capacity);
+            logf("original AI: %lu source records loaded; original Lua 5.0 bytecode",(unsigned long)A->original_ai.records());
+            snprintf(ai_path,sizeof(ai_path),"%s/ai/original.aip",cfg.data_root);
+            if(A->original_ai.loadData(ai_path,cfg.map)) {
+                const auto* data=A->original_ai.data();
+                logf("original AI: source profiles map=%s actors=%lu regions=%lu",cfg.map,
+                     (unsigned long)data->bindingCount(),(unsigned long)data->regionCount());
+            } else logf("original AI: source profiles unavailable: %s",A->original_ai.error());
+        }
+        else logf("original AI: %s; retaining accepted source-table controllers",A->original_ai.error());
+    }
+    const bool burg=world_maps::is(cfg.map,world_maps::Burg);
+    A->fragmented_character_loads=burg;
+    A->residency.reset();A->residency.map=uint16_t(world_maps::id(cfg.map));A->residency.whole_map=cfg.full_roster;
+    A->ai_backread_m=cfg.ai_backread_m;
+    const bool firelink=world_maps::is(cfg.map,world_maps::Firelink);
+    const bool asylum=world_maps::is(cfg.map,world_maps::Asylum);
+    const bool asylum_revisit=asylum && progression && firstAsylumJourneyCompleted(*progression);
+    const bool oscar_revisit=asylum && progression && oscarVisitState(*progression)==OscarVisitState::Hollow;
+    A->oscar_bindings_ready=!oscar_revisit;
+    A->asylum_return_bindings_ready=true;
+    const bool source_encounters=burg || firelink;
+    bool& bindings_ready=burg ? A->burg_bindings_ready : firelink ? A->firelink_bindings_ready : A->asylum_return_bindings_ready;
+    char dir[192], obj_dir[192];
+    snprintf(dir, sizeof(dir), "%s/chars", map_dir);
+    snprintf(obj_dir, sizeof(obj_dir), "%s/objs", map_dir);
+    DIR* d = cfg.chars ? opendir(dir) : nullptr;
+    DIR* od = opendir(obj_dir);
+    if (!d && !od) {
+        logf("characters: none (%s missing)", cfg.chars ? dir : "chars=0");
+        return;
+    }
+    AnimSystemConfig acfg;
+    acfg.max_instances = kMaxWorldInstances;
+    acfg.max_models = kMaxModels;
+    if (!A->anim.init(acfg) || !A->world.init(&A->anim, kMaxWorldInstances, kMaxModels)) {
+        logf("characters: animation/character world init failed");
+        if (d) closedir(d);
+        if (od) closedir(od);
+        return;
+    }
+    uint32_t max_bones = 0;
+    if(cfg.dev_burg_no_npcs && world_maps::is(cfg.map,world_maps::Burg))
+        logf("Burg development: NPC spawning disabled; source placements retained in scene metadata; Knight enabled");
+    A->combat.init(CombatWorld::kMaxCombatants, ProjectilePool::kHitBatchCapacity);
+    if (od) {  // first: doors are part of the map (left out of its static geometry), not optional actors
+        loadDoors(A, r, od, obj_dir, cfg, collision, progression, &max_bones);
+        closedir(od);
+    }
+    // Solaire borrows the Knight's identical keys, so in Burg the Knight loads first
+    // whatever order the card's directory lists them in.
+    bool solaire_deferred=false,directory_done=false;
+    while (d) {
+        dirent* entry=directory_done?nullptr:readdir(d);
+        directory_done=!entry;
+        if(!entry && !solaire_deferred)break;
+        const char* name=entry?entry->d_name:"n6001";
+        if(!entry)solaire_deferred=false;
+        else if(burg && !strcmp(name,"n6001") && !loadedModel(A,"c0000")){solaire_deferred=true;continue;}
+        if (name[0] == '.') continue;
+        if(A->model_count>=kMaxModels){logf("character registry capacity: model=%s capacity=%d; source activation must reject missing required actors",name,kMaxModels);continue;}
+        if(!strcmp(name,"n6024") && !oscar_revisit)continue;
+        if(world_maps::is(cfg.map,world_maps::Asylum) && !strcmp(name,"c2232") && progression && progression->flag(16)) {
+            // Source11810001 permanently defeats this actor. It was previously
+            // loaded, skinned and then hidden, even on a completed return visit.
+            // Do not retain its large animation allocation beside hostile Oscar.
+            logf("Asylum Demon resource omitted: persistent source defeat flag16; no live actor");continue;
+        }
+        if(burg && !strcmp(name,"c2250") && progression && progression->flag(taurus_source::kDefeated))continue;
+        if(burg && !strcmp(name,"n6001") && progression && progression->flag(1005))continue;
+        if(burg && (!strcmp(name,"c3430") || !strcmp(name,"c3431")) && progression && progression->flag(hellkite_source::kDead))continue;
+        if(burg && !strcmp(name,"c2792") && (cfg.dev_burg_no_npcs || cfg.dev_burg_encounter))continue;
+        if(burg && !strcmp(name,"c2792") && progression && progression->enemyDefeated(optional_encounter::kBlackKnight))continue;
+        // A Parish special's model is needed while one of its one-time placements lives.
+        bool parish_model=false,parish_alive=false;
+        for(const auto& n:parish_special::kNpcs)if(!strcmp(n.model,name)) {
+            parish_model=true;parish_alive|=!progression || !progression->enemyDefeated(n.key);
+        }
+        if(burg && parish_model && !parish_alive)continue;
+        if(asylum && !strcmp(name,"c2792")) {
+            bool needed=false;
+            if(asylum_revisit)for(const auto& n:asylum_return_source::kNpcs)
+                needed|=!progression->enemyDefeated(n.key);
+            if(!needed)continue; // Source inactive first visit or both permanent deaths.
+        }
+        if(burg && strcmp(name,cfg.player) && strcmp(name,"c2250") && strcmp(name,"c2792") && strcmp(name,"n6001") && strcmp(name,"c3430") && strcmp(name,"c3431")) {
+            const unsigned bit=!strcmp(name,"c2540")?1u:!strcmp(name,"c2500")?2u:0u;
+            if(!strcmp(name,"c2550") || !strcmp(name,"c1201") || parish_model) {if(cfg.dev_burg_no_npcs || cfg.dev_burg_encounter)continue;}
+            else if(cfg.dev_burg_no_npcs || !(unsigned(cfg.dev_burg_npc_models)&bit))continue;
+        }
+        int model_index = loadModel(A, r, dir, name, &max_bones);
+        if (model_index < 0) continue;
+        Model& m = A->models[model_index];
+        if(burg && !strcmp(name,"c3431")) {A->hellkite_tail_model=model_index;continue;}
+        if(burg && !strcmp(name,"c3430")) {
+            A->hellkite_model=model_index;
+            logf("Hellkite source model reserved for BurgModule: bones=%lu clips=%lu instances=%lu",(unsigned long)m.data.bone_count,(unsigned long)m.data.anim_count,(unsigned long)m.data.instance_count);
+            continue;
+        }
+        if(burg && !strcmp(m.name,"c2250")) {
+            for(uint32_t i=0;i<m.data.instance_count;++i) {
+                const auto& in=m.data.instances[i];if(in.entity_id!=int(taurus_source::kEntity))continue;
+                A->taurus_model=model_index;
+                if(!A->taurus_boss.spawn(&A->world,&A->anim,&A->combat,model_index,vec3(in.pos),in.yaw)) {
+                    logf("Taurus source BossActor spawn failed; no generic fallback");break;
+                }
+                A->world.setName(A->taurus_boss.handle(),"Taurus Demon");
+                A->taurus_boss.setAttacksEnabled(false);A->taurus_boss.setHittable(false);
+                A->taurus_boss.playClip(9001,true,0);
+                logf("Taurus source loaded entity=1010700 model=c2250 hp=%lu radius=%.3f height=%.3f clips=%lu",
+                    (unsigned long)m.data.combat->hp,m.data.combat->body_radius,m.data.combat->body_height,(unsigned long)m.data.anim_count);
+            }
+            continue; // exclusively BossActor; never enters Hollow controllers/attack slots
+        }
+        if (!strcmp(m.name, "c2232")) {
+            // The Asylum Demon is exclusively driven by BossActor. Keep the converted MSB placement
+            // and do not create a Hollow-sized Actor, generic combatant, or legacy NPC attack slot.
+            for (uint32_t i = 0; i < m.data.instance_count; ++i) {
+                const dsf::CharInstance& in = m.data.instances[i];
+                if (in.entity_id != 1810800) continue;
+                A->asylum_boss_model = model_index;
+                A->asylum_boss_home = vec3(in.pos);
+                A->asylum_boss_home_yaw = in.yaw;
+                // Exact MSB positions of regions 1812305 and 1812300, converted by the same
+                // MSB-to-runtime convention as the rest of the game.
+                A->asylum_boss_standby = msbPointToRuntime(3.59f, 226.15f, -36.62f);
+                A->asylum_boss_spawned = A->asylum_boss.spawn(&A->world, &A->anim, &A->combat, model_index,
+                                                              A->asylum_boss_home, A->asylum_boss_home_yaw);
+                if (A->asylum_boss_spawned) {
+                    A->world.setName(A->asylum_boss.handle(), "Asylum Demon");
+                    A->world.setVisible(A->asylum_boss.handle(), false);
+                    A->asylum_boss.setAttacksEnabled(false);
+                    A->asylum_boss.setHittable(false);
+                    // source data of c2232.dsa (CMB1 NpcParam hp, converted clips), not the controller's state
+                    const CharacterData* bd = A->asylum_boss.data();
+                    logf("boss c2232 entity 1810800 reserved for BossActor at %.2f %.2f %.2f; source asset: NpcParam "
+                         "HP %lu (CMB1), %lu clips",
+                         A->asylum_boss_home.x, A->asylum_boss_home.y, A->asylum_boss_home.z,
+                         bd->combat ? (unsigned long)bd->combat->hp : 0ul, (unsigned long)bd->anim_count);
+                } else {
+                    logf("boss c2232 entity 1810800: BossActor spawn failed; generic NPC fallback is disabled");
+                }
+            }
+            if (A->asylum_boss_model < 0) logf("boss c2232 loaded but MSB entity 1810800 is missing");
+            logf("character %s reserved; %lu instances excluded from generic Actor initialization", m.name,
+                 (unsigned long)m.data.instance_count);
+            continue;
+        }
+        // Player avatar: the configured model (default c0000 dressed by the converter), else c2500.
+        const bool configured = !strcmp(m.name, cfg.player);
+        if ((configured || (!strcmp(m.name, "c2500") && A->player_model < 0)) &&
+            (A->player_model < 0 || strcmp(A->models[A->player_model].name, cfg.player) != 0)) {
+            free(A->player_skin);
+            A->player_skin = static_cast<Mat34*>(malloc(sizeof(Mat34) * m.data.bone_count));
+            A->player_model = A->player_skin ? model_index : -1;
+        }
+        for (uint32_t i = 0; i < m.data.instance_count && A->actor_count < kMaxActors; i++) {
+            if (cfg.char_limit > 0 && A->actor_count >= cfg.char_limit) break;
+            const dsf::CharInstance& in = m.data.instances[i];
+            const auto* optional=burg ? black_knights::byPart(world_maps::Burg,in.name) :
+                asylum_revisit ? black_knights::byPart(world_maps::Asylum,in.name) : nullptr;
+            if(asylum && !strcmp(m.name,"c2792") && !optional) {
+                logf("Asylum return NPC binding rejected: unknown part=%s entity=%ld",in.name,long(in.entity_id));
+                bindings_ready=false;continue;
+            }
+            if(optional && progression && progression->enemyDefeated(optional->key))continue;
+            const auto* parish=burg ? parish_special::byPart(in.name) : nullptr;
+            if(parish && progression && progression->enemyDefeated(parish->key))continue; // one-time death
+            const auto* burg_source=optional ? optional : parish ? parish : burg ? (burg_encounter::byPart(in.name)?burg_encounter::byPart(in.name):burg_ambush_source::byPart(in.name)) : firelink ? firelink_encounter::byPart(in.name) :
+                oscar_revisit && in.entity_id==6024 && !strcmp(m.name,"n6024") ? sourceHumanoidEncounter(6024) : nullptr;
+            if(firelink && in.entity_id==6270 && !strcmp(m.name,"n6270"))burg_source=sourceHumanoidEncounter(6270);
+            if(burg && in.entity_id==6001 && !strcmp(m.name,"n6001"))burg_source=sourceHumanoidEncounter(6001);
+            if(burg && (!burg_source || (!optional && !parish && !sourceHumanoid(burg_source->key) && !burg_ambush_source::byKey(burg_source->key) && !burgNpcSelected(*burg_source,unsigned(cfg.dev_burg_npc_models),cfg.dev_burg_encounter))))continue;
+            if(burg && (optional || parish) && (cfg.dev_burg_no_npcs || cfg.dev_burg_encounter))continue;
+            if(burg_source && !burgInstanceMatches(*burg_source,m.name,in.entity_id,in.reserved)) {
+                logf("Burg NPC source binding rejected part=%s entity=%ld mask=%lu",in.name,(long)in.entity_id,(unsigned long)in.reserved);
+                bindings_ready=false;continue;
+            }
+            Actor& a = A->actors[A->actor_count];
+            CharTransform t;
+            t.position = vec3(in.pos);
+            quatFromYaw(in.yaw, t.rotation);
+            a.ch = A->world.create(m.world_model, t);
+            if (!a.ch) break;
+            A->world.setDrawGroups(a.ch, in.draw_groups);
+            A->world.setDisplayMask(a.ch, in.reserved);
+            A->world.setName(a.ch, in.name);
+            a.model = model_index;
+            a.instance = int(i);
+            a.entity_id = in.entity_id;
+            a.progression_key = burg_source ? burg_source->key : uint32_t(in.entity_id);
+            a.demo_cycle = !cfg.game;
+            a.clip = a.demo_cycle ? (m.data.anim_count ? int(i % m.data.anim_count) : -1) :
+                animationIndex(m.data, actorIdleAnimationId(a,m.data,true));
+            a.until = 1e9f;
+            a.combat = A->combat.initialized() ? A->combat.add(CombatantDesc{burg_source?burg_source->radius:.35f, burg_source?burg_source->height:1.7f, 1}, t.position) : -1;
+            a.health = A->rules.npc_health;
+            a.max_health = a.health;a.health_feedback.reset();
+            a.home = t.position;
+            a.home_yaw = in.yaw;
+            a.blade = npcBlade(m.data, in.reserved);
+            a.react = 0;
+            a.dead = false;
+            a.visit_enabled = true;
+            a.engaged = false;
+            if (a.clip >= 0) {
+                AnimPlayParams p;
+                p.loop = AnimLoop::Loop;
+                p.start_time = a.demo_cycle ? 0.37f * float(i) : 0.0f;
+                A->anim.play(A->world.animation(a.ch), a.clip, p);
+                a.until = std::fmax(2.0f * m.data.anims[a.clip].duration, 3.0f) - p.start_time;
+            }
+            A->actor_count++;
+            if(source_encounters)logBurgActorMemory(*A,"instance-created");
+        }
+        logf("character %s: %lu bones, %lu batches, %lu animations, %lu events, %lu instances, %.1f KiB GPU", m.name,
+             (unsigned long)m.data.bone_count, (unsigned long)m.data.batch_count, (unsigned long)m.data.anim_count,
+             (unsigned long)m.data.event_count, (unsigned long)m.data.instance_count, m.gpu.gpu_bytes / 1024.0f);
+        if(firelink)logBurgActorMemory(*A,"model-loaded");
+        if(burg)logf("Burg resource stage=model name=%s data=%lu gpu=%lu bones=%lu clips=%lu actors=%d heap=%lu linear_free=%lu vram_free=%lu lua=%lu",
+            m.name,(unsigned long)m.data.size,(unsigned long)m.gpu.gpu_bytes,(unsigned long)m.data.bone_count,
+            (unsigned long)m.data.anim_count,A->actor_count,(unsigned long)mallinfo().uordblks,
+            (unsigned long)linearSpaceFree(),(unsigned long)vramSpaceFree(),(unsigned long)A->original_ai.memoryBytes());
+        // A listed unit sleeps until the player's placement wakes what is near (one model's keys
+        // at a time, never every unit's together). Its actors keep slots, state and AI binding.
+        sleepUnitAtLoad(A,r,A->residency.map,model_index,dir);
+    }
+    if (d) closedir(d);
+    A->scratch_model = static_cast<Mat34*>(malloc(sizeof(Mat34) * (max_bones ? max_bones : 1)));
+    logf("characters: %d models, %d animated instances", A->model_count, A->actor_count);
+    // The example NPC rule: actors whose model has the attack clips (with blade windows) and who hold a
+    // weapon; the clips' lengths come from the first such model.
+    NpcAttackSettings ns;
+    int attackers = 0;
+    for (int i = 0; i < A->actor_count; i++) {
+        Actor& a = A->actors[i];
+        const CharacterData& cd = A->models[a.model].data;
+        const auto* profile = asylum_source::firstVisitHollow(a.entity_id);
+        const bool unarmed = profile && profile->npc == 250020;
+        a.ranged = profile && profile->npc == 250021;
+        const uint32_t bow_clips[3]={23000,23001,23000};
+        const uint32_t* source_clips = a.ranged ? bow_clips : unarmed ? kNpcUnarmedAttackClips : kNpcSwordAttackClips;
+        if(a.ranged)a.blade=-1; // a bow mesh is never a melee blade
+        const auto* variant=sourceNpcVariant(a.progression_key);
+        if(variant && (variant->goal==255002 || variant->goal==255006)){a.ranged=true;a.blade=-1;}
+        const bool passive=variant && variant->goal==250004;
+        const bool sword=variant && variant->goal==250000;
+        const bool torch=variant && variant->goal==250001;
+        const bool heavy=variant && variant->goal==255001;
+        const auto* burg_source=sourceEncounter(a.progression_key);
+        const bool dual_variant=crossbow_variant_source::supports(A->original_ai.data()?
+            A->original_ai.data()->bindingByPart(cd.instances[a.instance].name):nullptr);
+        const bool source_melee=sword || torch || heavy || burg_source;
+        const bool parish=parish_special::byKey(a.progression_key)!=nullptr;
+        a.attack_count=dual_variant?10:burg_source ? burg_source->count : sword ? 9 : torch ? 7 : heavy ? 7 : 3;
+        bool ok = !passive && (a.blade >= 0 || unarmed || a.ranged || source_melee) && a.combat >= 0;
+        for (int k = 0; k < a.attack_count && ok; k++) {
+            const uint32_t logical=heavy && k==6 ? 3009u : 3000u+uint32_t(k);
+            a.attack_clips[k] = dual_variant ? (k<4?23000u+uint32_t(k):13000u+uint32_t(k-4)) :
+                burg_source ? burg_source->clips[k] : source_melee ? actorAnimationId(a,cd,logical) : source_clips[k];
+            const int ai = animationIndex(cd, a.attack_clips[k]);
+            float w0, w1;
+            int dummy=-1;
+            NpcProjectileEvent projectile;
+            // Every Parish attack needs its real hit window, except the boar's source threat 3003
+            // (GOAL_COMMON_NonspinningAttack): its clip carries no hit event, only the two effects.
+            ok = ai >= 0 && (npcProjectileWindow(cd,ai,&projectile) || (a.ranged && !(dual_variant&&k>=4) ? arrowWindow(cd,ai,&w0,&dummy) :
+                attackWindow(cd, ai, &w0, &w1) && (!(unarmed || source_melee) || hasMappedAttackWindow(cd, ai))) ||
+                parishNoncontactAttack(a.progression_key,cd,ai));
+            if (ok) a.attack_seconds[k] = cd.anims[ai].duration;
+        }
+        bool motion=true; // a passive source NPC (goal 250004, the Parish altar hollows) never attacks
+        if(burg_source && !sourceHumanoid(a.progression_key))for(uint32_t id:{0u,200u,2000u,2004u,2200u})
+            motion=motion && (animationIndex(cd,actorAnimationId(a,cd,id))>=0 ||
+                              (a.progression_key==gameplay::parish_gate::kBoar && id==kTargetLightFlinch)); // the boar alone has none; actor_combat skips it
+        ok=ok && motion;
+        a.can_attack = ok;
+        if(burg_source && !ok && !(passive && motion)) {
+            if(parish) {
+                // Not in the base Burg roster: withdrawn alone, so its unit never wakes.
+                a.visit_enabled=false;A->world.setVisible(a.ch,false);A->combat.setEnabled(a.combat,false);
+                logf("Burg residency required actor unavailable part=%s key=%lu: missing source TAE/attack binding (map data); withdrawn",
+                     burg_source->part,(unsigned long)a.progression_key);
+            } else {bindings_ready=false;logf("Burg NPC rejected part=%s: missing source TAE/attack binding",burg_source->part);}
+        }
+        if (!ok) continue;
+        attackers++;
+        if (ns.attack_count<a.attack_count) {
+            ns.attack_count = a.attack_count;
+            for (int k = 0; k < a.attack_count; k++) ns.attack_seconds[k] = a.attack_seconds[k];
+        }
+    }
+    static const int32_t eligible_hollows[12] = {1810101, 1810102, 1810103, 1810104, 1810106, 1810107,
+                                                  1810108, 1810110, 1810111, 1810112, 1810201, 1810202};
+    int32_t burg_keys[kMaxEnemyAi]{};int burg_count=0;
+    if(burg && !cfg.dev_burg_no_npcs)for(const auto& n:burg_encounter::kNpcs)
+        if(burgNpcSelected(n,unsigned(cfg.dev_burg_npc_models),cfg.dev_burg_encounter) && burg_count<kMaxEnemyAi)burg_keys[burg_count++]=int32_t(n.key);
+    if(burg && !cfg.dev_burg_no_npcs && !cfg.dev_burg_encounter)for(const auto& n:burg_ambush_source::kNpcs)
+        if(burg_count<kMaxEnemyAi)burg_keys[burg_count++]=int32_t(n.key);
+    if(burg && !cfg.dev_burg_no_npcs && !cfg.dev_burg_encounter)for(const auto& n:optional_encounter::kNpcs)
+        if((!progression || !progression->enemyDefeated(n.key)) && burg_count<kMaxEnemyAi)burg_keys[burg_count++]=int32_t(n.key);
+    if(burg && !cfg.dev_burg_no_npcs && !cfg.dev_burg_encounter)for(const auto& n:parish_special::kNpcs)
+        if((!progression || !progression->enemyDefeated(n.key)) && burg_count<kMaxEnemyAi)burg_keys[burg_count++]=int32_t(n.key);
+    if(firelink)for(const auto& n:firelink_encounter::kNpcs)
+        if(burg_count<kMaxEnemyAi)burg_keys[burg_count++]=int32_t(n.key);
+    if(firelink && burg_count<kMaxEnemyAi)burg_keys[burg_count++]=6270;
+    if(burg && (!progression || !progression->flag(1005)) && burg_count<kMaxEnemyAi)burg_keys[burg_count++]=6001;
+    const int ordinary_ai_requested = source_encounters ? burg_count : cfg.enemy_ai_all > 0 ? (cfg.enemy_ai_all > 12 ? 12 : cfg.enemy_ai_all) : cfg.enemy_ai_count;
+    uint32_t return_keys[2]{};int return_count=0;
+    if(asylum_revisit)for(const auto& n:asylum_return_source::kNpcs)
+        if(!progression->enemyDefeated(n.key))return_keys[return_count++]=n.key;
+    const int return_start=ordinary_ai_requested+(oscar_revisit?1:0);
+    const int ai_requested=return_start+return_count;
+    if(ai_requested>kMaxEnemyAi) {
+        bindings_ready=false;logf("source NPC activation rejected: AI requested=%d capacity=%d",ai_requested,kMaxEnemyAi);return;
+    }
+    int withdrawn=0; // Parish actors withdrawn with diagnostics instead of failing the map
+    for (int n = 0; n < ai_requested && A->enemy_ai_count < kMaxEnemyAi; n++) {
+        const int32_t wanted = n>=return_start ? int32_t(return_keys[n-return_start]) :
+            oscar_revisit && n==ordinary_ai_requested ? 6024 : source_encounters ? burg_keys[n] : cfg.enemy_ai_all > 0 ? eligible_hollows[n] : cfg.enemy_ai_entities[n];
+        const bool required=source_encounters || asylum_return_source::byKey(uint32_t(wanted));
+        if (wanted <= 0) continue;
+        int actor = -1;
+        for (int i = 0; i < A->actor_count; i++)
+            if (A->actors[i].progression_key == uint32_t(wanted)) { actor = i; break; }
+        const bool parish=parish_special::byKey(uint32_t(wanted))!=nullptr;
+        if (actor < 0) {
+            logf("enemy AI: configured entity %ld not loaded", (long)wanted);
+            if(parish){++withdrawn;logf("Burg residency required actor unavailable key=%ld: model not loaded; withdrawn",(long)wanted);}
+            else if(required)bindings_ready=false;
+            continue;
+        }
+        Actor& a = A->actors[actor];
+        if(parish && !a.visit_enabled){++withdrawn;continue;} // withdrawn at its binding, with diagnostics
+        const auto* variant=sourceNpcVariant(a.progression_key);
+        const bool passive=variant && variant->goal==250004;
+        if ((!a.can_attack && !passive) || a.combat<0 || (strcmp(A->models[a.model].name, "c2500") != 0 && strcmp(A->models[a.model].name, "c2550") != 0 && strcmp(A->models[a.model].name,"c2540")!=0 && strcmp(A->models[a.model].name,"c1201")!=0 && !black_knights::profile(a.progression_key) && !parish_special::byKey(a.progression_key) && !sourceHumanoid(a.progression_key))) {
+            logf("enemy AI: entity %ld rejected; no verified attack-volume binding for this equipment", (long)wanted);
+            if(required)bindings_ready=false;
+            continue;
+        }
+        EnemyAiRuntime& ai = A->enemy_ai[A->enemy_ai_count];
+        // A rejected candidate leaves it to the next one in this slot; unload frees every slot's.
+        if(!acquireEnemyAiAwake(ai)) {
+            logf("enemy AI: entity %ld rejected; no heap for its path and TAE state",(long)wanted);
+            if(required)bindings_ready=false;
+            continue;
+        }
+        HollowAiSettings ai_settings = asylumHollowAiSettings(a.progression_key);
+        ai_settings.require_source_plan=burg || black_knights::profile(a.progression_key)!=nullptr || sourceHumanoid(a.progression_key);
+        if(variant && A->original_ai.records() && ai.source_ai.attach(A->original_ai,uint32_t(a.entity_id),variant->goal,variant->think,ai_settings.attack_range,variant->admirer,cfg.map,required || sourceHumanoid(a.progression_key) ? partName(*A,a):nullptr)) {
+            ai.source_ai.configure(ai_settings);
+            if(sourceHumanoid(a.progression_key))ai_settings.source_body_radius=sourceHumanoidEncounter(a.progression_key)->radius;
+            logf("original AI: entity=%ld think=%lu goal=%lu original-script provider enabled",(long)a.progression_key,(unsigned long)variant->think,(unsigned long)variant->goal);
+        } else {
+            if(variant && A->original_ai.records())logf("original AI: entity=%ld unavailable: %s",(long)a.progression_key,A->original_ai.error());
+            if(required || sourceHumanoid(a.progression_key)){bindings_ready=false;A->combat.setEnabled(a.combat,false);a.can_attack=false;continue;}
+        }
+        for(int k=0;k<a.attack_count;++k) {
+            const uint32_t logical=required ? (a.attack_clips[k]>=variant->offset+3000 ? a.attack_clips[k]-variant->offset : a.attack_clips[k]) : ai_settings.melee==HollowMeleePolicy::Heavy && k==6 ? 3009u : 3000u+uint32_t(k);
+            // A passive source NPC (goal 250004, the Parish altar hollows) binds no attack clips.
+            if(logical>=3000 && logical<3010)ai_settings.melee_clips[logical-3000]=a.attack_clips[k];
+        }
+        if (!ai.controller.init(ai_settings)) {
+            logf("enemy AI: invalid settings for entity %ld", (long)wanted);
+            if(required)bindings_ready=false;
+            continue;
+        }
+        ai.actor = actor;
+        if(crossbow_variant_source::supports(A->original_ai.data()?
+           A->original_ai.data()->bindingByPart(A->models[a.model].data.instances[a.instance].name):nullptr)) {
+            if(!ai.variant_action.configure(crossbow_variant_source::kProfile,A->models[a.model].data) ||
+               !syncNpcVariant(A,ai)) {
+                bindings_ready=false;a.can_attack=false;A->combat.setEnabled(a.combat,false);
+                logf("source weapon transition unavailable part=%s; encounter rejected",
+                     A->models[a.model].data.instances[a.instance].name);continue;
+            }
+        }
+        if(sourceHumanoid(a.progression_key)) {
+            const auto& cd=A->models[a.model].data;float duration[4]{};
+            const uint32_t ids[]={40,86,91,30};bool ready=sourceHumanoidResourceReady(cd,a.progression_key);
+            for(unsigned k=0;k<4;++k) {const int i=animationIndex(cd,ids[k]);if(i<0)ready=false;else duration[k]=cd.anims[i].duration;}
+            if(!ready || !ai.equipment.configure(duration[0],duration[1],duration[2],duration[3])) {
+                a.can_attack=false;A->combat.setEnabled(a.combat,false);
+                logf("humanoid source transition assets unavailable entity=%ld; encounter rejected",long(a.progression_key));continue;
+            }
+        }
+        if(ai_settings.melee==HollowMeleePolicy::Heavy) {
+            const auto& cd=A->models[a.model].data;
+            const auto& profile=npc_action_source::kHeavyHeal;
+            const uint32_t ids[3]={profile.startup,profile.success,profile.blocked};
+            float durations[3]{};bool valid_action=true;
+            for(int phase=0;phase<3;++phase) {
+                const int clip=animationIndex(cd,ids[phase]);
+                if(clip<0){valid_action=false;continue;}
+                durations[phase]=cd.anims[clip].duration;
+                unsigned effects=0;
+                const auto& anim=cd.anims[clip];
+                for(uint32_t e=0;e<anim.event_count;++e) {
+                    const auto& event=cd.events[anim.first_event+e];
+                    if(event.type!=302)continue;
+                    ++effects;uint32_t effect=0;
+                    if(event.param_size>=4)memcpy(&effect,event.params,4);
+                    if(phase!=1 || effect!=profile.effect || std::fabs(event.start-profile.effect_time)>0.00001f)
+                        valid_action=false;
+                }
+                if(effects!=unsigned(phase==1))valid_action=false;
+            }
+            if(!valid_action || !ai.action.configure(profile,durations))
+                logf("AI action entity=%ld disabled: required ESD heal clips/TAE missing",(long)a.progression_key);
+            else logf("AI action entity=%ld original 3200->3210/3220 available; effect=%lu at %.3f",(long)a.progression_key,
+                      (unsigned long)profile.effect,profile.effect_time);
+            }
+        if(ai_settings.melee==HollowMeleePolicy::Heavy || ((required || sourceHumanoid(a.progression_key)) && variant && variant->guard>0)) {
+            const auto& cd=A->models[a.model].data;
+            ai.guard_skin=static_cast<Mat34*>(malloc(sizeof(Mat34)*cd.bone_count));
+            ai.guard_mask=static_cast<uint8_t*>(malloc(cd.bone_count));
+            int spine=-1;
+            for(uint32_t b=0;b<cd.bone_count;++b)if(!strncmp(cd.bones[b].name,kGuardLayerBone,sizeof(cd.bones[b].name))) {spine=int(b);break;}
+            if(!ai.guard_skin || !ai.guard_mask || !boneSubtreeMask(cd,spine,ai.guard_mask) ||
+               animationIndex(cd,sourceHumanoid(a.progression_key)?100:combat_source::kNpcGuardClip)<0) {
+                free(ai.guard_skin);free(ai.guard_mask);ai.guard_skin=nullptr;ai.guard_mask=nullptr;
+                logf("AI guard entity=%ld unavailable: pose resources or source clip missing",(long)a.progression_key);
+                if(required)bindings_ready=false;
+            } else {
+                const auto* source=sourceEncounter(a.progression_key);
+                if(sourceHumanoid(a.progression_key))ai.guard.resetHumanoid(variant);
+                else ai.guard.reset(variant,source?source->guard_start:combat_source::kNpcGuardStart,source?source->guard_end:combat_source::kNpcGuardEnd);
+            }
+        }
+        ai.controller.reset(a.home);
+        ai.use_tae_attack_driver = !a.ranged && a.can_attack; // preserve each original TAE window, including multi-hit clips
+        a.engaged = true;
+        const int idle = animationIndex(A->models[a.model].data, actorIdleAnimationId(a,A->models[a.model].data,true));
+        if (idle >= 0) {
+            AnimPlayParams idle_params;
+            idle_params.loop = AnimLoop::Loop;
+            A->anim.play(A->world.animation(a.ch), idle, idle_params);
+        }
+        a.health = asylumHollowHp(a.progression_key);
+        a.max_health = a.health;a.health_feedback.reset();
+        if(black_knights::profile(a.progression_key)||sourceHumanoid(a.progression_key))a.poise.reset(variant->poise);
+        A->enemy_ai_count++;
+        if(a.progression_key==6024)A->oscar_bindings_ready=ai.guard_skin && ai.guard_mask && ai.equipment.ready();
+        if(asylum_return_source::byKey(a.progression_key))logf("Asylum return NPC active part=%s entity=%ld npc=%lu goal=%lu HP=%.0f guard=%d",
+            partName(*A,a),long(a.entity_id),(unsigned long)variant->npc,(unsigned long)variant->goal,a.health,ai.guard_skin!=nullptr);
+        if(burg)logf("Burg NPC active part=%s source_entity=%ld key=%lu model=%s npc=%lu think=%lu goal=%lu attacks=%u",
+            partName(*A,a),(long)a.entity_id,(unsigned long)a.progression_key,A->models[a.model].name,
+            (unsigned long)variant->npc,(unsigned long)variant->think,(unsigned long)variant->goal,unsigned(a.attack_count));
+        logf("enemy AI: %s entity %ld at %.2f %.2f %.2f, HP %.0f; per-entity controller enabled",
+             partName(*A,a), (long)a.progression_key, a.home.x, a.home.y, a.home.z, a.health);
+        if(variant && variant->idle_clip)
+            logf("enemy MSB idle entity=%ld source_clip=%lu available=%u",(long)a.progression_key,
+                 (unsigned long)variant->idle_clip,unsigned(animationIndex(A->models[a.model].data,variant->idle_clip)>=0));
+    }
+    if(source_encounters && A->enemy_ai_count+withdrawn!=burg_count)bindings_ready=false;
+    // Placement groups drop their Lua environments until the player comes near (Parish church).
+    sleepGroupsAtLoad(A);
+    if(firelink)logf("Firelink encounters: expected=%d enabled=%d valid=%u",burg_count,A->enemy_ai_count,unsigned(bindings_ready));
+    if(burg)logf("Burg resource stage=AI expected=%d enabled=%d valid=%u lua=%lu heap=%lu linear_free=%lu vram_free=%lu",
+        burg_count,A->enemy_ai_count,unsigned(A->burg_bindings_ready),(unsigned long)A->original_ai.memoryBytes(),
+        (unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree(),(unsigned long)vramSpaceFree());
+    if(source_encounters || oscar_revisit || asylum_revisit)logBurgActorMemory(*A,"all-AI-ready");
+    if (attackers && A->npc_attacks.init(A->actor_count, ns)) {
+        for (int i = 0; i < A->actor_count; i++) {
+            if (!A->actors[i].can_attack) continue;
+            A->npc_attacks.setAttackCount(i,A->actors[i].attack_count);
+            for (int k = 0; k < A->actors[i].attack_count; k++) A->npc_attacks.setAttackSeconds(i, k, A->actors[i].attack_seconds[k]);
+            if(A->actors[i].ranged) {
+                const auto* profile=asylum_source::firstVisitHollow(A->actors[i].entity_id);
+                const float reach=profile ? profile->eye_distance : 10.0f;
+                A->npc_attacks.setAttackRange(i,reach,reach,8);
+            }
+        }
+        logf("npc attacks: %d of %d actors (source-bound clip sets, reach %.1f m, legacy cooldown %.1f-%.1f s, at most %d at once; original GOAL owns recovery)",
+             attackers, A->actor_count, ns.reach, ns.cooldown_min, ns.cooldown_max, ns.max_attackers);
+    } else
+        logf("npc attacks: none (no actor with attack clips and a weapon)");
+}
+
+void logCombatDecision(bool enabled,uint32_t entity,CombatPressure& p,const CombatDecisionSample& s,float dt,
+                       const OriginalGoalPlan& queue,uint8_t cursor) {
+    if(!enabled)return;
+    const bool new_queue=!p.decision_seen || s.decisions!=p.previous_decision.decisions || s.responses!=p.previous_decision.responses;
+    if(!p.decisionChanged(s,dt))return;
+    logf("combat_decision entity=%lu sim=%.3f state=%u goal=%lu child=%lu animation=%lu reason=%s owner=%s admission=%s distance=%.3f angle=%.3f los=%u fov=%u deadline=%.3f decisions=%lu responses=%lu windows=%lu completed=%lu result=%d frame=%lu",
+        (unsigned long)entity,s.seconds,s.state,(unsigned long)s.goal,(unsigned long)s.child,(unsigned long)s.animation,
+        combatDelayName(s.delay),combatDelayOwner(s.delay),npcAdmissionName(s.admission),s.distance,s.angle,
+        unsigned(s.los),unsigned(s.fov),s.remaining,(unsigned long)s.decisions,(unsigned long)s.responses,
+        (unsigned long)s.windows,(unsigned long)s.completed_goal,s.result,(unsigned long)s.frame);
+    if(new_queue)for(unsigned i=0;i<queue.count;++i) {
+        const auto& g=queue.goals[i];
+        logf("combat_goal entity=%lu sim=%.3f decision=%lu response=%lu index=%u decoded=%u goal=%lu life=%.3f params=%u p0=%.3f p1=%.3f p2=%.3f p3=%.3f p4=%.3f nil=%u bool=%u",
+            (unsigned long)entity,s.seconds,(unsigned long)s.decisions,(unsigned long)s.responses,i,unsigned(i<cursor),
+            (unsigned long)g.id,g.life,unsigned(g.count),g.params[0],g.params[1],g.params[2],g.params[3],g.params[4],
+            unsigned(g.nil_mask),unsigned(g.boolean_mask));
+    }
+}
+
+void logCombatPressure(bool enabled,uint32_t entity,const CombatPressure& p,const OriginalGoalCounters& goals,
+                       uint32_t decisions,uint32_t interrupts,uint32_t responses) {
+    if(!enabled)return;
+    logf("combat_pressure entity=%lu target_visible=%.3f on_screen=%.3f idle_visible=%.3f opportunities=%lu opportunity_seconds=%.3f admissions=%lu animations=%lu animation_failures=%lu tae_windows=%lu",
+        (unsigned long)entity,p.visible_seconds,p.draw_visible_seconds,p.idle_visible_seconds,(unsigned long)p.opportunities,p.opportunity_seconds,
+        (unsigned long)p.admissions,(unsigned long)p.animation_starts,(unsigned long)p.animation_failures,(unsigned long)p.hit_windows);
+    logf("combat_pressure entity=%lu decisions=%lu interrupts=%lu responses=%lu queued=%lu decoded=%lu repeated=%lu completed=%lu failed=%lu cancelled=%lu losses=%lu slot_seconds=%.3f nav_failure_seconds=%.3f attack_to_decision_mean=%.3f attack_to_decision_max=%.3f",
+        (unsigned long)entity,(unsigned long)decisions,(unsigned long)interrupts,(unsigned long)responses,
+        (unsigned long)goals.queued,(unsigned long)goals.decoded,(unsigned long)goals.repeated,(unsigned long)p.goals_completed,(unsigned long)p.goals_failed,
+        (unsigned long)p.goals_interrupted,(unsigned long)p.losses,p.slot_seconds,p.nav_failure_seconds,p.decision_gaps?p.total_decision_gap_seconds/p.decision_gaps:0,p.max_decision_gap_seconds);
+    logf("combat_pressure entity=%lu damage=%.3f punished_attack=%lu punished_item=%lu blocks=%lu guard_breaks=%lu",
+        (unsigned long)entity,p.damage,(unsigned long)p.punished_attacks,(unsigned long)p.punished_items,(unsigned long)p.blocks,(unsigned long)p.guard_breaks);
+    for(unsigned i=0;i<16;++i)if(p.state_seconds[i]>0)
+        logf("combat_pressure entity=%lu state=%s seconds=%.3f",(unsigned long)entity,
+            entity==1810800?asylumDemonStateName(AsylumDemonState(i)):hollowAiStateName(HollowAiState(i)),p.state_seconds[i]);
+    for(unsigned i=0;i<unsigned(CombatDelay::Count);++i)if(p.delay_seconds[i]>0)
+        logf("combat_pressure entity=%lu reason=%s owner=%s seconds=%.3f",(unsigned long)entity,
+            combatDelayName(CombatDelay(i)),combatDelayOwner(CombatDelay(i)),p.delay_seconds[i]);
+    for(unsigned i=0;i<unsigned(NpcAdmission::Count);++i)if(p.rejections[i])
+        logf("combat_pressure entity=%lu rejection=%s episodes=%lu",(unsigned long)entity,npcAdmissionName(NpcAdmission(i)),(unsigned long)p.rejections[i]);
+    for(unsigned i=0;i<24;++i)if(goals.choices[i]||p.played[i])
+        logf("combat_pressure entity=%lu clip=%u source_choices=%lu played=%lu",(unsigned long)entity,3000+i,
+            (unsigned long)goals.choices[i],(unsigned long)p.played[i]);
+}
+
+void freeActors(Actors* A, Renderer* r) {
+    cancelPlayerBackstab(A,nullptr,"map-unload");
+    for(int n=0;n<A->enemy_ai_count;++n) {
+        const auto& ai=A->enemy_ai[n];
+        logCombatPressure(A->combat_pressure,A->actors[ai.actor].progression_key,ai.pressure,ai.source_ai.goalCounters(),
+            ai.source_ai.decisions(),ai.source_ai.interruptCalls(),ai.source_ai.interruptResponses());
+        logf("original AI summary entity=%ld decisions=%lu unsupported=%lu interrupt_calls=%lu responses=%lu if_calls=%lu if_failures=%lu",(long)A->actors[ai.actor].progression_key,
+             (unsigned long)ai.source_ai.decisions(),(unsigned long)ai.source_ai.unsupported(),
+             (unsigned long)ai.source_ai.interruptCalls(),(unsigned long)ai.source_ai.interruptResponses(),
+             (unsigned long)ai.source_ai.ifCalls(),(unsigned long)ai.source_ai.ifFailures());
+    }
+    logf("original AI summary boss_decisions=%lu interrupt_calls=%lu responses=%lu lua_bytes=%lu",(unsigned long)A->original_boss.decisions(),
+         (unsigned long)A->original_boss.interruptCalls(),(unsigned long)A->original_boss.interruptResponses(),(unsigned long)A->original_ai.memoryBytes());
+    if(A->combat_pressure)logf("combat_pressure group peak=%lu over_limit_frames=%lu limit=%d",
+        (unsigned long)A->pressure_group_peak,(unsigned long)A->pressure_group_over_limit,A->npc_attacks.settings().max_attackers);
+    if(A->combat_pressure)for(unsigned i=0;i<4;++i)
+        logf("combat_pressure group active=%u seconds=%.3f",i,A->pressure_slot_seconds[i]);
+    logCombatPressure(A->combat_pressure,1810800,A->boss_pressure,A->original_boss.goalCounters(),A->original_boss.decisions(),
+        A->original_boss.interruptCalls(),A->original_boss.interruptResponses());
+    free(A->player_skin);
+    free(A->guard_mask);
+    A->guard_mask = nullptr;
+    A->demo.stop();
+    A->nav_demo.stop();
+    A->api_demo.stop();
+    logf("Taurus AI summary decisions=%lu If=%lu error=%s",(unsigned long)A->taurus_ai.decisions(),(unsigned long)A->taurus_ai.ifCalls(),A->taurus_ai.error()?A->taurus_ai.error():"none");
+    A->taurus_nav_query.shutdown();A->taurus_nav_path={};A->taurus_nav_point=0;
+    A->taurus_boss.release();A->taurus_model=-1;
+    A->asylum_boss.release();
+    A->asylum_boss_spawned = false;
+    A->doors.shutdown();
+    shutdownActorResidency(A,r);
+    A->world.shutdown();
+    for(int i=0;i<A->enemy_ai_count;++i) {
+        free(A->enemy_ai[i].guard_skin);free(A->enemy_ai[i].guard_mask);
+        A->enemy_ai[i].guard_skin=nullptr;A->enemy_ai[i].guard_mask=nullptr;
+    }
+    for(auto& ai:A->enemy_ai)releaseEnemyAiAwake(ai); // the slot past the count: a rejected candidate's
+    A->enemy_ai_count=0;
+    A->anim.shutdown();
+    for (int i = 0; i < A->model_count; i++) {
+        r->freeCharacter(&A->models[i].gpu);
+        freeCharacter(&A->models[i].data);
+    }
+    free(A->scratch_model);
+    A->scratch_model = nullptr;
+    A->player_skin = nullptr;
+    A->player_model = A->player_anim = -1;
+    A->model_count = A->actor_count = 0;
+    A->asylum_boss_model = -1;
+    A->focus = -1;
+    A->door_hint = A->ladder_hint = -1;
+    A->source_shortcut_ladder={};
+    A->combat.shutdown();
+    A->player_combat = -1;
+    A->attack = PlayerAttack();
+    A->visible = 0;
+}
+
+void resetEnemyAiRuntime(Actors* A,EnemyAiRuntime& ai) {
+    ai.action.reset();ai.equipment.reset();
+    ai.blocked_attack_pending=ai.evasion_failed_pending=ai.guard_reacting=ai.action_rejected_pending=false;
+    ai.source_memory_decision=0;
+    ai.combat_events_pending=0;
+    ai.attack_hit_pending=false;
+    ai.navigation_failed_pending=false;
+    if(ai.guard_skin) {
+        const auto* source=sourceEncounter(A->actors[ai.actor].progression_key);
+        if(sourceHumanoid(A->actors[ai.actor].progression_key))ai.guard.resetHumanoid(sourceNpcVariant(A->actors[ai.actor].progression_key));
+        else ai.guard.reset(sourceNpcVariant(A->actors[ai.actor].progression_key),source?source->guard_start:combat_source::kNpcGuardStart,source?source->guard_end:combat_source::kNpcGuardEnd);
+    }
+    A->world.setExternalSkinMatrices(A->actors[ai.actor].ch,nullptr,0);
+    ai.attack_prev_time=ai.root_prev_time=0;
+    ai.output = HollowAiOutput();
+    ai.path_phase = 0;
+    ai.path_valid = false;
+    ai.waypoint = 1;
+    ai.replan = ai.stuck = 0.0f;
+    ai.body_hold = 0.0f;
+    ai.rejected_approach_slots = 0;
+    ai.approach_slot = 0;
+    ai.approach_radius = 0.0f;
+    ai.approach_slot_valid = ai.approach_no_slot = ai.goal_anchor_valid = false;
+    ai.start_failure_cached = false;
+    ai.goal_failure.clear();
+    ai.los_cached = false;
+    ai.last_blocked = false;
+    ai.last_separated = false;
+}
+
+bool acquireEnemyAiAwake(EnemyAiRuntime& ai) {
+    if(!ai.awake)ai.awake=new(std::nothrow)EnemyAiAwakeState();
+    return ai.awake!=nullptr;
+}
+void releaseEnemyAiAwake(EnemyAiRuntime& ai) {
+    delete ai.awake;ai.awake=nullptr;
+}
+
+void respawnActors(Actors* A, const ProgressionState* progression) {
+    cancelPlayerBackstab(A,nullptr,"respawn-or-rest");
+    const uint64_t reset_started=ticks();
+    A->projectiles.reset(A->combat);
+    A->asylum_boss_hit_pending=false;
+    A->boss_health_feedback.reset();
+    for (int i = 0; i < A->actor_count; i++) {
+        Actor& a = A->actors[i];
+        if(a.interaction_only)continue;
+        if(!a.visit_enabled) {
+            endNpcSwing(A,a);A->world.setVisible(a.ch,false);A->combat.setEnabled(a.combat,false);
+            A->anim.stop(A->world.animation(a.ch));
+            continue; // rest/death cannot resurrect an enemy absent from this visit
+        }
+        // Source one-time deaths (Parish guard 6010, boar, tower knight) persist through
+        // their flags across rest/death, as the knights and humanoids already do.
+        if((black_knights::profile(a.progression_key)||sourceHumanoid(a.progression_key)||ProgressionState::oneTimeEnemy(a.progression_key)) &&
+           progression && progression->enemyDefeated(a.progression_key)) {
+            endNpcSwing(A,a);a.dead=true;a.health=0;
+            A->world.setVisible(a.ch,false);A->combat.setEnabled(a.combat,false);
+            A->anim.stop(A->world.animation(a.ch));continue;
+        }
+        if (a.entity_id == 6023 && progression &&
+            (progression->flag(1073) || progression->flag(1061) || progression->flag(1062))) {
+            endNpcSwing(A, a);
+            A->world.setVisible(a.ch, false);
+            A->combat.setEnabled(a.combat, false);
+            a.dead = true;
+            continue; // Oscar's source state persists across rest/death; his corpse lot is one-time.
+        }
+        const CharacterData& cd = A->models[a.model].data;
+        endNpcSwing(A, a);
+        const int variant_ai=enemyAiForActor(A,i);
+        if(variant_ai>=0 && A->enemy_ai[variant_ai].variant_action.ready()) {
+            auto& ai=A->enemy_ai[variant_ai];ai.variant_action.reset();
+            if(!syncNpcVariant(A,ai)){a.dead=true;A->combat.setEnabled(a.combat,false);continue;}
+        }
+        CharTransform t;
+        t.position = a.home;
+        quatFromYaw(a.home_yaw, t.rotation);
+        A->world.setTransform(a.ch, t);
+        A->combat.setPosition(a.combat, a.home);
+        A->combat.setEnabled(a.combat, true);
+        A->world.setVisible(a.ch, true);
+        a.health = enemyAiForActor(A, i) >= 0 ? asylumHollowHp(a.progression_key) : A->rules.npc_health;
+        a.max_health=a.health;a.health_feedback.reset();
+        if(const auto* source=sourcePoiseEncounter(a.progression_key))a.poise.reset(source->profile.poise);
+        a.react = 0;
+        a.dead = a.engaged = false;a.parried_clip=0;
+        a.attacked_by_player=false;
+        a.arrow_emitted=false;
+        a.clip = a.demo_cycle ? (cd.anim_count ? a.instance % int(cd.anim_count) : -1) :
+            animationIndex(cd, actorIdleAnimationId(a,cd,true));
+        a.until = 1e9f;
+        if (a.clip >= 0) {
+            AnimPlayParams p;
+            p.loop = AnimLoop::Loop;
+            p.start_time = a.demo_cycle ? 0.37f * float(a.instance) : 0.0f;
+            A->anim.play(A->world.animation(a.ch), a.clip, p);
+            a.until = std::fmax(2.0f * cd.anims[a.clip].duration, 3.0f) - p.start_time;
+        }
+        if(a.dormant)A->combat.setEnabled(a.combat,false); // its unit's wake places and enables it
+        if (enemyAiForActor(A, i) >= 0) {
+            a.engaged = true;
+            const int idle = animationIndex(cd, actorIdleAnimationId(a,cd,true));
+            if (idle >= 0) {
+                AnimPlayParams p;
+                p.loop = AnimLoop::Loop;
+                A->anim.play(A->world.animation(a.ch), idle, p);
+            }
+        }
+    }
+    A->npc_attacks.reset();
+    A->last_hit_shown = -1;
+    A->ai_nav_owner = -1;
+    A->ai_nav_cursor = 0;
+    const float actors_wall_ms=msSince(reset_started);
+    const uint64_t ai_started=ticks();
+    for (int n = 0; n < A->enemy_ai_count; n++) {
+        EnemyAiRuntime& ai = A->enemy_ai[n];
+        if (ai.actor < 0 || ai.actor >= A->actor_count) continue;
+        // A sleeping group member has no Lua environment; placeMember resets it on its wake.
+        if (A->actors[ai.actor].dormant && A->actors[ai.actor].residency_group >= 0) continue;
+        const uint64_t controller_started=ticks();
+        ai.controller.reset(A->actors[ai.actor].home);
+        const float controller_wall_ms=msSince(controller_started);
+        resetEnemyAiRuntime(A,ai);
+        logf("enemy AI entity %ld reset at original MSB spawn after player respawn controller_wall_ms=%.3f",
+             (long)A->actors[ai.actor].progression_key,controller_wall_ms);
+    }
+    logf("respawn actors timing actors=%d ai=%d actors_wall_ms=%.3f ai_wall_ms=%.3f total_wall_ms=%.3f",
+         A->actor_count,A->enemy_ai_count,actors_wall_ms,msSince(ai_started),msSince(reset_started));
+}
+
+} // namespace ds::runtime

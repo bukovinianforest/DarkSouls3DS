@@ -1,0 +1,1407 @@
+{
+  "doors": [
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8544_0000",
+      "entity": 1811110,
+      "model": "o8544",
+      "family": "Asylum",
+      "param": 8544,
+      "msb_flag": 0,
+      "opened_flag": 0,
+      "requirement_type": 1,
+      "requirement": 2011,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11810110,
+      "player_animation": 7120,
+      "object_animation": 1,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8541_0001",
+      "entity": 1811111,
+      "model": "o8541",
+      "family": "Asylum",
+      "param": 8541,
+      "msb_flag": 0,
+      "opened_flag": 0,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7120,
+      "object_animation": 1,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8540_0000",
+      "entity": 1811100,
+      "model": "o8540",
+      "family": "Asylum",
+      "param": 8540,
+      "msb_flag": 61810100,
+      "opened_flag": 11810100,
+      "requirement_type": 1,
+      "requirement": 2010,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11810100,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": true,
+      "event_bindings": [
+        {
+          "event": 11810100,
+          "slot": 0,
+          "args": {
+            "obj_act_id": 11810100,
+            "obj": 1811100,
+            "text": 10010869
+          }
+        }
+      ]
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8540_0001",
+      "entity": 1811101,
+      "model": "o8540",
+      "family": "Asylum",
+      "param": 8540,
+      "msb_flag": 61810101,
+      "opened_flag": 11810101,
+      "requirement_type": 1,
+      "requirement": 2010,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11810100,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": true,
+      "event_bindings": [
+        {
+          "event": 11810100,
+          "slot": 1,
+          "args": {
+            "obj_act_id": 11810101,
+            "obj": 1811101,
+            "text": 10010869
+          }
+        }
+      ]
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8540_0002",
+      "entity": 1811102,
+      "model": "o8540",
+      "family": "Asylum",
+      "param": 8540,
+      "msb_flag": 61810102,
+      "opened_flag": 11810102,
+      "requirement_type": 1,
+      "requirement": 2010,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11810100,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": true,
+      "event_bindings": [
+        {
+          "event": 11810100,
+          "slot": 2,
+          "args": {
+            "obj_act_id": 11810102,
+            "obj": 1811102,
+            "text": 10010869
+          }
+        }
+      ]
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8540_0003",
+      "entity": 1811103,
+      "model": "o8540",
+      "family": "Asylum",
+      "param": 8540,
+      "msb_flag": 61810103,
+      "opened_flag": 11810103,
+      "requirement_type": 1,
+      "requirement": 2010,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11810100,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11810100,
+          "slot": 3,
+          "args": {
+            "obj_act_id": 11810103,
+            "obj": 1811103,
+            "text": 10010869
+          }
+        }
+      ]
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8540_0004",
+      "entity": 1811104,
+      "model": "o8540",
+      "family": "Asylum",
+      "param": 8539,
+      "msb_flag": 61810104,
+      "opened_flag": 11810104,
+      "requirement_type": 1,
+      "requirement": 2016,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11810104,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11810100,
+          "slot": 4,
+          "args": {
+            "obj_act_id": 11810104,
+            "obj": 1811104,
+            "text": 10010875
+          }
+        }
+      ]
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8540_0005",
+      "entity": 1811105,
+      "model": "o8540",
+      "family": "Asylum",
+      "param": 8538,
+      "msb_flag": 61810105,
+      "opened_flag": 11810105,
+      "requirement_type": 2,
+      "requirement": 4150,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010161,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11810100,
+          "slot": 5,
+          "args": {
+            "obj_act_id": 11810105,
+            "obj": 1811105,
+            "text": 0
+          }
+        }
+      ]
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8540_06",
+      "entity": 1811106,
+      "model": "o8540",
+      "family": "Asylum",
+      "param": 8537,
+      "msb_flag": 61810106,
+      "opened_flag": 11810106,
+      "requirement_type": 1,
+      "requirement": 2012,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11810106,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11810100,
+          "slot": 6,
+          "args": {
+            "obj_act_id": 11810106,
+            "obj": 1811106,
+            "text": 10010871
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_02_00_00",
+      "map_id": 1002,
+      "part": "o6100_0000",
+      "entity": 1021201,
+      "model": "o6100",
+      "family": "Event",
+      "param": 6101,
+      "msb_flag": 0,
+      "opened_flag": 0,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 8000,
+      "object_animation": 1,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_02_00_00",
+      "map_id": 1002,
+      "part": "o1465_0000",
+      "entity": 1021465,
+      "model": "o1465",
+      "family": "Event",
+      "param": 1465,
+      "msb_flag": 61020120,
+      "opened_flag": 11020120,
+      "requirement_type": 1,
+      "requirement": 2015,
+      "alternate_type": 1,
+      "alternate": 2100,
+      "pass_flag": 11020120,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11020120,
+          "slot": 0,
+          "args": {
+            "obj_act_id": 11020120,
+            "text": 10010874,
+            "obj": 1021465,
+            "text_1": 10010883,
+            "item": 2015
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_02_00_00",
+      "map_id": 1002,
+      "part": "o0110_0000",
+      "entity": 1021650,
+      "model": "o0110",
+      "family": "Chest",
+      "param": 110,
+      "msb_flag": 0,
+      "opened_flag": 11020700,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7521,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11020700,
+          "slot": 0,
+          "args": {
+            "obj": 1021650,
+            "obj_act_id": 11020700
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_02_00_00",
+      "map_id": 1002,
+      "part": "o0110_0001",
+      "entity": 1021651,
+      "model": "o0110",
+      "family": "Chest",
+      "param": 110,
+      "msb_flag": 0,
+      "opened_flag": 11020701,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7521,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11020700,
+          "slot": 1,
+          "args": {
+            "obj": 1021651,
+            "obj_act_id": 11020701
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_02_00_00",
+      "map_id": 1002,
+      "part": "o0110_0002",
+      "entity": 1021652,
+      "model": "o0110",
+      "family": "Chest",
+      "param": 110,
+      "msb_flag": 0,
+      "opened_flag": 11020702,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7521,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11020700,
+          "slot": 2,
+          "args": {
+            "obj": 1021652,
+            "obj_act_id": 11020702
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_02_00_00",
+      "map_id": 1002,
+      "part": "o0110_0003",
+      "entity": 1021653,
+      "model": "o0110",
+      "family": "Chest",
+      "param": 110,
+      "msb_flag": 0,
+      "opened_flag": 11020703,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7521,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11020700,
+          "slot": 3,
+          "args": {
+            "obj": 1021653,
+            "obj_act_id": 11020703
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_02_00_00",
+      "map_id": 1002,
+      "part": "o0110_0004",
+      "entity": 1021690,
+      "model": "o0110",
+      "family": "Chest",
+      "param": 110,
+      "msb_flag": 0,
+      "opened_flag": 0,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7521,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1200_1001",
+      "entity": 1011120,
+      "model": "o1200",
+      "family": "Event",
+      "param": 1200,
+      "msb_flag": 0,
+      "opened_flag": 0,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 8000,
+      "object_animation": 1,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1202",
+      "entity": 1011110,
+      "model": "o1202",
+      "family": "Event",
+      "param": 1202,
+      "msb_flag": 0,
+      "opened_flag": 0,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 8000,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1200_1000",
+      "entity": 1011100,
+      "model": "o1200",
+      "family": "Event",
+      "param": 1200,
+      "msb_flag": 61010610,
+      "opened_flag": 61010610,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 8000,
+      "object_animation": 1,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1305_01",
+      "entity": 1011315,
+      "model": "o1305",
+      "family": "Door",
+      "param": 1305,
+      "msb_flag": 61010504,
+      "opened_flag": 11010191,
+      "requirement_type": 1,
+      "requirement": 2019,
+      "alternate_type": 1,
+      "alternate": 2100,
+      "pass_flag": 11010191,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010190,
+          "slot": 1,
+          "args": {
+            "obj_act_id": 11010191,
+            "text": 10010878,
+            "obj": 1011315,
+            "text_1": 10010883,
+            "item": 2019
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1305_02",
+      "entity": 1011316,
+      "model": "o1305",
+      "family": "Door",
+      "param": 11305,
+      "msb_flag": 61010505,
+      "opened_flag": 11010192,
+      "requirement_type": 1,
+      "requirement": 2019,
+      "alternate_type": 1,
+      "alternate": 2100,
+      "pass_flag": 11010192,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010190,
+          "slot": 2,
+          "args": {
+            "obj_act_id": 11010192,
+            "text": 10010878,
+            "obj": 1011316,
+            "text_1": 10010883,
+            "item": 2019
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1306",
+      "entity": 1011306,
+      "model": "o1306",
+      "family": "Door",
+      "param": 1306,
+      "msb_flag": 61010506,
+      "opened_flag": 11010171,
+      "requirement_type": 1,
+      "requirement": 2014,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11010171,
+      "player_animation": 7110,
+      "object_animation": 1,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010170,
+          "slot": 1,
+          "args": {
+            "obj_act_id": 11010171,
+            "text": 10010873,
+            "obj": 1011306
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1308_02",
+      "entity": 1011308,
+      "model": "o1308",
+      "family": "Door",
+      "param": 1308,
+      "msb_flag": 61010508,
+      "opened_flag": 11010190,
+      "requirement_type": 1,
+      "requirement": 2017,
+      "alternate_type": 1,
+      "alternate": 2100,
+      "pass_flag": 11010190,
+      "player_animation": 7110,
+      "object_animation": 1,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010190,
+          "slot": 0,
+          "args": {
+            "obj_act_id": 11010190,
+            "text": 10010876,
+            "obj": 1011308,
+            "text_1": 10010883,
+            "item": 2017
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1310_0000",
+      "entity": 1011310,
+      "model": "o1310",
+      "family": "Door",
+      "param": 1310,
+      "msb_flag": 61010510,
+      "opened_flag": 11010140,
+      "requirement_type": 1,
+      "requirement": 2021,
+      "alternate_type": 1,
+      "alternate": 2100,
+      "pass_flag": 11010140,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010140,
+          "slot": 0,
+          "args": {
+            "obj_act_id": 11010140,
+            "text": 10010881,
+            "anchor_entity": 1011310,
+            "text_1": 10010883,
+            "item": 2021
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1312_0000",
+      "entity": 1011312,
+      "model": "o1312",
+      "family": "Door",
+      "param": 1312,
+      "msb_flag": 61010512,
+      "opened_flag": 61010512,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1312_01",
+      "entity": 1011311,
+      "model": "o1312",
+      "family": "Door",
+      "param": 11312,
+      "msb_flag": 61010511,
+      "opened_flag": 11010172,
+      "requirement_type": 1,
+      "requirement": 2001,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11010172,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010170,
+          "slot": 2,
+          "args": {
+            "obj_act_id": 11010172,
+            "text": 10010860,
+            "obj": 1011311
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1313_0000",
+      "entity": 1011313,
+      "model": "o1313",
+      "family": "Door",
+      "param": 1313,
+      "msb_flag": 61010513,
+      "opened_flag": 61010513,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1314_0000",
+      "entity": 1011314,
+      "model": "o1314",
+      "family": "Door",
+      "param": 1314,
+      "msb_flag": 61010514,
+      "opened_flag": 11010160,
+      "requirement_type": 2,
+      "requirement": 4150,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11010160,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010161,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010160,
+          "slot": 0,
+          "args": {
+            "obj_act_id": 11010160,
+            "obj": 1011314
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1317_04",
+      "entity": 1011317,
+      "model": "o1317",
+      "family": "Door",
+      "param": 1317,
+      "msb_flag": 61010517,
+      "opened_flag": 11010181,
+      "requirement_type": 1,
+      "requirement": 2021,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 11010181,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": 10010163,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010180,
+          "slot": 1,
+          "args": {
+            "obj_act_id": 11010181,
+            "text": 10010881,
+            "anchor_entity": 1011317
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1318_01",
+      "entity": 1011318,
+      "model": "o1318",
+      "family": "Event",
+      "param": 1318,
+      "msb_flag": 61010518,
+      "opened_flag": 61010518,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7110,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": []
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o0110_0000",
+      "entity": 1011670,
+      "model": "o0110",
+      "family": "Chest",
+      "param": 110,
+      "msb_flag": 0,
+      "opened_flag": 11010650,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7521,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010650,
+          "slot": 0,
+          "args": {
+            "obj": 1011670,
+            "obj_act_id": 11010650
+          }
+        }
+      ]
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o0110_0001",
+      "entity": 1011671,
+      "model": "o0110",
+      "family": "Chest",
+      "param": 110,
+      "msb_flag": 0,
+      "opened_flag": 11010651,
+      "requirement_type": 0,
+      "requirement": 0,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7521,
+      "object_animation": 0,
+      "failed_message": -1,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010650,
+          "slot": 1,
+          "args": {
+            "obj": 1011671,
+            "obj_act_id": 11010651
+          }
+        }
+      ]
+    }
+  ],
+  "ladders": [
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8500_0000",
+      "entity": 1811140,
+      "x": -0.31227201223373413,
+      "y": 189.49000549316406,
+      "z": -21.99297332763672,
+      "requires_flag": 0,
+      "start": 11810010,
+      "stop": 11810011
+    },
+    {
+      "map": "m18_01_00_00",
+      "map_id": 1801,
+      "part": "o8501_0000",
+      "entity": 1811141,
+      "x": -7.427434921264648,
+      "y": 182.24578857421875,
+      "z": 6.621921062469482,
+      "requires_flag": 11810900,
+      "start": 11810012,
+      "stop": 11810013
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1215",
+      "entity": 1011140,
+      "x": -44.952693939208984,
+      "y": -24.582763671875,
+      "z": 40.112491607666016,
+      "requires_flag": 0,
+      "start": 11010010,
+      "stop": 11010011
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1209",
+      "entity": 1011141,
+      "x": 49.57463836669922,
+      "y": 15.869997024536133,
+      "z": 116.99638366699219,
+      "requires_flag": 0,
+      "start": 11010012,
+      "stop": 11010013
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1210_1000",
+      "entity": 1011142,
+      "x": -10.57719898223877,
+      "y": 16.64187240600586,
+      "z": -30.71867561340332,
+      "requires_flag": 0,
+      "start": 11010014,
+      "stop": 11010015
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1211_1000",
+      "entity": 1011143,
+      "x": -2.9670119285583496,
+      "y": 22.788362503051758,
+      "z": -28.062917709350586,
+      "requires_flag": 0,
+      "start": 11010016,
+      "stop": 11010017
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1212_1000",
+      "entity": 1011144,
+      "x": 12.665901184082031,
+      "y": 37.05360794067383,
+      "z": -69.06979370117188,
+      "requires_flag": 0,
+      "start": 11010018,
+      "stop": 11010019
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1213_1000",
+      "entity": 1011145,
+      "x": 15.89887809753418,
+      "y": 43.268680572509766,
+      "z": -69.11689758300781,
+      "requires_flag": 0,
+      "start": 11010020,
+      "stop": 11010021
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1214_1000",
+      "entity": 1011146,
+      "x": 12.341943740844727,
+      "y": 50.25685501098633,
+      "z": -132.78831481933594,
+      "requires_flag": 0,
+      "start": 11010022,
+      "stop": 11010023
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1219",
+      "entity": 1011147,
+      "x": 13.352392196655273,
+      "y": 4.727290153503418,
+      "z": 11.459579467773438,
+      "requires_flag": 0,
+      "start": 11010024,
+      "stop": 11010025
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1207",
+      "entity": 1011148,
+      "x": -10.87010383605957,
+      "y": -19.532241821289062,
+      "z": 109.20127868652344,
+      "requires_flag": 0,
+      "start": 11010026,
+      "stop": 11010027
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1208",
+      "entity": 1011149,
+      "x": -3.205724000930786,
+      "y": -10.017428398132324,
+      "z": 63.02738952636719,
+      "requires_flag": 11010100,
+      "start": 11010028,
+      "stop": 11010029
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1216_1000",
+      "entity": 1011150,
+      "x": 10.754497528076172,
+      "y": 66.46176147460938,
+      "z": -142.36959838867188,
+      "requires_flag": 0,
+      "start": 11010030,
+      "stop": 11010031
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1206",
+      "entity": 1011151,
+      "x": -71.994873046875,
+      "y": -28.799999237060547,
+      "z": 24.640573501586914,
+      "requires_flag": 0,
+      "start": 11010032,
+      "stop": 11010033
+    },
+    {
+      "map": "m10_01_00_00",
+      "map_id": 1001,
+      "part": "o1218_0000",
+      "entity": 1011152,
+      "x": 6.489760875701904,
+      "y": -4.519906044006348,
+      "z": 99.95618438720703,
+      "requires_flag": 0,
+      "start": 11010034,
+      "stop": 11010035
+    }
+  ],
+  "chests": [
+    {
+      "map_id": 1002,
+      "entity": 1021650,
+      "part": "o0110_0000",
+      "event": 11020700,
+      "slot": 0,
+      "opened_flag": 11020700,
+      "activation": 11020700,
+      "delay_frames": 10,
+      "lot": 1020070,
+      "loot": [
+        {
+          "lot": 1020070,
+          "get_item_flag": 51020070,
+          "rarity": 1,
+          "slots": [
+            {
+              "slot": 1,
+              "category": "goods",
+              "item": 296,
+              "count": 4,
+              "base_point": 100,
+              "slot_flag": null
+            }
+          ]
+        }
+      ],
+      "collision": "retained: source event never disables object/collision",
+      "source_line": 727
+    },
+    {
+      "map_id": 1002,
+      "entity": 1021651,
+      "part": "o0110_0001",
+      "event": 11020700,
+      "slot": 1,
+      "opened_flag": 11020701,
+      "activation": 11020701,
+      "delay_frames": 10,
+      "lot": 1020180,
+      "loot": [
+        {
+          "lot": 1020180,
+          "get_item_flag": 51020180,
+          "rarity": 1,
+          "slots": [
+            {
+              "slot": 1,
+              "category": "weapon",
+              "item": 802000,
+              "count": 1,
+              "base_point": 100,
+              "slot_flag": null
+            }
+          ]
+        },
+        {
+          "lot": 1020181,
+          "get_item_flag": 51020180,
+          "rarity": 1,
+          "slots": [
+            {
+              "slot": 1,
+              "category": "weapon",
+              "item": 1360000,
+              "count": 1,
+              "base_point": 100,
+              "slot_flag": null
+            }
+          ]
+        }
+      ],
+      "collision": "retained: source event never disables object/collision",
+      "source_line": 727
+    },
+    {
+      "map_id": 1002,
+      "entity": 1021652,
+      "part": "o0110_0002",
+      "event": 11020700,
+      "slot": 2,
+      "opened_flag": 11020702,
+      "activation": 11020702,
+      "delay_frames": 10,
+      "lot": 1020190,
+      "loot": [
+        {
+          "lot": 1020190,
+          "get_item_flag": 51020190,
+          "rarity": 1,
+          "slots": [
+            {
+              "slot": 1,
+              "category": "goods",
+              "item": 330,
+              "count": 6,
+              "base_point": 100,
+              "slot_flag": null
+            }
+          ]
+        }
+      ],
+      "collision": "retained: source event never disables object/collision",
+      "source_line": 727
+    },
+    {
+      "map_id": 1002,
+      "entity": 1021653,
+      "part": "o0110_0003",
+      "event": 11020700,
+      "slot": 3,
+      "opened_flag": 11020703,
+      "activation": 11020703,
+      "delay_frames": 10,
+      "lot": 1020200,
+      "loot": [
+        {
+          "lot": 1020200,
+          "get_item_flag": 51020200,
+          "rarity": 2,
+          "slots": [
+            {
+              "slot": 1,
+              "category": "goods",
+              "item": 111,
+              "count": 4,
+              "base_point": 100,
+              "slot_flag": null
+            }
+          ]
+        }
+      ],
+      "collision": "retained: source event never disables object/collision",
+      "source_line": 727
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011670,
+      "part": "o0110_0000",
+      "event": 11010650,
+      "slot": 0,
+      "opened_flag": 11010650,
+      "activation": 11010650,
+      "delay_frames": 10,
+      "lot": 1010450,
+      "loot": [
+        {
+          "lot": 1010450,
+          "get_item_flag": 51010450,
+          "rarity": 1,
+          "slots": [
+            {
+              "slot": 1,
+              "category": "goods",
+              "item": 297,
+              "count": 5,
+              "base_point": 100,
+              "slot_flag": null
+            }
+          ]
+        }
+      ],
+      "collision": "retained: source event never disables object/collision",
+      "source_line": 1859
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011671,
+      "part": "o0110_0001",
+      "event": 11010650,
+      "slot": 1,
+      "opened_flag": 11010651,
+      "activation": 11010651,
+      "delay_frames": 10,
+      "lot": 1010460,
+      "loot": [
+        {
+          "lot": 1010460,
+          "get_item_flag": 51010460,
+          "rarity": 2,
+          "slots": [
+            {
+              "slot": 1,
+              "category": "goods",
+              "item": 311,
+              "count": 3,
+              "base_point": 100,
+              "slot_flag": null
+            }
+          ]
+        }
+      ],
+      "collision": "retained: source event never disables object/collision",
+      "source_line": 1859
+    }
+  ],
+  "chest_rotations": [
+    {
+      "map_id": 1002,
+      "entity": 1021650,
+      "part": "o0110_0000",
+      "rotation": [
+        -0.03700710955926801,
+        0.7061377159181262,
+        -0.03700710955926801,
+        0.7061377159181262
+      ],
+      "source_rotation_degrees": [
+        -0.0,
+        -90.0,
+        -6.0
+      ]
+    },
+    {
+      "map_id": 1002,
+      "entity": 1021651,
+      "part": "o0110_0001",
+      "rotation": [
+        0.004038386214785297,
+        0.8424220416259699,
+        -0.0388009128750596,
+        0.5374042094918638
+      ],
+      "source_rotation_degrees": [
+        -4.0,
+        -115.0,
+        -2.0
+      ]
+    },
+    {
+      "map_id": 1002,
+      "entity": 1021652,
+      "part": "o0110_0002",
+      "rotation": [
+        -0.08596788364895774,
+        0.45570733677074415,
+        -0.053880297246614035,
+        0.8843287057213801
+      ],
+      "source_rotation_degrees": [
+        6.0,
+        -54.0,
+        -10.0
+      ]
+    },
+    {
+      "map_id": 1002,
+      "entity": 1021653,
+      "part": "o0110_0003",
+      "rotation": [
+        -0.03700710955926802,
+        -0.7069990853988243,
+        0.012340714939826932,
+        0.7061377159181264
+      ],
+      "source_rotation_degrees": [
+        2.0,
+        90.0,
+        4.0
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "file": "event/m10_01_00_00.emevd.dcx",
+      "sha256": "29472f6360e1c8be472b92dd2c5e553d8cb1dcf3eaf3ef17dc29df5517d55f6f"
+    },
+    {
+      "file": "event/m10_02_00_00.emevd.dcx",
+      "sha256": "b519c70b1d3bdbaf7deb0472b47355b827cbae5f61b91c9edd915e41cec0d346"
+    },
+    {
+      "file": "event/m18_01_00_00.emevd.dcx",
+      "sha256": "9ca12188f5b6d5bd38fbfd116a4d9b0f0ca8063fcc8d042252b403d22e319665"
+    },
+    {
+      "file": "map/MapStudio/m10_01_00_00.msb",
+      "sha256": "d33134ff30f3811d9052d1270731eb843d7d2f333f7d968c895cc1dffed4f1d5"
+    },
+    {
+      "file": "map/MapStudio/m10_02_00_00.msb",
+      "sha256": "0d1656fe2c8a4bdf37232565abbc936b86b3cbabdb898de299a4576587bac086"
+    },
+    {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "sha256": "d9051999ea31aaffe77accad352985cc7629b791c115d28266ea20c8b36aa56e"
+    },
+    {
+      "file": "obj/o1208.objbnd.dcx",
+      "sha256": "f72393710f60d6b76e37b46bd08e60e4a80a5405bf7a4f2c22167e5b2bfa9525"
+    },
+    {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+    },
+    {
+      "file": "paramdef/paramdef.paramdefbnd.dcx",
+      "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+    }
+  ],
+  "shortcut": {
+    "entity": 1011149,
+    "event": 11010100,
+    "stand": [
+      -0.03588059688683831,
+      9.998810768127441,
+      -0.47285725411740825
+    ],
+    "facing": [
+      3.197182466392502e-06,
+      0.0,
+      0.9999999999948891
+    ],
+    "prompt": [
+      4.072694571069842e-07,
+      9.898810386657715,
+      0.48285722732532654
+    ],
+    "player_clip": 8005,
+    "object_clip": 0,
+    "delay": 0.5,
+    "range": 1.5,
+    "facing_angle": 60
+  },
+  "qualifier_policy": "Primary goods and explicit second goods/Master Key are alternatives. SpEffect qualification is not approximated. Existing Asylum adapter is retained."
+}

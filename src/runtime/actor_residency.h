@@ -1,0 +1,157 @@
+// Sleep and wake of map character models by the player's distance
+// (data: gameplay/progression/actor_residency_tables.h).
+//
+// A sleeping unit's actors keep their slots, HP, death, AI slot and loot state; they have no
+// CharacterWorld instance (handles stale), no combat volume and no AI update (Actor::dormant).
+// Its model keeps its metadata block; the key blocks are released at once, the GPU upload at
+// the next Renderer::beginFrame (the previous frame may still draw it). Waking reads the file
+// again through the model's own key owner, over several updates (the core block, then about
+// kWakeReadBudget bytes of keys per update), then uploads the mesh, adopts the keys and places
+// the actors at their MSB homes, each in updates of its own (one actor per update, the nearest to
+// the player first). A wake that fails at any step releases what it took and leaves the unit
+// asleep, consistent, and retried later; a wake the player walks away from while it reads keys is
+// cancelled the same way.
+//
+// Memory: at most maxAwake(map) units are awake (the nearest needed first); a wake starts only
+// while the normal and linear heaps hold its bytes above a reserve, and once every block it will
+// hold is taken (the map load's key blocks, the reader's core and scratch blocks): a fragmented
+// heap can hold the bytes without the blocks. A nearer unit that lacks the slot, the memory or
+// the blocks sends farther quiet units to sleep when that makes room (only units at least
+// kSwitchMargin farther, so two units at about the same distance do not take turns); else it
+// waits and is logged.
+// Burg's geometry budget leaves linear room for the largest units that may be awake together.
+#pragma once
+#include "engine/anim/character.h"
+#include "engine/renderer/renderer.h"
+#include "engine/math3d.h"
+#include <cstdint>
+namespace ds::gameplay::actor_residency { struct Unit; struct Group; }
+namespace ds::runtime {
+struct Actors;
+// The per-clip key blocks a unit's map load allocated, in its order: bytes with their
+// AmbushKeyBlock header, kLinear set for linear memory. A wake takes the same blocks again.
+struct ResidencyKeyBlocks {
+    static constexpr int kMax=64;
+    static constexpr uint32_t kLinear=1u<<31;
+    uint32_t block[kMax]{};
+    uint16_t count=0;
+    bool overflow=false;     // more blocks than kMax: the model stays resident
+    uint32_t extra_linear=0; // of the linear bytes, those the unit's linear_keys budget moved there
+};
+// allocate_keys context of a wake: the blocks reserveResidentModelKeys took, handed to the reader
+// in the map load's order. Bytes count every block held, handed out or not.
+struct ResidencyKeyOwner {
+    const ResidencyKeyBlocks* blocks=nullptr;
+    void* reserved[ResidencyKeyBlocks::kMax]{};
+    uint32_t next=0;
+    size_t linear_bytes=0,normal_bytes=0;
+};
+struct ResidencyUnitState {
+    const gameplay::actor_residency::Unit* source=nullptr;
+    int model=-1;            // Actors::models index
+    bool resident=true;
+    bool deferred=false;     // its wait for room (limit, memory or blocks) is logged; cleared when it wakes
+    uint16_t retry=0;        // updates until a failed or memory-deferred wake is tried again
+    uint32_t wakes=0,sleeps=0,failures=0;
+    // Bytes a wake takes (data sizes, not allocator figures): animation keys by pool, the GPU mesh
+    // (linear), textures and the reader's temporary clip block (normal heap). Until the first wake,
+    // the bound sleepUnitAtLoad computed from the metadata (keys before compaction); then exact.
+    uint32_t key_normal_bytes=0,key_linear_bytes=0,mesh_bytes=0,texture_bytes=0,scratch_bytes=0;
+    uint32_t core_bytes=0;   // the second metadata+mesh block a wake holds until it adopts the keys
+    ResidencyKeyBlocks keys; // its map load's key blocks
+};
+// A placement group (actor_residency_tables kGroups): its members (Actor::residency_group) sleep and
+// wake one at a time, their models stay resident.
+struct ResidencyGroupState {
+    const gameplay::actor_residency::Group* source=nullptr;
+    bool resident=true;      // every member placed
+    bool deferred=false;     // its wait for room is logged; cleared when a member is placed
+    uint16_t retry=0;        // updates until a memory-deferred member is tried again
+    uint32_t wakes=0,sleeps=0;
+};
+struct ActorResidency {
+    static constexpr int kMaxUnits=8;
+    static constexpr uint16_t kRetryUpdates=120;
+    static constexpr uint32_t kWakeReadBudget=96u<<10; // key bytes read per update during play
+    // Free memory a wake leaves to the rest of the game. Normal, once it holds only its keys: the
+    // 1 MiB below which the Lua AI keeps no garbage between collections (updateAiGarbageBudget),
+    // plus 128 KiB for a 64 KiB budget. Normal, at the wake's peak (core and scratch blocks too,
+    // about a second): kWakeNormalReserve. Linear: under the lowest free linear memory of the
+    // owner's Burg run r4618a362 (676 KB, no failed allocation).
+    static constexpr uint32_t kNormalReserve=(1u<<20)+(128u<<10),kWakeNormalReserve=512u<<10,kLinearReserve=640u<<10;
+    // A placement's wakes run before the rest of the map load, which then takes more normal heap
+    // (814 KB in the Azahar 64 MB run worst-pair-2, 2026-12-05): they keep this much more.
+    static constexpr uint32_t kPlacementMargin=1u<<20;
+    // A nearer unit takes an awake unit's slot or memory only when that unit is this much farther
+    // (console run r637c282c: c2792 and c2793 took turns at equal distance, each wake a hitch).
+    static constexpr float kSwitchMargin=8.f;
+    uint16_t map=0;          // world_maps id of the loaded map
+    // The original's roster (config full_roster): every unit and group is needed wherever the
+    // player is, wakes at placement and never sleeps; distances and the awake limit no longer
+    // apply. A wake that lacks memory still waits and retries like any other.
+    bool whole_map=false;
+    ResidencyUnitState units[kMaxUnits];
+    int count=0;
+    static constexpr int kMaxGroups=4;
+    // Normal heap a member's wake takes above kNormalReserve: its Lua environment (about 45 KB),
+    // its AI awake state (EnemyAiAwakeState, 6.8 KB) and its pose, with room to spare.
+    static constexpr uint32_t kGroupMemberNormal=96u<<10;
+    // Normal heap a placed living member surely frees when its group sleeps (Azahar: about 50 KB).
+    // Units come first: awake groups sleep for a needed unit only when this much, counted over
+    // their members, covers what the unit lacks, so a sleep never goes for nothing.
+    static constexpr uint32_t kGroupMemberFreed=40u<<10;
+    ResidencyGroupState groups[kMaxGroups];
+    int group_count=0;
+    CharacterGpu pending_gpu[kMaxUnits]; // released uploads, freed after the GPU's previous frame
+    int pending_count=0;
+    char chars_dir[192]{};
+    // The wake in progress (one at a time): its unit, phase (1 reading keys, 2 keys read, 3 mesh
+    // uploaded, 4 keys adopted: placing actors), reader and the second load of the model.
+    int waking=-1;
+    uint8_t wake_phase=0;
+    SegmentedCharacterStream stream;
+    CharacterData fresh;
+    ResidencyKeyOwner key_owner;
+    uint16_t wake_updates=0;
+    // Main-thread work: of the last whole wake, of its largest update, of the largest update so far.
+    float last_wake_ms=0,last_wake_max_step_ms=0,max_step_ms=0;
+    // The last wake's updates by phase: the first (blocks taken, file opened, core block read), its
+    // largest key read, the GPU upload, the adoption, its largest actor placement.
+    float phase_begin_ms=0,phase_keys_ms=0,phase_gpu_ms=0,phase_adopt_ms=0,phase_place_ms=0;
+    uint16_t place_updates=0;
+    // The key blocks of the model loadModel loaded last, if a unit's: sleepUnitAtLoad takes them.
+    ResidencyKeyBlocks loading;
+    int loading_model=-1;
+    // HOST fault injection: the next wake fails at this step (1 data, 2 GPU, 3 adopt, 4 the last
+    // member's instance, 5 taking its blocks).
+    uint8_t fail_next_wake_at=0;
+    // HOST memory figures (the fake platform has none): with room_override, the free normal heap
+    // and free linear memory a wake sees.
+    bool room_override=false;
+    uint64_t room_normal=0,room_linear=0;
+    // The state of a map without units; releases a reader still open (not the pending uploads).
+    void reset();
+};
+enum class ResidencyWake : uint8_t { None, Woken, Failed };
+// In loadActors, after model `model` (a listed unit) and its actors exist: register it and put it
+// to sleep at once (no GPU upload has been drawn). Returns false when it is not a unit.
+bool sleepUnitAtLoad(Actors* A, Renderer* r, uint16_t map, int model, const char* chars_dir);
+// In loadActors, after every enemy AI is attached: register the map's placement groups, mark their
+// members and put each group to sleep (no frame has drawn it; the Lua environments are collected).
+void sleepGroupsAtLoad(Actors* A);
+// Every gameplay update: wake at most one needed unit (all of them with `all`, during map
+// placement) and put far, quiet units to sleep. Returns what the wake did.
+ResidencyWake updateActorResidency(Actors* A, Renderer* r, const Vec3& player, bool all);
+// Free normal heap a wake of `unit` needs, reserves (and with `placement` the margin) included.
+uint64_t residencyNormalNeed(const ResidencyUnitState& unit,bool placement);
+// Linear bytes Burg's geometry budget leaves for wakes: the largest maxAwake(map) units' keys and
+// meshes, less what awake units already hold (preloadMap, after the placement's wakes).
+uint32_t residencyLinearReserve(const Actors* A);
+// At Renderer::beginFrame's deferred release point: free the GPU uploads of units that slept.
+void releaseResidencyGpu(Actors* A, Renderer* r);
+// Map unload: free the pending uploads too (the renderer is idle by then).
+void shutdownActorResidency(Actors* A, Renderer* r);
+// True while actor `i` (a unit member) must keep its unit awake: combat, attack, shot, event.
+// events=false: an event-held member (AI off; its map module keeps the event state) does not pin.
+bool residencyPinned(const Actors* A, int i, bool events = true);
+} // namespace ds::runtime

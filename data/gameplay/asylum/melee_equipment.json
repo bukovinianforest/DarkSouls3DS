@@ -1,0 +1,7970 @@
+{
+  "armor": [
+    {
+      "defense": [
+        14,
+        13.299999999999999,
+        16.24,
+        13.719999999999999,
+        6,
+        8,
+        5
+      ],
+      "id": 390000,
+      "poise": 8,
+      "poise_recovery": -0.10000000149011612,
+      "weight": 4.199999809265137
+    },
+    {
+      "defense": [
+        37,
+        35.15,
+        42.919999999999995,
+        36.26,
+        16,
+        18,
+        13
+      ],
+      "id": 391000,
+      "poise": 20,
+      "poise_recovery": -0.10000000149011612,
+      "weight": 10.899999618530273
+    },
+    {
+      "defense": [
+        17,
+        16.15,
+        19.72,
+        16.66,
+        7,
+        8,
+        4
+      ],
+      "id": 392000,
+      "poise": 6,
+      "poise_recovery": -0.10000000149011612,
+      "weight": 3.5
+    },
+    {
+      "defense": [
+        22,
+        20.9,
+        25.52,
+        21.56,
+        10,
+        11,
+        8
+      ],
+      "id": 393000,
+      "poise": 12,
+      "poise_recovery": -0.10000000149011612,
+      "weight": 6.400000095367432
+    }
+  ],
+  "arrow_attack": 25000,
+  "bullet_links": [
+    {
+      "attack": 2305800,
+      "elevation": -30,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1000,
+      "life": 0.20000000298023224,
+      "penetrate": false,
+      "radius": 0.10000000149011612,
+      "range": 0.0,
+      "speed": 30.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1001,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1002,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1003,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1004,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1005,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1006,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1007,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1008,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1009,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1010,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1011,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1012,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1013,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1014,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    },
+    {
+      "attack": 2305800,
+      "elevation": -40,
+      "far_gravity": 60.0,
+      "gravity": 0.0,
+      "id": 1015,
+      "life": 0.20000000298023224,
+      "penetrate": true,
+      "radius": 0.30000001192092896,
+      "range": 0.0,
+      "speed": 33.0
+    }
+  ],
+  "equipment": [
+    {
+      "base_physical": 82,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 51.0,
+      "display_bit": 24,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        50.0,
+        10.0,
+        35.0,
+        35.0
+      ],
+      "guard_level": 2,
+      "guard_motion": 2,
+      "id": 202000,
+      "left": false,
+      "model": 204,
+      "motion": 23,
+      "physical_block": 50.0,
+      "required_dexterity": 10,
+      "required_strength": 10,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 53,
+      "stability": 32,
+      "strength_scaling": 51.0,
+      "variation": 2301,
+      "weapon_weight_rate": 0.0,
+      "weight": 3.0
+    },
+    {
+      "base_physical": 64,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 0.0,
+      "display_bit": 25,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        100.0,
+        30.0,
+        70.0,
+        50.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 0,
+      "id": 1452000,
+      "left": true,
+      "model": 1513,
+      "motion": 48,
+      "physical_block": 100.0,
+      "required_dexterity": 0,
+      "required_strength": 10,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 58,
+      "strength_scaling": 31.0,
+      "variation": 4800,
+      "weapon_weight_rate": 1.0,
+      "weight": 3.0
+    },
+    {
+      "base_physical": 40,
+      "base_poise": 1,
+      "base_stamina": 20,
+      "dexterity_scaling": 50.0,
+      "display_bit": 26,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        20.0,
+        5.0,
+        15.0,
+        15.0
+      ],
+      "guard_level": 1,
+      "guard_motion": 2,
+      "id": 203000,
+      "left": false,
+      "model": 200,
+      "motion": 23,
+      "physical_block": 20.0,
+      "required_dexterity": 8,
+      "required_strength": 8,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 16,
+      "strength_scaling": 38.0,
+      "variation": 2300,
+      "weapon_weight_rate": 0.0,
+      "weight": 2.0
+    },
+    {
+      "base_physical": 80,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 51.0,
+      "display_bit": 27,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        50.0,
+        10.0,
+        35.0,
+        35.0
+      ],
+      "guard_level": 2,
+      "guard_motion": 2,
+      "id": 201000,
+      "left": false,
+      "model": 201,
+      "motion": 23,
+      "physical_block": 50.0,
+      "required_dexterity": 10,
+      "required_strength": 10,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 32,
+      "strength_scaling": 51.0,
+      "variation": 2300,
+      "weapon_weight_rate": 0.0,
+      "weight": 3.0
+    },
+    {
+      "base_physical": 66,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 0.0,
+      "display_bit": 28,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        100.0,
+        30.0,
+        65.0,
+        50.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 0,
+      "id": 1454000,
+      "left": true,
+      "model": 1502,
+      "motion": 48,
+      "physical_block": 100.0,
+      "required_dexterity": 0,
+      "required_strength": 11,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 56,
+      "strength_scaling": 31.0,
+      "variation": 4800,
+      "weapon_weight_rate": 1.0,
+      "weight": 3.5
+    },
+    {
+      "base_physical": 31,
+      "base_poise": 0,
+      "base_stamina": 1,
+      "dexterity_scaling": 140.0,
+      "display_bit": 29,
+      "enable_guard": 0,
+      "graph": 0,
+      "guard": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "guard_level": 1,
+      "guard_motion": 2,
+      "id": 1200000,
+      "left": false,
+      "model": 1300,
+      "motion": 44,
+      "physical_block": 0.0,
+      "required_dexterity": 12,
+      "required_strength": 10,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 81,
+      "stability": 0,
+      "strength_scaling": 38.0,
+      "variation": 4400,
+      "weapon_weight_rate": 0.0,
+      "weight": 0.5
+    },
+    {
+      "base_physical": 62,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 0.0,
+      "display_bit": 22,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        100.0,
+        80.0,
+        55.0,
+        45.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 0,
+      "id": 1456000,
+      "left": true,
+      "model": 1535,
+      "motion": 48,
+      "physical_block": 100.0,
+      "required_dexterity": 0,
+      "required_strength": 10,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 55,
+      "strength_scaling": 34.0,
+      "variation": 4800,
+      "weapon_weight_rate": 1.0,
+      "weight": 3.0
+    },
+    {
+      "base_physical": 82,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 51.0,
+      "display_bit": 16,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        50.0,
+        10.0,
+        35.0,
+        35.0
+      ],
+      "guard_level": 2,
+      "guard_motion": 2,
+      "id": 206000,
+      "left": false,
+      "model": 231,
+      "motion": 23,
+      "physical_block": 50.0,
+      "required_dexterity": 12,
+      "required_strength": 12,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 32,
+      "strength_scaling": 51.0,
+      "variation": 2300,
+      "weapon_weight_rate": 1.0,
+      "weight": 4.0
+    },
+    {
+      "base_physical": 64,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 0.0,
+      "display_bit": 17,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        100.0,
+        30.0,
+        75.0,
+        50.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 0,
+      "id": 1472000,
+      "left": true,
+      "model": 1511,
+      "motion": 48,
+      "physical_block": 100.0,
+      "required_dexterity": 0,
+      "required_strength": 12,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 57,
+      "strength_scaling": 31.0,
+      "variation": 4800,
+      "weapon_weight_rate": 1.0,
+      "weight": 4.0
+    },
+    {
+      "base_physical": 54,
+      "base_poise": 20,
+      "base_stamina": 20,
+      "dexterity_scaling": 0.0,
+      "display_bit": 18,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        93.0,
+        40.0,
+        30.0,
+        65.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 0,
+      "id": 1401000,
+      "left": true,
+      "model": 1522,
+      "motion": 48,
+      "physical_block": 93.0,
+      "required_dexterity": 0,
+      "required_strength": 7,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 52,
+      "strength_scaling": 31.0,
+      "variation": 4800,
+      "weapon_weight_rate": 0.0,
+      "weight": 1.5
+    },
+    {
+      "base_physical": 78,
+      "base_poise": 20,
+      "base_stamina": 20,
+      "dexterity_scaling": 51.0,
+      "display_bit": 19,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        50.0,
+        10.0,
+        35.0,
+        35.0
+      ],
+      "guard_level": 2,
+      "guard_motion": 2,
+      "id": 200000,
+      "left": false,
+      "model": 207,
+      "motion": 23,
+      "physical_block": 50.0,
+      "required_dexterity": 10,
+      "required_strength": 8,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 32,
+      "strength_scaling": 51.0,
+      "variation": 2300,
+      "weapon_weight_rate": 0.0,
+      "weight": 2.0
+    },
+    {
+      "base_physical": 46,
+      "base_poise": 10,
+      "base_stamina": 15,
+      "dexterity_scaling": 0.0,
+      "display_bit": 20,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        65.0,
+        55.0,
+        10.0,
+        45.0
+      ],
+      "guard_level": 3,
+      "guard_motion": 2,
+      "id": 1406000,
+      "left": true,
+      "model": 1503,
+      "motion": 48,
+      "physical_block": 65.0,
+      "required_dexterity": 0,
+      "required_strength": 6,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 30,
+      "strength_scaling": 31.0,
+      "variation": 4801,
+      "weapon_weight_rate": 0.0,
+      "weight": 1.0
+    },
+    {
+      "base_physical": 50,
+      "base_poise": 20,
+      "base_stamina": 20,
+      "dexterity_scaling": 0.0,
+      "display_bit": 21,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        85.0,
+        65.0,
+        30.0,
+        65.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 2,
+      "id": 1410000,
+      "left": true,
+      "model": 1538,
+      "motion": 48,
+      "physical_block": 85.0,
+      "required_dexterity": 0,
+      "required_strength": 6,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 40,
+      "strength_scaling": 31.0,
+      "variation": 4801,
+      "weapon_weight_rate": 0.0,
+      "weight": 1.0
+    },
+    {
+      "base_physical": 60,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 0.0,
+      "display_bit": 36,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        100.0,
+        30.0,
+        70.0,
+        50.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 0,
+      "id": 1450000,
+      "left": true,
+      "model": 1515,
+      "motion": 48,
+      "physical_block": 100.0,
+      "required_dexterity": 0,
+      "required_strength": 8,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 55,
+      "strength_scaling": 31.0,
+      "variation": 4800,
+      "weapon_weight_rate": 0.0,
+      "weight": 2.0
+    },
+    {
+      "base_physical": 80,
+      "base_poise": 20,
+      "base_stamina": 10,
+      "dexterity_scaling": 85.0,
+      "display_bit": 39,
+      "enable_guard": 0,
+      "graph": 0,
+      "guard": [
+        45.0,
+        10.0,
+        30.0,
+        30.0
+      ],
+      "guard_level": 2,
+      "guard_motion": 2,
+      "id": 400000,
+      "left": false,
+      "model": 400,
+      "motion": 28,
+      "physical_block": 45.0,
+      "required_dexterity": 13,
+      "required_strength": 7,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 30,
+      "strength_scaling": 13.0,
+      "variation": 2800,
+      "weapon_weight_rate": 0.0,
+      "weight": 1.5
+    },
+    {
+      "base_physical": 42,
+      "base_poise": 20,
+      "base_stamina": 20,
+      "dexterity_scaling": 0.0,
+      "display_bit": 40,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        85.0,
+        35.0,
+        60.0,
+        60.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 2,
+      "id": 1408000,
+      "left": true,
+      "model": 1526,
+      "motion": 48,
+      "physical_block": 85.0,
+      "required_dexterity": 0,
+      "required_strength": 6,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 0,
+      "stability": 45,
+      "strength_scaling": 31.0,
+      "variation": 4801,
+      "weapon_weight_rate": 0.0,
+      "weight": 1.0
+    },
+    {
+      "base_physical": 56,
+      "base_poise": 5,
+      "base_stamina": 10,
+      "dexterity_scaling": 85.0,
+      "display_bit": 41,
+      "enable_guard": 0,
+      "graph": 0,
+      "guard": [
+        45.0,
+        10.0,
+        30.0,
+        30.0
+      ],
+      "guard_level": 1,
+      "guard_motion": 2,
+      "id": 103000,
+      "left": false,
+      "model": 101,
+      "motion": 20,
+      "physical_block": 45.0,
+      "required_dexterity": 12,
+      "required_strength": 6,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 72,
+      "stability": 26,
+      "strength_scaling": 13.0,
+      "variation": 2001,
+      "weapon_weight_rate": 1.0,
+      "weight": 1.0
+    },
+    {
+      "base_physical": 56,
+      "base_poise": 20,
+      "base_stamina": 20,
+      "dexterity_scaling": 0.0,
+      "display_bit": 42,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        78.0,
+        30.0,
+        65.0,
+        50.0
+      ],
+      "guard_level": 4,
+      "guard_motion": 2,
+      "id": 1404000,
+      "left": true,
+      "model": 1501,
+      "motion": 48,
+      "physical_block": 78.0,
+      "required_dexterity": 11,
+      "required_strength": 8,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "special": 91,
+      "stability": 45,
+      "strength_scaling": 31.0,
+      "variation": 4801,
+      "weapon_weight_rate": 0.0,
+      "weight": 2.0
+    },
+    {
+      "base_physical": 200,
+      "base_poise": 20,
+      "base_stamina": 25,
+      "dexterity_scaling": 0.0,
+      "display_bit": 53,
+      "enable_guard": 1,
+      "graph": 0,
+      "guard": [
+        50.0,
+        10.0,
+        35.0,
+        35.0
+      ],
+      "guard_level": 2,
+      "guard_motion": 2,
+      "id": 211000,
+      "left": false,
+      "model": 291,
+      "motion": 23,
+      "physical_block": 50.0,
+      "required_dexterity": 10,
+      "required_strength": 16,
+      "resident_defense": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        15.0,
+        15.0,
+        0.0
+      ],
+      "special": 58,
+      "stability": 32,
+      "strength_scaling": 0.0,
+      "variation": 2305,
+      "weapon_weight_rate": 1.0,
+      "weight": 6.0
+    }
+  ],
+  "goal_chunks": [
+    {
+      "binder": "script/m18_01_00_00.luabnd.dcx",
+      "name": "250000_battle.lua",
+      "sha256": "d8b971f459784f02519daf606ae034aadc414537dbef9680e6d537688b138936"
+    },
+    {
+      "binder": "script/m18_01_00_00.luabnd.dcx",
+      "name": "250001_battle.lua",
+      "sha256": "6f1df0badb943aa318586aa6eaed93c09738b2ddf7a988f333c9157b1109b161"
+    },
+    {
+      "binder": "script/m18_01_00_00.luabnd.dcx",
+      "name": "250004_battle.lua",
+      "sha256": "b5b6b3d1b7fe231dff8270a6f6124298b6b0ca18b40afa7072900c947cd10973"
+    },
+    {
+      "binder": "script/m18_01_00_00.luabnd.dcx",
+      "name": "255001_battle.lua",
+      "sha256": "09e13c83502fdbc63bbd52a3a8b3b927039550bc81da63201e8ab339393211a0"
+    },
+    {
+      "binder": "script/aiCommon.luabnd.dcx",
+      "name": "common_battle_func.lua",
+      "sha256": "8f8fa6f4617fe165e3aba2f5c22234beae7b3c3907162b3fb608f0ed3faa1e89"
+    },
+    {
+      "binder": "script/aiCommon.luabnd.dcx",
+      "name": "common_func2.lua",
+      "sha256": "52e089b88fbb6e22c04174cc362052b3b82ccaddea91078e3727da285fb1cb08"
+    }
+  ],
+  "graphs": {
+    "0": {
+      "adjPt_maxGrowVal0": 1.0,
+      "adjPt_maxGrowVal1": 1.0,
+      "adjPt_maxGrowVal2": 1.0,
+      "adjPt_maxGrowVal3": 1.0,
+      "adjPt_maxGrowVal4": 1.0,
+      "adjustment_value": 0.0,
+      "boundry_inclination_soul": 0.0,
+      "boundry_value": 0.0,
+      "init_inclination_soul": 0.0,
+      "stageMaxGrowVal0": 0.0,
+      "stageMaxGrowVal1": 5.0,
+      "stageMaxGrowVal2": 40.0,
+      "stageMaxGrowVal3": 85.0,
+      "stageMaxGrowVal4": 100.0,
+      "stageMaxVal0": 1.0,
+      "stageMaxVal1": 10.0,
+      "stageMaxVal2": 20.0,
+      "stageMaxVal3": 40.0,
+      "stageMaxVal4": 99.0
+    },
+    "100": {
+      "adjPt_maxGrowVal0": 1.100000023841858,
+      "adjPt_maxGrowVal1": 1.2000000476837158,
+      "adjPt_maxGrowVal2": -1.2000000476837158,
+      "adjPt_maxGrowVal3": -1.100000023841858,
+      "adjPt_maxGrowVal4": 1.0,
+      "adjustment_value": 0.0,
+      "boundry_inclination_soul": 0.0,
+      "boundry_value": 0.0,
+      "init_inclination_soul": 0.0,
+      "stageMaxGrowVal0": 400.0,
+      "stageMaxGrowVal1": 682.0,
+      "stageMaxGrowVal2": 1100.0,
+      "stageMaxGrowVal3": 1500.0,
+      "stageMaxGrowVal4": 1900.0,
+      "stageMaxVal0": 1.0,
+      "stageMaxVal1": 15.0,
+      "stageMaxVal2": 30.0,
+      "stageMaxVal3": 50.0,
+      "stageMaxVal4": 99.0
+    },
+    "102": {
+      "adjPt_maxGrowVal0": 1.0,
+      "adjPt_maxGrowVal1": -1.100000023841858,
+      "adjPt_maxGrowVal2": -1.2000000476837158,
+      "adjPt_maxGrowVal3": 1.0,
+      "adjPt_maxGrowVal4": 1.0,
+      "adjustment_value": 0.0,
+      "boundry_inclination_soul": 0.0,
+      "boundry_value": 0.0,
+      "init_inclination_soul": 0.0,
+      "stageMaxGrowVal0": 10.0,
+      "stageMaxGrowVal1": 10.0,
+      "stageMaxGrowVal2": 120.0,
+      "stageMaxGrowVal3": 170.0,
+      "stageMaxGrowVal4": 200.0,
+      "stageMaxVal0": 1.0,
+      "stageMaxVal1": 80.0,
+      "stageMaxVal2": 160.0,
+      "stageMaxVal3": 260.0,
+      "stageMaxVal4": 800.0
+    }
+  },
+  "guard_reactions": [
+    {
+      "action": 1,
+      "base_clip": 140,
+      "esd_machine": 1,
+      "motion_category_multiplier": 5,
+      "state": 83
+    },
+    {
+      "action": 3,
+      "base_clip": 141,
+      "esd_machine": 1,
+      "motion_category_multiplier": 5,
+      "state": 84
+    },
+    {
+      "action": 4,
+      "base_clip": 142,
+      "esd_machine": 1,
+      "motion_category_multiplier": 5,
+      "state": 85
+    }
+  ],
+  "knight": {
+    "armor_weight": 24.999999523162842,
+    "dexterity_correction": 0.085,
+    "max_equipment_weight": 50.0,
+    "natural_defense": 19.040174708697496,
+    "poise": 46,
+    "poise_recovery": 3.2804994583129883,
+    "source_hp": 659,
+    "stats": {
+      "baseDex": 11,
+      "baseEnd": 10,
+      "baseFai": 11,
+      "baseLuc": 10,
+      "baseMag": 9,
+      "baseStr": 11,
+      "baseVit": 14,
+      "baseWil": 10
+    },
+    "strength_correction": 0.085
+  },
+  "knight_init": 3001,
+  "native_damage": {
+    "action_gradient": {
+      "chr_tae_vtable_rva": 20045664,
+      "dispatch_rva": 3399489,
+      "equipment_load": {
+        "constants": {
+          "base": 40.0,
+          "light": 0.25,
+          "limit": 1.0,
+          "medium": 0.5,
+          "per_endurance": 1.0
+        },
+        "default_debug_override": 0,
+        "endurance_offset": 80,
+        "formula": "r=weight/max; r>1:0; r>0.5:(r-0.5)/0.5; r>0.25:(r-0.25)/0.25; else:r/0.25; clamp[0,1]",
+        "player_vtable_offset": 1408,
+        "queries": [
+          {
+            "end_rva": 3543626,
+            "name": "equip_load_input",
+            "rva": 3543520,
+            "sha256": "dd05e9802a3a18c815d6147a093269bf4e2719e15ecc3317764c4978a13cc0c3"
+          },
+          {
+            "end_rva": 3550431,
+            "name": "max_equip_load",
+            "rva": 3550336,
+            "sha256": "ebdbc233e3b51e72cf4648e1f239a73ddb91ad0b3887ff957579ea6278ba77b5"
+          },
+          {
+            "end_rva": 3014402,
+            "name": "base_equip_load",
+            "rva": 3014320,
+            "sha256": "58368155ad49f454a32bd333ab9add6c70306f577b900a1ad1b6c4bb647bf881"
+          },
+          {
+            "end_rva": 3014708,
+            "name": "compressed_load",
+            "rva": 3014512,
+            "sha256": "2858b8b6cf3640d9bc4d4eefadc539cf1931366222e909b2db83bc80404baa1d"
+          }
+        ],
+        "scope": "default Knight load with verified neutral weight effects; special movement/rings are not supported"
+      },
+      "formula": "from + (to-from)*(local_time-event_start)/(event_end-event_start) > actor_input",
+      "handler_end_rva": 3404299,
+      "handler_rva": 3403520,
+      "handler_sha256": "0e300359be4cb6aa160ffd5101060db1de8ef9122f51471e9befa2a536dfde72",
+      "parameter_layout": "s16 output, s16 input, f32 from, f32 to; remaining bytes ignored by this handler",
+      "player_vtable_rva": 20060376,
+      "scope": "supported cancel flags only; gravity output27, output93 and dynamic unbound inputs not exported",
+      "supported_inputs": {
+        "0": "zero",
+        "1": "native compressed equipment load",
+        "2": "EquipParamWeapon.weaponWeightRate at row offset 0x10"
+      },
+      "unresolved_inputs": [
+        "3 damage ratio",
+        "4 actor field0x404",
+        "5 cast speed"
+      ],
+      "weapon_input_getter_rva": 3543632,
+      "weapon_input_getter_sha256": "86a1a5b8b743d4f6a702751fd528452487008ae421d0ac65319d4bf860b4aa3f",
+      "weapon_input_vtable_offset": 1416
+    },
+    "caller_channel_labels": [
+      "(Physical)\u7269\u7406",
+      "(Magic)\u9b54\u6cd5",
+      "(Flame)\u708e",
+      "(Blitz)\u96fb\u6483"
+    ],
+    "callers_rva": [
+      2980796,
+      2980876,
+      2980931,
+      2980987
+    ],
+    "common_attack": {
+      "angle_comparison_rva": 6063424,
+      "angle_formula": "abs(wrapped target yaw - self yaw) <= successAngle*pi/180",
+      "combo_query_rva": 6050704,
+      "distance_enum": {
+        "-1": "Near",
+        "-2": "Middle",
+        "-3": "Far",
+        "-4": "Out",
+        "-5": "FLT_MAX"
+      },
+      "distance_target_point_rva": 6057294,
+      "flag_bit": "ActionCtrl+0x19c bit0",
+      "hit_branch_rva": 6341187,
+      "hit_query_rva": 5975984,
+      "port_constraints": "LOS/FOV, height and group admission retained; end-of-clip boundary remains a port fallback",
+      "queries": [
+        {
+          "end_rva": 5423276,
+          "name": "distance_enum",
+          "rva": 5423200,
+          "sha256": "efa92b7977a0e93e6aa9d81f4e5f8ec322cf4dc73025acf1be0c2fe5c4fa7ac6"
+        },
+        {
+          "end_rva": 5974863,
+          "name": "distance",
+          "rva": 5974576,
+          "sha256": "8fe2ee7c42c93f4d1241b9a70cac771e30ad64fc710215ed51ef38d3069aa959"
+        },
+        {
+          "end_rva": 6059704,
+          "name": "target_angle",
+          "rva": 6059120,
+          "sha256": "c2019a41de49627f59098f2604b3c1941b357afbdd25dfdc5092d7ae9f35589a"
+        },
+        {
+          "end_rva": 6058020,
+          "name": "target_point",
+          "rva": 6056816,
+          "sha256": "78d9d0abecab305e66da1dea5a9352335b785aa19dd59a6a0e3cfa13b4ccb726"
+        },
+        {
+          "end_rva": 6063629,
+          "name": "angle_comparison",
+          "rva": 6063424,
+          "sha256": "814ac56b418f9827c190b42ac0f4a9ca268f8efcfcdfa9fc6fde3a7b7f85b571"
+        },
+        {
+          "end_rva": 3283569,
+          "name": "self_radius",
+          "rva": 3283552,
+          "sha256": "e4d14e514787e5040458b2e498cc2e3a19873eb958b36df7b124761011d2587f"
+        }
+      ],
+      "sha256": "f4d5a1917cafc28f450a00d755ddfb63ff2a535c4b8452419b882c89ce4766d0",
+      "supported": "isComboAttack + TAE23 + (confirmed hit OR source distance/angle) + queued combo successor",
+      "tae0_flag": 23,
+      "unsupported": "move-cancel completion, native ancestor queue and other interrupt sources; special AI target-height mode5",
+      "update_end_rva": 6341788,
+      "update_rva": 6340496
+    },
+    "constants_rva": 28079824,
+    "default_flat_percent": 0,
+    "executable_sha256": "7316a495985cf987d04843a629cd251f607ffa72b03ece25511dc69bc53dc71a",
+    "flat_percent_rva": 30477892,
+    "function_end_rva": 2981728,
+    "function_rva": 2981264,
+    "function_sha256": "3e97c7cf8b29fa38ee43edf09d0cb57d06ebf8729299689fd270d5608105456b",
+    "ratio": [
+      0.11999999731779099,
+      1.0,
+      2.5,
+      8.0
+    ],
+    "reduction_percent": [
+      90.0,
+      60.0,
+      30.0,
+      10.0
+    ],
+    "requirement_curve": {
+      "callers_rva": [
+        2983012,
+        2983121
+      ],
+      "constants_rva": 28079792,
+      "default_sign_toggle": 0,
+      "function_end_rva": 2986726,
+      "function_rva": 2986448,
+      "function_sha256": "2173d4fa0cf2e219e0ced9b74274330a3d164f392b783e038cba5daf61a8ffcb",
+      "labels": [
+        "(Muscle strength)\u7b4b\u529b",
+        "\u4fca\u654f"
+      ],
+      "max_deficit_percent": 20.0,
+      "requirement_offsets": {
+        "dexterity": 238,
+        "strength": 237
+      },
+      "scope": "default physical requirement/scaling factor; not full damage or SpEffect execution",
+      "sign_toggle_rva": 30477874,
+      "target_percent": 20.0,
+      "two_hand_strength": 1.5
+    },
+    "resources": {
+      "functions": [
+        {
+          "end_rva": 3279605,
+          "name": "sp_set",
+          "rva": 3279520,
+          "sha256": "a14fbc08b590bcdd4eedfad2f7a393efabcebf4cc9a51002eb02bfdc533c98f9"
+        },
+        {
+          "end_rva": 3267572,
+          "name": "sp_update",
+          "rva": 3267332,
+          "sha256": "23e7a491f97ad12ab62d78a6c822561403db818b621255f89bc8091efdcb7870"
+        },
+        {
+          "end_rva": 3536512,
+          "name": "player_regen",
+          "rva": 3536448,
+          "sha256": "da2ecee004590ae7cb606f5f3625e7331dc59065e098a4c7e299a286ff02d289"
+        },
+        {
+          "end_rva": 4205411,
+          "name": "effect_regen_add",
+          "rva": 4205344,
+          "sha256": "967472041b7d860169e6013e5e1d63e6b3d217a8cd6878d01ae024bea4b50003"
+        },
+        {
+          "end_rva": 3399174,
+          "name": "tae225",
+          "rva": 3399138,
+          "sha256": "faa697d888880523719f8a68c539e7c1d5f0f3c39488d95f3dbaadd406307245"
+        },
+        {
+          "end_rva": 3713951,
+          "name": "tae_resource_defaults",
+          "rva": 3713936,
+          "sha256": "a2f1b3d3685151784e4c45c866d6e02b8ed39e5f6b46ed97911059073bc6e141"
+        },
+        {
+          "end_rva": 3014479,
+          "name": "weight_class",
+          "rva": 3014416,
+          "sha256": "783d08f0bb532ae3921d5879b09eed229b0f386c4ed7faaa74b541f0ed6ba9aa"
+        },
+        {
+          "end_rva": 3504539,
+          "name": "weight_regen_multiplier",
+          "rva": 3504498,
+          "sha256": "830f7451ef487e4905df9f5f83ec787ca19aec7c52f8f5f29f60f050db644fb0"
+        },
+        {
+          "end_rva": 3678139,
+          "name": "player_move_rows",
+          "rva": 3678098,
+          "sha256": "dc6af71687b3685f4cff78f2914b0ac26a679468935a6f42408a16f61ecbdd1e"
+        },
+        {
+          "end_rva": 3680274,
+          "name": "player_walk_anim_factory",
+          "rva": 3680160,
+          "sha256": "12634b65ca4c1a008e142097b254e3fcfb3d052f90a90a2b492a21a162da3c60"
+        },
+        {
+          "end_rva": 3823202,
+          "name": "walk_anim_twist_ctor",
+          "rva": 3823040,
+          "sha256": "31395c6820ffd9fa2f008da5a748cd30d66bf2d6113e6788cb8026c7af181501"
+        },
+        {
+          "end_rva": 3811254,
+          "name": "walk_anim_superdash_binding",
+          "rva": 3811232,
+          "sha256": "786b0da60220929aa4f3ba21892e028264fade0c57ef19bf43b58a5ebf903510"
+        },
+        {
+          "end_rva": 3811546,
+          "name": "walk_anim_superdash_store",
+          "rva": 3811504,
+          "sha256": "a4eb8e0c3f06b4c18aaeaf77a420646df962b014f320e51cb66a853cc22db645"
+        },
+        {
+          "end_rva": 3827579,
+          "name": "walk_anim_sprint_predicate",
+          "rva": 3827520,
+          "sha256": "39cbc4c8d9d829404b9976c2b5cc0610723e3abf7941e9a20c12733a09672564"
+        },
+        {
+          "end_rva": 4428913,
+          "name": "walk_anim_active_motion",
+          "rva": 4428848,
+          "sha256": "634dbf7b710699739ee66155655ac38a63590cf219014f47a8778d05beb5a394"
+        },
+        {
+          "end_rva": 3824627,
+          "name": "walk_anim_dash_hysteresis",
+          "rva": 3824568,
+          "sha256": "c61099ba1f6cd52242316522f56bc6c3e45499863fab35b3be642124e527c9ae"
+        },
+        {
+          "end_rva": 3722303,
+          "name": "guard_action_query",
+          "rva": 3722279,
+          "sha256": "9b2aa574898ea8797886213d4c6a798cfcf327946bc9925b3e37087f91461fce"
+        },
+        {
+          "end_rva": 2998982,
+          "name": "guard_action_table",
+          "rva": 2998944,
+          "sha256": "e80fe8fd87768dcc774715226259368534c7fba5e1ddfb60b3f42489df11739e"
+        },
+        {
+          "end_rva": 3400733,
+          "name": "guard_active_flag",
+          "rva": 3400706,
+          "sha256": "fc7812fe613912a7de37cbcd1fedc477bce6b0409aee4ea3625297fc0b128276"
+        },
+        {
+          "end_rva": 3535216,
+          "name": "guard_active_query",
+          "rva": 3535056,
+          "sha256": "cd8f16568ef90507e8a7d2223da17deb418a0a1ae6930172c1478b3cd629680b"
+        },
+        {
+          "end_rva": 3538003,
+          "name": "guard_break_player",
+          "rva": 3537872,
+          "sha256": "4829b3c6813d8b60aceb2b583e440d3f1fdf951e3bf74b2bf3f617d91871f66a"
+        },
+        {
+          "end_rva": 3003196,
+          "name": "guard_break_damage",
+          "rva": 3002912,
+          "sha256": "9b05fa404fdd33f8ac9dfa4d497d06df40ebcb964ad2a9b184ef6fbeff9b2585"
+        },
+        {
+          "end_rva": 3540103,
+          "name": "poise_capacity",
+          "rva": 3539600,
+          "sha256": "7f62ef6c794886c6d83fa9c16e19e5ce5e96f84cc0ba5d36c01a81f987761653"
+        },
+        {
+          "end_rva": 3540540,
+          "name": "poise_recovery",
+          "rva": 3540288,
+          "sha256": "312474e933bc1b5ebe50aaed3fbe73c375679ad0e54fc264539583ee319b94b5"
+        },
+        {
+          "end_rva": 2986336,
+          "name": "poise_recovery_base",
+          "rva": 2986320,
+          "sha256": "9f43b43a1770f7ca7dacfe06d7c2d6365b4e3a9a6ed4c1e1083f850d33f759f2"
+        },
+        {
+          "end_rva": 3313810,
+          "name": "poise_update",
+          "rva": 3313536,
+          "sha256": "4f22078cfecec2ed38e5c2f7562ccc7aca31be4131e2487d81a0fd728348dec7"
+        },
+        {
+          "end_rva": 3312917,
+          "name": "poise_hit_entry",
+          "rva": 3312912,
+          "sha256": "ff962a724bdb238d834db77055460d669f63253d4ba18e3a12928e18b32a12ad"
+        },
+        {
+          "end_rva": 50678055,
+          "name": "poise_hit_subtract",
+          "rva": 50678028,
+          "sha256": "ae062718533e9a1e130c6aba47a968ec6a93adc035ee0023bb4e7109191e39e3"
+        },
+        {
+          "end_rva": 40241742,
+          "name": "poise_broken",
+          "rva": 40241717,
+          "sha256": "6b08c0d7861dc3e7e1c01a35598643cb7c32a02911add7b25244232a5a4df14c"
+        },
+        {
+          "end_rva": 3402465,
+          "name": "poise_hold_flag71",
+          "rva": 3402442,
+          "sha256": "3ef80aa4e588afd64c9f084a0cb02b99b89f838c14226963364ca801d0c88e17"
+        }
+      ],
+      "guard": {
+        "actions": [
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            3,
+            3,
+            4,
+            1,
+            3,
+            3,
+            1,
+            3,
+            4,
+            3
+          ],
+          [
+            0,
+            1,
+            1,
+            3,
+            3,
+            1,
+            3,
+            3,
+            1,
+            3,
+            4,
+            3
+          ],
+          [
+            0,
+            1,
+            1,
+            3,
+            3,
+            1,
+            3,
+            3,
+            1,
+            3,
+            4,
+            3
+          ],
+          [
+            0,
+            1,
+            1,
+            1,
+            3,
+            1,
+            3,
+            3,
+            1,
+            3,
+            4,
+            3
+          ]
+        ],
+        "active_flag": 3,
+        "active_handler_rva": 3400706,
+        "active_mask": 2,
+        "break_damage": {
+          "categories": [
+            47,
+            48,
+            "other"
+          ],
+          "comparison": "pre-impact integer SP < threshold; unmet weapon requirements clear guard",
+          "default_threshold": -1000,
+          "player_query_rva": 3537872,
+          "query_rva": 3002912,
+          "retained_guard": "apply defended per-channel shield chip even on the breaking impact",
+          "scope": "one-hand supported Knight shields with verified requirements; effects and two-hand guard excluded",
+          "thresholds": {
+            "4": [
+              130,
+              140,
+              200
+            ],
+            "6": [
+              115,
+              125,
+              155
+            ],
+            "7": [
+              115,
+              125,
+              155
+            ]
+          },
+          "weapon_motion_offset": 227
+        },
+        "clips": {
+          "1": 140,
+          "3": 141,
+          "4": 142
+        },
+        "columns": "post-effect damage level 0..11",
+        "formula": "action=table[guardLevel][damageLevel]; clip=base[action]+guardmotionCategory*5",
+        "rows": "guardLevel 0..4",
+        "scope": "default supported source attacks and shields; damage-level-changing effects excluded",
+        "table_rva": 28079968
+      },
+      "movement": {
+        "class_function_rva": 3014416,
+        "class_rows": [
+          16,
+          0,
+          5,
+          10,
+          15
+        ],
+        "dash_hysteresis": 0.009999999776482582,
+        "dash_threshold": 0.9700000286102295,
+        "formula": "weight/max > 1:4; >0.5:3; >0.25:2; else:1; special rings/forced class excluded",
+        "supported_classes": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "thresholds": [
+          0.25,
+          0.5,
+          1.0
+        ]
+      },
+      "poise": {
+        "base_recovery_seconds": 5.0,
+        "capacity": "sum(EquipParamProtector.saDurability), neutral supported effects",
+        "hit": "min(current,maximum)-atkSuperArmor*hitScale; break at <=0; guarded hits do not subtract",
+        "recovery": "5 * product(1+EquipParamProtector.corectSARecover)",
+        "reset_hold_flag": 71,
+        "scope": "default armor and supported attacks; special-effect/TAE hyperarmor overrides are not synthesized"
+      },
+      "stamina": {
+        "accumulator": "delta=rate*dt+carry; whole=trunc(delta); carry=delta-whole; SP=clamp(SP+whole,-50,max)",
+        "base_regen": 45.0,
+        "carry_offset": 480,
+        "current_offset": 1016,
+        "debit": "integer points; guarded stamina damage is truncated before subtraction",
+        "default_percent": 100,
+        "heavy_multiplier": 0.800000011920929,
+        "locomotion_debit": 1,
+        "locomotion_debit_scope": "neutral player WalkAnim_Twist active MoveParam.superDash; one point at interval then accumulator=0; no scaling in the neutral integer add/clamp path; debug infinite-SP bypass excluded",
+        "locomotion_exhaustion_seconds": 3.0,
+        "locomotion_interval": 0.10000000149011612,
+        "maximum_offset": 1020,
+        "minimum": -50,
+        "overloaded_multiplier": 0.699999988079071,
+        "tae_rate_event": 225
+      }
+    },
+    "scope": "default per-channel float kernel; later modifiers/rounding are not included"
+  },
+  "npc_attacks": [
+    {
+      "attribute": 4,
+      "damage_level": 4,
+      "fire": 0,
+      "id": 5110,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 200,
+      "poise": 999,
+      "stamina": 0,
+      "unblockable": true
+    },
+    {
+      "attribute": 0,
+      "damage_level": 8,
+      "fire": 0,
+      "id": 25000,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 85,
+      "poise": 5,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 0,
+      "damage_level": 8,
+      "fire": 0,
+      "id": 25500,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 5,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 6,
+      "fire": 0,
+      "id": 223200,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 190,
+      "poise": 60,
+      "stamina": 150,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 223201,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 125,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 6,
+      "fire": 0,
+      "id": 223202,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 190,
+      "poise": 60,
+      "stamina": 150,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 223203,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 125,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 10,
+      "fire": 0,
+      "id": 223204,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 205,
+      "poise": 60,
+      "stamina": 130,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 10,
+      "fire": 0,
+      "id": 223205,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 205,
+      "poise": 60,
+      "stamina": 130,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 10,
+      "fire": 0,
+      "id": 223206,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 210,
+      "poise": 60,
+      "stamina": 130,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 10,
+      "fire": 0,
+      "id": 223207,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 210,
+      "poise": 60,
+      "stamina": 130,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 6,
+      "fire": 0,
+      "id": 223208,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 245,
+      "poise": 60,
+      "stamina": 180,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 223209,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 130,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 10,
+      "fire": 0,
+      "id": 223210,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 305,
+      "poise": 60,
+      "stamina": 230,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 5,
+      "fire": 0,
+      "id": 223211,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 10,
+      "fire": 0,
+      "id": 223212,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 275,
+      "poise": 60,
+      "stamina": 230,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 5,
+      "fire": 0,
+      "id": 223213,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 6,
+      "fire": 0,
+      "id": 223220,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 200,
+      "poise": 60,
+      "stamina": 150,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 223221,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 10,
+      "fire": 0,
+      "id": 223230,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 210,
+      "poise": 60,
+      "stamina": 150,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 6,
+      "fire": 0,
+      "id": 223235,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 205,
+      "poise": 60,
+      "stamina": 150,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 223236,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 6,
+      "fire": 0,
+      "id": 223240,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 205,
+      "poise": 60,
+      "stamina": 150,
+      "unblockable": true
+    },
+    {
+      "attribute": 2,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 223241,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 7,
+      "fire": 0,
+      "id": 223250,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 300,
+      "poise": 60,
+      "stamina": 230,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 6,
+      "fire": 0,
+      "id": 223251,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 310,
+      "poise": 60,
+      "stamina": 230,
+      "unblockable": true
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 223252,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 20,
+      "stamina": 40,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 223253,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 120,
+      "poise": 20,
+      "stamina": 40,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 7,
+      "fire": 0,
+      "id": 223260,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 200,
+      "poise": 60,
+      "stamina": 160,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 250000,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 100,
+      "poise": 10,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 250001,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 105,
+      "poise": 10,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 250002,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 108,
+      "poise": 10,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 250003,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 152,
+      "poise": 20,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 250004,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 136,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 250005,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 141,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 250006,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 143,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 250007,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 100,
+      "poise": 10,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 250008,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 85,
+      "poise": 5,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 129,
+      "id": 250009,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 53,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 129,
+      "id": 250010,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 53,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 5,
+      "fire": 129,
+      "id": 250011,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 60,
+      "poise": 5,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 129,
+      "id": 250012,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 68,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 129,
+      "id": 250013,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 70,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 2,
+      "fire": 129,
+      "id": 250014,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 72,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 129,
+      "id": 250015,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 0,
+      "poise": 5,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255000,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 165,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255001,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 167,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255002,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 169,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255003,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 159,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255004,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 164,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 255005,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 210,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255006,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 174,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255007,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 160,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 255008,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 212,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 2,
+      "damage_level": 5,
+      "fire": 0,
+      "id": 255009,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 136,
+      "poise": 50,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255010,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 175,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 4,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255011,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 179,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255012,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 201,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 1,
+      "fire": 0,
+      "id": 255013,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 199,
+      "poise": 20,
+      "stamina": 20,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 255014,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 271,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 3,
+      "damage_level": 2,
+      "fire": 0,
+      "id": 255015,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 252,
+      "poise": 30,
+      "stamina": 60,
+      "unblockable": false
+    },
+    {
+      "attribute": 0,
+      "damage_level": 0,
+      "fire": 0,
+      "id": 255016,
+      "lightning": 0,
+      "magic": 0,
+      "physical": 0,
+      "poise": 0,
+      "stamina": 0,
+      "unblockable": false
+    }
+  ],
+  "npc_guard": {
+    "clip": 9910,
+    "end": 1.6333333253860474,
+    "judge": 500,
+    "start": 0.3333333432674408
+  },
+  "npc_variants": [
+    {
+      "admirer": true,
+      "defense": [
+        10,
+        10,
+        10,
+        10,
+        8,
+        7,
+        8
+      ],
+      "entity": 1810101,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250004,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 44,
+      "idle_clip": 9005,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250020,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250006
+    },
+    {
+      "admirer": true,
+      "defense": [
+        10,
+        10,
+        10,
+        10,
+        8,
+        7,
+        8
+      ],
+      "entity": 1810102,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250004,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 44,
+      "idle_clip": 9000,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250020,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250006
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810103,
+      "eye": 30,
+      "fov": 90,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 69,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250022,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250004
+    },
+    {
+      "admirer": false,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810104,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250005,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 69,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250021,
+      "offset": 20000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250020
+    },
+    {
+      "admirer": true,
+      "defense": [
+        10,
+        10,
+        10,
+        10,
+        8,
+        7,
+        8
+      ],
+      "entity": 1810106,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250004,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 44,
+      "idle_clip": 9006,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250020,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250006
+    },
+    {
+      "admirer": true,
+      "defense": [
+        10,
+        10,
+        10,
+        10,
+        8,
+        7,
+        8
+      ],
+      "entity": 1810107,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250004,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 44,
+      "idle_clip": 9008,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250020,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250006
+    },
+    {
+      "admirer": true,
+      "defense": [
+        10,
+        10,
+        10,
+        10,
+        8,
+        7,
+        8
+      ],
+      "entity": 1810108,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250004,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 44,
+      "idle_clip": 9010,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250020,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250006
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810110,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 69,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250022,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250005
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810111,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 69,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250022,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250005
+    },
+    {
+      "admirer": false,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810112,
+      "eye": 40,
+      "fov": 120,
+      "goal": 250005,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 69,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250021,
+      "offset": 20000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250021
+    },
+    {
+      "admirer": true,
+      "defense": [
+        103,
+        103,
+        103,
+        103,
+        77,
+        72,
+        72
+      ],
+      "entity": 1810113,
+      "eye": 30,
+      "fov": 120,
+      "goal": 255001,
+      "guard": 80.0,
+      "guard_stability": 0,
+      "hp": 85,
+      "idle_clip": 0,
+      "model": "c2550",
+      "no_respawn": false,
+      "npc": 255030,
+      "offset": 10000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 255005
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        62,
+        58
+      ],
+      "entity": 1810201,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250001,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250023,
+      "offset": 10000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250010
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        62,
+        58
+      ],
+      "entity": 1810202,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250001,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250023,
+      "offset": 10000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250010
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        62,
+        58
+      ],
+      "entity": 1810203,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250001,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250023,
+      "offset": 10000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250010
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        62,
+        58
+      ],
+      "entity": 1810204,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250001,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250023,
+      "offset": 10000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250010
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810205,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250025,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250000
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810206,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250025,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250000
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810207,
+      "eye": 30,
+      "fov": 90,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250025,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250004
+    },
+    {
+      "admirer": false,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810208,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250005,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250024,
+      "offset": 20000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250020
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810209,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250025,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250005
+    },
+    {
+      "admirer": true,
+      "defense": [
+        77,
+        77,
+        77,
+        77,
+        58,
+        54,
+        58
+      ],
+      "entity": 1810210,
+      "eye": 30,
+      "fov": 120,
+      "goal": 250000,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 53,
+      "idle_clip": 0,
+      "model": "c2500",
+      "no_respawn": false,
+      "npc": 250025,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 250005
+    },
+    {
+      "admirer": true,
+      "defense": [
+        103,
+        103,
+        103,
+        103,
+        77,
+        72,
+        72
+      ],
+      "entity": 1810211,
+      "eye": 30,
+      "fov": 120,
+      "goal": 255001,
+      "guard": 80.0,
+      "guard_stability": 0,
+      "hp": 85,
+      "idle_clip": 0,
+      "model": "c2550",
+      "no_respawn": false,
+      "npc": 255031,
+      "offset": 10000,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 255005
+    },
+    {
+      "admirer": true,
+      "defense": [
+        103,
+        103,
+        103,
+        103,
+        77,
+        72,
+        72
+      ],
+      "entity": 1810212,
+      "eye": 30,
+      "fov": 120,
+      "goal": 255000,
+      "guard": 80.0,
+      "guard_stability": 0,
+      "hp": 85,
+      "idle_clip": 0,
+      "model": "c2550",
+      "no_respawn": false,
+      "npc": 255032,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 50,
+      "stamina_regen": 40,
+      "think": 255011
+    },
+    {
+      "admirer": false,
+      "defense": [
+        83,
+        83,
+        83,
+        83,
+        62,
+        66,
+        54
+      ],
+      "entity": 1810800,
+      "eye": 40,
+      "fov": 120,
+      "goal": 223200,
+      "guard": 0.0,
+      "guard_stability": 0,
+      "hp": 813,
+      "idle_clip": 0,
+      "model": "c2232",
+      "no_respawn": true,
+      "npc": 223200,
+      "offset": 0,
+      "poise": 0,
+      "poise_recovery": 0.0,
+      "stamina": 100,
+      "stamina_regen": 40,
+      "think": 223200
+    }
+  ],
+  "player_bullets": [
+    {
+      "attack": 2305800,
+      "attribute": 4,
+      "behavior": 102305800,
+      "bullet": 1000,
+      "clip": 584300,
+      "damage_level": 7,
+      "dummy": 1,
+      "durability": 30,
+      "judge": 800,
+      "link_count": 16,
+      "link_first": 0,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 150,
+      "stamina_correction": 200,
+      "time": 1.2333333492279053,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305800,
+      "attribute": 4,
+      "behavior": 102305800,
+      "bullet": 1000,
+      "clip": 584300,
+      "damage_level": 7,
+      "dummy": 1,
+      "durability": 30,
+      "judge": 800,
+      "link_count": 16,
+      "link_first": 0,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 150,
+      "stamina_correction": 200,
+      "time": 1.2333333492279053,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305800,
+      "attribute": 4,
+      "behavior": 102305800,
+      "bullet": 1000,
+      "clip": 584300,
+      "damage_level": 7,
+      "dummy": 1,
+      "durability": 30,
+      "judge": 800,
+      "link_count": 16,
+      "link_first": 0,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 150,
+      "stamina_correction": 200,
+      "time": 1.2333333492279053,
+      "unblockable": false,
+      "weapon": 211000
+    }
+  ],
+  "player_motions": [
+    {
+      "attack": 2301000,
+      "attribute": 4,
+      "behavior": 102301000,
+      "clip": 233000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233000,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301010,
+      "attribute": 4,
+      "behavior": 102301010,
+      "clip": 233001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233001,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301020,
+      "attribute": 4,
+      "behavior": 102301020,
+      "clip": 233002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233002,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301100,
+      "attribute": 4,
+      "behavior": 102301100,
+      "clip": 533300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7333333492279053
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 115,
+      "poise_correction": 100,
+      "requested_clip": 533300,
+      "stamina": 32,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301100,
+      "attribute": 4,
+      "behavior": 102301100,
+      "clip": 533300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7333333492279053
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 115,
+      "poise_correction": 100,
+      "requested_clip": 533301,
+      "stamina": 32,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301040,
+      "attribute": 3,
+      "behavior": 102301040,
+      "clip": 233800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301040,
+      "attribute": 3,
+      "behavior": 102301040,
+      "clip": 233801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301050,
+      "attribute": 3,
+      "behavior": 102301050,
+      "clip": 233810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233810,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301520,
+      "attribute": 4,
+      "behavior": 102301520,
+      "clip": 233500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 110,
+      "requested_clip": 233500,
+      "stamina": 20,
+      "stamina_correction": 150,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301030,
+      "attribute": 3,
+      "behavior": 102301030,
+      "clip": 233600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233600,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301540,
+      "attribute": 4,
+      "behavior": 102301540,
+      "clip": 233900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 233900,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2300410,
+      "attribute": 4,
+      "behavior": 102301410,
+      "clip": 233100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 233100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301200,
+      "attribute": 4,
+      "behavior": 102301200,
+      "clip": 234000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234000,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301210,
+      "attribute": 4,
+      "behavior": 102301210,
+      "clip": 234001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234001,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301220,
+      "attribute": 4,
+      "behavior": 102301220,
+      "clip": 234002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234002,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301300,
+      "attribute": 4,
+      "behavior": 102301300,
+      "clip": 234300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.699999988079071
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 534300,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301300,
+      "attribute": 4,
+      "behavior": 102301300,
+      "clip": 234301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7666666507720947
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 534301,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301310,
+      "attribute": 4,
+      "behavior": 102301310,
+      "clip": 234310,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 310,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 534310,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2300420,
+      "attribute": 4,
+      "behavior": 102301420,
+      "clip": 234100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 234100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301530,
+      "attribute": 4,
+      "behavior": 102301530,
+      "clip": 234500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.699999988079071
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 136,
+      "poise_correction": 160,
+      "requested_clip": 234500,
+      "stamina": 30,
+      "stamina_correction": 250,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301230,
+      "attribute": 3,
+      "behavior": 102301230,
+      "clip": 234600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234600,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301240,
+      "attribute": 3,
+      "behavior": 102301240,
+      "clip": 234800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301240,
+      "attribute": 3,
+      "behavior": 102301240,
+      "clip": 234801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301250,
+      "attribute": 3,
+      "behavior": 102301250,
+      "clip": 234810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234810,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2301580,
+      "attribute": 4,
+      "behavior": 102301580,
+      "clip": 234900,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 150,
+      "requested_clip": 234900,
+      "stamina": 35,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 202000
+    },
+    {
+      "attack": 2300000,
+      "attribute": 4,
+      "behavior": 102300000,
+      "clip": 233000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233000,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300010,
+      "attribute": 4,
+      "behavior": 102300010,
+      "clip": 233001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233001,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300020,
+      "attribute": 4,
+      "behavior": 102300020,
+      "clip": 233002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233002,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233300,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233301,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300050,
+      "attribute": 3,
+      "behavior": 102300050,
+      "clip": 233810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233810,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300520,
+      "attribute": 4,
+      "behavior": 102300520,
+      "clip": 233500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 110,
+      "requested_clip": 233500,
+      "stamina": 25,
+      "stamina_correction": 150,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300030,
+      "attribute": 3,
+      "behavior": 102300030,
+      "clip": 233600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233600,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300540,
+      "attribute": 4,
+      "behavior": 102300540,
+      "clip": 233900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 233900,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300410,
+      "attribute": 4,
+      "behavior": 102300410,
+      "clip": 233100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 233100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300200,
+      "attribute": 4,
+      "behavior": 102300200,
+      "clip": 234000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234000,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300210,
+      "attribute": 4,
+      "behavior": 102300210,
+      "clip": 234001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234001,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300220,
+      "attribute": 4,
+      "behavior": 102300220,
+      "clip": 234002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234002,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.699999988079071
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234300,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7666666507720947
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234301,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300310,
+      "attribute": 4,
+      "behavior": 102300310,
+      "clip": 234310,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 310,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234310,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300420,
+      "attribute": 4,
+      "behavior": 102300420,
+      "clip": 234100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 234100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300530,
+      "attribute": 4,
+      "behavior": 102300530,
+      "clip": 234500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.699999988079071
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 136,
+      "poise_correction": 160,
+      "requested_clip": 234500,
+      "stamina": 35,
+      "stamina_correction": 250,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300230,
+      "attribute": 3,
+      "behavior": 102300230,
+      "clip": 234600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234600,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300250,
+      "attribute": 3,
+      "behavior": 102300250,
+      "clip": 234810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234810,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300580,
+      "attribute": 3,
+      "behavior": 102300580,
+      "clip": 234900,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 125,
+      "poise_correction": 150,
+      "requested_clip": 234900,
+      "stamina": 35,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 203000
+    },
+    {
+      "attack": 2300000,
+      "attribute": 4,
+      "behavior": 102300000,
+      "clip": 233000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233000,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300010,
+      "attribute": 4,
+      "behavior": 102300010,
+      "clip": 233001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233001,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300020,
+      "attribute": 4,
+      "behavior": 102300020,
+      "clip": 233002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233002,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233300,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233301,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300050,
+      "attribute": 3,
+      "behavior": 102300050,
+      "clip": 233810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233810,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300520,
+      "attribute": 4,
+      "behavior": 102300520,
+      "clip": 233500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 110,
+      "requested_clip": 233500,
+      "stamina": 25,
+      "stamina_correction": 150,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300030,
+      "attribute": 3,
+      "behavior": 102300030,
+      "clip": 233600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233600,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300540,
+      "attribute": 4,
+      "behavior": 102300540,
+      "clip": 233900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 233900,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300410,
+      "attribute": 4,
+      "behavior": 102300410,
+      "clip": 233100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 233100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300200,
+      "attribute": 4,
+      "behavior": 102300200,
+      "clip": 234000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234000,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300210,
+      "attribute": 4,
+      "behavior": 102300210,
+      "clip": 234001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234001,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300220,
+      "attribute": 4,
+      "behavior": 102300220,
+      "clip": 234002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234002,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.699999988079071
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234300,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7666666507720947
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234301,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300310,
+      "attribute": 4,
+      "behavior": 102300310,
+      "clip": 234310,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 310,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234310,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300420,
+      "attribute": 4,
+      "behavior": 102300420,
+      "clip": 234100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 234100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300530,
+      "attribute": 4,
+      "behavior": 102300530,
+      "clip": 234500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.699999988079071
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 136,
+      "poise_correction": 160,
+      "requested_clip": 234500,
+      "stamina": 35,
+      "stamina_correction": 250,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300230,
+      "attribute": 3,
+      "behavior": 102300230,
+      "clip": 234600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234600,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300250,
+      "attribute": 3,
+      "behavior": 102300250,
+      "clip": 234810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234810,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300580,
+      "attribute": 3,
+      "behavior": 102300580,
+      "clip": 234900,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 125,
+      "poise_correction": 150,
+      "requested_clip": 234900,
+      "stamina": 35,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 201000
+    },
+    {
+      "attack": 2300000,
+      "attribute": 4,
+      "behavior": 102300000,
+      "clip": 233000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233000,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300010,
+      "attribute": 4,
+      "behavior": 102300010,
+      "clip": 233001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233001,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300020,
+      "attribute": 4,
+      "behavior": 102300020,
+      "clip": 233002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233002,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233300,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233301,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300050,
+      "attribute": 3,
+      "behavior": 102300050,
+      "clip": 233810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233810,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300520,
+      "attribute": 4,
+      "behavior": 102300520,
+      "clip": 233500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 110,
+      "requested_clip": 233500,
+      "stamina": 25,
+      "stamina_correction": 150,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300030,
+      "attribute": 3,
+      "behavior": 102300030,
+      "clip": 233600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233600,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300540,
+      "attribute": 4,
+      "behavior": 102300540,
+      "clip": 233900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 233900,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300410,
+      "attribute": 4,
+      "behavior": 102300410,
+      "clip": 233100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 233100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300200,
+      "attribute": 4,
+      "behavior": 102300200,
+      "clip": 234000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234000,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300210,
+      "attribute": 4,
+      "behavior": 102300210,
+      "clip": 234001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234001,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300220,
+      "attribute": 4,
+      "behavior": 102300220,
+      "clip": 234002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234002,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.699999988079071
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234300,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7666666507720947
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234301,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300310,
+      "attribute": 4,
+      "behavior": 102300310,
+      "clip": 234310,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 310,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234310,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300420,
+      "attribute": 4,
+      "behavior": 102300420,
+      "clip": 234100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 234100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300530,
+      "attribute": 4,
+      "behavior": 102300530,
+      "clip": 234500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.699999988079071
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 136,
+      "poise_correction": 160,
+      "requested_clip": 234500,
+      "stamina": 35,
+      "stamina_correction": 250,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300230,
+      "attribute": 3,
+      "behavior": 102300230,
+      "clip": 234600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234600,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300250,
+      "attribute": 3,
+      "behavior": 102300250,
+      "clip": 234810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234810,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300580,
+      "attribute": 3,
+      "behavior": 102300580,
+      "clip": 234900,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 125,
+      "poise_correction": 150,
+      "requested_clip": 234900,
+      "stamina": 35,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 206000
+    },
+    {
+      "attack": 2300000,
+      "attribute": 4,
+      "behavior": 102300000,
+      "clip": 233000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233000,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300010,
+      "attribute": 4,
+      "behavior": 102300010,
+      "clip": 233001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233001,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300020,
+      "attribute": 4,
+      "behavior": 102300020,
+      "clip": 233002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233002,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233300,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300100,
+      "attribute": 3,
+      "behavior": 102300100,
+      "clip": 233301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.7333333492279053,
+          0.8666666746139526
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 120,
+      "requested_clip": 233301,
+      "stamina": 45,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300040,
+      "attribute": 3,
+      "behavior": 102300040,
+      "clip": 233801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300050,
+      "attribute": 3,
+      "behavior": 102300050,
+      "clip": 233810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233810,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300520,
+      "attribute": 4,
+      "behavior": 102300520,
+      "clip": 233500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 110,
+      "requested_clip": 233500,
+      "stamina": 25,
+      "stamina_correction": 150,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300030,
+      "attribute": 3,
+      "behavior": 102300030,
+      "clip": 233600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233600,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300540,
+      "attribute": 4,
+      "behavior": 102300540,
+      "clip": 233900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 233900,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300410,
+      "attribute": 4,
+      "behavior": 102300410,
+      "clip": 233100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 233100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300200,
+      "attribute": 4,
+      "behavior": 102300200,
+      "clip": 234000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234000,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300210,
+      "attribute": 4,
+      "behavior": 102300210,
+      "clip": 234001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234001,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300220,
+      "attribute": 4,
+      "behavior": 102300220,
+      "clip": 234002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234002,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.699999988079071
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234300,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300300,
+      "attribute": 4,
+      "behavior": 102300300,
+      "clip": 234301,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7666666507720947
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234301,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300310,
+      "attribute": 4,
+      "behavior": 102300310,
+      "clip": 234310,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 310,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 138,
+      "poise_correction": 150,
+      "requested_clip": 234310,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300420,
+      "attribute": 4,
+      "behavior": 102300420,
+      "clip": 234100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 234100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300530,
+      "attribute": 4,
+      "behavior": 102300530,
+      "clip": 234500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.699999988079071
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 136,
+      "poise_correction": 160,
+      "requested_clip": 234500,
+      "stamina": 35,
+      "stamina_correction": 250,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300230,
+      "attribute": 3,
+      "behavior": 102300230,
+      "clip": 234600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234600,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300240,
+      "attribute": 3,
+      "behavior": 102300240,
+      "clip": 234801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300250,
+      "attribute": 3,
+      "behavior": 102300250,
+      "clip": 234810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234810,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2300580,
+      "attribute": 3,
+      "behavior": 102300580,
+      "clip": 234900,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 125,
+      "poise_correction": 150,
+      "requested_clip": 234900,
+      "stamina": 35,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 200000
+    },
+    {
+      "attack": 2800000,
+      "attribute": 1,
+      "behavior": 102800000,
+      "clip": 283000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 283000,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800010,
+      "attribute": 1,
+      "behavior": 102800010,
+      "clip": 283001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 283001,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800020,
+      "attribute": 1,
+      "behavior": 102800020,
+      "clip": 283002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 283002,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800100,
+      "attribute": 1,
+      "behavior": 102800100,
+      "clip": 283300,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.6666666865348816
+        ],
+        [
+          1.0333333015441895,
+          1.1666666269302368
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 50,
+      "requested_clip": 283300,
+      "stamina": 20,
+      "stamina_correction": 50,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800100,
+      "attribute": 1,
+      "behavior": 102800100,
+      "clip": 283301,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.6666666865348816
+        ],
+        [
+          1.0333333015441895,
+          1.1666666269302368
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 50,
+      "requested_clip": 283301,
+      "stamina": 20,
+      "stamina_correction": 50,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800040,
+      "attribute": 1,
+      "behavior": 102800040,
+      "clip": 283800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 150,
+      "requested_clip": 283800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800040,
+      "attribute": 1,
+      "behavior": 102800040,
+      "clip": 283801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 150,
+      "requested_clip": 283801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800050,
+      "attribute": 1,
+      "behavior": 102800050,
+      "clip": 283810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 150,
+      "requested_clip": 283810,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800520,
+      "attribute": 1,
+      "behavior": 102800520,
+      "clip": 283500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 110,
+      "requested_clip": 283500,
+      "stamina": 25,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800030,
+      "attribute": 1,
+      "behavior": 102800030,
+      "clip": 283600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8333333134651184,
+          0.9666666388511658
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 150,
+      "requested_clip": 283600,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800540,
+      "attribute": 1,
+      "behavior": 102800540,
+      "clip": 283900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.4000000059604645,
+          0.5
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 283900,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800410,
+      "attribute": 1,
+      "behavior": 102800410,
+      "clip": 283100,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          0.4000000059604645
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 283100,
+      "stamina": 20,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800200,
+      "attribute": 1,
+      "behavior": 102800200,
+      "clip": 284000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.36666667461395264,
+          0.5
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 284000,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800210,
+      "attribute": 1,
+      "behavior": 102800210,
+      "clip": 284001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          0.4333333373069763
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 284001,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800220,
+      "attribute": 1,
+      "behavior": 102800220,
+      "clip": 284002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.36666667461395264,
+          0.5
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 284002,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800300,
+      "attribute": 1,
+      "behavior": 102800300,
+      "clip": 284300,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ],
+        [
+          0.8666666746139526,
+          0.9666666388511658
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 105,
+      "poise_correction": 50,
+      "requested_clip": 284300,
+      "stamina": 30,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800300,
+      "attribute": 1,
+      "behavior": 102800300,
+      "clip": 284301,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ],
+        [
+          0.8666666746139526,
+          0.9666666388511658
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 105,
+      "poise_correction": 50,
+      "requested_clip": 284301,
+      "stamina": 30,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800310,
+      "attribute": 1,
+      "behavior": 102800310,
+      "clip": 284310,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 310,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 150,
+      "poise_correction": 150,
+      "requested_clip": 284310,
+      "stamina": 65,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800420,
+      "attribute": 1,
+      "behavior": 102800420,
+      "clip": 284100,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          0.4000000059604645
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 100,
+      "requested_clip": 284100,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800530,
+      "attribute": 1,
+      "behavior": 102800530,
+      "clip": 284500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 130,
+      "poise_correction": 160,
+      "requested_clip": 284500,
+      "stamina": 35,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800230,
+      "attribute": 1,
+      "behavior": 102800230,
+      "clip": 284600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8333333134651184,
+          0.9666666388511658
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 284600,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800240,
+      "attribute": 1,
+      "behavior": 102800240,
+      "clip": 284800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.36666667461395264,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 284800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800240,
+      "attribute": 1,
+      "behavior": 102800240,
+      "clip": 284801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 284801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800250,
+      "attribute": 1,
+      "behavior": 102800250,
+      "clip": 284810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 284810,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2800580,
+      "attribute": 1,
+      "behavior": 102800580,
+      "clip": 284900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5333333611488342
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 150,
+      "requested_clip": 284900,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 400000
+    },
+    {
+      "attack": 2000000,
+      "attribute": 1,
+      "behavior": 102001000,
+      "clip": 203000,
+      "damage_level": 8,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          0.4333333373069763
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 203000,
+      "stamina": 14,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000010,
+      "attribute": 1,
+      "behavior": 102001010,
+      "clip": 203001,
+      "damage_level": 8,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 203001,
+      "stamina": 14,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000020,
+      "attribute": 1,
+      "behavior": 102001020,
+      "clip": 203002,
+      "damage_level": 8,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          0.4333333373069763
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 203002,
+      "stamina": 14,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2001100,
+      "attribute": 1,
+      "behavior": 102001100,
+      "clip": 723300,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 120,
+      "requested_clip": 723300,
+      "stamina": 30,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2001100,
+      "attribute": 1,
+      "behavior": 102001100,
+      "clip": 723301,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 120,
+      "requested_clip": 723301,
+      "stamina": 30,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000040,
+      "attribute": 3,
+      "behavior": 102001040,
+      "clip": 203800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 203800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000040,
+      "attribute": 3,
+      "behavior": 102001040,
+      "clip": 203801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 203801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000050,
+      "attribute": 3,
+      "behavior": 102001050,
+      "clip": 203810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 203810,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000520,
+      "attribute": 1,
+      "behavior": 102001520,
+      "clip": 203500,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 115,
+      "poise_correction": 110,
+      "requested_clip": 203500,
+      "stamina": 20,
+      "stamina_correction": 150,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000030,
+      "attribute": 3,
+      "behavior": 102001030,
+      "clip": 203600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.9333333373069763,
+          1.0666667222976685
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 203600,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000540,
+      "attribute": 3,
+      "behavior": 102001540,
+      "clip": 203900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 203900,
+      "stamina": 14,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000410,
+      "attribute": 4,
+      "behavior": 102001410,
+      "clip": 203100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 203100,
+      "stamina": 10,
+      "stamina_correction": 700,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000200,
+      "attribute": 1,
+      "behavior": 102001200,
+      "clip": 204000,
+      "damage_level": 8,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          0.4333333373069763
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 204000,
+      "stamina": 24,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000210,
+      "attribute": 1,
+      "behavior": 102001210,
+      "clip": 204001,
+      "damage_level": 8,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 204001,
+      "stamina": 24,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000220,
+      "attribute": 1,
+      "behavior": 102001220,
+      "clip": 204002,
+      "damage_level": 8,
+      "hit_windows": [
+        [
+          0.3333333432674408,
+          0.4333333373069763
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 204002,
+      "stamina": 24,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2001300,
+      "attribute": 1,
+      "behavior": 102001300,
+      "clip": 724300,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.699999988079071
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 150,
+      "poise_correction": 100,
+      "requested_clip": 724300,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2001300,
+      "attribute": 1,
+      "behavior": 102001300,
+      "clip": 724301,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.699999988079071
+        ]
+      ],
+      "judge": 300,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 150,
+      "poise_correction": 100,
+      "requested_clip": 724301,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2001310,
+      "attribute": 1,
+      "behavior": 102001310,
+      "clip": 724310,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5333333611488342
+        ]
+      ],
+      "judge": 310,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 150,
+      "poise_correction": 100,
+      "requested_clip": 724310,
+      "stamina": 40,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000420,
+      "attribute": 4,
+      "behavior": 102001420,
+      "clip": 204100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 204100,
+      "stamina": 10,
+      "stamina_correction": 700,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000530,
+      "attribute": 1,
+      "behavior": 102001530,
+      "clip": 204500,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 135,
+      "poise_correction": 160,
+      "requested_clip": 204500,
+      "stamina": 32,
+      "stamina_correction": 250,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000230,
+      "attribute": 3,
+      "behavior": 102001230,
+      "clip": 204600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.9333333373069763,
+          1.0666667222976685
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 204600,
+      "stamina": 50,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000240,
+      "attribute": 3,
+      "behavior": 102001240,
+      "clip": 204800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 204800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000240,
+      "attribute": 3,
+      "behavior": 102001240,
+      "clip": 204801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 204801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000250,
+      "attribute": 3,
+      "behavior": 102001250,
+      "clip": 204810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 204810,
+      "stamina": 50,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2000580,
+      "attribute": 3,
+      "behavior": 102001580,
+      "clip": 204900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.1666666716337204,
+          0.30000001192092896
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 204900,
+      "stamina": 24,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 103000
+    },
+    {
+      "attack": 2301000,
+      "attribute": 4,
+      "behavior": 102305000,
+      "clip": 233000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 0,
+      "logical_clip": 3000,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233000,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301010,
+      "attribute": 4,
+      "behavior": 102305010,
+      "clip": 233001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 10,
+      "logical_clip": 3001,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233001,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301020,
+      "attribute": 4,
+      "behavior": 102305020,
+      "clip": 233002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.46666666865348816,
+          0.6000000238418579
+        ]
+      ],
+      "judge": 20,
+      "logical_clip": 3002,
+      "physical_add": 0,
+      "physical_correction": 100,
+      "poise_correction": 100,
+      "requested_clip": 233002,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305100,
+      "attribute": 4,
+      "behavior": 102305100,
+      "clip": 533300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7333333492279053
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3300,
+      "physical_add": 0,
+      "physical_correction": 115,
+      "poise_correction": 100,
+      "requested_clip": 583300,
+      "stamina": 32,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305100,
+      "attribute": 4,
+      "behavior": 102305100,
+      "clip": 533300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.6000000238418579,
+          0.7333333492279053
+        ]
+      ],
+      "judge": 100,
+      "logical_clip": 3301,
+      "physical_add": 0,
+      "physical_correction": 115,
+      "poise_correction": 100,
+      "requested_clip": 583301,
+      "stamina": 32,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301040,
+      "attribute": 3,
+      "behavior": 102305040,
+      "clip": 233800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3800,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301040,
+      "attribute": 3,
+      "behavior": 102305040,
+      "clip": 233801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 40,
+      "logical_clip": 3801,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301050,
+      "attribute": 3,
+      "behavior": 102305050,
+      "clip": 233810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 50,
+      "logical_clip": 3810,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233810,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301520,
+      "attribute": 4,
+      "behavior": 102305520,
+      "clip": 233500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 520,
+      "logical_clip": 3500,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 110,
+      "requested_clip": 233500,
+      "stamina": 20,
+      "stamina_correction": 150,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301030,
+      "attribute": 3,
+      "behavior": 102305030,
+      "clip": 233600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 30,
+      "logical_clip": 3600,
+      "physical_add": 0,
+      "physical_correction": 145,
+      "poise_correction": 100,
+      "requested_clip": 233600,
+      "stamina": 52,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301540,
+      "attribute": 4,
+      "behavior": 102305540,
+      "clip": 233900,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.23333333432674408,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 540,
+      "logical_clip": 3900,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 233900,
+      "stamina": 20,
+      "stamina_correction": 100,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2300410,
+      "attribute": 4,
+      "behavior": 102305410,
+      "clip": 233100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 410,
+      "logical_clip": 3100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 233100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301200,
+      "attribute": 4,
+      "behavior": 102305200,
+      "clip": 234000,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 200,
+      "logical_clip": 4000,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234000,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301210,
+      "attribute": 4,
+      "behavior": 102305210,
+      "clip": 234001,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5,
+          0.6333333253860474
+        ]
+      ],
+      "judge": 210,
+      "logical_clip": 4001,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234001,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301220,
+      "attribute": 4,
+      "behavior": 102305220,
+      "clip": 234002,
+      "damage_level": 1,
+      "hit_windows": [
+        [
+          0.5333333611488342,
+          0.6666666865348816
+        ]
+      ],
+      "judge": 220,
+      "logical_clip": 4002,
+      "physical_add": 0,
+      "physical_correction": 120,
+      "poise_correction": 150,
+      "requested_clip": 234002,
+      "stamina": 30,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305320,
+      "attribute": 4,
+      "behavior": 102305320,
+      "clip": 584300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          1.1333333253860474,
+          1.2333333492279053
+        ]
+      ],
+      "judge": 320,
+      "logical_clip": 4300,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 584300,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305320,
+      "attribute": 4,
+      "behavior": 102305320,
+      "clip": 584300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          1.1333333253860474,
+          1.2333333492279053
+        ]
+      ],
+      "judge": 320,
+      "logical_clip": 4301,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 584301,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305320,
+      "attribute": 4,
+      "behavior": 102305320,
+      "clip": 584300,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          1.1333333253860474,
+          1.2333333492279053
+        ]
+      ],
+      "judge": 320,
+      "logical_clip": 4310,
+      "physical_add": 0,
+      "physical_correction": 90,
+      "poise_correction": 100,
+      "requested_clip": 584310,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2300420,
+      "attribute": 4,
+      "behavior": 102305420,
+      "clip": 234100,
+      "damage_level": 5,
+      "hit_windows": [
+        [
+          0.4333333373069763,
+          0.5666666626930237
+        ]
+      ],
+      "judge": 420,
+      "logical_clip": 4100,
+      "physical_add": 0,
+      "physical_correction": 0,
+      "poise_correction": 0,
+      "requested_clip": 234100,
+      "stamina": 10,
+      "stamina_correction": 280,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301530,
+      "attribute": 4,
+      "behavior": 102305530,
+      "clip": 234500,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.5666666626930237,
+          0.699999988079071
+        ]
+      ],
+      "judge": 530,
+      "logical_clip": 4500,
+      "physical_add": 0,
+      "physical_correction": 136,
+      "poise_correction": 160,
+      "requested_clip": 234500,
+      "stamina": 30,
+      "stamina_correction": 250,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301230,
+      "attribute": 3,
+      "behavior": 102305230,
+      "clip": 234600,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.8999999761581421,
+          1.0333333015441895
+        ]
+      ],
+      "judge": 230,
+      "logical_clip": 4600,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234600,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301240,
+      "attribute": 3,
+      "behavior": 102305240,
+      "clip": 234800,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          1.0
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4800,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234800,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301240,
+      "attribute": 3,
+      "behavior": 102305240,
+      "clip": 234801,
+      "damage_level": 6,
+      "hit_windows": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          0.5,
+          1.2999999523162842
+        ]
+      ],
+      "judge": 240,
+      "logical_clip": 4801,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234801,
+      "stamina": 0,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2301250,
+      "attribute": 3,
+      "behavior": 102305250,
+      "clip": 234810,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.0,
+          0.1666666716337204
+        ]
+      ],
+      "judge": 250,
+      "logical_clip": 4810,
+      "physical_add": 0,
+      "physical_correction": 155,
+      "poise_correction": 150,
+      "requested_clip": 234810,
+      "stamina": 60,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    },
+    {
+      "attack": 2305580,
+      "attribute": 4,
+      "behavior": 102305580,
+      "clip": 234900,
+      "damage_level": 2,
+      "hit_windows": [
+        [
+          0.20000000298023224,
+          0.3333333432674408
+        ]
+      ],
+      "judge": 580,
+      "logical_clip": 4900,
+      "physical_add": 0,
+      "physical_correction": 110,
+      "poise_correction": 150,
+      "requested_clip": 234900,
+      "stamina": 35,
+      "stamina_correction": 200,
+      "unblockable": false,
+      "weapon": 211000
+    }
+  ],
+  "roll_classes": [
+    {
+      "clips": [
+        700,
+        701,
+        702,
+        703
+      ],
+      "move_param": 0,
+      "weight_class": 1
+    },
+    {
+      "clips": [
+        710,
+        711,
+        712,
+        713
+      ],
+      "move_param": 5,
+      "weight_class": 2
+    },
+    {
+      "clips": [
+        720,
+        721,
+        722,
+        723
+      ],
+      "move_param": 10,
+      "weight_class": 3
+    },
+    {
+      "clips": [
+        730,
+        731,
+        732,
+        733
+      ],
+      "move_param": 15,
+      "weight_class": 4
+    }
+  ],
+  "sources": [
+    {
+      "file": "DarkSoulsRemastered.exe",
+      "sha256": "7316a495985cf987d04843a629cd251f607ffa72b03ece25511dc69bc53dc71a"
+    },
+    {
+      "file": "chr/c0000.anibnd.dcx",
+      "sha256": "b3c90bbbeeb836aaa3e535761188b1562606d160d04d47e1f368a058e2d43137"
+    },
+    {
+      "file": "chr/c0000.esd.dcx",
+      "sha256": "85fc1eaa382b4e8eec166ca2516c19f34d1ce2c67130d623c48a7aa3431ce0f7"
+    },
+    {
+      "file": "chr/c0000_a5x.anibnd.dcx",
+      "sha256": "6f6efbd287de47b1546c33965586348d93f069a1521d3cc30f779281877605c0"
+    },
+    {
+      "file": "chr/c2500.anibnd.dcx",
+      "sha256": "7ddd55dc830146b3b51c28091478e8109fee01dcab709b560dd6de76647574cf"
+    },
+    {
+      "file": "chr/c2500.chrbnd.dcx",
+      "sha256": "469d66d86588352154b5b161ee57de0979f1d722575619f4031877b6defc8c13"
+    },
+    {
+      "file": "chr/c2550.anibnd.dcx",
+      "sha256": "271961487eb78a8a7a618be53086519f56c638e644a527baa78d6c8daee03099"
+    },
+    {
+      "file": "chr/c2550.chrbnd.dcx",
+      "sha256": "cc95ae0ee1c060a2b46116db1ec8ef5015a79c57de43f342a8c7861ef822c7df"
+    },
+    {
+      "file": "map/MapStudio/m18_01_00_00.msb",
+      "sha256": "d9051999ea31aaffe77accad352985cc7629b791c115d28266ea20c8b36aa56e"
+    },
+    {
+      "file": "param/GameParam/GameParam.parambnd.dcx",
+      "sha256": "cc4a81cc87f028534d965c908a8aa7dba2f9e235ac30f5e72ddf6bb45dc7b5ab"
+    },
+    {
+      "file": "paramdef/paramdef.paramdefbnd.dcx",
+      "sha256": "647bd58afc8f4f30c6d007626bf50fc0e66d9a93f6bf56666e29c0d767e0f6e6"
+    },
+    {
+      "file": "script/aiCommon.luabnd.dcx",
+      "sha256": "70dde39542ea46659bbce0a9334fd5fd43453558379fc592c32cb144ed48f3a2"
+    },
+    {
+      "file": "script/m18_01_00_00.luabnd.dcx",
+      "sha256": "996fcd93b5bc960cf17cebdf18b75a5b8ec627d90d7ea0ac06f5a3af55910afc"
+    }
+  ]
+}
