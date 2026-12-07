@@ -9,6 +9,12 @@ Models, textures, animations, map geometry and audio are generated locally from 
 installation. Original and converted game asset packs are excluded from the source release.
 Gameplay JSON, source tables, converter code and tests remain included.
 
+## Support development
+
+If you enjoy the project and would like to support its development, you can [support me on Ko-fi](https://ko-fi.com/U5H32APJFR/?ref=qr&v=2). Thank you!
+
+<a href="https://ko-fi.com/U5H32APJFR/?ref=qr&amp;v=2"><img src="docs/kofi-qr.svg" alt="Scan to support the project on Ko-fi" width="164"></a>
+
 ## Requirements
 
 | What | Why | Notes |
