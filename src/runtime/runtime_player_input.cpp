@@ -158,12 +158,16 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         if(map_.actors.taurus_boss.active() && map_.actors.taurus_controller.hp()>0 && body_count<kMaxActors+1) {
             bodies[body_count++]={map_.actors.taurus_boss.feet(),taurus_source::kRadius,taurus_source::kHeight};
         }
+        for(const auto& g:map_.actors.gargoyles)
+            if(g.boss.active() && map_.actors.world.visible(g.boss.handle()) && g.controller.hp()>0 && body_count<kMaxActors+1)
+                bodies[body_count++]={g.boss.feet(),bell_gargoyle_source::kRadius,bell_gargoyle_source::kHeight};
         if(map_.actors.hellkite_boss.active() && map_.actors.hellkite_battle.ground() && map_.actors.hellkite_battle.alive() && body_count<kMaxActors+1)
             bodies[body_count++]={map_.actors.hellkite_boss.feet(),hellkite_source::kBodyRadius,hellkite_source::kBodyHeight};
         pi.bodies = bodies;
         pi.body_count = body_count;
         if(cfg.dev_crow_input!=6)since_run_input = pi.run ? 0.0f : since_run_input + frame_state.dt;
         frame_state.simulation_steps = fixed_clock.advance(double(frame_state.frame_ms) / 1000.0);
+        if(game_mode && !paused)map_module_.get().beforePlayerSteps(*this,frame_state,float(frame_state.simulation_steps)*FixedStep::kStep);
         uint64_t t_controller = ticks();
         const Vec3 collision_probe = player.position();
         const bool rubble_support = persistent_.progression.flag(11810201) && collision_probe.x >= -11.5f &&

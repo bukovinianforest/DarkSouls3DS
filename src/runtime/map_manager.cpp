@@ -27,15 +27,15 @@ bool MapManager::requestReturn(const char* id,uint32_t destination,const Vec3& p
     if(!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(yaw) ||
        !returnAvailable(id,destination) || !request(id,destination))return false;
     next_.requires_collision=next_.rollback_on_failure=true;
-    current_.has_position=true;current_.position=p;current_.yaw=yaw;current_.spawn_entity=0;
+    current_.has_position=true;current_.position=p;current_.yaw=yaw;current_.spawn_entity=0;current_.end_action=false;
     return true;
 }
-bool MapManager::requestAdjacent(const char* id,const Vec3& p,float yaw,const Vec3& departure) {
+bool MapManager::requestAdjacent(const char* id,const Vec3& p,float yaw,const Vec3& departure,bool end_action) {
     if(!active_ || !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(yaw) ||
        !std::isfinite(departure.x) || !std::isfinite(departure.y) || !std::isfinite(departure.z) ||
        !std::strcmp(id? id:"",current_.id) || !request(id))return false;
-    next_.has_position=true;next_.position=p;next_.yaw=yaw;
-    current_.has_position=true;current_.position=departure;current_.yaw=yaw;current_.spawn_entity=0;
+    next_.has_position=true;next_.position=p;next_.yaw=yaw;next_.end_action=end_action;
+    current_.has_position=true;current_.position=departure;current_.yaw=yaw;current_.spawn_entity=0;current_.end_action=end_action;
     return true;
 }
 MapChange MapManager::process(MapHost& host) {
@@ -70,7 +70,7 @@ bool MapManager::requestTransition(const char* id,uint32_t destination,const Vec
     if(!active_ || !destination || !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
        !std::isfinite(yaw) || !std::strcmp(id?id:"",current_.id) || !request(id,destination))return false;
     next_.rollback_on_failure=true;
-    current_.has_position=true;current_.position=p;current_.yaw=yaw;current_.spawn_entity=0;
+    current_.has_position=true;current_.position=p;current_.yaw=yaw;current_.spawn_entity=0;current_.end_action=false;
     return true;
 }
 void MapManager::shutdown(MapHost& host) {

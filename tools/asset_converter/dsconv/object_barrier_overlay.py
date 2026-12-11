@@ -67,9 +67,10 @@ def main():
     parser.add_argument('--game-dir', type=Path, required=True)
     parser.add_argument('--parent-map-dir', type=Path, required=True)
     parser.add_argument('--out-map-dir', type=Path, required=True)
+    parser.add_argument('--event', type=int, default=11010901, help='removal event of the barriers to append')
     args = parser.parse_args()
     from soulstruct.darksouls1r.maps import MSB
-    names = frozenset(name for entity, name, model, event in OC.EVENT_BARRIERS if event == 11010901)
+    names = frozenset(name for entity, name, model, event in OC.EVENT_BARRIERS if event == args.event)
     msb = MSB.from_path(args.game_dir/'map/MapStudio/m10_01_00_00.msb')
     objects, decisions = OC.load_object_collision(msb, args.game_dir/'obj', print, part_names=names)
     if len(objects) != 2 or {o.name for o in objects} != names:

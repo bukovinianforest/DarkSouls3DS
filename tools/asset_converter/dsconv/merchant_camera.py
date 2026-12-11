@@ -11,6 +11,7 @@ import hashlib
 import json
 import zlib
 import numpy as np
+from . import formats as F
 from .collision import CollisionData, load_collision, write_collision
 
 # Original Firelink H triangle 39737 outer floor edge (merchant handoff).
@@ -46,7 +47,8 @@ def subset(data, hit_filters, lo=QUERY_LO, hi=QUERY_HI):
     return out, ids
 
 
-def export(game, output, header):
+def export(game, output, header, collision_version=F.COLLISION_VERSION):
+    """collision_version=1 writes DSC1 camera files, as production did before DSC2."""
     from soulstruct.darksouls1r.maps import MSB
     output.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -60,7 +62,7 @@ def export(game, output, header):
             raise ValueError(full.missing_models)
         data, ids = subset(full, filters)
         filename = 'merchant_camera_' + name + '.dsc'
-        stats = write_collision(data, {}, output / filename)
+        stats = write_collision(data, {}, output / filename, version=collision_version)
         blob = (output / filename).read_bytes()
         rows.append(dict(active_map=active, source_map=source_id, file=filename,
             sha256=hashlib.sha256(blob).hexdigest(), crc32=zlib.crc32(blob), **stats,
@@ -95,6 +97,7 @@ if __name__ == '__main__':
     ap.add_argument('--game-dir', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--header', type=Path, required=True)
+    ap.add_argument('--collision-version', type=int, choices=(1, F.COLLISION_VERSION), default=F.COLLISION_VERSION)
     a = ap.parse_args()
-    m = export(a.game_dir, a.output, a.header)
+    m = export(a.game_dir, a.output, a.header, a.collision_version)
     print(json.dumps([{k: r[k] for k in ('file','bytes','vertices','triangles','parts','sha256')} for r in m['files']], indent=2))

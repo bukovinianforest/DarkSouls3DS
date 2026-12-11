@@ -1,0 +1,124 @@
+# Build checks without any game data: the Dark Souls Remastered conversion runs only on a
+# developer's machine with a legally owned copy. This workflow proves that the orchestrator, the
+# runtime, CIA/3DSX packaging, the converter's unit tests and manifest validation work on Windows
+# and Linux, using synthetic fixture data in place of game assets.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MAKEROM_VERSION: "0.18.4"   # the makerom of the production r4 package
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      # ---------------------------------------------------------------- Linux toolchain
+      - name: devkitPro (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wget -q https://apt.devkitpro.org/install-devkitpro-pacman
+          chmod +x ./install-devkitpro-pacman
+          sudo ./install-devkitpro-pacman
+          sudo dkp-pacman -S --noconfirm --needed 3ds-dev
+          sudo apt-get install -y --no-install-recommends cmake build-essential
+          echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
+
+      - name: makerom (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p third_party/makerom
+          curl -fsSL -o makerom.zip "https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v${MAKEROM_VERSION}/makerom-v${MAKEROM_VERSION}-ubuntu_x86_64.zip"
+          unzip -o makerom.zip -d third_party/makerom
+          chmod +x third_party/makerom/makerom
+
+      # ---------------------------------------------------------------- Windows toolchain
+      # devkitPro packages on the runner's MSYS2 (devkitPro wiki: "devkitPro pacman" on an existing
+      # MSYS2). The orchestrator then finds C:\msys64\opt\devkitpro and runs CMake inside MSYS2.
+      - name: devkitPro (Windows, MSYS2)
+        if: runner.os == 'Windows'
+        shell: C:\msys64\usr\bin\bash.exe --login -eo pipefail {0}
+        env:
+          MSYSTEM: MSYS
+          CHERE_INVOKING: "1"
+        run: |
+          pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
+          pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
+          curl -fsSL -o /tmp/devkitpro-keyring.pkg.tar.zst https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
+          pacman -U --noconfirm /tmp/devkitpro-keyring.pkg.tar.zst
+          printf '\n[dkp-libs]\nServer = https://pkg.devkitpro.org/packages\n\n[dkp-windows]\nServer = https://pkg.devkitpro.org/packages/windows/$arch/\n' >> /etc/pacman.conf
+          pacman -Sy --noconfirm
+          pacman -S --noconfirm --needed 3ds-dev cmake make
+
+      - name: makerom (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force third_party\makerom | Out-Null
+          Invoke-WebRequest -OutFile makerom.zip "https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v$env:MAKEROM_VERSION/makerom-v$env:MAKEROM_VERSION-win_x86_64.zip"
+          Expand-Archive -Force makerom.zip third_party\makerom
+          "DEVKITPRO=C:\msys64\opt\devkitpro" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # Python 3.13 + the locked converter set. meshoptimizer is source-only: MSVC (preinstalled on
+      # windows-2022) or GCC compiles it here.
+      - name: Dependency report (Linux)
+        if: runner.os == 'Linux'
+        run: ./build.sh --check-dependencies
+
+      - name: Dependency report (Windows, Command Prompt entry point)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: build.bat --check-dependencies
+
+      - name: Build-system unit tests
+        shell: bash
+        run: uv run --no-project --python 3.13 --with pytest -- python -m pytest tests/build_system -q -p no:cacheprovider
+
+      - name: Runtime, CIA and 3DSX + synthetic asset bundle (Linux)
+        if: runner.os == 'Linux'
+        run: ./build.sh --ci-synthetic --output dist-ci --jobs 4
+
+      - name: Runtime, CIA and 3DSX + synthetic asset bundle (Windows, PowerShell entry point)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\build.ps1 --ci-synthetic --output dist-ci --jobs 4
+
+      - name: Converter unit tests (no game data; game-dependent tests skip)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=build/venv-py313/Scripts/python.exe; else PY=build/venv-py313/bin/python; fi
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$PY" -m pytest tests/converter -q -p no:cacheprovider
+
+      - name: Manifest and package validation
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=build/venv-py313/Scripts/python.exe; else PY=build/venv-py313/bin/python; fi
+          "$PY" tools/build_system/verify_dist.py dist-ci
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-ci-${{ matrix.os }}
+          # Code-only outputs. The synthetic bundle holds fixture data, never game resources.
+          path: |
+            dist-ci/build-info.json
+            dist-ci/SHA256SUMS
+            dist-ci/asset-manifest.json
+            dist-ci/DarkSouls3DS.3dsx
+            dist-ci/DarkSouls3DS.cia
+          if-no-files-found: error

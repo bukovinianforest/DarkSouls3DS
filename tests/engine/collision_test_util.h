@@ -152,7 +152,10 @@ struct TestWorld {
 // collision.bvh for any collision data, built exactly like tools/asset_converter/dsconv/bvh.py
 // (same splits, same float32 origin/step, same outward rounding, same container layout), so a real
 // map's file can be compared byte for byte. `meta_crc` is the collision FileHeader's meta_crc32.
-inline std::vector<uint8_t> buildBvhFile(const ds::CollisionData& d, uint32_t meta_crc, uint32_t leaf_size = 4) {
+// `median`: the converter's split before 2026-12-10 (half the triangles each side), which bundles
+// built earlier still carry.
+inline std::vector<uint8_t> buildBvhFile(const ds::CollisionData& d, uint32_t meta_crc, uint32_t leaf_size = 4,
+                                         bool median = false) {
     const uint32_t n = d.triangle_count;
     std::vector<double> tmn(3 * size_t(n)), tmx(3 * size_t(n)), cen(3 * size_t(n));
     double gmn[3] = {1e300, 1e300, 1e300}, gmx[3] = {-1e300, -1e300, -1e300};
@@ -205,7 +208,8 @@ inline std::vector<uint8_t> buildBvhFile(const ds::CollisionData& d, uint32_t me
             if (cmx[k] - cmn[k] > cmx[axis] - cmn[axis]) axis = k;
         std::stable_sort(order.begin() + lo, order.begin() + hi,
                          [&](uint32_t x, uint32_t y) { return cen[3 * x + axis] < cen[3 * y + axis]; });
-        uint32_t mid = (lo + hi) / 2;
+        uint32_t mid = median ? (lo + hi) / 2
+                              : lo + ((count + leaf_size - 1) / leaf_size + 1) / 2 * leaf_size;  // leaf-aligned (bvh.py)
         build(lo, mid);
         uint32_t right = build(mid, hi);
         nodes[node].data = right;

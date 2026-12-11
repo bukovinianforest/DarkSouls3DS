@@ -18,6 +18,9 @@ def test_source_first_bonfire_and_shared_seam(tmp_path):
     assert data['bonfire']['proxy']==1010962
     assert data['bonfire']['event']==11010008
     assert data['bonfire']['flag']==11010976
+    parish=data['parish_bonfire']
+    assert (parish['object'],parish['proxy'],parish['flag'],parish['event'])==(1011964,1010964,11010960,11010008)
+    assert parish['checkpoint']['entity']==1012964
     assert data['counts']['characters']==174
     assert len(data['placements'])==174
     assert all(not row['supported'] for row in data['treasures'])

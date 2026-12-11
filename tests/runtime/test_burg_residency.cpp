@@ -190,7 +190,7 @@ public:
         s.reading=R.waking;
         size_t used=0;
         for(int u=0;u<R.count;++u) {
-            if(R.units[u].resident){const Pools p=unitPools(a,u);s.pools.normal+=p.normal;s.pools.linear+=p.linear;s.pools.texture+=p.texture;++s.awake;
+            if(R.units[u].resident){const Pools p=unitPools(a,u);s.pools.normal+=p.normal;s.pools.linear+=p.linear;s.pools.texture+=p.texture;s.awake+=!R.units[u].object;
                 s.resident+=p.total();used+=std::snprintf(s.list+used,sizeof(s.list)-used,"%s+",R.units[u].source->model);}
             else if(was[u]){++s.slept;s.pending+=unitBytes(a,u)-R.units[u].key_normal_bytes-R.units[u].key_linear_bytes;} // mesh + textures until beginFrame
         }
@@ -248,7 +248,7 @@ public:
             const Sample s=residencyStep(r,at);++rows;
             if(heap_model){modelRoom(a);const uint64_t free=a.residency.room_normal;lua_min_free=free<lua_min_free?free:lua_min_free;lua_zero_rows+=free<=(1u<<20);}
             wakes+=s.woken>=0;sleeps+=unsigned(s.slept);max_instances=a.world.count()>max_instances?a.world.count():max_instances;
-            const int held=s.awake+(s.reading>=0);assert(held<=limit);max_awake=held>max_awake?held:max_awake;
+            const int held=s.awake+(s.reading>=0 && !a.residency.units[s.reading].object);assert(held<=limit);max_awake=held>max_awake?held:max_awake;
             bool unseen=false,waiting=false;
             for(int u=0;u<a.residency.count;++u)if(!a.residency.units[u].resident && nearest(a,u,at,true)<kViewEnd) {
                 unseen=true;waiting|=u!=a.residency.waking;
@@ -295,7 +295,8 @@ public:
         auto& a=r.map_.actors;
         for(unsigned n=0;n<updates;++n){updateActorResidency(&a,&r.renderer,at,false);releaseResidencyGpu(&a,&r.renderer);}
     }
-    static int awake(const Actors& a){int n=0;for(int u=0;u<a.residency.count;++u)n+=a.residency.units[u].resident;return n;}
+    // Awake character units: an object unit (the Parish lift copy) takes no maxAwake slot.
+    static int awake(const Actors& a){int n=0;for(int u=0;u<a.residency.count;++u)n+=a.residency.units[u].resident && !a.residency.units[u].object;return n;}
     static int inReach(const Actors& a,const Vec3& p) {
         int n=0;for(int u=0;u<a.residency.count;++u)n+=nearest(a,u,p,true)<a.residency.units[u].source->load_radius;
         return n;

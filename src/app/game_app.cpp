@@ -36,7 +36,7 @@ bool GameApp::initialize() {
     loadConfig(&cfg);
     if(cfg.renderlab){
         u64 title=0;
-        if(R_FAILED(APT_GetProgramID(&title))||title!=0x000400000D53E100ULL||cfg.render_style.resolve().enabled()){
+        if(R_FAILED(APT_GetProgramID(&title))||title!=0x000400000D53E100ULL){
             printf("RenderLab requires isolated E100 Standard Full title\n");shutdown();return false;
         }
     }
@@ -162,7 +162,7 @@ bool GameApp::initialize() {
     // The early boot message precedes logger creation. Persist an explicit
     // rejection too, so an unarmed/manual run cannot masquerade as its driver.
     if(burg_input_rejected)logf("dev_burg_input rejected: requested=%d requires a registered mode and isolation/source-world guards; effective=0",requested_burg_input);
-    if (!renderer.init(cfg.color565,cfg.render_style.resolve(),cfg.source_tone)) {
+    if (!renderer.init(cfg.color565,cfg.source_tone)) {
         fatalScreen(&renderer, false, cfg, "GPU initialisation failed.", "citro3d could not create the render target.");
         shutdown();
         return false;
@@ -173,7 +173,7 @@ bool GameApp::initialize() {
     if(cfg.render_preset[0]){
         renderlab::Preset preset;
         const auto result=renderlab::loadPreset(cfg.render_preset,cfg.render_asset_id,&preset);
-        const bool applied=result.ok()&&!cfg.render_style.resolve().enabled()&&renderer.tuning().replace(preset);
+        const bool applied=result.ok()&&renderer.tuning().replace(preset);
         logf("render preset: %s applied=%u unknown_parameters=%u line=%u",renderlab::presetError(result.error),unsigned(applied),result.unknown,result.line);
     }
     C3D_FrameRate(cfg.fps);

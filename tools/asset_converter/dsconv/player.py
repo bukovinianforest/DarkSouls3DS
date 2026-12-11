@@ -340,6 +340,7 @@ def convert_player(game_root: Path, tables: dict, spec: tuple, out_dir: Path, te
         binders.mesh_display_bits = {f"{x['part']}:{x['mesh']}":x['bit'] for x in body_rows}
         binders.part_display_bits.update({a['part']:a['bit'] for a in report})
         import json
+        out_dir.mkdir(parents=True, exist_ok=True)  # a fresh conversion has no chars/c0000 yet
         (out_dir/'c0000-visibility.json').write_text(json.dumps(dict(armor=report,groups=body_groups,meshes=body_rows),indent=2)+'\n')
     else:
         # Keep the pre-existing fixed-outfit conversion contract for other

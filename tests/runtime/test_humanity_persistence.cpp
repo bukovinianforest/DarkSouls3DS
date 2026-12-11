@@ -6,6 +6,7 @@
 #include "gameplay/progression/save_queue.h"
 #include "gameplay/progression/save_location.h"
 #include "gameplay/progression/save_worker_3ds.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -38,12 +39,40 @@ static void kindling_and_estus(){
  const auto data=saved(p);const auto bytes=encoded(data);AsylumSaveData q;CHECK(AsylumSaveCodec::decode(bytes.data(),unsigned(bytes.size()),&q));ProgressionState loaded;CHECK(loaded.restore(q.progression));CHECK(loaded.bonfireLevel(1011962)==4&&loaded.bonfireLevel(1811960)==4&&loaded.bonfireLevel(1021960)==2&&loaded.humanity()==p.humanity()&&loaded.snapshot().loot_rng==p.snapshot().loot_rng);CHECK(encoded(q)==bytes);
  CHECK(p.loseSouls({1,0,0}));CHECK(b.perform(1021960,A::ReverseHollowing,p)==R::NoHumanity);CHECK(p.recoverSouls()==0&&p.humanity()>0&&!p.human());CHECK(p.setFlag(bonfire_source::kCurseFlag));rev=p.revision();CHECK(b.perform(1021960,A::ReverseHollowing,p)==R::Cursed&&p.revision()==rev);
 }
+// Undead Parish bonfire 1011964 (EMEVD 11010008 RegisterBonfire(11010960,1011964), SpawnPointEvent 1012964).
+static void parish_bonfire(){
+ CHECK(BonfireController::known(1011964)&&BonfireController::flagFor(1011964)==11010960&&BonfireController::spawnFor(1011964)==1012964);
+ CHECK(world_maps::checkpointMap(1012964)==world_maps::Burg);
+ auto p=prepared();CHECK(p.enterMap(world_maps::Burg));BonfireController b;
+ CHECK(p.bonfireLevel(1011964)==1&&!p.flag(11010960));
+ CHECK(b.interact(1011964,p)==BonfireController::Result::Rested);CHECK(p.flag(11010960)&&p.restedBonfire()==1011964&&!p.flag(11010976));
+ CHECK(b.interact(1011964,p)==BonfireController::Result::AlreadyRested);
+ CHECK(b.perform(1011964,A::ReverseHollowing,p)==R::Reversed);CHECK(b.perform(1011964,A::Kindle,p)==R::Kindled);
+ CHECK(p.bonfireLevel(1011964)==2&&p.bonfireLevel(1011962)==1&&p.estusCapacity()==10);
+ auto data=saved(p);data.checkpoint_entity=1012964;data.checkpoint_position={88.f,15.f,-106.f};
+ const auto bytes=encoded(data);AsylumSaveData q;CHECK(AsylumSaveCodec::decode(bytes.data(),unsigned(bytes.size()),&q));
+ CHECK(q.checkpoint_entity==1012964&&q.progression.version==17);
+ ProgressionState loaded;CHECK(loaded.restore(q.progression));CHECK(loaded.bonfireLevel(1011964)==2&&loaded.restedBonfire()==1011964&&loaded.flag(11010960));
+ CHECK(encoded(q)==bytes);
+}
 static void invalid_saves(){
  auto p=prepared();CHECK(p.enterMap(world_maps::Burg));CHECK(BonfireController().interact(1011962,p)==BonfireController::Result::Rested);CHECK(BonfireController().perform(1011962,A::ReverseHollowing,p)==R::Reversed);CHECK(BonfireController().perform(1011962,A::Kindle,p)==R::Kindled);auto data=saved(p);auto good=encoded(data);AsylumSaveData out;out.checkpoint_entity=98765;
- // Bonfire tail precedes the v10 equipment extension (43 bytes). Each corruption has a valid CRC.
- for(unsigned kind=0;kind<7;++kind){auto bad=good;const auto at=bad.size()-53;switch(kind){case 0:bad[at]=0;break;case 1:bad[at]=2;break;case 2:bad[at+1]^=1;break;case 3:bad[at+5]^=1;break;case 4:bad[at+9]=4;break;case 5:bad.pop_back();break;case 6:bad.push_back(0);break;}checksum(bad);CHECK(!AsylumSaveCodec::decode(bad.data(),unsigned(bad.size()),&out));CHECK(out.checkpoint_entity==98765);}
+ // Bonfire tail: count, then Burg and Parish map/object/level. Locate it by the Burg record
+ // instead of a fixed distance from the end (later envelopes keep appending fields).
+ // Each corruption has a valid CRC.
+ auto le=[](uint32_t v){return std::vector<uint8_t>{uint8_t(v),uint8_t(v>>8),uint8_t(v>>16),uint8_t(v>>24)};};
+ std::vector<uint8_t> burg=le(world_maps::bonfires[3].map),object=le(world_maps::bonfires[3].object);burg.insert(burg.end(),object.begin(),object.end());
+ const auto found=std::search(good.begin(),good.end(),burg.begin(),burg.end());CHECK(found!=good.end());
+ const size_t tail=size_t(found-good.begin())-1;CHECK(std::search(found+1,good.end(),burg.begin(),burg.end())==good.end());
+ for(unsigned kind=0;kind<10;++kind){auto bad=good;const auto at=tail;switch(kind){case 0:bad[at]=0;break;case 1:bad[at]=3;break;case 2:bad[at+1]^=1;break;case 3:bad[at+5]^=1;break;case 4:bad[at+9]=4;break;case 5:bad.pop_back();break;case 6:bad.push_back(0);break;
+  case 7:bad[at+10]^=1;break;case 8:bad[at+18]=1;break;case 9:std::copy(bad.begin()+at+1,bad.begin()+at+10,bad.begin()+at+10);break;}checksum(bad);CHECK(!AsylumSaveCodec::decode(bad.data(),unsigned(bad.size()),&out));CHECK(out.checkpoint_entity==98765);}
+ // The unlit Parish slot (1011964) is written with level 0 after the kindled Burg slot.
+ CHECK(good[tail]==2&&good[tail+9]==1&&good[tail+18]==0);
+ const auto parish=le(world_maps::bonfires[4].object);CHECK(std::equal(parish.begin(),parish.end(),good.begin()+tail+14));
  auto bad=good;bad.back()^=1;CHECK(!AsylumSaveCodec::decode(bad.data(),unsigned(bad.size()),&out));for(size_t n=0;n<good.size();++n)CHECK(!AsylumSaveCodec::decode(good.data(),unsigned(n),&out));
  auto snap=p.snapshot();snap.kindling[3]=4;CHECK(!p.restore(snap));snap.version=10;CHECK(p.restore(snap)&&p.bonfireLevel(1011962)==1);snap.version=13;CHECK(!p.restore(snap));
+ // Parish slot: kindling an unlit bonfire is invalid in v16; a v15 snapshot never carried the slot.
+ snap=p.snapshot();snap.kindling[4]=1;CHECK(!p.restore(snap));snap.version=15;CHECK(p.restore(snap)&&p.bonfireLevel(1011964)==1&&p.snapshot().kindling[4]==0);
  for(unsigned i=0;i<128;++i){CHECK(AsylumSaveCodec::decode(good.data(),unsigned(good.size()),&out));CHECK(encoded(out)==good);}
 }
 static void legacy(const char* path){AsylumSaveData d;CHECK(AsylumSaveCodec::loadFile(path,&d));ProgressionState p;CHECK(p.restore(d.progression));CHECK(p.souls()==91&&p.recovery().souls==2500&&p.humanity()==3);CHECK(p.stats().level==6&&p.bonfireLevel(1811960)==2&&p.bonfireLevel(1011962)==1&&p.quantity(500)==5&&p.flag(16));CHECK(p.weapon()==202000&&p.shield()==1452000);const auto b=encoded(d);CHECK(b[4]==10&&b[5]==0);AsylumSaveData n;CHECK(AsylumSaveCodec::decode(b.data(),unsigned(b.size()),&n));CHECK(encoded(n)==b);
@@ -64,4 +93,4 @@ static void workers(){
  ProgressionSaveWorker worker;CHECK(worker.start(file.c_str()));for(unsigned i=1;i<=64;++i){d.progression.souls=i;while(!worker.submit(d,i))std::this_thread::yield();}CHECK(worker.stop()&&worker.failures()==0&&worker.writtenRevision()==64);CHECK(AsylumSaveCodec::loadFile(file.c_str(),&backup)&&backup.progression.souls==64);CHECK(!worker.submit(d,65));
  ProgressionSaveQueue queue;CHECK(queue.init((std::string(temp)+"/missing/denied").c_str()));CHECK(queue.submit(d,1));CHECK(queue.serviceOne()&&queue.failures()==1&&queue.writtenRevision()==0);CHECK(AsylumSaveCodec::loadFile(file.c_str(),&backup)&&backup.progression.souls==64);std::filesystem::remove_all(temp);
 }
-int main(int argc,char**argv){death_and_humanity();kindling_and_estus();invalid_saves();workers();if(argc==2)legacy(argv[1]);else CHECK(false);std::printf("Humanity/death/kindling/save HOST: %u checks %u failures\n",checks,failures);return failures?1:0;}
+int main(int argc,char**argv){death_and_humanity();kindling_and_estus();parish_bonfire();invalid_saves();workers();if(argc==2)legacy(argv[1]);else CHECK(false);std::printf("Humanity/death/kindling/save HOST: %u checks %u failures\n",checks,failures);return failures?1:0;}

@@ -51,6 +51,7 @@ add_executable(ranged_gameplay_tests test_ranged.cpp
     ${SRC}/gameplay/character/character_controller.cpp
     ${SRC}/gameplay/character/player_items.cpp ${SRC}/gameplay/progression/player_effects.cpp
     ${SRC}/gameplay/combat/projectiles.cpp
+    ${SRC}/gameplay/props/breakable_system.cpp  # player_melee.h: blade sweep against breakable props
     ${SRC}/gameplay/progression/progression_state.cpp
     ${SRC}/gameplay/progression/asylum_events.cpp
     ${SRC}/gameplay/core/world_collision.cpp
@@ -174,3 +175,27 @@ target_include_directories(warrior_tests PRIVATE ${SRC})
 target_compile_options(warrior_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(warrior_tests PRIVATE -fsanitize=address,undefined)
+
+# Breakable props: atkObj/defense rule, contacts, queue, oriented boxes, sweeps, no allocation after init.
+add_executable(breakable_tests test_breakables.cpp
+    ${SRC}/gameplay/props/breakable_system.cpp ${SRC}/gameplay/props/debris_pool.cpp
+    ${SRC}/engine/assets/breakable_file.cpp ${SRC}/engine/assets/scene_file.cpp
+    ${SRC}/engine/collision/collision_world.cpp ${SRC}/engine/collision/collision_query.cpp
+    ${SRC}/engine/anim/character.cpp ${SRC}/engine/anim/animation.cpp ${SRC}/engine/anim/pose.cpp)
+target_include_directories(breakable_tests PRIVATE ${SRC})
+target_compile_options(breakable_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(breakable_tests PRIVATE -fsanitize=address,undefined -Wl,--wrap=malloc)
+
+# Rider and camera carried with a moving vertical door part (lift platform).
+add_executable(platform_carry_tests test_platform_carry.cpp
+    ${SRC}/gameplay/character/character_controller.cpp
+    ${SRC}/gameplay/camera/third_person_camera.cpp
+    ${SRC}/gameplay/core/world_collision.cpp
+    ${SRC}/engine/collision/collision_world.cpp
+    ${SRC}/engine/collision/collision_query.cpp
+    ${SRC}/engine/assets/scene_file.cpp)
+target_include_directories(platform_carry_tests PRIVATE ${SRC})
+target_compile_options(platform_carry_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(platform_carry_tests PRIVATE -fsanitize=address,undefined)

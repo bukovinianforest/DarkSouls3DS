@@ -51,7 +51,11 @@ FogCurve distanceFogCurve(const FogCurve& source);
 // `source` plus an opaque ramp from the clear foreground (18 m, as distanceFogCurve) to `fog_far`.
 // Only valid when the frame is cleared to the fog colour and the sky/far background is not drawn;
 // then nothing beyond fog_far differs from the backdrop.
-FogCurve fogWallCurve(const FogCurve& source, float fog_far);
+// `clear` in (0, fog_far) starts the ramp there instead: a source cinematic filming a subject beyond
+// the gameplay wall (owner 2026-12-09: the wall moves past the subject in cutscenes only).
+FogCurve fogWallCurve(const FogCurve& source, float fog_far, float clear = 0.0f);
+// Where fogWallCurve's ramp starts for `fog_far` without a `clear` distance.
+float fogWallClearDistance(float fog_far);
 
 // Geometry appears by distance from the camera, fog thickens by view depth. A point `d` away in a
 // corner of the screen is only d * fogEdgeDepthFactor deep, so fog that hides the far edge on the

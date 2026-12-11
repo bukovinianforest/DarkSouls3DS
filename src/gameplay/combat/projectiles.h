@@ -27,12 +27,27 @@ struct ProjectileSpec {
     // Bullet with the lure SpEffect, lives `lure` seconds where the carrier ended on the map
     // or its life (launchConditionType 255). 0: an ordinary projectile.
     float lure=0;
+    // AtkParam row (AtkParam_Pc of a player shot, AtkParam_Npc of an NPC shot) that decides what the shot
+    // does to a breakable prop where it stops on the map. 0: use source_attack.
+    uint32_t impact_attack=0;
+};
+// Where a shot stopped on the map, or where a bomb detonated: the input of the breakable props. Filled by
+// ProjectilePool::update, drained by takeWorldImpacts.
+struct WorldImpact {
+    static constexpr uint16_t kNoPart=0xFFFF;  // detonated on a body, no map part involved
+    uint16_t part=kNoPart;                     // original MSB collision part the shot stopped at
+    int attacker=-1;                           // CombatWorld owner of the shot: the player's combatant (AtkParam_Pc rows) or an NPC (AtkParam_Npc)
+    uint32_t atk_param=0;                      // impact_attack, else source_attack
+    float blast_radius=0;                      // > 0: the shot detonates here (Bullet blast sphere)
+    Vec3 point{},direction{};                  // contact point, unit heading of the shot
 };
 // Fixed pool. Uses the existing CombatWorld sweep and CollisionQuery sphere sweep. No renderer or
 // input ownership. Ballistic integration/aiming are documented approximations of BulletParam.
 class ProjectilePool {
 public:
     static constexpr unsigned kCapacity=8;
+    // World impacts waiting for takeWorldImpacts (fixed ring, no allocation).
+    static constexpr unsigned kImpactCapacity=16;
     // Must match CombatWorld's event capacity in the gameplay integration: choose
     // contacts from a complete batch, never from actor-order-dependent chunks.
     static constexpr unsigned kHitBatchCapacity=32;
@@ -67,6 +82,10 @@ public:
     // Recheck at delivery: earlier events in the same batch can kill the owner.
     bool liveOwner(const CombatWorld& combat,const HitEvent& hit) const;
     void reset(CombatWorld& combat);
+    // Moves up to `capacity` impacts, oldest first, into `out` and returns the count. A full ring drops
+    // its oldest impact for a new one (droppedImpacts counts them), so call it every frame.
+    uint32_t takeWorldImpacts(WorldImpact* out,uint32_t capacity);
+    uint32_t droppedImpacts()const{return dropped_impacts_;}
     const Shot* shotForSwing(int swing) const;
     const Shot* shots() const {return shots_;}
     // The newest live lure (smallest age), or nullptr.
@@ -87,10 +106,13 @@ private:
     void detonate(Shot& shot,CombatWorld& combat);
     void advanceChain(Shot& shot,CombatWorld& combat,const CollisionQuery& collision,float h);
     void nextLink(Shot& shot,const CollisionHit* wall);
+    void noteImpact(const Shot& shot,const CollisionHit* wall,bool blast);
     Shot shots_[kCapacity];
     uint32_t spawned_=0,world_hits_=0,body_hits_=0,rejected_=0;
     uint32_t suppressed_contacts_=0,invalid_hit_batches_=0;
     uint32_t detonations_=0,occluded_blast_=0,chain_links_=0,lures_=0;
     const CollisionQuery* collision_=nullptr;
+    WorldImpact impacts_[kImpactCapacity];
+    uint32_t impact_first_=0,impact_count_=0,dropped_impacts_=0;
 };
 } // namespace ds::gameplay

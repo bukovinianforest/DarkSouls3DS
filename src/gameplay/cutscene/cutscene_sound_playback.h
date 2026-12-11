@@ -14,6 +14,7 @@ public:
     bool load(const char* path);
     bool loadData(const uint8_t* data, size_t size);
     void reset();
+    void clear() { cues_.clear(); reset(); }  // no cues; keeps the capacity (no allocation)
     uint32_t update(uint32_t cut_id, float local_time, const Vec3& listener, AudioSystem* audio);
     uint32_t cueCount() const { return static_cast<uint32_t>(cues_.size()); }
 

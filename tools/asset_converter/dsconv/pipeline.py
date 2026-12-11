@@ -726,6 +726,10 @@ def convert_map(opts: Options) -> dict:
             fevs = [f"frpg_{map_id[:3]}"] + [f"frpg_{m}" for m in sorted(char_models)]
             if cutscene_audio_data is not None:
                 fevs.append("frpg_p180101")
+            if map_id == "m10_01_00_00":
+                # EMEVD 11015170 PlaySoundEffect: the Parish bell (runtime parish_bell.cpp).
+                from .gameplay.bell_gargoyles import SOUNDS as BELL_SOUNDS
+                tae |= BELL_SOUNDS
             # Source bomb FXR sound is not a TAE cue; the hand swing is TAE128.
             if (chars_root/'c0000/c0000.dsa').exists():tae |= {(5,6900),(1,5300)}
             fevs.append("frpg_main")

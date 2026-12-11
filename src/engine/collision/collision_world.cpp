@@ -11,15 +11,23 @@ bool CollisionWorld::init(const CollisionData* data) {
     shutdown();
     if (!data || !data->info) return false;
     stamps_ = static_cast<uint32_t*>(calloc(data->triangle_count ? data->triangle_count : 1, sizeof(uint32_t)));
-    if (!stamps_) return false;
+    removed_ = static_cast<uint8_t*>(calloc(data->part_count ? data->part_count : 1, 1));
+    if (!stamps_ || !removed_) {
+        free(stamps_);
+        free(removed_);
+        stamps_ = nullptr;
+        removed_ = nullptr;
+        return false;
+    }
     data_ = data;
     stamp_ = 0;
     return true;
 }
 
 void CollisionWorld::shutdown() {
-    if (vertical_part_ != UINT32_MAX) setVerticalOffset(vertical_part_, 0);
-    vertical_part_ = UINT32_MAX; vertical_offset_ = 0;
+    for (uint32_t i = 0; i < vertical_count_; ++i) setVerticalOffset(vertical_parts_[i], 0);
+    for (uint32_t i = 0; i < kMaxVerticalParts; ++i) { vertical_parts_[i] = UINT32_MAX; vertical_offsets_[i] = 0; }
+    vertical_count_ = 0;
     if (disabled_ && data_) {
         for (uint32_t p = 0; p < data_->part_count; p++)
             if (disabled_[p]) setPartEnabled(p, true);  // leave the data as it was loaded
@@ -37,6 +45,8 @@ void CollisionWorld::shutdown() {
     owner_ = nullptr;
     free(stamps_);
     stamps_ = nullptr;
+    free(removed_);
+    removed_ = nullptr;
     data_ = nullptr;
 }
 
@@ -45,7 +55,7 @@ uint32_t CollisionWorld::partFlags(uint32_t part) const {
 }
 
 bool CollisionWorld::partEnabled(uint32_t part) const {
-    return data_ && part < data_->part_count && !(disabled_ && disabled_[part]);
+    return data_ && part < data_->part_count && !(disabled_ && disabled_[part]) && !partRemoved(part);
 }
 
 // Vertex index range of `part` and whether the part owns every vertex in it (ranges and owners for
@@ -90,6 +100,60 @@ bool CollisionWorld::partVertexRange(uint32_t part, uint32_t* first, uint32_t* l
     return true;
 }
 
+// Vertex range of a part that owns it exclusively, without allocating when the ownership table
+// has not been built (one pass over the triangles instead).
+bool CollisionWorld::removalRange(uint32_t part, uint32_t* first, uint32_t* last) {
+    if (range_first_) return partVertexRange(part, first, last);
+    const CollisionData& d = *data_;
+    uint32_t lo = 0xFFFFFFFFu, hi = 0;
+    for (uint32_t t = 0; t < d.triangle_count; t++) {
+        if (d.triangles[t].part != part) continue;
+        for (int k = 0; k < 3; k++) {
+            const uint32_t v = d.triangles[t].v[k];
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+        }
+    }
+    if (lo == 0xFFFFFFFFu) return false;
+    for (uint32_t t = 0; t < d.triangle_count; t++) {
+        if (d.triangles[t].part == part) continue;
+        for (int k = 0; k < 3; k++) {
+            const uint32_t v = d.triangles[t].v[k];
+            if (v >= lo && v <= hi) return false;
+        }
+    }
+    *first = lo;
+    *last = hi;
+    return true;
+}
+
+bool CollisionWorld::preparePartRemoval(uint32_t part) {
+    uint32_t first, last;
+    return data_ && part < data_->part_count && (partRemoved(part) || partVertexRange(part, &first, &last));
+}
+
+bool CollisionWorld::removePart(uint32_t part) {
+    if (!data_ || part >= data_->part_count || verticalSlot(part) >= 0) return false;
+    if (removed_[part]) return true;
+    uint32_t first, last;
+    if (!removalRange(part, &first, &last)) return false;
+    const bool moved = disabled_ && disabled_[part];  // setPartEnabled(false) already moved the vertices
+    if (disabled_) {
+        free(disabled_[part]);
+        disabled_[part] = nullptr;
+    }
+    if (prepared_) {
+        free(prepared_[part]);
+        prepared_[part] = nullptr;
+    }
+    if (!moved) {
+        float* v = const_cast<float*>(data_->vertices);
+        for (size_t i = 3 * size_t(first) + 1; i < 3 * size_t(last) + 3; i += 3) v[i] -= 100000.0f;
+    }
+    removed_[part] = 1;
+    return true;
+}
+
 bool CollisionWorld::preparePartDisable(uint32_t part) {
     if (!data_ || part >= data_->part_count) return false;
     if (!partEnabled(part) || (prepared_ && prepared_[part])) return true;
@@ -125,31 +189,47 @@ bool CollisionWorld::coversVerticalTravel(const CollisionBvh& bvh,uint32_t part,
     return found;
 }
 
+int CollisionWorld::verticalSlot(uint32_t part) const {
+    for (uint32_t i = 0; i < vertical_count_; ++i)
+        if (vertical_parts_[i] == part) return int(i);
+    return -1;
+}
+
 bool CollisionWorld::bindVerticalPart(uint32_t part) {
-    if (vertical_part_ != UINT32_MAX) return part == vertical_part_;
+    if (verticalSlot(part) >= 0) return true;
+    if (vertical_count_ >= kMaxVerticalParts) return false;
     if (!(partFlags(part) & dsf::kCollPartDoor) || !setPartEnabled(part, true) || !preparePartDisable(part))
         return false;
     const uint32_t lo = range_first_[part], hi = range_last_[part];
     std::memcpy(prepared_[part], data_->vertices + size_t(lo)*3, sizeof(float)*3*(hi-lo+1));
-    vertical_part_ = part;
+    vertical_parts_[vertical_count_] = part;
+    vertical_offsets_[vertical_count_] = 0;
+    ++vertical_count_;
     return true;
 }
 
+float CollisionWorld::verticalOffset(uint32_t part) const {
+    const int slot = verticalSlot(part);
+    return slot < 0 ? 0.f : vertical_offsets_[slot];
+}
+
 bool CollisionWorld::setVerticalOffset(uint32_t part, float y) {
-    if (part == UINT32_MAX || part != vertical_part_ || !ds::isFinite(y)) return false;
-    if (y == vertical_offset_) return true;
+    const int slot = verticalSlot(part);
+    if (slot < 0 || !ds::isFinite(y)) return false;
+    if (y == vertical_offsets_[slot]) return true;
     const uint32_t lo = range_first_[part], hi = range_last_[part];
     auto* v = const_cast<float*>(data_->vertices);
     for (uint32_t i = lo; i <= hi; ++i) {
         if (owner_[i] == part) v[size_t(i)*3+1] = prepared_[part][size_t(i-lo)*3+1] + y;
     }
-    vertical_offset_ = y;
+    vertical_offsets_[slot] = y;
     return true;
 }
 
 bool CollisionWorld::setPartEnabled(uint32_t part, bool enabled) {
-    if (!enabled && part == vertical_part_) return false;
+    if (!enabled && verticalSlot(part) >= 0) return false;
     if (!data_ || part >= data_->part_count) return false;
+    if (partRemoved(part)) return !enabled;  // gone for good
     if (enabled == partEnabled(part)) return true;
     uint32_t first, last;
     if (!partVertexRange(part, &first, &last)) return false;
@@ -171,7 +251,11 @@ bool CollisionWorld::setPartEnabled(uint32_t part, bool enabled) {
         disabled_[part] = keep;
     } else {
         memcpy(v, disabled_[part], sizeof(float) * n);
-        free(disabled_[part]);
+        // Keep the backup for the next disable when the part has a reservation slot (the reservation
+        // table exists and the slot is free): a part prepared at load never allocates again. The
+        // buffer is released by removePart or shutdown. Otherwise free it as before.
+        if (prepared_ && !prepared_[part]) prepared_[part] = disabled_[part];
+        else free(disabled_[part]);
         disabled_[part] = nullptr;
     }
     return true;

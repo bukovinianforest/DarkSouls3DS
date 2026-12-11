@@ -1,0 +1,665 @@
+"""The production recipe: which converter runs, with which arguments, in which order.
+
+Arguments are the ones recorded for the production r4 bundle (cd7aa19fe2ffa360) where a record
+exists. See docs/ASSET_RECIPE.md for the provenance of every step and the parts of the production
+bundle that have no tracked producer yet.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+from .asset_recipe import CONVERTER, ROOT, Step, StepBlocked, StepContext
+from .platform_utils import BuildError, remove_tree
+
+APP = "low/sdmc/3ds/DarkSouls3DS"
+ASYLUM, BURG, FIRELINK = "m18_01_00_00", "m10_01_00_00", "m10_02_00_00"
+MAPS = (ASYLUM, BURG, FIRELINK)
+
+
+def _csv(values) -> str:  # noqa: ANN001
+    return ",".join(str(v) for v in values)
+
+
+# ------------------------------------------------------------------------------------ base maps
+ASYLUM_CLIPS = (0, 200, 201, 202, 203, 500, 701, 702, 703, 2000, 2004, 2200, 3000, 3001, 3002, 3003, 3004,
+                3005, 3006, 3007, 3008, 7000, 7001, 7110, 9000, 9005, 9006, 9008, 9010, 13000, 13001, 13002,
+                13003, 13004, 13005, 13006, 23000, 23001, 10000, 10200, 10201, 10202, 10203, 10500, 10701,
+                10702, 10703, 12000, 12004, 12200)
+ASYLUM_CLIPS_FOR = {
+    "c2550": (0, 200, 201, 202, 203, 500, 701, 702, 703, 2000, 2004, 2200, 3009, 3200, 3210, 3220, 9910, 13000,
+              13001, 13002, 13003, 13004, 13005),
+    "c2232": (0, 200, 201, 202, 203, 500, 602, 603, 604, 605, 701, 2200, 2250, 3000, 3001, 3002, 3003, 3004,
+              3005, 3006, 3007, 3008, 3010, 3011, 3012, 3013, 3014, 3020, 3021, 3022, 3023, 9000, 9060),
+}
+BASE_ARGS = {
+    # scripts/convert_gameplay_assets.sh (the Asylum gameplay set)
+    ASYLUM: ["--object-collision", "--player", "knight", "--sound", "--characters", "c2232,c2500,c2550",
+             "--char-combat", "c2232", "--char-combat-variation", "c2550=25500",
+             "--char-combat-variation", "c2500=25000",
+             *[x for model, clips in ASYLUM_CLIPS_FOR.items() for x in ("--char-anims-for", f"{model}={_csv(clips)}")],
+             "--char-anims", _csv(ASYLUM_CLIPS)],
+    # first Firelink conversion (milestone 6 REPRODUCE.md)
+    FIRELINK: ["--object-collision", "--characters", "c2750", "--char-anims", "0,7000,7001,7002,7003",
+               "--player", "", "--sound"],
+    # first Undead Burg conversion (milestone 71 commands.md)
+    BURG: ["--no-markers", "--characters", "", "--player", "", "--object-collision",
+           "--texture-area", "m12", "--texture-area", "m15"],
+}
+
+
+# Production converted the Asylum and Firelink before commit a135a08 (2026-11-15) raised cutout textures
+# (alpha-tested map materials) to Profile.cutout_min = 64 px; ports/convert_map.py keeps that rule for them.
+CUTOUT_MIN = {ASYLUM: 0, FIRELINK: 0}
+# Production's Asylum and Firelink scenes kept the far-LOD rule from before commit 991e798 (2026-11-22): its
+# 2026-12-03 seam pass converted both with geometry._has_uv_seams forced to False. With the current rule
+# LOD1 is ~87 % of LOD0 and the Asylum preload runs out of linear memory (Azahar run 2026-12-09).
+FAR_LOD_WITHOUT_UV_SEAMS = {ASYLUM, FIRELINK}
+
+
+def base_map(map_id: str) -> Step:
+    cutout = CUTOUT_MIN.get(map_id)
+
+    def run(ctx: StepContext) -> None:
+        out = ctx.scratch("convert")
+        args = ("--game-dir", ctx.game, "--map", map_id, "--quality", "low", *BASE_ARGS[map_id], "--out", out,
+                "--cache", ctx.root.parent.parent / "cache" / map_id, "--jobs", ctx.jobs)
+        if cutout is None:
+            ctx.script(CONVERTER / "convert.py", *args, what=f"convert {map_id}")
+        else:
+            far = ("--far-lod-without-uv-seams",) if map_id in FAR_LOD_WITHOUT_UV_SEAMS else ()
+            ctx.module("build_system.ports.convert_map", "--cutout-min", cutout, *far, *args, what=f"convert {map_id}")
+        report = json.loads((out / "low" / "reports" / f"{map_id}.report.json").read_text(encoding="utf-8"))
+        failed = [w for w in _warnings(report) if " failed: " in w]
+        if failed:
+            raise BuildError(f"convert {map_id}: part of the conversion failed:\n  " + "\n  ".join(failed[:10]))
+        ctx.take_tree(out / APP / "maps" / map_id, f"maps/{map_id}")
+
+    params = {"args": BASE_ARGS[map_id]}
+    if cutout is not None:
+        params.update(cutout_min=cutout, port=_file_digest(PORTS / "convert_map.py"),
+                      far_lod_without_uv_seams=map_id in FAR_LOD_WITHOUT_UV_SEAMS)
+    return Step(f"map-{map_id}", 5, run, params=params, group="base-maps", weight=4,
+                description=f"convert.py {map_id} (geometry, textures, collision, objects, characters, sound)")
+
+
+def _warnings(report: dict) -> list[str]:
+    found = []
+
+    def walk(node) -> None:  # noqa: ANN001
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "warnings" and isinstance(value, list):
+                    found.extend(str(v) for v in value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(report)
+    return found
+
+
+# ------------------------------------------------------------------------------------ map companions
+def asylum_lighting(ctx: StepContext) -> None:
+    # milestone 64 (stage_final_assets.py): lighting_converter --bonfire-visuals for the Asylum and Firelink
+    out = ctx.map_overlay(ASYLUM)
+    ctx.module("dsconv.lighting_converter", "--game-dir", ctx.game, "--map", ASYLUM, "--out", out,
+               "--scene", ctx.map_dataset(ASYLUM) / "scene.dsm", "--collision", ctx.map_dataset(ASYLUM) / "collision.dsc",
+               "--bonfire-visuals", "--tex3ds", ctx.tex3ds, "--texture-cache", ctx.scratch("cache"))
+
+
+def asylum_water(ctx: StepContext) -> None:
+    ctx.module("dsconv.water", "--game-dir", ctx.game, "--map", ASYLUM, "--out", ctx.map_overlay(ASYLUM),
+               "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("cache"))
+
+
+def asylum_cutscene(ctx: StepContext) -> None:
+    ctx.module("dsconv.cutscene_actor", "--game-dir", ctx.game, "--complete", "--out", ctx.map_overlay(ASYLUM))
+
+
+def asylum_kick(ctx: StepContext) -> None:
+    # The Asylum c2500/c2550 kick-receiving clips production appended in RC phase 2.2 (2026-11-19).
+    _port_tree(ctx, "asylum_kick", "--game", ctx.game, "--bundle", ctx.dataset, "--cache", ctx.scratch("cache"),
+               "--tex3ds", ctx.tex3ds)
+
+
+def burg_lighting(ctx: StepContext) -> None:
+    # milestone 71: lighting_converter --map m10_01_00_00 --bonfire-visuals
+    data = ctx.map_dataset(BURG)
+    ctx.module("dsconv.lighting_converter", "--game-dir", ctx.game, "--map", BURG, "--out", ctx.map_overlay(BURG),
+               "--scene", data / "scene.dsm", "--collision", data / "collision.dsc", "--bonfire-visuals",
+               "--tex3ds", ctx.tex3ds, "--texture-cache", ctx.scratch("cache"))
+
+
+def firelink(ctx: StepContext) -> None:
+    # milestone 6: gameplay.firelink --map-dir <m10_02> --asylum-map <m18> (edits the map in place)
+    work = ctx.copy_of(f"maps/{FIRELINK}")
+    ctx.module("dsconv.gameplay.firelink", "--game-dir", ctx.game, "--out", ctx.scratch("source"),
+               "--header", ctx.headers / "firelink_source_tables.h", "--map-dir", work,
+               "--asylum-map", ctx.map_dataset(ASYLUM), "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+    ctx.take_changed(work, f"maps/{FIRELINK}")
+
+
+def firelink_bonfire(ctx: StepContext) -> None:
+    # milestone 64 (stage_final_assets.py) re-ran the lighting converter on the Firelink map with bonfire visuals
+    data = ctx.map_dataset(FIRELINK)
+    ctx.module("dsconv.lighting_converter", "--game-dir", ctx.game, "--map", FIRELINK, "--out", ctx.map_overlay(FIRELINK),
+               "--scene", data / "scene.dsm", "--collision", data / "collision.dsc", "--bonfire-visuals",
+               "--tex3ds", ctx.tex3ds, "--texture-cache", ctx.scratch("cache"))
+
+
+def firelink_lift(ctx: StepContext) -> None:
+    # The Firelink-Parish lift o1460 (dsconv.gameplay.firelink_lift): the animated object and its split collision
+    # in m10_02, the posed copy in m10_01 (objs/o1460, no collision), the top doorway floor strips and rebuilt BVHs
+    # in m10_02 and m10_01, and firelink_lift_source.h.
+    # parish-gate re-sweeps the m10_01 BVH written here; breakables re-sweeps both after appending its parts.
+    out = ctx.root / "lift"
+    if out.exists():
+        remove_tree(out)
+    ctx.module("dsconv.gameplay.firelink_lift", "--game", ctx.game, "--bundle-maps", ctx.dataset / "maps",
+               "--output", out / "maps", "--header", ctx.headers / "firelink_lift_source.h",
+               "--report", ctx.root / "firelink_lift.json", "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+    ctx.take_tree(out / "maps", "maps")
+
+
+def bombs(ctx: StepContext) -> None:
+    out = ctx.scratch("bombs")
+    ctx.module("dsconv.bomb_visuals", ctx.game, out, "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("cache"))
+    for map_id in MAPS:
+        for path in [out / "bombs.bfx", *sorted(out.glob("bomb_*.t3x"))]:
+            ctx.take(path, f"maps/{map_id}/{path.name}")
+
+
+def fog_gates(map_id: str) -> Step:
+    def run(ctx: StepContext) -> None:
+        out = ctx.scratch("fog")
+        ctx.module("dsconv.fog_gates", ctx.game, out, "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("cache"),
+                   "--map", map_id)
+        for path in [out / "fog_gates.fgx", *sorted(out.glob("fog_*.t3x"))]:
+            ctx.take(path, f"maps/{map_id}/{path.name}")
+        if map_id == ASYLUM and (out / "fog_veil_source_tables.h").is_file():
+            ctx.headers.mkdir(parents=True, exist_ok=True)
+            (ctx.headers / "fog_veil_source_tables.h").write_bytes((out / "fog_veil_source_tables.h").read_bytes())
+
+    return Step(f"fog-gates-{map_id}", 5, run, params={"map": map_id}, group="fog", description=f"fog gates ({map_id})")
+
+
+# ------------------------------------------------------------------------------------ Undead Burg and Parish
+BUNDLE_TOPS = ("maps", "ui", "ai", "camera", "dialogue")
+
+
+def take_bundle_files(ctx: StepContext, tree: Path) -> int:
+    """Files a module wrote in bundle layout (maps/..., ui/...) next to its own reports and caches."""
+    count = 0
+    for top in BUNDLE_TOPS:
+        if (tree / top).is_dir():
+            count += ctx.take_tree(tree / top, top)
+    if count == 0:
+        raise BuildError(f"{ctx.step.name}: no bundle files under {tree}")
+    return count
+
+
+def burg_encounters(ctx: StepContext) -> None:
+    work = ctx.copy_of(f"maps/{BURG}")
+    ctx.module("dsconv.gameplay.burg_encounters", "--game-dir", ctx.game, "--out", ctx.scratch("source"),
+               "--header", ctx.headers / "burg_encounter_tables.h", "--map-dir", work,
+               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+    ctx.take_changed(work, f"maps/{BURG}")
+
+
+def taurus(ctx: StepContext) -> None:
+    work = ctx.copy_of(f"maps/{BURG}")
+    ctx.module("dsconv.gameplay.taurus", "--game", ctx.game, "--out", ctx.scratch("source"),
+               "--header", ctx.headers / "taurus_source_tables.h", "--map-dir", work,
+               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+    ctx.take_changed(work, f"maps/{BURG}")
+
+
+def burg_alley(ctx: StepContext) -> None:
+    # milestone 74-c11 (converter_checks.sh): burg_alley --baseline-map-dir <Burg>. Production kept only the door
+    # object o1318 from it; its surface textures are copied from the baseline map's own o1318.
+    out = ctx.scratch("alley")
+    ctx.module("dsconv.gameplay.burg_alley", "--game-dir", ctx.game, "--out", out, "--cache", ctx.scratch("cache"),
+               "--tex3ds", ctx.tex3ds, "--header", ctx.headers / "burg_ambush_source_tables.h",
+               "--baseline-map-dir", ctx.map_dataset(BURG))
+    ctx.take_tree(out / f"maps/{BURG}/objs/o1318", f"maps/{BURG}/objs/o1318")
+
+
+def solaire(ctx: StepContext) -> None:
+    out = ctx.scratch("solaire")
+    ctx.module("dsconv.gameplay.solaire", "--game-dir", ctx.game, "--out", out, "--cache", ctx.scratch("cache"),
+               "--tex3ds", ctx.tex3ds)
+    ctx.take_tree(out / "chars" / "n6001", f"maps/{BURG}/chars/n6001", skip=lambda p: p.suffix in (".h", ".json"))
+    for name in ("solaire.odlg", "dialogue_voice.dsb"):
+        ctx.take(out / name, f"maps/{BURG}/{name}")
+    (ctx.headers / "solaire_source_tables.h").write_bytes((out / "solaire_source_tables.h").read_bytes())
+
+
+def hellkite(ctx: StepContext) -> None:
+    out = ctx.scratch("hellkite")
+    ctx.module("dsconv.gameplay.hellkite", "--game", ctx.game, "--out", out, "--cache", ctx.scratch("cache"),
+               "--tex3ds", ctx.tex3ds, "--baseline", ctx.dataset)
+    # c1201 is the bridge model this module also converts (production took it from the same run).
+    for model in ("c3430", "c2550", "c1201"):
+        if (out / "chars" / model).is_dir():
+            ctx.take_tree(out / "chars" / model, f"maps/{BURG}/chars/{model}",
+                          skip=lambda p: p.suffix in (".h", ".json"))
+
+
+def burg_cells(ctx: StepContext) -> None:
+    # docs/gameplay/BRIDGE_STREAMING_STABILITY.md: oversized non-background cells split at existing chunk
+    # boundaries (bundle 0ed960687c84ec74 -> 6917875011c452dc, 749 -> 2151 cells in production).
+    out = ctx.scratch("cells")
+    try:
+        ctx.module("dsconv.streaming_cells", ctx.map_dataset(BURG) / "scene.dsm", out / "scene.dsm",
+                   "--max-blob-bytes", 920672, "--per-chunk", "--report", out / "report.json")
+    except BuildError as error:
+        # The repacker splits only at chunk boundaries and refuses a chunk larger than the cap.
+        if "exceeds cap" not in str(error):
+            raise
+        raise StepBlocked("the Burg conversion has a chunk larger than the production cap of 920672 bytes "
+                          "(" + str(error).rsplit("ValueError: ", 1)[-1].splitlines()[0] + ")") from None
+    ctx.take(out / "scene.dsm", f"maps/{BURG}/scene.dsm")
+
+
+def parish_garrison(parts: str) -> Callable[[StepContext], None]:
+    def run(ctx: StepContext) -> None:
+        # burg_encounters places the Parish instances itself since the church commit; production ran it
+        # earlier and added them with this step. Instance names are null-padded INST rows of the DSA.
+        first = {"garrison": b"c2500_0034\0", "church": b"c2500_0002\0"}[parts]
+        if first in (ctx.map_dataset(BURG) / "chars" / "c2500" / "c2500.dsa").read_bytes():
+            raise StepBlocked(f"burg-encounters already placed the Parish {parts} instances; this step's "
+                              "animation additions have no producer in that case")
+        out = ctx.root / "garrison"
+        ctx.module("dsconv.gameplay.parish_garrison", "--game", ctx.game, "--base", ctx.dataset, "--out", out,
+                   "--work", ctx.scratch("work"), "--tex3ds", ctx.tex3ds, "--parts", parts)
+        take_bundle_files(ctx, out)
+
+    return run
+
+
+def parish_player(ctx: StepContext) -> None:
+    out = ctx.root / "player"
+    ctx.module("dsconv.gameplay.parish_player", "--game", ctx.game, "--base", ctx.dataset, "--output", out,
+               "--tex3ds", ctx.tex3ds)
+    take_bundle_files(ctx, out)
+
+
+def parish_gate(ctx: StepContext) -> None:
+    out = ctx.root / "gate"
+    ctx.module("dsconv.gameplay.parish_gate", "--game", ctx.game, "--parent-map", ctx.map_dataset(BURG),
+               "--output", out, "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+    ctx.take_tree(out, f"maps/{BURG}", skip=lambda p: p.suffix in (".h", ".json"))
+
+
+def parish_special(ctx: StepContext) -> None:
+    out = ctx.scratch("special")
+    ctx.module("dsconv.gameplay.parish_special", "--game", ctx.game, "--out", out,
+               "--header", ctx.headers / "parish_special_tables.h", "--map-dir", ctx.scratch("map"),
+               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+    for model in ("c2560", "c2570", "c2793", "c3460"):
+        ctx.take_tree(ctx.root / "map" / "chars" / model, f"maps/{BURG}/chars/{model}",
+                      skip=lambda p: p.suffix in (".h", ".json"))
+
+
+def bell_gargoyles(ctx: StepContext) -> None:
+    out = ctx.scratch("gargoyles")
+    ctx.module("dsconv.gameplay.bell_gargoyles", "--game", ctx.game, "--out", out,
+               "--header", ctx.headers / "bell_gargoyle_source_tables.h",
+               "--fog-header", ctx.headers / "bell_gargoyle_fog_source.h",
+               "--bell-header", ctx.headers / "parish_bell_source.h", "--map-dir", ctx.scratch("map"),
+               "--bell-cutscene", ctx.scratch("bell-cutscene"),
+               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+    ctx.take_tree(ctx.root / "map" / "chars" / "c5350", f"maps/{BURG}/chars/c5350",
+                  skip=lambda p: p.suffix in (".h", ".json"))
+    # Cutscene 100100: camera, player/bell poses and the cinematic bell o1303 (CrowTransfer).
+    ctx.take_tree(ctx.root / "bell-cutscene", f"maps/{BURG}", skip=lambda p: p.suffix in (".h", ".json"))
+
+
+# ------------------------------------------------------------------------------------ player resources
+PLAYER = tuple(f"maps/{m}/chars/c0000/c0000.dsa" for m in MAPS)
+PORTS = Path(__file__).resolve().parent / "ports"
+PLAYER_ORDER = PORTS / "player_clip_order.json"
+
+
+def _file_digest(path: Path) -> str:
+    # Port modules live outside CODE_DIRS: their digest in the step's params keys that step alone.
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def player_base(ctx: StepContext) -> None:
+    out = ctx.root / "player"
+    if out.exists():
+        remove_tree(out)
+    ctx.module("build_system.ports.player_base", "--game", ctx.game, "--order", PLAYER_ORDER, "--out", out,
+               "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("cache"), "--jobs", ctx.jobs)
+    # Production copied the Asylum player into Firelink and the Burg: every map gets the same files.
+    for map_id in MAPS:
+        ctx.take_changed(out / map_id, f"maps/{map_id}/chars/c0000")
+
+
+def single_bundle(out: Path) -> Path:
+    """Bundle-assembly modules write <out>/<dataset id>/ (or <out>/assets/) next to their reports."""
+    found = [d for d in sorted(out.iterdir()) if d.is_dir() and (d / "maps").is_dir()]
+    if len(found) != 1:
+        raise BuildError(f"expected one assembled bundle in {out}, found {[d.name for d in found]}")
+    return found[0]
+
+
+def trade_death(ctx: StepContext) -> None:
+    out = ctx.root / "bundle"
+    ctx.module("dsconv.trade_death", "--game-dir", ctx.game, "--base-bundle", ctx.dataset, "--out", out,
+               "--cache", ctx.scratch("cache"))
+    ctx.take_changed(out)
+
+
+def homeward_icon(ctx: StepContext) -> None:
+    # The Homeward Bone inventory icon that production's untracked status overlay appended (2026-12-04).
+    out = ctx.root / "port"
+    if out.exists():
+        remove_tree(out)
+    ctx.module("build_system.ports.homeward_icon", "--game", ctx.game, "--bundle", ctx.dataset, "--out", out)
+    ctx.take(out / "ui" / "ui_original.dsu", "ui/ui_original.dsu")
+
+
+def warrior(ctx: StepContext) -> None:
+    out = ctx.root / "warrior"
+    ctx.module("dsconv.gameplay.warrior_assembly", "--game-dir", ctx.game, "--base-bundle", ctx.dataset,
+               "--out", out, "--tex3ds", ctx.tex3ds, "--body-header", ctx.headers / "player_body_source.h")
+    ctx.take_changed(single_bundle(out))
+
+
+def hellkite_repeat(ctx: StepContext) -> None:
+    rel = f"maps/{BURG}/chars/c3430/c3430.dsa"
+    out = ctx.root / "c3430.dsa"
+    ctx.module("dsconv.gameplay.hellkite_repeat", "--game", ctx.game, "--out", ctx.scratch("source"),
+               "--base", ctx.dataset / rel, "--asset", out, "--work", ctx.root / "work", "--tex3ds", ctx.tex3ds)
+    ctx.take(out, rel)
+    (ctx.headers / "hellkite_repeat_source.h").write_bytes((ctx.root / "source" / "hellkite_repeat_source.h").read_bytes())
+
+
+def hellkite_battle(ctx: StepContext) -> None:
+    # hellkite-ground 2026-12-04 (convert_assets.py): the battle clips appended to the repeat step's c3430,
+    # plus the detached tail actor c3431, which shares the c3430 texture.
+    out, work = ctx.scratch("source"), ctx.root / "work"
+    if work.exists():
+        remove_tree(work)
+    ctx.module("dsconv.gameplay.hellkite_battle", "--game", ctx.game, "--out", out,
+               "--base", ctx.map_dataset(BURG) / "chars/c3430/c3430.dsa", "--work", work, "--tex3ds", ctx.tex3ds)
+    (ctx.headers / "hellkite_battle_source.h").write_bytes((out / "hellkite_battle_source.h").read_bytes())
+    ctx.take(work / "c3430.dsa", f"maps/{BURG}/chars/c3430/c3430.dsa")
+    ctx.take(work / "donor/c3430.t3x", f"maps/{BURG}/chars/c3430/c3430.t3x")
+    ctx.take_tree(work / "tail", f"maps/{BURG}/chars/c3431")
+
+
+def bundle_assembly(module: str, flag: str = "--base-bundle", game_flag: str = "--game-dir",
+                    extra: tuple = ()) -> Callable[[StepContext], None]:
+    def run(ctx: StepContext) -> None:
+        out = ctx.root / "assembly"
+        args = [game_flag, ctx.game, flag, ctx.dataset, "--out", out, "--tex3ds", ctx.tex3ds]
+        for name, value in extra:
+            args += [name, ctx.headers / value if value.endswith(".h") else ctx.root / value]
+        ctx.module(module, *args)
+        ctx.take_changed(single_bundle(out))
+
+    return run
+
+
+# ------------------------------------------------------------------------------------ shared resources
+def original_ai(ctx: StepContext) -> None:
+    out = ctx.scratch("original-ai")
+    ctx.module("dsconv.ai_scripts", "--game", ctx.game, "--out", out)
+    ctx.module("dsconv.ai_profiles", "--game", ctx.game, "--out", out)
+    ctx.take(out / "original.dai", "ai/original.dai")
+    ctx.take(out / "original.aip", "ai/original.aip")
+
+
+def oscar_dialogue(ctx: StepContext) -> None:
+    out = ctx.scratch("dialogue") / "oscar.odlg"
+    ctx.module("dsconv.gameplay.oscar_dialogue", "--game-dir", ctx.game,
+               "--dataset", ROOT / "data" / "gameplay" / "asylum" / "oscar.json", "--out", out)
+    ctx.take(out, "dialogue/oscar.odlg")
+
+
+def original_ui(ctx: StepContext) -> None:
+    out = ctx.scratch("ui")
+    ctx.module("dsconv.ui.ui_convert", "--game-dir", ctx.game, "--out", out, "--no-compare")
+    ctx.take(out / "ui_original.dsu", "ui/ui_original.dsu")
+
+
+def title(ctx: StepContext) -> None:
+    out = ctx.scratch("title")
+    ctx.module("dsconv.ui.title_convert", "--game-dir", ctx.game, "--out", out)
+    for name in ("title.dsu", "title.dsb", "title_manifest.json"):
+        ctx.take(out / name, f"ui/title/{name}")
+
+
+# Production wrote both merchant camera files on 2026-11-28 (commit 4c89dc1) in collision format DSC1,
+# hours before commit 1af9f55 raised the format to DSC2 (MSB hit filter in the part flags). The runtime
+# compiles in their CRCs (src/runtime/maps/merchant_camera_source.h), so the recipe keeps DSC1 for them.
+MERCHANT_CAMERA_COLLISION_VERSION = 1
+
+
+def merchant_camera(ctx: StepContext) -> None:
+    out = ctx.scratch("camera")
+    ctx.module("dsconv.merchant_camera", "--game-dir", ctx.game, "--output", out,
+               "--header", ctx.headers / "merchant_camera_source.h",
+               "--collision-version", str(MERCHANT_CAMERA_COLLISION_VERSION))
+    for path in sorted(out.glob("*.dsc")):
+        ctx.take(path, f"camera/{path.name}")
+
+
+TREASURE_HEADER = ROOT / "src/visuals/treasure_source_tables.h"
+
+
+def treasure(ctx: StepContext) -> None:
+    # gameplay-effects 2026-12-03: treasure_visuals with a scope file that was not kept; the port reads the
+    # same scope back from the tracked header (build_system/ports/treasure_scope.py).
+    scope = ctx.scratch("treasure-scope") / "scope.json"
+    ctx.module("build_system.ports.treasure_scope", TREASURE_HEADER, scope)
+    out = ctx.scratch("treasure")
+    ctx.module("dsconv.treasure_visuals", ctx.game, out, "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("cache"),
+               "--scope", scope, "--header", ctx.headers / "treasure_source_tables.h")
+    for map_id in MAPS:
+        ctx.take(out / "treasure_1036.t3x", f"maps/{map_id}/treasure_1036.t3x")
+
+
+def crow_transfer(ctx: StepContext) -> None:
+    out = ctx.root / "bundle"
+    ctx.script(ROOT / "tools" / "export_crow_transfer.py", "--source", ctx.game, "--accepted-assets", ctx.dataset,
+               "--output", out, "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds,
+               "--visibility-header", ctx.headers / "crow_transfer_source.h")
+    ctx.take_changed(out)
+
+
+SOUND_RECORD = PORTS / "sound_banks.json"
+
+
+def _port_tree(ctx: StepContext, name: str, *args: object) -> None:
+    """Run a port that writes <out>/maps/... in bundle layout and overlay those files."""
+    out = ctx.root / "port"
+    if out.exists():
+        remove_tree(out)
+    ctx.module(f"build_system.ports.{name}", *args, "--out", out)
+    ctx.take_tree(out / "maps", "maps")
+
+
+def burg_music(ctx: StepContext) -> None:
+    # Undead Burg ambience and the Taurus Demon music (dsconv.ambience, dsconv.music, entity 1013802).
+    _port_tree(ctx, "audio", "burg-music", "--game", ctx.game)
+
+
+def sound_banks(ctx: StepContext) -> None:
+    # milestone 74 and firelink-encounters rebuilt the Burg and Firelink banks from their characters' cues.
+    _port_tree(ctx, "audio", "base-banks", "--game", ctx.game, "--record", SOUND_RECORD)
+
+
+def crow_return(ctx: StepContext) -> None:
+    _port_tree(ctx, "crow_return", "--game", ctx.game, "--bundle", ctx.dataset, "--cache", ctx.scratch("cache"),
+               "--tex3ds", ctx.tex3ds, "--headers", ctx.headers)
+
+
+def sound_additions(ctx: StepContext) -> None:
+    _port_tree(ctx, "audio", "additions", "--game", ctx.game, "--record", SOUND_RECORD, "--bundle", ctx.dataset)
+
+
+ADJACENT_NAMES = PORTS / "adjacent_visuals.json"
+
+
+def adjacent_visuals(ctx: StepContext) -> None:
+    # world-visuals 2026-11-28 + D2 2026-12-04: the other m10 map's chunks, textures and light rows.
+    _port_tree(ctx, "adjacent_visuals", "--bundle", ctx.dataset, "--record", ADJACENT_NAMES)
+
+
+BURG_LINEAGE = PORTS / "burg_lineage.json"
+
+
+def burg_lineage(ctx: StepContext) -> None:
+    # The Burg c2500/c2540/c2550 that the Parish steps extend (burg-encounters places their instances itself).
+    _port_tree(ctx, "burg_lineage", "--game", ctx.game, "--record", BURG_LINEAGE, "--cache", ctx.scratch("cache"),
+               "--tex3ds", ctx.tex3ds)
+
+
+CHARACTER_CHAINS = PORTS / "character_chains.json"
+
+
+def optional_characters(ctx: StepContext) -> None:
+    # c2792 (Burg, Asylum) and n6024: tracked conversions plus production's recorded clip appends.
+    _port_tree(ctx, "optional_characters", "--game", ctx.game, "--record", CHARACTER_CHAINS,
+               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds, "--headers", ctx.headers)
+
+
+def firelink_characters(ctx: StepContext) -> None:
+    # Firelink enemies, merchant and humans; each model folder replaces the one in the bundle.
+    out = ctx.root / "port"
+    if out.exists():
+        remove_tree(out)
+    ctx.module("build_system.ports.firelink_characters", "--game", ctx.game, "--record", CHARACTER_CHAINS,
+               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds, "--headers", ctx.headers, "--out", out)
+    for model in sorted((out / "maps" / FIRELINK / "chars").iterdir()):
+        ctx.take_changed(model, f"maps/{FIRELINK}/chars/{model.name}")
+
+
+def burg_ladder(ctx: StepContext) -> None:
+    # The object half of gameplay.world_resources; player-base already has its player clip 8005.
+    _port_tree(ctx, "burg_ladder", "--game", ctx.game, "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
+
+
+def breakables(ctx: StepContext) -> None:
+    # Breakable props: breakables.dbk (runs bound to the final scene.dsm), collision parts appended to
+    # collision.dsc/.bvh, and breakables/debris.dpk. Runs last: the CRCs bind the files of every earlier step.
+    for name in (ASYLUM, BURG, FIRELINK):
+        out = ctx.scratch(f"breakables-{name}")
+        ctx.module("dsconv.breakable_pack", "--game-dir", ctx.game, "--map-dir", ctx.map_dataset(name),
+                   "--out-map-dir", out / "map", "--map", name, "--work-dir", out / "work",
+                   "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("cache"), "--report", out / "report.json")
+        for rel in ("breakables.dbk", "collision.dsc", "collision.bvh", "breakables/debris.dpk"):
+            ctx.take(out / "map" / rel, f"maps/{name}/{rel}")
+
+
+# ------------------------------------------------------------------------------------ the recipe
+def production_steps() -> list[Step]:
+    return [
+        base_map(ASYLUM), base_map(FIRELINK), base_map(BURG),
+        Step("asylum-lighting", 5, asylum_lighting, reads_bundle=True, description="source lighting (m18)"),
+        Step("asylum-water", 5, asylum_water, group="asylum-extras", description="water surface (m18)"),
+        Step("asylum-cutscene", 5, asylum_cutscene, group="asylum-extras", description="opening cutscene companions"),
+        Step("asylum-kick", 5, asylum_kick, reads_bundle=True,
+             requires=tuple(f"maps/{ASYLUM}/chars/{m}/{m}.dsa" for m in ("c2500", "c2550")),
+             params={"port": _file_digest(PORTS / "asylum_kick.py")},
+             description="Asylum c2500/c2550 kick-receiving clips (port of the RC phase 2.2 append)"),
+        Step("burg-lighting", 5, burg_lighting, reads_bundle=True, description="source lighting and bonfire (m10_01)"),
+        Step("firelink", 5, firelink, reads_bundle=True,
+             description="Firelink NPCs, lighting, sound, music and voices"),
+        Step("firelink-bonfire", 5, firelink_bonfire, reads_bundle=True, description="Firelink bonfire flame"),
+        Step("firelink-lift", 5, firelink_lift, reads_bundle=True, description="Firelink-Parish lift o1460"),
+        Step("bombs", 5, bombs, group="effects", description="firebomb effects"),
+        fog_gates(ASYLUM), fog_gates(BURG), fog_gates(FIRELINK),
+        Step("original-ai", 6, original_ai, group="shared", description="original Lua AI and profiles"),
+        Step("oscar-dialogue", 6, oscar_dialogue, group="shared", description="Oscar dialogue bank"),
+        Step("original-ui", 6, original_ui, group="shared", description="original menu and HUD atlas"),
+        Step("title", 6, title, group="shared", description="title screen"),
+        Step("merchant-camera", 6, merchant_camera, group="shared", description="merchant camera collision",
+             params={"collision_version": MERCHANT_CAMERA_COLLISION_VERSION}),
+        Step("treasure", 6, treasure, group="shared", params={"port": _file_digest(PORTS / "treasure_scope.py"),
+                                                              "header": _file_digest(TREASURE_HEADER)},
+             description="treasure shine texture"),
+        Step("crow-transfer", 6, crow_transfer, reads_bundle=True, description="crow transfer cutscenes"),
+        Step("burg-music", 7, burg_music, params={"port": _file_digest(PORTS / "audio.py")},
+             description="Burg ambience and boss music"),
+        Step("sound-banks", 7, sound_banks,
+             params={"port": _file_digest(PORTS / "audio.py"), "record": _file_digest(SOUND_RECORD)},
+             description="Burg and Firelink sound bank rebuilds"),
+        Step("crow-return", 7, crow_return, reads_bundle=True, params={"port": _file_digest(PORTS / "crow_return.py")},
+             description="return crow cutscenes, nest object and sounds"),
+        Step("burg-encounters", 7, burg_encounters, reads_bundle=True, description="Burg enemies c2500/c2540/c2550"),
+        Step("taurus", 7, taurus, reads_bundle=True, description="Taurus Demon"),
+        Step("burg-alley", 7, burg_alley, reads_bundle=True, requires=(f"maps/{BURG}/objs/o1318/o1318.dsa",),
+             description="Burg alley door o1318"),
+        Step("solaire", 7, solaire, group="burg-npcs", description="Solaire (n6001), dialogue and voices"),
+        Step("hellkite", 7, hellkite, reads_bundle=True, description="Hellkite (c3430) and bridge c2550"),
+        Step("burg-cells", 7, burg_cells, reads_bundle=True, description="Burg streaming cells split per chunk"),
+        Step("trade-death", 7, trade_death, reads_bundle=True, requires=("ui/ui_original.dsu",),
+             description="merchant dialogue, death skin, voices"),
+        Step("homeward-icon", 7, homeward_icon, reads_bundle=True, requires=("ui/ui_original.dsu",),
+             params={"port": _file_digest(PORTS / "homeward_icon.py")},
+             description="Homeward Bone inventory icon (port of the untracked status overlay)"),
+        Step("warrior", 7, warrior, reads_bundle=True, requires=(*PLAYER, "ui/creator"),
+             superseded_by="player-base", description="Knight/Warrior player geometry"),
+        Step("hellkite-repeat", 7, hellkite_repeat, reads_bundle=True,
+             requires=(f"maps/{BURG}/chars/c3430/c3430.dsa",), description="Hellkite repeat attacks"),
+        Step("hellkite-battle", 7, hellkite_battle, reads_bundle=True,
+             requires=(f"maps/{BURG}/chars/c3430/c3430.dsa",), description="Hellkite battle clips and tail actor"),
+        Step("player-base", 7, player_base, reads_bundle=True, weight=3,
+             params={"port": _file_digest(PORTS / "player_base.py"), "order": _file_digest(PLAYER_ORDER)},
+             description="player c0000 before the Drake Sword (port of the untracked player steps)"),
+        Step("drake-sword", 7, bundle_assembly("dsconv.gameplay.drake_sword_assembly"), reads_bundle=True,
+             requires=PLAYER, description="Drake Sword (c0000, UI icon)"),
+        Step("creator", 7, bundle_assembly("dsconv.gameplay.creator_resources", "--base", "--game",
+                                           (("--body-out", "creator_body_source.h"),
+                                            ("--motion-out", "creator_motion_source.h"))),
+             reads_bundle=True, requires=PLAYER, description="character creation gear and faces"),
+        Step("adjacent-visuals", 7, adjacent_visuals, reads_bundle=True,
+             params={"port": _file_digest(PORTS / "adjacent_visuals.py"), "record": _file_digest(ADJACENT_NAMES)},
+             description="Burg and Firelink adjacent-map chunks, textures and light rows"),
+        Step("burg-lineage", 7, burg_lineage,
+             params={"port": _file_digest(PORTS / "burg_lineage.py"), "record": _file_digest(BURG_LINEAGE)},
+             description="Burg c2500/c2540/c2550 as production grew them before the Parish steps"),
+        Step("parish-garrison", 7, parish_garrison("garrison"), params={"parts": "garrison"}, reads_bundle=True,
+             requires=tuple(f"maps/{BURG}/chars/{m}/{m}.dsa" for m in ("c2500", "c2550")),
+             description="Parish courtyard garrison instances"),
+        Step("parish-player", 7, parish_player, reads_bundle=True, requires=(f"maps/{BURG}/chars/c0000/c0000.dsa",),
+             description="Parish gate lever motion (c0000)"),
+        Step("parish-gate", 7, parish_gate, reads_bundle=True, description="Parish gate objects"),
+        Step("skull", 7, bundle_assembly("dsconv.gameplay.skull_motion_assembly"), reads_bundle=True,
+             requires=PLAYER, description="Alluring Skull throw (c0000)"),
+        Step("parish-church", 7, parish_garrison("church"), params={"parts": "church"}, reads_bundle=True,
+             requires=tuple(f"maps/{BURG}/chars/{m}/{m}.dsa" for m in ("c2500", "c2550")),
+             description="Parish church instances"),
+        Step("parish-special", 7, parish_special, description="Parish boar, Balder and Berenike knights"),
+        Step("bell-gargoyles", 7, bell_gargoyles, description="Bell Gargoyles (c5350) on the Parish roof, the first bell and cutscene 100100"),
+        Step("optional-characters", 7, optional_characters,
+             params={"port": _file_digest(PORTS / "optional_characters.py"), "record": _file_digest(CHARACTER_CHAINS)},
+             description="c2792 (Burg, Asylum) and Hollow Oscar n6024"),
+        Step("firelink-characters", 7, firelink_characters, reads_bundle=True,
+             params={"port": _file_digest(PORTS / "firelink_characters.py"), "record": _file_digest(CHARACTER_CHAINS)},
+             description="Firelink enemies, merchant and humans"),
+        Step("burg-ladder", 7, burg_ladder, params={"port": _file_digest(PORTS / "burg_ladder.py")},
+             description="Burg kick-down ladder o1208"),
+        Step("sound-additions", 7, sound_additions, reads_bundle=True,
+             params={"port": _file_digest(PORTS / "audio.py"), "record": _file_digest(SOUND_RECORD)},
+             description="bomb, resin and Homeward Bone sounds in every map bank"),
+        Step("breakables", 7, breakables, reads_bundle=True,
+             requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in ("scene.dsm", "collision.dsc")),
+             description="breakable props: breakables.dbk, collision parts and debris pack (last: binds the final scene and collision)"),
+    ]
+
+
+def describe(steps: list[Step]) -> list[dict]:
+    return [{"step": i + 1, "name": s.name, "stage": s.stage, "description": s.description,
+             "reads_bundle": s.reads_bundle, "params": s.params,
+             **({"superseded_by": s.superseded_by} if s.superseded_by else {})} for i, s in enumerate(steps)]

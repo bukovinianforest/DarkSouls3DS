@@ -35,6 +35,8 @@ struct AsylumDemonInput {
     bool player_attacking = false, player_using_item = false, target_visible = false;
     int player_attack_serial = -1; // existing CombatWorld swing id; one decision per attack, not frame
     bool backstep_available = false;
+    // Source SpinStep clips besides the 701 backstep: bit0 702, bit1 703, bit2 711, bit3 712, bit4 713.
+    uint8_t step_clips = 0;
     bool movement_blocked = false;
     bool source_regions_valid = false;
     bool balcony_clips_available = false;
@@ -135,6 +137,12 @@ public:
     bool enterEncounter();
     // EMEVD 11810310 keeps the boss in 9000 until the player enters region 1812996.
     bool beginEntrance();
+    // A source SpEffect changeHpRate applied before the fight (Bell Gargoyle 1010801, SpEffect 5490):
+    // current HP only, the bar keeps NpcParam maxHp. Standby only, never during combat.
+    bool setSourceHp(float hp) {
+        if(!profile_.source_only || state_!=AsylumDemonState::Standby || !(hp>0) || hp>profile_.hp)return false;
+        hp_=hp;return true;
+    }
     bool resumeSourceEncounter() {
         if(!profile_.source_only || state_!=AsylumDemonState::Standby)return false;
         enter(AsylumDemonState::Idle);return true;

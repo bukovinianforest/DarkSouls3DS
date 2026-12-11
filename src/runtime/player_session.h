@@ -28,7 +28,7 @@ public:
         return !hands_.running() && controller_.health()>0 && state!=CharacterState::Dead && state!=CharacterState::Climbing &&
             (state!=CharacterState::Acting || controller_.canChain());
     }
-    bool place(const ds::Vec3& feet, float yaw, const ds::gameplay::WorldCollision& collision) {
+    bool place(const ds::Vec3& feet, float yaw, const ds::gameplay::WorldCollision& collision, bool end_action=false) {
         if (!placed_ || respawn_) {
             if(respawn_) {
                 ds::gameplay::SurfaceHit support;
@@ -37,7 +37,7 @@ public:
             }
             controller_.setStart(feet,yaw,&collision);placed_=true;respawn_=false;return true;
         }
-        return controller_.shortMove(feet,yaw,&collision);
+        return controller_.shortMove(feet,yaw,&collision,end_action);
     }
     void requestRespawn() { respawn_=true; }
 private:

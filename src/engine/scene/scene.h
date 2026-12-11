@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "../assets/breakable_format.h"
 #include "../assets/scene_file.h"
 #include "../math3d.h"
 #include "../renderer/resource_trace.h"
@@ -269,6 +270,24 @@ public:
     // still has pending (drawn with the fallback until it imports).
     uint32_t requiredTexturesPending() const;
 
+    // Breakable props baked into the cell blobs (breakable_file.h). `runs` is the table's run array,
+    // `cell_first`/`run_order` its buildCellRunIndex for this scene's cell count, `hidden_bits` one bit
+    // per breakable (bit i of byte i / 8), owned and set by the caller. All pointers are borrowed
+    // until close(); `run_count` is the length of `runs`. All-nullptr turns masking off (true). Every run is
+    // validated once (O(runs), no allocation): its batch lies in one of its cell's LOD batch ranges,
+    // first_index and index_count are multiples of 3 and fit the batch and the blob, and the index
+    // slices match; on any failure masking stays off and false is returned. Call after open(). A blob that
+    // becomes resident afterwards (any path, LOD0 or LOD1) gets the runs of hidden breakables
+    // hidden before it is stored; resident blobs are changed by hideBreakable.
+    bool setBreakableMask(const dsf::BreakableRun* runs, uint32_t run_count, const uint32_t* cell_first,
+                          const uint32_t* run_order, const uint8_t* hidden_bits);
+    // Hides the runs [first_run, first_run + run_count) of the run table in the resident blobs (every
+    // index of a run becomes the run's first index value: degenerate triangles) and flushes the
+    // written bytes with SceneBackend::geometryWritten. The caller has set the hidden bit already.
+    // Main thread only. Writes nothing when the range exceeds the run table. Returns the number of runs written; runs of non-resident blobs are skipped
+    // (commitBlob masks them on arrival).
+    uint32_t hideBreakable(uint32_t breakable, uint32_t first_run, uint32_t run_count);
+
     const SceneData& data() const { return data_; }
     const uint8_t* cellBlob(uint32_t cell, int lod) const { return blobs_ ? blobs_[cell * 2 + lod] : nullptr; }
     bool blobLoaded(uint32_t cell, int lod) const { return loaded_ && loaded_[cell * 2 + lod]; }
@@ -284,6 +303,8 @@ private:
     uint32_t continueLoad(uint32_t budget, const StreamConfig& cfg, StreamStats* stats);  // returns bytes read
     void cancelLoad();
     void commitBlob(uint32_t cell, int lod, uint8_t* blob, StreamStats* stats);
+    bool maskRun(uint8_t* blob, int lod, const dsf::BreakableRun& run);
+    bool runBelongsToCell(const dsf::BreakableRun& run) const;
     void unloadBlob(uint32_t cell, int lod, StreamStats* stats);
     // Decisions compare these values with each other across passes. The console build uses
     // -ffast-math, so each is computed by one function that is never inlined: equal inputs
@@ -372,6 +393,11 @@ private:
     SceneBackend* backend_ = nullptr;
     BlobReader* reader_ = nullptr;        // null: incremental synchronous reads on the calling thread
     FILE* file_ = nullptr;
+    const dsf::BreakableRun* mask_runs_ = nullptr;  // borrowed, see setBreakableMask
+    uint32_t mask_run_count_ = 0;
+    const uint32_t* mask_cell_first_ = nullptr;
+    const uint32_t* mask_run_order_ = nullptr;
+    const uint8_t* mask_hidden_ = nullptr;
     uint8_t** blobs_ = nullptr;         // [cell * 2 + lod]; null for loaded empty blobs
     uint8_t* loaded_ = nullptr;         // [cell * 2 + lod]
     uint8_t* failed_ = nullptr;         // [cell * 2 + lod]

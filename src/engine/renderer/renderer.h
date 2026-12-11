@@ -14,7 +14,6 @@
 #include "fog_curve.h"
 #include "render_debug.h"
 #include "texture_cache.h"
-#include "render_style.h"
 #include "render_settings.h"
 #include "screen_dither_3ds.h"
 #include "stereo_view.h"
@@ -55,8 +54,8 @@ struct CharacterGpu {
 class Renderer : public SceneBackend {
 public:
     // rgb565: 16-bit colour buffer (half the fill/transfer bandwidth of RGBA8, slight banding).
-    bool init(bool rgb565 = false);
-    bool init(bool rgb565, const RenderStyleSettings& style, bool source_tone=false);
+    // source_tone: draw into an offscreen target and apply SourceTone in a final pass (ScreenDither).
+    bool init(bool rgb565 = false, bool source_tone = false);
     void setSourceTone(const SourceTone& tone){tone_=tone.supported()?tone:SourceTone();}
     void shutdown();
 
@@ -83,7 +82,7 @@ public:
     void drawScene(const Scene& scene, const DrawList& list, const Mat4& view, const float sh[3][4], RenderStats* stats,
                    SceneDrawPass pass=SceneDrawPass::All);
     void endFrame();
-    // Resolve PSX scene colour before the upper HUD; idempotent, no-op in Standard.
+    // Apply the source-tone pass before the upper HUD; idempotent, no-op without source tone.
     // endFrame also resolves when a caller has no HUD (e.g. the graphics preview).
     void finishWorld(RenderStats* stats=nullptr);
 
@@ -93,6 +92,11 @@ public:
     // second copy. The donor deletes it, so free this character first or together with the donor.
     bool loadCharacter(const CharacterData& c, const char* dir, CharacterGpu* out,
                        const CharacterGpu* texture_donor = nullptr, const char* donor_dir = nullptr);
+    // Same upload with the textures taken from memory (the .t3x files of a pack read in the background):
+    // texture_data[i] / texture_bytes[i] hold the T3X of c.textures[i] (a null pointer or 0 bytes leaves that
+    // texture unloaded, tex_ok 0). Reads no file and uses no donor; the memory is only read during the call.
+    bool loadCharacter(const CharacterData& c, const uint8_t* const* texture_data, const uint32_t* texture_bytes,
+                       uint32_t texture_count, CharacterGpu* out);
     void freeCharacter(CharacterGpu* g);
     // `skin` = per-bone skin matrices from evaluatePose; world = translate(pos) * rotateY(yaw).
     // disp_mask: NpcParam modelDispMask | 0x80000000 (0 = draw every part); parts are materials whose
@@ -121,6 +125,10 @@ public:
     void enableWorldLighting(bool enabled) { world_lighting_enabled_=enabled; }
     // Darkens the whole view towards black by `alpha` (0..1): draw last, before endFrame (death fade).
     void drawFade(float alpha);
+    // Covers the top screen with a pre-rendered 240x400 image (ScreenImage layout: a 256x512 texture)
+    // in place of the world, after beginFrame/beginRightEye. The image already holds final colours:
+    // this eye's present pass skips the source tone. False: the image pass is unavailable.
+    bool drawScreenImage(const C3D_Tex& image);
     // Waits for outstanding GPU work (empty frame) and releases deferred memory; used before shutdown.
     void waitIdle();
     // Between frames: waits until the GPU has finished the frames already handed to it, as
@@ -185,7 +193,8 @@ public:
     bool holdTexture(uint32_t index) override { return textures_.hold(index); }
     bool beginTextureRead(uint32_t index, TextureRead* read) override { return textures_.beginBackgroundRead(index, read); }
     void finishTextureRead(uint32_t index, bool ok, uint32_t bytes, bool used_fallback) override {
-        textures_.finishBackgroundRead(index, ok, bytes, used_fallback);
+        (void)used_fallback;  // the cache never sets TextureRead::fallback
+        textures_.finishBackgroundRead(index, ok, bytes);
     }
 
     TextureCache& textures() { return textures_; }
@@ -199,14 +208,21 @@ public:
     renderlab::Owner& tuning(){return tuning_;}
     const renderlab::Owner& tuning()const{return tuning_;}
     uint64_t worldMaterialKey(uint32_t index)const{return scene_&&index<scene_->material_count&&material_ids_?material_ids_[index]:0;}
-    const RenderStyleSettings& style() const { return style_; }
     const FogOverride* worldFogOverride()const{return fog_world_;}
-    uint32_t missingStyleTextures()const{return missing_style_textures_+textures_.missingStyleTextures();}
     void setFog(bool on) { settings_.fog = on; }
+    // Source cinematics film beyond the gameplay fog wall (owner 2026-12-09): far plane, wall and the
+    // start of its ramp for the shot; the gameplay values put the bound settings back. Rebuilds the fog
+    // LUTs, so call it between frames and only when the values change.
+    void setViewRange(float zfar, float fog_far, float fog_wall_clear);
     // Development builds only. False means the build contains no diagnostic overrides.
     bool setDiagnostics(const RenderDebugSettings& settings);
 
 private:
+    // Shared by both loadCharacter overloads: the vertex copy and tables, then one texture import
+    // (from `file`, or from `memory` when `file` is null) with the VRAM-then-linear retry.
+    bool beginCharacterUpload(const CharacterData& c, CharacterGpu* out);
+    bool importCharacterTexture(const CharacterData& c, uint32_t i, FILE* file, const uint8_t* memory,
+                                uint32_t memory_bytes, CharacterGpu* out);
     void setupTexEnv(int type);
     void setupAttribs(int vertex_format);
     void drawSceneList(const Scene& scene, const DrawList& list, const Mat4& view, const float sh[3][4], RenderStats* stats,
@@ -287,15 +303,10 @@ private:
     uint32_t fast_draws_ = 0, list_draws_ = 0;             // last drawSceneList: shortcut draws, all draws
     FastSubmitStats fast_stats_;
     bool rgb565_ = false;
-    RenderStyleSettings style_;
     ScreenDither screen_dither_;
+    ScreenImage screen_image_;
+    bool screen_image_drawn_ = false;  // this eye shows a pre-rendered image: present it without tone
     SourceTone tone_;
-    int loc_snap_=-1;
-    FogOverride style_world_,style_chars_,style_fallback_;
-    const FogOverride* source_world_=nullptr;
-    const FogOverride* source_chars_=nullptr;
-    uint32_t source_world_rev_=~0u,source_chars_rev_=~0u;
-    uint32_t missing_style_textures_=0;
 };
 
 }  // namespace ds

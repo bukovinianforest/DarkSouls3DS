@@ -1,5 +1,4 @@
 #pragma once
-#include "engine/renderer/render_style.h"
 #include "engine/renderer/render_debug.h"
 #include "gameplay/combat/equipment_combat.h"
 namespace ds::app {
@@ -61,6 +60,10 @@ struct Config {
     int dev_route_resume = 0; // isolated ordinary save: 1 route/fight/exit, 2 planned boss death/retry first
     int dev_firelink_input = 0; // isolated input: 1 exit/bonfire/Crestfallen, 2 NPC route, 3 death recovery, 4 approach/rest then hand off to HID
     int dev_crow_input = 0; // isolated HID:1/2 films,3 cancel,4/5 partial route,6 ordinary bonfire->nest
+    // 1: pre-render the Parish bell cutscene 100100 (Azahar only; tools/prerender): the cutscene
+    // advances in fixed 1/30 s steps, each held until the view's streaming has settled, and every
+    // frame's top screen is written to prerender_root as a PPM. Not for the console.
+    int dev_prerender = 0;
     bool dev_route_autoplay = false;  // test-only input for the boss-arena segment (gate, entrance, escape); requires start=
     bool dev_boss_arena = false;      // explicit direct-arena boss integration test; never used by normal progression
     float boss_damage_scale = ds::gameplay::kNpcPhysicalScale; // native Knight HP to accepted100HP interface
@@ -110,7 +113,7 @@ struct Config {
     char render_asset_id[41]{}; // immutable dataset identity; presets require an exact match
     char render_preset[192]{}; // explicit Full opt-in; empty never searches for a preset
     char renderlab_root[128]="sdmc:/3ds/n64to3ds-agent/DarkSouls3DS/renderlab/r1";
-    RenderStyleConfig render_style;
+    char prerender_root[128]="sdmc:/3ds/af02/prerender";  // dev_prerender output
     RenderDebugSettings render_debug; // honored only with DS_RENDER_DIAGNOSTICS=ON
     char source[64] = "defaults";
 };

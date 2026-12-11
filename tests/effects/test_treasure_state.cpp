@@ -3,6 +3,7 @@
 #include "gameplay/progression/asylum_events.h"
 #include "gameplay/progression/chest_lifecycle.h"
 #include "gameplay/progression/firelink_source_tables.h"
+#include "gameplay/progression/burg_encounter_tables.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -21,8 +22,10 @@ int main(int argc,char** argv) {
     // Every existing drop provider has a verified rarity, including anonymous
     // keys. This fails if supported gameplay expands without provenance.
     for(unsigned i=0;i<sourceLootRowCount();++i)assert(treasureLotSupported(sourceLootRow(i).lot));
-    // Burg: four o0500 corpses and the Alluring Skull corpse o0502_0010; both chests stay closed.
-    assert(p.enterMap(1001));assert(treasurePresentation(p,true).count==5);
+    // Burg: four o0500 corpses, the Alluring Skull corpse o0502_0010 and seven Parish corpses
+    // (o0500_0000/0005/0011/0033, o0502_0012/0013, o0504_0000); both chests stay closed.
+    assert(p.enterMap(1001));assert(treasurePresentation(p,true).count==12);
+    for(auto& t:burg_encounter::kTreasures){bool matched=false;for(auto& a:treasure_source::kAnchors)matched|=a.map==1001&&a.lot==t.lot&&a.flag==t.flag&&!strcmp(a.part,t.part);assert(matched);}
     const Vec3 floor(-34.51f,4.08f,124.17f);
     assert(p.defeatEnemy(6001,&floor)==1000);assert(p.enemyLootCount()==9&&drops(p)==1);
     auto full=p;while(full.add(900000u+full.snapshot().goods_count,1)){}

@@ -113,7 +113,7 @@ TitleAction runTitleScreen3ds(Renderer& renderer, UiRenderer3ds& ui, const char*
         if(action!=TitleAction::None && (!sound.audio.stats().active ||
            double(svcGetSystemTick()-finishing)/SYSCLOCK_ARM11>=0.5))break;
         renderer.beginFrame();
-        renderer.finishWorld(); // UI bypasses PSX scene resolve and its colour quantization.
+        renderer.finishWorld(); // the UI is drawn after the source-tone pass, untoned
         ui.renderOverlay(menu->upper());ui.renderLowerOverlay(menu->lower());
         renderer.endFrame();
     }

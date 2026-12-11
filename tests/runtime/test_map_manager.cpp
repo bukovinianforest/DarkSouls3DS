@@ -177,6 +177,24 @@ int main(){
     CHECK(maps.requestAdjacent("m10_01_00_00",arrival,.5f,departure));
     CHECK(maps.process(host)==MapChange::Ready);
     CHECK(host.activated.has_position && host.activated.position.x==arrival.x);
+    CHECK(!host.activated.end_action);
+    CHECK(maps.requestAdjacent("m00_00_00_00",arrival,.5f,departure,true));
+    CHECK(maps.process(host)==MapChange::Ready);CHECK(host.activated.end_action && host.activated.has_position);
+    CHECK(maps.requestAdjacent("m10_01_00_00",arrival,.5f,departure));
+    CHECK(maps.process(host)==MapChange::Ready);CHECK(!host.activated.end_action);
+    // A lift hand-off leaves current_.end_action set; later rollbacks must not inherit it.
+    CHECK(maps.requestAdjacent("m00_00_00_00",arrival,.5f,departure,true));
+    CHECK(maps.process(host)==MapChange::Ready);CHECK(host.activated.end_action);
+    host.fail_loads=1;
+    CHECK(maps.requestTransition("m10_01_00_00",7,arrival,.5f));
+    CHECK(maps.process(host)==MapChange::LoadFailed);
+    CHECK(host.activated.has_position && !host.activated.end_action);
+    CHECK(maps.requestAdjacent("m10_01_00_00",arrival,.5f,departure,true));
+    CHECK(maps.process(host)==MapChange::Ready);CHECK(host.activated.end_action);
+    host.fail_loads=1;
+    CHECK(maps.requestReturn("m00_00_00_00",7,arrival,.5f));
+    CHECK(maps.process(host)==MapChange::LoadFailed);CHECK(!host.activated.end_action);
+    CHECK(maps.active());host.fail_loads=0;
     CHECK(!maps.requestAdjacent("m10_01_00_00",arrival,.5f,departure));
     maps.shutdown(host);const auto calls=host.calls;maps.shutdown(host);CHECK(host.calls==calls);
     CHECK(!maps.active() && !maps.pending() && !host.session);

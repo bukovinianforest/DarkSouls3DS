@@ -75,12 +75,14 @@ bool StaticWorldCollision::bind(const CollisionWorld* world, const CollisionQuer
     stamps_ = nullptr;
     world_ = nullptr;
     filtered_query_ = nullptr;accept_ = nullptr;filter_user_ = nullptr;
-    stamp_ = 0;
+    stamp_ = 0;has_zone_only_ = false;
     if (!world || !world->valid()) return false;
     stamps_ = static_cast<uint32_t*>(calloc(world->data()->triangle_count + 1, sizeof(uint32_t)));
     if (!stamps_) return false;
     world_ = world;
     filtered_query_ = filtered_query && filtered_query->valid() ? filtered_query : nullptr;
+    for (uint32_t p = 0; p < world->partCount(); p++)  // GroupSwitch planes: characters pass through them
+        if (world->partFlags(p) & dsf::kCollPartZoneOnly) { has_zone_only_ = true; break; }
     return true;
 }
 
@@ -98,6 +100,12 @@ bool StaticWorldCollision::raycast(const Vec3& origin, const Vec3& direction, fl
         CollisionFilter filter;filter.accept=accept_;filter.user=filter_user_;CollisionHit h;
         if(!filtered_query_->raycast(origin,direction,distance,filter,&h))return false;
         if(hit)*hit={h.distance,h.point,h.normal,int(h.surface.part)};
+        return true;
+    }
+    if(has_zone_only_ && filtered_query_) {  // CollisionWorld::raycast cannot skip parts; the visual probe needs it as is
+        CollisionHit q;
+        if(!filtered_query_->raycast(origin,direction,distance,CollisionFilter(),&q))return false;
+        if(hit)*hit={q.distance,q.point,q.normal,int(q.surface.part)};
         return true;
     }
     RayHit h;
@@ -156,6 +164,7 @@ int StaticWorldCollision::resolveCapsule(Vec3* feet, float radius, float height)
                 stamps_[ti] = stamp_;
                 if(accept_ && !accept_(ti,filter_user_))continue;
                 const auto& tri = data.triangles[ti];
+                if(has_zone_only_ && tri.part < data.part_count && (data.parts[tri.part].flags & dsf::kCollPartZoneOnly))continue;
                 Vec3 a = vec3(data.vertices + 3 * tri.v[0]);
                 Vec3 b = vec3(data.vertices + 3 * tri.v[1]);
                 Vec3 c = vec3(data.vertices + 3 * tri.v[2]);
@@ -193,7 +202,7 @@ bool EngineWorldCollision::raycast(const Vec3& origin, const Vec3& direction, fl
     QueryTimer timer(clock_, query_ticks_);
     if (!valid()) return false;
     CollisionHit h;  // default filter: every triangle, both faces, as CollisionWorld::raycast
-    CollisionFilter filter;filter.accept=accept_;filter.user=filter_user_;
+    CollisionFilter filter;filter.accept=accept_;filter.user=filter_user_;filter.skip_part_flags=skip_part_flags_;
     if (!query_->raycast(origin, direction, distance, filter, &h)) return false;
     if (hit) *hit = {h.distance, h.point, h.normal, int(h.surface.part)};
     return true;
@@ -203,7 +212,7 @@ int EngineWorldCollision::resolveCapsule(Vec3* feet, float radius, float height)
     QueryTimer timer(clock_, query_ticks_);
     if (!valid() || !feet || !(radius > 0) || height < 2 * radius) return 0;
     Vec3 push;
-    CollisionFilter filter;filter.accept=accept_;filter.user=filter_user_;
+    CollisionFilter filter;filter.accept=accept_;filter.user=filter_user_;filter.skip_part_flags=skip_part_flags_;
     uint32_t contacts = query_->computePenetration(*feet + Vec3(0, radius, 0), *feet + Vec3(0, height - radius, 0), radius,
                                                    filter, &push, 4);
     *feet += push;
@@ -224,7 +233,7 @@ bool EngineWorldCollision::groundSupport(const Vec3& origin, float distance, flo
         // a winner, so a wall cannot conceal a later walkable support.
         QueryTimer timer(clock_,query_ticks_);
         if(!valid() || !(distance>=0) || !(radius>0) || !std::isfinite(distance) || !std::isfinite(radius))return false;
-        CollisionFilter filter;filter.walkable_only=true;filter.accept=accept_;filter.user=filter_user_;
+        CollisionFilter filter;filter.walkable_only=true;filter.accept=accept_;filter.user=filter_user_;filter.skip_part_flags=skip_part_flags_;
         filter.accept_sweep_contact=[](const Vec3&,const Vec3& normal,const Vec3&,void*){return normal.y>=0.65f;};
         CollisionHit support;
         if(!query_->sweepSphere(origin+Vec3(0,radius,0),radius,Vec3(0,-distance,0),filter,&support))return false;
@@ -237,7 +246,7 @@ bool EngineWorldCollision::groundSupport(const Vec3& origin, float distance, flo
     if (!valid() || !(distance >= 0.0f) || !(radius >= 0.0f) || !std::isfinite(distance) || !std::isfinite(radius))
         return false;
     GroundHit ground_hit;
-    CollisionFilter filter;filter.walkable_only=true;filter.accept=accept_;filter.user=filter_user_;
+    CollisionFilter filter;filter.walkable_only=true;filter.accept=accept_;filter.user=filter_user_;filter.skip_part_flags=skip_part_flags_;
     if (!query_->groundQuery(origin, 0.0f, distance, radius, filter, &ground_hit) || ground_hit.normal.y < 0.65f) return false;
     if (hit) *hit = {ground_hit.distance, ground_hit.point, ground_hit.normal, int(ground_hit.surface.part)};
     return true;

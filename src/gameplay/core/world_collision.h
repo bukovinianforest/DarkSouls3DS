@@ -64,6 +64,7 @@ private:
     uint64_t (*clock_)() = nullptr;
     mutable uint64_t query_ticks_ = 0;
     bool rubble_support_ = false;
+    bool has_zone_only_ = false;  // some part is kCollPartZoneOnly: rays go through filtered_query_, capsules skip it
 };
 
 // Adapter over the engine's public Collision API (ds::CollisionQuery: exact queries through its broad
@@ -80,12 +81,16 @@ public:
     int resolveCapsule(Vec3* feet, float radius, float height) const override;
     bool groundSupport(const Vec3& origin, float distance, float radius, SurfaceHit* hit) const override;
     void setRubbleFootprintSupport(bool enabled) { rubble_support_ = enabled; }
+    // Triangles of parts with any of these dsf::kCollPart* flags are invisible to this adapter
+    // (the follow camera passes kCollPartNoCamera). Default 0: every part.
+    void setSkipPartFlags(uint32_t flags) { skip_part_flags_ = flags; }
     void setClock(uint64_t (*clock)()) { clock_ = clock; }
     void resetTiming() { query_ticks_ = 0; }
     uint64_t queryTicks() const { return query_ticks_; }
 
 private:
     const CollisionQuery* query_ = nullptr;
+    uint32_t skip_part_flags_ = 0;
     bool (*accept_)(uint32_t, void*) = nullptr;
     void* filter_user_ = nullptr;
     uint64_t (*clock_)() = nullptr;

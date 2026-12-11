@@ -3,6 +3,7 @@
 #include "gameplay/progression/parish_gate.h"
 #include "gameplay/progression/burg_fire_tables.h"
 #include "gameplay/boss/taurus_source_tables.h"
+#include "gameplay/boss/bell_gargoyle_source_tables.h"
 #include "gameplay/boss/hellkite_battle_source.h"
 #include "gameplay/progression/burg_encounter_tables.h"
 #include "gameplay/progression/firelink_encounter_tables.h"
@@ -38,6 +39,7 @@ inline bool parishNoncontactAttack(uint32_t key,const CharacterData& c,int anim)
 inline const combat_source::NpcVariant* sourceNpcVariant(uint32_t key) {
     if(key==hellkite_source::kEntity)return &hellkite_source::kBattleProfile;
     if(key==taurus_source::kEntity)return &taurus_source::kProfile;
+    if(const auto* v=bell_gargoyle_source::profile(key))return v;
     if(const auto* v=combat_source::npcVariant(key))return v;
     if(const auto* n=sourceEncounter(key))return &n->profile;
     return nullptr;
@@ -70,6 +72,7 @@ inline const combat_source::NpcAttack* sourceNpcAttack(uint32_t id,uint32_t enti
     if(sourceHumanoid(entity))return humanoidAttack(entity,id);
     for(const auto& a:humanoid_source::kAttacks)if(a.id==id)return &a;
     for(const auto& a:taurus_source::kAttacks)if(a.id==id)return &a;
+    if(const auto* a=bell_gargoyle_source::attack(id))return a;
     if(const auto* a=combat_source::npcAttack(id))return a;
     for(const auto& a:burg_encounter::kAttacks)if(a.id==id)return &a;
     for(const auto& a:burg_ambush_source::kAttacks)if(a.id==id)return &a;

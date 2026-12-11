@@ -37,17 +37,22 @@ MAX_QUERY_SAMPLES = 300_000
 CELL_REQUIRED_COVERAGE = 2
 
 
+def batch_geometry(data: bytes, base: int, batch, scale, offset) -> tuple[np.ndarray, np.ndarray]:
+    """Decoded world-space vertex positions (n, 3) and triangle indices (m, 3) of one batch record."""
+    stride = F.VERTEX_STRIDE[batch[1]]
+    q = np.frombuffer(data, dtype="<i2", count=batch[4] * stride // 2, offset=base + batch[3]).reshape(batch[4], stride // 2)
+    pos = q[:, :3].astype(np.float64) * scale + offset
+    idx = np.frombuffer(data, dtype="<u2", count=batch[6], offset=base + batch[5]).reshape(-1, 3)
+    return pos, idx
+
+
 def chunk_triangles(data: bytes, cell, chunk, batches, lod: int) -> np.ndarray:
     """World-space triangles (m, 3, 3) of one chunk LOD."""
     first, count = (chunk[17], chunk[18]) if lod == 0 else (chunk[23], chunk[24])
     scale, offset = np.array(chunk[6:9]), np.array(chunk[9:12])
     base, out = cell[3 + lod], []
     for bi in range(first, first + count):
-        b = batches[bi]
-        stride = F.VERTEX_STRIDE[b[1]]
-        q = np.frombuffer(data, dtype="<i2", count=b[4] * stride // 2, offset=base + b[3]).reshape(b[4], stride // 2)
-        pos = q[:, :3].astype(np.float64) * scale + offset
-        idx = np.frombuffer(data, dtype="<u2", count=b[6], offset=base + b[5]).reshape(-1, 3)
+        pos, idx = batch_geometry(data, base, batches[bi], scale, offset)
         out.append(pos[idx])
     return np.concatenate(out) if out else np.zeros((0, 3, 3))
 

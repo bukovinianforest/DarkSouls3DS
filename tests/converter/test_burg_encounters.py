@@ -40,7 +40,12 @@ def test_burg_melee_source_and_rewards(tmp_path):
     assert axe['display_mask']==2 and axe['offset']==10000 and axe['goal']==254001
     assert [(x['lot'],x['flag'],x['item'],x['count']) for x in data['treasures']]==[
         (1010440,51010440,400,1),(1010070,51010070,401,1),(1010130,51010130,1401000,1),(1010160,51010160,147,1),
-        (1010260,51010260,294,4)]
+        (1010260,51010260,294,4),
+        # Parish: Mystery Key, Large Soul, Knight Shield, Basement Key, Halberd, Nameless Soldier soul, Fire Keeper Soul.
+        (1010000,51010000,2017,1),(1010280,51010280,401,1),(1010300,51010300,1451000,1),(1010140,51010140,2001,1),
+        (1010520,51010520,1100000,1),(1010500,51010500,403,1),(1010050,51010050,396,1)]
+    # Lot 1010040 (Humanity) waits for jar 1011502 in EMEVD 11010400; it must not be a plain pickup.
+    assert 1010040 not in {x['lot'] for x in data['treasures']}
 
     bomb=data['firebomb']
     assert (bomb['clip'],bomb['dummy'],bomb['judge'],bomb['behavior'])==(3008,1,180,225400180)

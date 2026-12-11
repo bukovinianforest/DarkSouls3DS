@@ -6,6 +6,12 @@ using namespace ds::app;
 namespace {
 float msSinceTicks(uint64_t start) { return float(svcGetSystemTick()-start)/float(SYSCLOCK_ARM11/1000); }
 bool member(const Actors* A,const ResidencyUnitState& unit,int i) { return A->actors[i].model==unit.model; }
+// An object unit's distance: to its world bounds over every pose (0 inside them).
+float objectDistance(const ResidencyUnitState& unit,const Vec3& p) {
+    auto gap=[](float v,float lo,float hi){return v<lo?lo-v:v>hi?v-hi:0.f;};
+    return length(Vec3(gap(p.x,unit.object_min.x,unit.object_max.x),gap(p.y,unit.object_min.y,unit.object_max.y),
+                       gap(p.z,unit.object_min.z,unit.object_max.z)));
+}
 const char* stageName(const ResidencyUnitState& unit) { return unit.source?unit.source->model:"?"; }
 void logResidency(const Actors* A,const char* stage,const ResidencyUnitState& unit,int members,int alive,float ms) {
     const auto heap=mallinfo();const auto& R=A->residency;
@@ -34,6 +40,7 @@ void retire(Actors* A,int i) {
 void sleepUnit(Actors* A,Renderer* r,ResidencyUnitState& unit,bool drawn) {
     Model& m=A->models[unit.model];
     for(int i=0;i<A->actor_count;++i)if(member(A,unit,i) && !A->actors[i].dormant)retire(A,i);
+    if(unit.object){A->world.destroy(*unit.object);*unit.object=CharHandle();}
     releaseCharacterKeys(&m.data);
     if(drawn)A->residency.pending_gpu[A->residency.pending_count++]=m.gpu; // the GPU may still draw it
     else r->freeCharacter(&m.gpu);
@@ -55,6 +62,8 @@ void abandonWake(Actors* A,Renderer* r,ResidencyUnitState& unit,const char* step
         if(!a.dormant){retire(A,i);drawn=true;continue;}
         A->world.destroy(a.ch);a.ch=CharHandle();A->combat.setEnabled(a.combat,false);
     }
+    if(unit.object && A->world.valid(*unit.object)){A->world.destroy(*unit.object);drawn=true;}
+    if(unit.object)*unit.object=CharHandle();
     releaseCharacterKeys(&m.data);
     if(drawn)A->residency.pending_gpu[A->residency.pending_count++]=m.gpu; // freed after the GPU's frame
     else r->freeCharacter(&m.gpu);
@@ -68,6 +77,11 @@ void abandonWake(Actors* A,Renderer* r,ResidencyUnitState& unit,const char* step
         ++alive;
         logf("Burg residency required actor unavailable unit=%s part=%s key=%lu step=%s; retry in %u updates",
             stageName(unit),m.data.instances[a.instance].name,(unsigned long)a.progression_key,step,unsigned(ActorResidency::kRetryUpdates));
+    }
+    if(unit.object) {
+        members=alive=1;
+        logf("Burg residency required object unavailable unit=%s part=%s step=%s; retry in %u updates",
+            stageName(unit),m.data.instances[unit.object_instance].name,step,unsigned(ActorResidency::kRetryUpdates));
     }
     logResidency(A,"wake-failed",unit,members,alive,0);
 }
@@ -95,11 +109,20 @@ bool startWake(Actors* A,Renderer* r,int u,uint64_t started) {
     R.phase_begin_ms=countStep(R,started);
     return true;
 }
+// A sleeping object unit keeps its world instance slot: members (of units and groups) are placed
+// only while those slots stay free, so the object's wake finds one as if it had never slept and the
+// roster gets no slot it did not have with the object resident (the full Burg roster asks for more
+// instances than kMaxWorldInstances: the last group members wait either way).
+bool memberSlotFree(const Actors* A) {
+    const auto& R=A->residency;uint32_t kept=0;
+    for(int u=0;u<R.count;++u)kept+=R.units[u].object && !A->world.valid(*R.units[u].object);
+    return A->world.count()+kept<A->world.capacity();
+}
 // Places member `i` at its MSB home: instance, pose, combat volume, AI. False: no instance.
 bool placeMember(Actors* A,const Model& m,int i,bool fail) {
     Actor& a=A->actors[i];
     CharTransform t;t.position=a.home;quatFromYaw(a.home_yaw,t.rotation);
-    a.ch=fail?CharHandle():A->world.create(m.world_model,t);
+    a.ch=fail || !memberSlotFree(A)?CharHandle():A->world.create(m.world_model,t);
     if(!a.ch)return false;
     const dsf::CharInstance& in=m.data.instances[a.instance];
     A->world.setDrawGroups(a.ch,in.draw_groups);
@@ -120,6 +143,18 @@ bool placeMember(Actors* A,const Model& m,int i,bool fail) {
     if(ai>=0 && alive)A->enemy_ai[ai].controller.reset(a.home);
     return true;
 }
+// Places an object unit's one instance where its map load placed it (no pose: the caller's map
+// module poses it before anything samples it). False: no instance.
+bool placeObject(Actors* A,const Model& m,ResidencyUnitState& unit,bool fail) {
+    const CharHandle ch=fail?CharHandle():A->world.create(m.world_model,unit.object_home);
+    if(!ch)return false;
+    const dsf::CharInstance& in=m.data.instances[unit.object_instance];
+    A->world.setDrawGroups(ch,in.draw_groups);
+    A->world.setName(ch,in.name);
+    *unit.object=ch;
+    A->residency.objects_placed=true;
+    return true;
+}
 // One phase of the wake in progress: up to `budget` key bytes; once every key is read, the GPU
 // upload; then the keys' adoption; then one member's placement per call, the nearest to `player`
 // first (an AI reset costs tens of ms on the console: console run r637c282c, 258-1152 ms updates
@@ -135,7 +170,7 @@ ResidencyWake advanceWake(Actors* A,Renderer* r,const Vec3& player,uint32_t budg
         return ResidencyWake::None;
     }
     if(R.wake_phase==2) {
-        char mdir[256];snprintf(mdir,sizeof(mdir),"%s/%s",R.chars_dir,m.name);
+        char mdir[256];snprintf(mdir,sizeof(mdir),"%s/%s",residencyDir(R,unit),m.name);
         // Character textures import here, between frames: their copy waits for the GPU's previous
         // frame, as at map load. A failed upload has already released its partial allocations.
         if(!r->loadCharacter(R.fresh,mdir,&m.gpu)){abandonWake(A,r,unit,"gpu");return ResidencyWake::Failed;}
@@ -150,12 +185,17 @@ ResidencyWake advanceWake(Actors* A,Renderer* r,const Vec3& player,uint32_t budg
         return ResidencyWake::None;
     }
     int members=0,left=0,next=-1;float best=0;
-    for(int i=0;i<A->actor_count;++i)if(member(A,unit,i)) {
+    if(unit.object) { // its one instance, in an update of its own like a member
+        if(!placeObject(A,m,unit,fault(R,4))){abandonWake(A,r,unit,"instance");return ResidencyWake::Failed;}
+        members=1;++R.place_updates;
+        const float ms=countStep(R,started);R.phase_place_ms=ms>R.phase_place_ms?ms:R.phase_place_ms;
+        next=0; // its update is counted
+    } else for(int i=0;i<A->actor_count;++i)if(member(A,unit,i)) {
         ++members;if(!A->actors[i].dormant)continue;
         ++left;const float d=length(A->actors[i].home-player);
         if(next<0 || d<best){next=i;best=d;}
     }
-    if(next>=0) {
+    if(next>=0 && !unit.object) {
         if(!placeMember(A,m,next,left==1 && fault(R,4))){abandonWake(A,r,unit,"instance");return ResidencyWake::Failed;}
         ++R.place_updates;
         const float ms=countStep(R,started);R.phase_place_ms=ms>R.phase_place_ms?ms:R.phase_place_ms;
@@ -164,7 +204,7 @@ ResidencyWake advanceWake(Actors* A,Renderer* r,const Vec3& player,uint32_t budg
     unit.resident=true;unit.deferred=false;++unit.wakes;
     R.waking=-1;R.wake_phase=0;
     if(next<0)countStep(R,started);
-    int alive=0;for(int i=0;i<A->actor_count;++i)alive+=member(A,unit,i) && A->actors[i].visit_enabled && !A->actors[i].dead;
+    int alive=unit.object?1:0;for(int i=0;i<A->actor_count;++i)alive+=member(A,unit,i) && A->actors[i].visit_enabled && !A->actors[i].dead;
     logResidency(A,"wake",unit,members,alive,R.last_wake_ms);
     logf("Burg residency wake-phases unit=%s begin_ms=%.3f keys_max_ms=%.3f gpu_ms=%.3f adopt_ms=%.3f place_max_ms=%.3f place_updates=%u",
         stageName(unit),R.phase_begin_ms,R.phase_keys_ms,R.phase_gpu_ms,R.phase_adopt_ms,R.phase_place_ms,unsigned(R.place_updates));
@@ -272,7 +312,7 @@ bool sleepDeadUnit(Actors* A,Renderer* r,const Vec3& player,const ResidencyGroup
     if(R.pending_count>=ActorResidency::kMaxUnits)return false;
     int pick=-1,pick_members=0;float farthest=-1;
     for(int u=0;u<R.count;++u) {
-        if(!R.units[u].resident)continue;
+        if(!R.units[u].resident || R.units[u].object)continue;
         int members=0;bool alive=false,falling=false;float present=1e30f;
         for(int i=0;i<A->actor_count;++i)if(member(A,R.units[u],i)) {
             const Actor& a=A->actors[i];++members;
@@ -377,7 +417,7 @@ void ActorResidency::reset() {
     for(auto& u:units)u=ResidencyUnitState();
     for(auto& g:groups)g=ResidencyGroupState();group_count=0;
     for(auto& g:pending_gpu)g=CharacterGpu();
-    count=pending_count=0;map=0;whole_map=false;chars_dir[0]=0;
+    count=pending_count=0;map=0;whole_map=false;chars_dir[0]=objs_dir[0]=0;objects_placed=false;
     key_owner=ResidencyKeyOwner();wake_updates=0;
     last_wake_ms=last_wake_max_step_ms=max_step_ms=0;fail_next_wake_at=0;
     phase_begin_ms=phase_keys_ms=phase_gpu_ms=phase_adopt_ms=phase_place_ms=0;place_updates=0;
@@ -403,7 +443,7 @@ bool residencyPinned(const Actors* A,int i,bool events) {
 bool sleepUnitAtLoad(Actors* A,Renderer* r,uint16_t map,int model,const char* chars_dir) {
     auto& R=A->residency;Model& m=A->models[model];
     const auto* source=gameplay::actor_residency::unitFor(map,m.name);
-    if(!source)return false;
+    if(!source || source->object)return false;
     // A wake takes the blocks its map load recorded again; without them the model stays.
     const bool recorded=R.loading_model==model && R.loading.count && !R.loading.overflow;
     if(m.key_owner!=ModelKeyOwner::Context || !m.data.clip_keys || R.count>=ActorResidency::kMaxUnits || !recorded) {
@@ -423,12 +463,58 @@ bool sleepUnitAtLoad(Actors* A,Renderer* r,uint16_t map,int model,const char* ch
     return true;
 }
 
+bool sleepObjectAtLoad(Actors* A,Renderer* r,uint16_t map,int model,uint32_t instance,CharHandle* slot,const char* objs_dir) {
+    auto& R=A->residency;Model& m=A->models[model];
+    const auto* source=gameplay::actor_residency::unitFor(map,m.name);
+    if(!source || !source->object)return false;
+    const bool recorded=R.loading_model==model && R.loading.count && !R.loading.overflow;
+    CharTransform home;
+    if(m.key_owner!=ModelKeyOwner::Context || !m.data.clip_keys || R.count>=ActorResidency::kMaxUnits || !recorded ||
+       !slot || !A->world.getTransform(*slot,&home) || instance>=m.data.instance_count || !m.data.info) {
+        logf("Burg residency unit=%s stays resident: owner=%u segmented=%u units=%d recorded_blocks=%u overflow=%u instance=%u",m.name,
+             unsigned(m.key_owner),unsigned(m.data.clip_keys!=nullptr),R.count,unsigned(R.loading_model==model?R.loading.count:0),
+             unsigned(R.loading.overflow),unsigned(slot && A->world.valid(*slot)));
+        return false;
+    }
+    snprintf(R.objs_dir,sizeof(R.objs_dir),"%s",objs_dir);
+    ResidencyUnitState& unit=R.units[R.count];
+    unit=ResidencyUnitState();unit.source=source;unit.model=model;unit.keys=R.loading;
+    unit.object=slot;unit.object_instance=instance;unit.object_home=home;
+    // World bounds over every pose: the bind-pose box with the model origin (the o1460 platforms'
+    // lowest key puts their floor at the origin), through the placement's transform.
+    const auto& info=*m.data.info;const Mat34 world=transformMatrix(home);
+    const float lo[3]={std::fmin(info.aabb_min[0],0.f),std::fmin(info.aabb_min[1],0.f),std::fmin(info.aabb_min[2],0.f)};
+    const float hi[3]={std::fmax(info.aabb_max[0],0.f),std::fmax(info.aabb_max[1],0.f),std::fmax(info.aabb_max[2],0.f)};
+    for(int c=0;c<8;++c) {
+        const float p[3]={c&1?hi[0]:lo[0],c&2?hi[1]:lo[1],c&4?hi[2]:lo[2]};
+        float w[3];
+        for(int k=0;k<3;++k)w[k]=world.m[k][0]*p[0]+world.m[k][1]*p[1]+world.m[k][2]*p[2]+world.m[k][3];
+        const Vec3 v(w[0],w[1],w[2]);
+        if(!c){unit.object_min=unit.object_max=v;continue;}
+        unit.object_min=Vec3(std::fmin(unit.object_min.x,v.x),std::fmin(unit.object_min.y,v.y),std::fmin(unit.object_min.z,v.z));
+        unit.object_max=Vec3(std::fmax(unit.object_max.x,v.x),std::fmax(unit.object_max.y,v.y),std::fmax(unit.object_max.z,v.z));
+    }
+    boundResidentModel(A,model,&unit);
+    m.residency_unit=R.count++;
+    // Woken with the player's placement (updateActorResidency(all)) when near; no frame has drawn it.
+    sleepUnit(A,r,unit,false);
+    logResidency(A,"sleep-at-load",unit,1,1,0);
+    logf("Burg residency object unit=%s part=%s bounds=(%.3f %.3f %.3f)..(%.3f %.3f %.3f) radii=%.1f/%.1f",m.name,
+         m.data.instances[instance].name,unit.object_min.x,unit.object_min.y,unit.object_min.z,unit.object_max.x,unit.object_max.y,
+         unit.object_max.z,source->load_radius,source->release_radius);
+    return true;
+}
+
 ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool all) {
     auto& R=A->residency;ResidencyWake result=ResidencyWake::None;
     float need[ActorResidency::kMaxUnits],present[ActorResidency::kMaxUnits];
     bool pinned[ActorResidency::kMaxUnits];int alive[ActorResidency::kMaxUnits],members[ActorResidency::kMaxUnits];
     for(int u=0;u<R.count;++u) {
         need[u]=present[u]=1e30f;pinned[u]=false;alive[u]=members[u]=0;
+        if(R.units[u].object) { // by distance only, whole roster or not; never pinned
+            members[u]=alive[u]=1;need[u]=present[u]=objectDistance(R.units[u],player);
+            continue;
+        }
         for(int i=0;i<A->actor_count;++i) {
             if(!member(A,R.units[u],i))continue;
             ++members[u];const Actor& a=A->actors[i];
@@ -486,16 +572,18 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
         if(next<0 || R.waking>=0 || worked)break;
         ResidencyUnitState& unit=R.units[next];tried|=1u<<next;
         // Quiet units at least kSwitchMargin farther, by distance (corpses count by theirs), the
-        // farthest first.
+        // farthest first. Objects sleep by their own distance only, and an object's wake sends no
+        // unit to sleep: it takes only free room (nor do groups yield to it, below).
         int far[ActorResidency::kMaxUnits],far_count=0;
-        for(int u=0;u<R.count;++u)if(R.units[u].resident && !pinned[u] && present[u]>need[next]+ActorResidency::kSwitchMargin) {
+        for(int u=0;u<R.count && !unit.object;++u)if(R.units[u].resident && !R.units[u].object && !pinned[u] && present[u]>need[next]+ActorResidency::kSwitchMargin) {
             int at=far_count++;while(at>0 && present[far[at-1]]<present[u]){far[at]=far[at-1];--at;}
             far[at]=u;
         }
-        int awake=0;for(int u=0;u<R.count;++u)awake+=R.units[u].resident;
+        int awake=0;for(int u=0;u<R.count;++u)awake+=R.units[u].resident && !R.units[u].object;
         uint64_t room_normal=0,room_linear=0;bool linear_ok=false;
         int evict=0; // how many of `far` sleep for this unit
-        if(awake>=limit)evict=far_count?1:-1;
+        const bool full=!unit.object && awake>=limit; // an object takes no slot
+        if(full)evict=far_count?1:-1;
         else if(!admits(A,unit,all,&room_normal,&room_linear,&linear_ok)) {
             // Room the farthest quiet units free (keys at once, uploads at the next beginFrame).
             uint64_t normal=room_normal,linear=room_linear;evict=-1;
@@ -506,10 +594,10 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
             }
         }
         if(evict<0 || R.pending_count+evict>ActorResidency::kMaxUnits) {
-            const bool slot=awake>=limit;
+            const bool slot=full;
             // Short of normal heap only: the awake groups sleep for it when they surely free the lack
             // (their memory leaves at once), and it tries again at the next update.
-            if(evict<0 && !slot && !all && linear_ok &&
+            if(evict<0 && !slot && !all && linear_ok && !unit.object &&
                yieldGroups(A,player,unit,residencyNormalNeed(unit,false)-room_normal)){yielded=true;break;}
             deferWake(A,unit,slot?"limit":"memory",members[next],alive[next],room_normal,room_linear);
             if(!slot)unit.retry=ActorResidency::kRetryUpdates;
@@ -558,13 +646,15 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
     // needed unit that could wake now (a free or evictable slot, room outside placement's margin)
     // keeps that room from the groups until its retry wakes it. A unit that has no slot or room
     // does not hold the groups back (one short of what the groups hold had them sleep above).
+    // An object unit's wake in progress takes the update too, but a waiting object holds nothing.
     bool unit_first=R.waking>=0 || worked || yielded;
-    int awake=0;for(int u=0;u<R.count;++u)awake+=R.units[u].resident;
+    int awake=0;for(int u=0;u<R.count;++u)awake+=R.units[u].resident && !R.units[u].object;
     for(int u=0;u<R.count && !unit_first;++u) {
         const ResidencyUnitState& unit=R.units[u];
-        if(unit.resident || !alive[u] || need[u]>=unit.source->load_radius)continue;
+        if(unit.object || unit.resident || !alive[u] || need[u]>=unit.source->load_radius)continue;
         bool slot=awake<limit;
-        for(int o=0;o<R.count && !slot;++o)slot=R.units[o].resident && !pinned[o] && present[o]>need[u]+ActorResidency::kSwitchMargin;
+        for(int o=0;o<R.count && !slot;++o)
+            slot=R.units[o].resident && !R.units[o].object && !pinned[o] && present[o]>need[u]+ActorResidency::kSwitchMargin;
         uint64_t room_normal=0,room_linear=0;
         unit_first=slot && admits(A,unit,false,&room_normal,&room_linear);
     }
@@ -600,15 +690,35 @@ uint64_t residencyNormalNeed(const ResidencyUnitState& unit,bool placement) {
 }
 uint32_t residencyLinearReserve(const Actors* A) {
     const auto& R=A->residency;uint64_t largest[ActorResidency::kMaxUnits]{},held=0;
+    int listed=0; // character units only: object units are the geometry claim's (residencyGeometryClaim)
     for(int u=0;u<R.count;++u) {
-        const ResidencyUnitState& unit=R.units[u];const uint64_t bytes=uint64_t(unit.key_linear_bytes)+unit.mesh_bytes;
+        const ResidencyUnitState& unit=R.units[u];if(unit.object)continue;
+        const uint64_t bytes=uint64_t(unit.key_linear_bytes)+unit.mesh_bytes;
         if(unit.resident)held+=bytes;
-        int at=u;while(at>0 && largest[at-1]<bytes){largest[at]=largest[at-1];--at;} // descending
+        int at=listed++;while(at>0 && largest[at-1]<bytes){largest[at]=largest[at-1];--at;} // descending
         largest[at]=bytes;
     }
-    uint64_t total=0;const int limit=R.whole_map?R.count:gameplay::actor_residency::maxAwake(R.map);
-    for(int u=0;u<R.count && u<limit;++u)total+=largest[u];
+    uint64_t total=0;const int limit=R.whole_map?listed:gameplay::actor_residency::maxAwake(R.map);
+    for(int u=0;u<listed && u<limit;++u)total+=largest[u];
     return uint32_t(total>held?total-held:0);
+}
+uint32_t residencyGeometryClaim(const Actors* A) {
+    // From the state, not the distance: the load_radius/release_radius hysteresis of the state is the
+    // claim's, so it cannot toggle at either radius. A sleeping unit's upload stays claimed until
+    // releaseResidencyGpu frees it at the next beginFrame.
+    const auto& R=A->residency;uint64_t bytes=0;
+    for(int u=0;u<R.count;++u) {
+        const ResidencyUnitState& unit=R.units[u];if(!unit.object)continue;
+        bool held=unit.resident || u==R.waking;
+        for(int p=0;p<R.pending_count && !held;++p)held=R.pending_gpu[p].data==&A->models[unit.model].data;
+        if(held)bytes+=wakeLinear(unit);
+    }
+    return uint32_t(bytes);
+}
+uint32_t residencyObjectHeld(const Actors* A) {
+    const auto& R=A->residency;uint64_t bytes=0;
+    for(int u=0;u<R.count;++u)if(R.units[u].object && R.units[u].resident)bytes+=wakeLinear(R.units[u]);
+    return uint32_t(bytes);
 }
 
 void releaseResidencyGpu(Actors* A,Renderer* r) {

@@ -10,6 +10,17 @@
       "goods_use_anim": 9,
       "name": "Large Soul of a Lost Undead",
       "souls": 400
+    },
+    {
+      "clip": 7501,
+      "consume_time": 1.899999976158142,
+      "effect": 3273,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 403,
+      "goods_use_anim": 9,
+      "name": "Large Soul of a Nameless Soldier",
+      "souls": 1000
     }
   ],
   "arrow": {

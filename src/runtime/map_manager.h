@@ -10,6 +10,7 @@ struct MapRequest {
     float yaw = 0;
     bool rollback_on_failure = false;
     bool requires_collision = false;
+    bool end_action = false; // adjacent handover that ends a running player action (lift doorway seam)
 };
 enum class MapChange : uint8_t { None, Ready, Unavailable, LoadFailed, SpawnFailed };
 class MapHost {
@@ -27,7 +28,7 @@ public:
     bool request(const char* id, uint32_t spawn_entity = 0);
     // Adjacent maps with a shared coordinate system: preserve the live anchor.
     // Also retain it for one bounded rollback if the new map cannot activate.
-    bool requestAdjacent(const char* id, const Vec3& position, float yaw, const Vec3& departure);
+    bool requestAdjacent(const char* id, const Vec3& position, float yaw, const Vec3& departure, bool end_action = false);
     // Source cinematic transports use an explicit destination region and retain
     // the departure anchor for the existing single-map rollback lifecycle.
     bool requestTransition(const char* id,uint32_t destination,const Vec3& departure,float yaw);

@@ -9,7 +9,7 @@
 #include <string>
 #include <tex3ds.h>
 extern "C" {u32 __ctru_linear_heap=0x30000000u,__ctru_linear_heap_size=0x02000000u;}
-namespace ds {bool ScreenDither::init(bool){return false;} void ScreenDither::shutdown(){} void ScreenDither::begin(uint32_t){} bool ScreenDither::present(C3D_RenderTarget*,const SourceTone*){return false;}}
+namespace ds {bool ScreenDither::init(){return false;} void ScreenDither::shutdown(){} void ScreenDither::begin(uint32_t){} bool ScreenDither::present(C3D_RenderTarget*,const SourceTone*){return false;}}
 using namespace ds;
 static unsigned checks=0;
 #define CHECK(x) do{++checks;if(!(x)){std::fprintf(stderr,"FAIL %d %s\n",__LINE__,#x);return 1;}}while(0)

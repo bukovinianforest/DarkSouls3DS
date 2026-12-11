@@ -5,6 +5,7 @@
 #include "gameplay/boss/taurus_encounter.h"
 #include "gameplay/boss/taurus_fog_source.h"
 #include "gameplay/boss/taurus_passage_source.h"
+#include "gameplay/props/breakable_source_tables.h"
 #include <cstdlib>
 namespace ds::runtime {
 using namespace ds::app;
@@ -64,7 +65,7 @@ bool BurgModule::prepareCollision(GameRuntime& rt) {
     logf("Taurus fog bindings entry=%d exit=%d enabled=%u; source line-action ready; player-only grounded7410 adapter",
          map.fog_barriers.part(1011890),map.fog_barriers.part(1011892),
          unsigned(!persistentSession(rt).progression.flag(taurus_source::kDefeated)));
-    return prepareParishGate(rt);
+    return prepareGargoyleFog(rt) && prepareParishGate(rt);
 }
 bool BurgModule::synchronizeFogBarriers(GameRuntime& rt) {
     auto& barriers=session(rt).fog_barriers;
@@ -78,7 +79,10 @@ bool BurgModule::synchronizeFogBarriers(GameRuntime& rt) {
 void BurgModule::prepareVisuals(GameRuntime& rt,RuntimeFrame& frame) {
     // Single-player constructor and EMEVD11010901 remove both source walls.
     const bool enabled=!persistentSession(rt).progression.flag(taurus_source::kDefeated);
-    frame.fog_gates={2,{{1011891,enabled},{1011893,enabled}}};
+    // Bell Gargoyle walls: present from map load until EMEVD 11010001 (flag 3).
+    const bool gargoyles=!persistentSession(rt).progression.flag(bell_gargoyle_source::kDefeated);
+    frame.fog_gates={4,{{1011891,enabled},{1011893,enabled},
+        {bell_gargoyle_source::kEntryFogVfx,gargoyles},{bell_gargoyle_source::kExitFogVfx,gargoyles}}};
 }
 void BurgModule::beforeActorsLoad(GameRuntime& rt) {
     if(!SolaireState::initialize(persistentSession(rt).progression))
@@ -88,6 +92,7 @@ void BurgModule::beforeActorsLoad(GameRuntime& rt) {
         logf("Solaire mandatory ItemLot6000 deferred: pending storage full");
 }
 void BurgModule::afterFrame(GameRuntime& rt) {
+    startBellCutscene(rt);
     // Four read-only observations at most; no new owner, allocation or render state.
     const auto frame=frameNumber(rt);
     if(!config(rt).combat_log || frame>360 || frame%120)return;
@@ -126,29 +131,47 @@ void BurgSeamModule::afterGameplayFrame(GameRuntime& rt, const Vec3& previous) {
     const auto& cfg=config(rt);auto& persistent=persistentSession(rt);auto& player=playerCharacter(rt);
     const uint32_t map=world_maps::id(cfg.map);
     if(map!=world_maps::Firelink && map!=world_maps::Burg)return;
-    if(std::fabs(burgSeamSide(previous))<=2 || std::fabs(merchantSeamSide(previous))<=2)departure_anchor_.observe(previous,collision(rt));
-    if(std::fabs(burgSeamSide(player.position()))>2 && std::fabs(merchantSeamSide(player.position()))>2) persistent.blocked_seam_map_=0;
+    namespace lift=gameplay::firelink_lift_source;
+    // Near the lift doorway line (x within 2 m, inside the doorway z and y band).
+    auto nearLift=[](const Vec3& p){
+        return std::fabs(liftSeamSide(p))<=2 && p.z>=lift::kSeamZ[0]-2 && p.z<=lift::kSeamZ[1]+2 &&
+               std::fabs(p.y-lift::kSeamY)<=lift::kSeamYBand+2;
+    };
+    if(std::fabs(burgSeamSide(previous))<=2 || std::fabs(merchantSeamSide(previous))<=2 || nearLift(previous))
+        departure_anchor_.observe(previous,collision(rt));
+    if(std::fabs(burgSeamSide(player.position()))>2 && std::fabs(merchantSeamSide(player.position()))>2 &&
+       !nearLift(player.position())) persistent.blocked_seam_map_=0;
     MapManager* maps=mapManager(rt);
-    if(!maps || persistent.blocked_seam_map_==map || !persistent.player_.canTravel() ||
-       !(crossesBurgSeam(map,previous,player.position()) || crossesMerchantSeam(map,previous,player.position())))return;
+    if(!maps || persistent.blocked_seam_map_==map)return;
+    // The lift doorway hands over even mid-roll or mid-attack: only death, a ladder and zero health refuse.
+    const uint32_t lift_target=liftSeamTarget(map,player.position());
+    const auto state=player.state();
+    const bool lift_seam=lift_target!=0 && state!=gameplay::CharacterState::Dead &&
+        state!=gameplay::CharacterState::Climbing && player.health()>0 &&
+        liftSeamGrounded(collision(rt),player.position()); // airborne: retry after landing
+    if(!lift_seam && (!persistent.player_.canTravel() ||
+       !(crossesBurgSeam(map,previous,player.position()) || crossesMerchantSeam(map,previous,player.position()))))return;
     const char* target=world_maps::name(map==world_maps::Firelink?world_maps::Burg:world_maps::Firelink);
     if(!departure_anchor_.valid()) {
         logf("source map seam: no supported departure anchor; transition deferred");return;
     }
-    if(maps->requestAdjacent(target,player.position(),player.yaw(),departure_anchor_.position())) {
+    if(maps->requestAdjacent(target,player.position(),player.yaw(),departure_anchor_.position(),lift_seam)) {
         persistent.blocked_seam_map_=map;
-        logf("source map seam: %s -> %s pos=(%.6f %.6f %.6f) yaw=%.6f checkpoint=%lu; HKX %s",
+        logf("source map seam: %s -> %s pos=(%.6f %.6f %.6f) yaw=%.6f checkpoint=%lu; %s",
              cfg.map,target,player.position().x,player.position().y,player.position().z,player.yaw(),
-             (unsigned long)respawnEntity(rt),crossesMerchantSeam(map,previous,player.position())?"h0031B2/h1127B1":"h0030B2/h1070B1");
+             (unsigned long)respawnEntity(rt),
+             lift_seam?"lift o1460 doorway (end_action)":crossesMerchantSeam(map,previous,player.position())?"HKX h0031B2/h1127B1":"HKX h0030B2/h1070B1");
         const auto& anchor=departure_anchor_.position();
         logf("source map seam rollback anchor=(%.6f %.6f %.6f)",anchor.x,anchor.y,anchor.z);
     }
 }
 
 void BurgModule::actorsLoaded(GameRuntime& rt) {
+    poseLiftCopy(rt, false);  // logged once, from worldObjectsRestored
     resetParishGate(rt);
     initializeBurgFire(rt);
     initializeTaurus(rt);
+    initializeGargoyles(rt);
     initializeAlley(rt);
     initializePassageAmbush(rt);
     initializeSolaire(rt);
@@ -161,6 +184,8 @@ void BurgModule::actorsReset(GameRuntime& rt) {
     initializeAlley(rt);
     initializePassageAmbush(rt);
     resetTaurus(rt);
+    synchronizeGargoyleFog(rt);
+    resetGargoyles(rt);
     initializeSolaire(rt);
     initializeHellkite(rt);
 }
@@ -171,7 +196,11 @@ void BurgModule::beforeNpcUpdate(GameRuntime& rt, RuntimeFrame& frame) {
     if(session(rt).actors.taurus_boss.active()) {
         const uint64_t started=ticks();updateTaurusBefore(rt,frame.combat_dt);frame.boss_ms+=msSince(started);
     }
+    if(session(rt).actors.gargoyle_model>=0) {
+        const uint64_t started=ticks();updateGargoylesBefore(rt,frame.combat_dt);frame.boss_ms+=msSince(started);
+    }
     updateParishGate(rt,frame.combat_dt);
+    updateBell(rt,frame.combat_dt);
     updateBurgFire(rt,frame.combat_dt);
     updateAlley(rt,frame.combat_dt);
     updatePassageAmbush(rt);
@@ -182,6 +211,9 @@ void BurgModule::afterBossUpdate(GameRuntime& rt, RuntimeFrame& frame) {
     updateHellkiteAfter(rt,frame.combat_dt);
     if(session(rt).actors.taurus_boss.active()) {
         const uint64_t started=ticks();updateTaurusAfter(rt);frame.boss_ms+=msSince(started);
+    }
+    if(session(rt).actors.gargoyle_model>=0) {
+        const uint64_t started=ticks();updateGargoylesAfter(rt);frame.boss_ms+=msSince(started);
     }
 }
 void BurgModule::shutdown(GameRuntime& rt) {
@@ -478,6 +510,9 @@ void BurgModule::updateHellkiteAfter(GameRuntime& rt,float dt) {
         if(!old)a=b;
         if(!live)b=a;
         if(A.hellkite_fire_swing>=0)A.combat.sweep(A.hellkite_fire_swing,a,a,b,b,A.hellkite_fire.profile().radius);
+        // The same path segment breaks props: AtkParam_Npc 5130..5170 (the breath's own row) atkObj 100.
+        if(A.breakables)A.breakables->sweepCapsule(a,a,b,b,A.hellkite_fire.profile().radius,
+            gameplay::breakable_source::atkObjNpc(A.hellkite_fire.profile().attack.id),BreakSource::NpcAttack);
         if(!live)continue;
         // Five display slots represent separate parts of the wave instead of
         // stacking adjacent source paths at the player's feet. Visual spacing
@@ -632,6 +667,7 @@ bool BurgModule::uiAction(GameRuntime& rt,const ds::ui::UIAction& action) {
 }
 void BurgModule::interaction(GameRuntime& rt,RuntimeFrame& f) {
     useParishLever(rt,f);
+    useBellLever(rt,f);
     auto& map=session(rt);auto& p=persistentSession(rt).progression;
     auto& player=playerCharacter(rt);auto& ui=dualScreen(rt);
     map.solaire_hint=solaire_hint_=false;

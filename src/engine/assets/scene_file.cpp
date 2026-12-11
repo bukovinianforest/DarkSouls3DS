@@ -425,7 +425,12 @@ LoadError parseCollision(uint8_t* buf, uint32_t size, CollisionData* out) {
         const uint32_t known = header.version == 1 ? 3u : dsf::kCollPartKnownFlags;
         if ((f & ~known) || ((f & dsf::kCollPartDoor) && !(f & dsf::kCollPartObject)) ||
             ((f & dsf::kCollPartFilterMask) && !(f & dsf::kCollPartSourceFilter)) ||
-            ((f & dsf::kCollPartObject) && (f & dsf::kCollPartSourceFilter)))
+            ((f & dsf::kCollPartObject) && (f & dsf::kCollPartSourceFilter)) ||
+            ((f & dsf::kCollPartBreakable) && (!(f & dsf::kCollPartObject) || (f & dsf::kCollPartDoor))) ||
+            ((f & dsf::kCollPartNoCamera) && !(f & dsf::kCollPartBreakable)) ||
+            ((f & dsf::kCollPartZoneOnly) &&
+             (!(f & dsf::kCollPartSourceFilter) ||
+              ((f & dsf::kCollPartFilterMask) >> dsf::kCollPartFilterShift) != 17u)))
             return LoadError::BadReference;
     }
     for (uint32_t i = 0; i < c.nav_triangle_count; i++) {

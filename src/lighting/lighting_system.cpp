@@ -40,7 +40,7 @@ bool LightingSystem::init(const LightingData* data, PartName part_name, const vo
     for (int i = 0; i < kFogLutEntries; i++) depth_[i] = fogLutDepth(i / 128.0f, cfg.znear, cfg.zfar,cfg.fog_depth);
     original_ = engineFogCurve(cfg.fog_near, cfg.fog_far, cfg.scene_fog_color);
     if (cfg.distance_fog) original_ = distanceFogCurve(original_);
-    if (cfg.distance_fog && cfg.fog_wall) original_ = fogWallCurve(original_, cfg.fog_far);
+    if (cfg.distance_fog && cfg.fog_wall) original_ = fogWallCurve(original_, cfg.fog_far, cfg.fog_wall_clear);
     tone_=tone_from_=tone_to_=SourceTone();
     world_ = FogBlend();
     chars_ = FogBlend();
@@ -90,8 +90,26 @@ FogCurve LightingSystem::fogTarget(uint16_t rec, bool* original) const {
     c.tail_begin = cfg_.fog_far * (1.0f - data_->info->fog_tail_fraction);
     *original = false;
     if(cfg_.distance_fog)c.tail_begin=c.tail_end=0; // source fog, no engine draw-range tail
-    if(cfg_.distance_fog && cfg_.fog_wall)c=fogWallCurve(c,cfg_.fog_far);
+    if(cfg_.distance_fog && cfg_.fog_wall)c=fogWallCurve(c,cfg_.fog_far,cfg_.fog_wall_clear);
     return c;
+}
+
+void LightingSystem::setViewRange(float zfar, float fog_far, float fog_wall_clear) {
+    if (!data_ || !(zfar > cfg_.znear)) return;
+    cfg_.zfar = zfar; cfg_.fog_far = fog_far; cfg_.fog_wall_clear = fog_wall_clear;
+    for (int i = 0; i < kFogLutEntries; i++) depth_[i] = fogLutDepth(i / 128.0f, cfg_.znear, cfg_.zfar, cfg_.fog_depth);
+    original_ = engineFogCurve(cfg_.fog_near, cfg_.fog_far, cfg_.scene_fog_color);
+    if (cfg_.distance_fog) original_ = distanceFogCurve(original_);
+    if (cfg_.distance_fog && cfg_.fog_wall) original_ = fogWallCurve(original_, cfg_.fog_far, cfg_.fog_wall_clear);
+    if (zone_ < 0) return;
+    const dsl::LightZone& zr = data_->zones[zone_];
+    bool original = true;
+    const FogCurve w = fogTarget(zr.world_fog, &original);
+    retarget(&world_, w, original, true);
+    const FogCurve c = cfg_.distance_fog && cfg_.fog_wall ? w : fogTarget(zr.char_fog, &original);
+    retarget(&chars_, c, original, true);
+    evalFog(&world_, blend_t_);
+    evalFog(&chars_, blend_t_);
 }
 
 void LightingSystem::curveLut(const FogCurve& c, float out[kFogLutEntries]) const {

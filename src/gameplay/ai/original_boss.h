@@ -16,6 +16,8 @@ public:
     const OriginalGoalPlan& queuedGoals()const{return pending_;}
     uint8_t queuedCursor()const{return cursor_;}
     void replan(){pending_={};cursor_=0;last_result_=0;}
+    // Source attack clips accepted from GOAL params (Asylum Demon/Taurus 3000-3023).
+    void setAttackClips(uint16_t first,uint16_t last){attack_first_=first;attack_last_=last;}
 private:
     static bool select(void*,const AsylumDemonInput&,AsylumAttackPlan&);
     static bool interrupt(void*,const AsylumDemonInput&,uint32_t,AsylumAttackPlan&,bool&);
@@ -37,5 +39,6 @@ private:
     OriginalGoalPlan pending_{};
     OriginalGoalCounters goal_counters_{};
     uint8_t cursor_=0;
+    uint16_t attack_first_=3000,attack_last_=3023;
 };
 }

@@ -3,6 +3,7 @@
 #include "../../engine/combat/combat_world.h"
 #include "../../engine/combat/character_volumes.h"
 #include "../../engine/core/finite.h"
+#include "../props/breakable_system.h"
 #include <cmath>
 #include <algorithm>
 
@@ -18,7 +19,8 @@ struct PlayerMeleeFrame {
 };
 struct PlayerMeleeSamples {uint32_t hits=0,poses=0;float last_time=0;Vec3 last_a{},last_b{};float radius=0;};
 inline PlayerMeleeSamples sweepPlayerMeleeFrame(CombatWorld& combat,int swing,const CharacterData& c,
-        int animation,int blade,const PlayerMeleeFrame& from,const PlayerMeleeFrame& to,Mat34* model,Mat34* skin) {
+        int animation,int blade,const PlayerMeleeFrame& from,const PlayerMeleeFrame& to,Mat34* model,Mat34* skin,
+        BreakableSystem* breakables=nullptr,uint8_t atk_obj=0) {
     PlayerMeleeSamples result;
     auto finite=[](const PlayerMeleeFrame& p){return std::isfinite(p.feet.x)&&std::isfinite(p.feet.y)&&
         std::isfinite(p.feet.z)&&std::isfinite(p.yaw);};
@@ -54,6 +56,10 @@ inline PlayerMeleeSamples sweepPlayerMeleeFrame(CombatWorld& combat,int swing,co
             };
             const Vec3 low=place(v.a),high=place(v.b);
             result.hits+=combat.sweep(swing,step?previous_a:low,step?previous_b:high,low,high,v.radius);
+            // The same blade capsule against breakable props (AtkParam atkObj of the attack; 0: none).
+            if(breakables && atk_obj)
+                breakables->sweepCapsule(step?previous_a:low,step?previous_b:high,low,high,v.radius,atk_obj,
+                                         BreakSource::PlayerMelee);
             previous_a=low;previous_b=high;++result.poses;result.last_time=time;
             result.last_a=low;result.last_b=high;result.radius=v.radius;
         }
@@ -65,7 +71,7 @@ inline PlayerMeleeSamples sweepPlayerMeleeFrame(CombatWorld& combat,int swing,co
 // through the existing pose and CombatWorld sweep/dedup owners.
 inline PlayerMeleeSamples sweepPlayerBodyFrame(CombatWorld& combat,int swing,const CharacterData& c,
         int animation,int dummy,float radius,float start,float end,const PlayerMeleeFrame& from,
-        const PlayerMeleeFrame& to,Mat34* model,Mat34* skin) {
+        const PlayerMeleeFrame& to,Mat34* model,Mat34* skin,BreakableSystem* breakables=nullptr,uint8_t atk_obj=0) {
     PlayerMeleeSamples result;
     if(animation<0 || uint32_t(animation)>=c.anim_count || dummy<0 || uint32_t(dummy)>=c.dummy_count ||
        !model || !skin || !combat.swingActive(swing) || !std::isfinite(radius) || radius<=0 ||
@@ -83,6 +89,9 @@ inline PlayerMeleeSamples sweepPlayerBodyFrame(CombatWorld& combat,int swing,con
         evaluatePose(c,animation,time,model,skin);Vec3 point;
         if(!dummyWorldPosition(c,unsigned(dummy),{nullptr,{},model},world,&point))continue;
         result.hits+=combat.sweep(swing,k?previous:point,k?previous:point,point,point,radius);
+        // The same body sphere against breakable props (AtkParam atkObj of the kick; 0: none).
+        if(breakables && atk_obj)
+            breakables->sweepCapsule(k?previous:point,k?previous:point,point,point,radius,atk_obj,BreakSource::PlayerMelee);
         previous=point;++result.poses;result.last_time=time;result.last_a=result.last_b=point;result.radius=radius;
     }
     return result;

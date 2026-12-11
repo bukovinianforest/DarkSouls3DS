@@ -22,9 +22,9 @@ def test_preview_no_fog_covers_auxiliary_passes():
 
 def test_full_distance_fog_has_explicit_off_switch_and_matching_depth():
     source=(ROOT/'src/runtime/map_loading.cpp').read_text()
-    assert 'map_.rset.fog = !full || cfg.atmospheric_fog;' in source
-    assert 'map_.rset.distance_fog = full;' in source
-    assert 'full && cfg.atmospheric_fog ? FogDepthMode::Linear : FogDepthMode::Perspective' in source
+    assert 'map_.rset.fog = cfg.atmospheric_fog;' in source
+    assert 'map_.rset.distance_fog = true;' in source
+    assert 'cfg.atmospheric_fog ? FogDepthMode::Linear : FogDepthMode::Perspective' in source
     assert source.index('map_.rset.fog =')<source.index('renderer.bindScene(')
     config=(ROOT/'src/app/app_config.cpp').read_text()
     assert '"atmospheric_fog"' in config and 'cfg->atmospheric_fog = atoi(val) != 0' in config

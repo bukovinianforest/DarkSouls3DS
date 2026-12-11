@@ -4,6 +4,7 @@ soulstruct-havok==1.5.0    # HKX map collision (MIT)
 colorama                   # imported by soulstruct-havok but not declared by it
 numpy
 pillow
+scipy                      # resample_poly (sound), ConvexHull (object collision), cKDTree (LOD1 guard)
 texture2ddecoder==1.0.6    # BC1/BC3/BC5/BC6H/BC7 decoding
 meshoptimizer==0.2.30a0    # simplification, vertex cache/fetch optimisation
 soundfile==0.13.1          # MP3 decoding of the FSB4 sound banks (bundles libsndfile 1.2 with mpg123)

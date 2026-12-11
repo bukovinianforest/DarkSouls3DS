@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 extern "C" {u32 __ctru_linear_heap=0x30000000u,__ctru_linear_heap_size=0x01000000u;}
-namespace ds {bool ScreenDither::init(bool){return false;} void ScreenDither::shutdown(){} void ScreenDither::begin(uint32_t){} bool ScreenDither::present(C3D_RenderTarget*,const SourceTone*){return false;}}
+namespace ds {bool ScreenDither::init(){return false;} void ScreenDither::shutdown(){} void ScreenDither::begin(uint32_t){} bool ScreenDither::present(C3D_RenderTarget*,const SourceTone*){return false;}}
 using namespace ds;
 static unsigned checks=0,failures=0;
 #define CHECK(x) do{++checks;if(!(x)){++failures;std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);}}while(0)
@@ -335,7 +335,7 @@ void refusedDuringRead(const std::string& map){
     obs::largest=~0u;
     const unsigned imports=texture_mock::stdio_imports+texture_mock::memory_imports;
     const uint32_t resident=c.residentCount(),bytes0=c.residentBytes();
-    c.finishBackgroundRead(t[2],bytes>0,bytes,false);
+    c.finishBackgroundRead(t[2],bytes>0,bytes);
     w.renderer.beginFrame();w.renderer.endFrame();
     const unsigned n=texture_mock::stdio_imports+texture_mock::memory_imports-imports;
     const bool loaded=!c.importPending(t[2]) && c.get(t[2])!=c.dummy();
@@ -470,7 +470,7 @@ void combinedCancel(const std::string& map,bool unload){
     const bool clean=gone && !k.w.scene.textureImportReady() && !k.st.loading && !k.w.scene.blobLoaded(uint32_t(k.cell),1) &&
                      c.get(k.mark)==c.dummy() && !c.importPending(k.mark) && k.w.renderer.null_events==0;
     TextureRead probe;const bool buffer_free=c.beginBackgroundRead(k.mark,&probe);  // the single read buffer was returned
-    if(buffer_free)c.finishBackgroundRead(k.mark,false,0,false);
+    if(buffer_free)c.finishBackgroundRead(k.mark,false,0);
     CHECK(clean && buffer_free);
     const int back=k.commitAt(400);
     CHECK(back>0 && k.importsOf(k.mark)==1 && k.residentConsistent() && texture_mock::stdio_imports==stdio0);

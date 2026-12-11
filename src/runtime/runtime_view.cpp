@@ -1,5 +1,5 @@
 #include "game_runtime.h"
-#include "gameplay/cutscene/crow_transfer_source.h"
+#include "gameplay/progression/parish_bell_source.h"
 namespace ds::runtime {
 void GameRuntime::traceCamera() {
     const auto& c=map_.adjacent_camera.contacts();
@@ -14,6 +14,124 @@ void GameRuntime::traceCamera() {
 }
 
 using namespace ds::app;
+namespace {
+constexpr float kShotSubjectRadius=6.0f;  // the farthest root stands for a body or the bell, not a point
+constexpr float kShotIslandRadius=20.0f;   // map pieces with a chunk this close to the subject are filmed,
+constexpr float kShotIslandSpan=50.0f;     // when no side of the whole piece is longer than this
+constexpr float kShotMaxDraw=480.0f;       // draw-list depth keys stay exact to 512 m
+// Scenes whose far cuts film past the wall. The crow scenes keep the gameplay range: their far cuts
+// follow the crow out over the map (73-734 m) under the tighter REMO geometry budget, unchecked.
+bool filmsPastFogWall(uint32_t scene) { return scene==gameplay::parish_bell_source::kCutscene; }
+}
+GameRuntime::ViewRange GameRuntime::viewRange(unsigned cut_index) const {
+    ViewRange gameplay;
+    gameplay.draw=cfg.draw_distance;gameplay.zfar=map_.rset.zfar;gameplay.fog_far=map_.rset.fog_far;
+    if(!map_.rset.fog_wall || !map_.crow_transfer.active() || !filmsPastFogWall(map_.crow_transfer.scene()) ||
+       cut_index>=map_.crow_transfer.cutCount() || cinematicVideoCovers(cut_index))return gameplay;
+    const auto& shot=map_.crow_transfer.shot(cut_index);
+    const float gameplay_clear=fogWallClearDistance(gameplay.fog_far);
+    const float clear=shot.reach+kShotSubjectRadius;
+    if(!(clear>gameplay_clear))return gameplay;
+    // The same ramp as the gameplay wall, behind the island; the draw distance reaches the depth
+    // where it is opaque in a screen corner of the widest frame of the cut.
+    ViewRange r;
+    r.island=kShotIslandRadius;r.focus=shot.subject;
+    r.clear=shot.reach+kShotIslandRadius;
+    r.fog_far=r.clear+(gameplay.fog_far-gameplay_clear);
+    r.draw=std::min(kShotMaxDraw,r.fog_far/fogEdgeDepthFactor(shot.fov*180.0f/float(M_PI),400.0f/240.0f));
+    if(!(r.draw>gameplay.draw) || !(r.fog_far<r.draw))return gameplay;
+    r.zfar=r.draw+(gameplay.zfar-gameplay.draw);
+    return r;
+}
+void GameRuntime::updateIsland(const ViewRange& range, const VisParams& view) {
+    if(!(range.island>0)) {island_=CinematicIsland{};return;}
+    if(island_.count && island_.radius==range.island && island_.focus.x==range.focus.x &&
+       island_.focus.y==range.focus.y && island_.focus.z==range.focus.z)return;
+    island_=CinematicIsland{};island_.focus=range.focus;island_.radius=range.island;
+    const SceneData& d=map_.scene.data();
+    auto drawable=[&](const dsf::Chunk& ch,uint32_t i) {
+        return ch.category!=dsf::kCatBackground && (view.category_mask&(1u<<ch.category)) &&
+               map_.scene.chunkContext(i,view.draw_groups,view.use_draw_groups)!=-2;
+    };
+    // Pieces touching the focus, then each one's extent over all of its chunks.
+    struct Piece { uint16_t part; float mn[3], mx[3]; };
+    Piece pieces[16];unsigned piece_count=0;bool capped=false;
+    auto find=[&](uint16_t part) {unsigned k=0;while(k<piece_count && pieces[k].part!=part)++k;return k;};
+    for(uint32_t i=0;i<d.chunk_count;++i) {
+        const auto& ch=d.chunks[i];
+        if(!drawable(ch,i) || distanceToAabbSq(range.focus,ch.aabb_min,ch.aabb_max)>range.island*range.island)continue;
+        if(find(ch.part)<piece_count)continue;
+        if(piece_count==16) {capped=true;continue;}
+        Piece& p=pieces[piece_count++];p.part=ch.part;
+        for(int a=0;a<3;++a) {p.mn[a]=ch.aabb_min[a];p.mx[a]=ch.aabb_max[a];}
+    }
+    for(uint32_t i=0;i<d.chunk_count;++i) {
+        const auto& ch=d.chunks[i];const unsigned k=find(ch.part);
+        if(k==piece_count || !drawable(ch,i))continue;
+        for(int a=0;a<3;++a) {pieces[k].mn[a]=std::fmin(pieces[k].mn[a],ch.aabb_min[a]);pieces[k].mx[a]=std::fmax(pieces[k].mx[a],ch.aabb_max[a]);}
+    }
+    auto whole=[&](const Piece& p) {
+        for(int a=0;a<3;++a)if(p.mx[a]-p.mn[a]>kShotIslandSpan)return false;
+        return true;
+    };
+    uint64_t coarse=0;
+    for(uint32_t i=0;i<d.chunk_count;++i) {
+        const auto& ch=d.chunks[i];const unsigned k=find(ch.part);
+        if(k==piece_count || !whole(pieces[k]) || !drawable(ch,i))continue;
+        if(island_.chunk_count==32) {capped=true;continue;}
+        unsigned c=0;while(c<island_.count && island_.cells[c]!=ch.cell)++c;
+        if(c==island_.count) {
+            if(island_.count==8) {capped=true;continue;}
+            island_.cells[island_.count++]=ch.cell;
+            coarse+=d.cells[ch.cell].blob_size[1] ? d.cells[ch.cell].blob_size[1] : d.cells[ch.cell].blob_size[0];
+        }
+        island_.chunks[island_.chunk_count++]=i;
+    }
+    logf("cinematic island: focus=(%.2f %.2f %.2f) radius=%.0f m pieces=%u chunks=%u cells=%u%s coarse=%lu KiB (scene %lu cut %lu)",
+         range.focus.x,range.focus.y,range.focus.z,range.island,piece_count,island_.chunk_count,island_.count,capped ? " (capped)" : "",
+         (unsigned long)(coarse/1024),(unsigned long)map_.crow_transfer.scene(),(unsigned long)map_.crow_transfer.cut());
+    for(unsigned k=0;k<piece_count;++k)
+        logf("cinematic island piece: %s %.1fx%.1fx%.1f m %s",d.parts[pieces[k].part].name,pieces[k].mx[0]-pieces[k].mn[0],
+             pieces[k].mx[1]-pieces[k].mn[1],pieces[k].mx[2]-pieces[k].mn[2],whole(pieces[k]) ? "filmed" : "left to the fog");
+}
+void GameRuntime::islandView(const VisParams& view, const Vec3& focus, float radius, VisParams* out) const {
+    // A lookahead view centred on the island: its cells are admitted at any distance from the camera
+    // and stay while the cut lasts, also when the subject leaves the frame for a moment.
+    *out=view;
+    out->eye=focus;out->draw_distance=radius;out->lod1_distance=0;
+    for(auto& plane:out->frustum.p) {plane[0]=plane[1]=plane[2]=0;plane[3]=1;}
+}
+void GameRuntime::filterIsland(DrawList* list) const {
+    if(!island_.count || !list || !list->items)return;
+    const SceneData& d=map_.scene.data();uint32_t out=0;
+    for(uint32_t i=0;i<list->count;++i) {
+        const auto item=list->items[i];
+        if(item.chunk>=d.chunk_count)continue;
+        unsigned k=0;while(k<island_.chunk_count && island_.chunks[k]!=item.chunk)++k;
+        if(k<island_.chunk_count)list->items[out++]=item;
+    }
+    list->count=out;
+}
+bool GameRuntime::islandHolds(const Vec3& point) const {
+    if(!island_.count)return true;
+    const Vec3 d=point-island_.focus;
+    return dot(d,d)<=island_.radius*island_.radius;
+}
+float GameRuntime::viewFar(const ViewRange& range) const {
+    // Behind a fog wall the backdrop is the fog colour, so the view ends where fog is complete.
+    return map_.rset.fog_wall ? std::min(range.draw,fogCompleteDepth(range.fog_far,map_.rset.znear,range.zfar)) : range.draw;
+}
+void GameRuntime::applyViewRange(const ViewRange& range) {
+    const RenderSettings& s=renderer.settings();
+    if(s.zfar==range.zfar && s.fog_far==range.fog_far && s.fog_wall_clear==range.clear)return;
+    // Lighting first: the renderer rebuilds its world fog records from it.
+    if(map_.lighting_on)map_.lighting.setViewRange(range.zfar,range.fog_far,range.clear);
+    renderer.setViewRange(range.zfar,range.fog_far,range.clear);
+    logf("view range: %s draw %.1f m, fog clear %.1f m, opaque %.1f m, far plane %.1f m (scene %lu cut %lu)",
+         range.clear>0 ? "cinematic" : "gameplay",range.draw,range.clear>0 ? range.clear : fogWallClearDistance(range.fog_far),
+         range.fog_far,range.zfar,(unsigned long)(map_.crow_transfer.active() ? map_.crow_transfer.scene() : 0),
+         (unsigned long)(map_.crow_transfer.active() ? map_.crow_transfer.cut() : 0));
+}
 void GameRuntime::prepareView(Frame& frame_state) {
     if (map_.actors.starting_cell_corpse && !diagnostic_mode)
         map_.actors.world.setVisible(map_.actors.starting_cell_corpse,
@@ -71,7 +189,8 @@ void GameRuntime::prepareView(Frame& frame_state) {
     prepareRenderLabCamera(frame_state);
     renderer.setFov(frame_state.view_fov);
     const bool stereo_before=renderer.eyeCount()==2;
-    renderer.setStereoSlider(renderLabOpen()?0:osGet3DSliderState());
+    // A pre-rendered frame has no depth: both eyes would show the same image.
+    renderer.setStereoSlider(renderLabOpen() || cinematicVideoFrame()?0:osGet3DSliderState());
     if(stereo_before!=(renderer.eyeCount()==2))
         logf("stereo: eyes=%u half_separation=%.5f convergence=%.2f shared_target=1",
              renderer.eyeCount(),renderer.stereoHalf(),kStereoConvergence);
@@ -81,8 +200,10 @@ void GameRuntime::prepareView(Frame& frame_state) {
     frame_state.part= last_part;
     frame_state.env= int(map_.scene.data().info->default_env);
 
+    const ViewRange range=viewRange(map_.crow_transfer.active() ? map_.crow_transfer.cutIndex() : ~0u);
+    applyViewRange(range);
     frame_state.vp.eye = frame_state.eye;
-    frame_state.vp.draw_distance = cfg.draw_distance;
+    frame_state.vp.draw_distance = range.draw;
     frame_state.vp.lod1_distance = cfg.lod1_distance;
     frame_state.vp.use_draw_groups = use_groups;
     std::memset(frame_state.vp.draw_groups,0,sizeof(frame_state.vp.draw_groups));
@@ -91,14 +212,15 @@ void GameRuntime::prepareView(Frame& frame_state) {
         if (map_.coll.parts[frame_state.part].env_index >= 0 && uint32_t(map_.coll.parts[frame_state.part].env_index) < map_.scene.data().env_count)
             frame_state.env = map_.coll.parts[frame_state.part].env_index;
     }
-    if(map_.crow_transfer.active())for(const auto& visibility:crow_source::kVisibility)
-        if(visibility.scene==map_.crow_transfer.scene() && visibility.cut==map_.crow_transfer.cut()) {
+    if(map_.crow_transfer.active())
+        if(const uint32_t* groups=CrowTransfer::sourceGroups(map_.crow_transfer.scene(),map_.crow_transfer.cut())) {
             frame_state.vp.use_draw_groups=use_groups;
-            memcpy(frame_state.vp.draw_groups,visibility.groups,sizeof(visibility.groups));break;
+            memcpy(frame_state.vp.draw_groups,groups,sizeof(frame_state.vp.draw_groups));
         }
     frame_state.vp.category_mask = markers ? 0xF : (0xF & ~(1u << dsf::kCatMarker));
     frame_state.vp.chunk_major = cfg.chunk_major;
-    frame_state.vp.front_to_back = cfg.front_to_back && !renderer.style().enabled();
+    frame_state.vp.front_to_back = cfg.front_to_back;
+    updateIsland(range, frame_state.vp);
     frame_state.update_ms= msSince(frame_state.t0);
     lock_log.flush();
     combat_log.flush();
@@ -120,10 +242,7 @@ void GameRuntime::prepareView(Frame& frame_state) {
     const uint64_t visibility_start = ticks();
     // Fog changes surface colour, not visibility. Even a fully fogged object
     // occludes the unfogged background; removing it changes the visible scene.
-    // Behind a fog wall the backdrop is the fog colour, so the view ends where fog is complete.
-    const float view_far = map_.rset.fog_wall
-        ? std::min(cfg.draw_distance, fogCompleteDepth(map_.rset.fog_far, map_.rset.znear, map_.rset.zfar))
-        : cfg.draw_distance;
+    const float view_far = viewFar(range);
     if (frame_state.active_camera || renderLabFrozen())
         frame_state.vp.frustum.buildBasis(frame_state.eye, frame_state.camera_basis.forward, frame_state.camera_basis.right, frame_state.camera_basis.up,
                               frame_state.view_fov * float(M_PI) / 180.0f, 400.0f / 240.0f, map_.rset.znear, view_far);
@@ -158,18 +277,27 @@ void GameRuntime::prepareView(Frame& frame_state) {
             stream_preview_cut = cut;
             stream_preview_refresh = clock + .1f;
         }
+    } else if (!diagnostic_mode && map_.crow_transfer.active()) {
+        // The cut's island, or the next cut's while this one has none: resident at the cut boundary.
+        const ViewRange next=range.island>0 ? range : viewRange(map_.crow_transfer.cutIndex()+1);
+        stream_preview_ready = next.island>0;
+        if(stream_preview_ready)islandView(frame_state.vp, next.focus, next.island, &stream_preview);
     } else stream_preview_ready = false;
     const float visibility_ms = msSince(visibility_start);
     // --- streaming ------------------------------------------------------------------------
     map_.scfg.visibility = &frame_state.vp;
     map_.scfg.prefetch_visibility = stream_preview_ready ? &stream_preview : nullptr;
-    map_.scene.updateStreaming(frame_state.eye, map_.scfg, &map_.sstats, ticks, kTicksPerMs);
+    // A pre-rendered cut draws no world: the SD card is the video's, and the resident geometry
+    // stays as the last cut left it for the cuts and gameplay after it.
+    if (!cinematicVideoFrame())
+        map_.scene.updateStreaming(frame_state.eye, map_.scfg, &map_.sstats, ticks, kTicksPerMs);
     map_.scfg.visibility = nullptr;
     map_.scfg.prefetch_visibility = nullptr;
 
     // --- scene preparation ----------------------------------------------------------------
     frame_state.t0 = ticks();
-    map_.scene.buildDrawList(frame_state.vp, &map_.dl);
+    if (cinematicVideoFrame()) map_.dl.count = 0;
+    else map_.scene.buildDrawList(frame_state.vp, &map_.dl);
     if(cfg.combat_log && streaming_witnesses<16 && frame%120u==0) {
         ++streaming_witnesses;
         logf("stream coverage frame=%lu needed=%lu resident=%lu required_bytes=%llu budget_bytes=%lu budget_blocks=%lu pending_visible_read=%u draws=%lu geometry_bytes=%lu",
@@ -189,6 +317,7 @@ void GameRuntime::prepareView(Frame& frame_state) {
     }
     if (world_maps::is(cfg.map,world_maps::Asylum)) filterAsylumSceneObjects(map_.scene.data(), persistent_.progression, &map_.dl);
     map_.crow_transfer.filterWorldDraws(map_.scene.data(),&map_.dl);
+    filterIsland(&map_.dl);
     if(map_.actors.world.valid(map_.actors.source_shortcut_ladder)) {
         const auto& scene=map_.scene.data();uint32_t out=0;
         for(uint32_t i=0;i<map_.dl.count;++i){const auto item=map_.dl.items[i];

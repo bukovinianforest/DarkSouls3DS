@@ -29,6 +29,8 @@ class ObjectBinders:
     flver: bytes
     anibnd: object            # soulstruct Binder (the objbnd's nested anibnd)
     tpfs: list = field(default_factory=list)
+    broken_flver: bytes | None = None   # `<model>_1.flver` of a breakable object (rigid pieces as bones)
+    broken_hkx: bytes | None = None     # `<model>_1.hkx`: one rigid body per piece
 
 
 def load_object_binders(obj_dir: Path, model: str) -> ObjectBinders:
@@ -40,6 +42,22 @@ def load_object_binders(obj_dir: Path, model: str) -> ObjectBinders:
         raise ValueError(f"{model}: objbnd has no {'FLVER' if flver is None else 'anibnd'}")
     tpfs = [TPF.from_bytes(e.data) for e in binder.entries if e.name.lower().endswith(".tpf")]
     return ObjectBinders(model, bytes(flver.data), Binder.from_bytes(ani.data), tpfs)
+
+
+def load_debris_binders(obj_dir: Path, model: str) -> ObjectBinders:
+    """Binders of a breakable object's broken variant. Unlike load_object_binders it needs no anibnd (breakable
+    objbnds usually have none); `anibnd` is an empty stand-in, and `flver` and `broken_flver` are both the
+    `<model>_1` FLVER, `broken_hkx` the `<model>_1` physics. Raises ValueError when `<model>_1.flver` or `<model>_1.hkx` is missing."""
+    from types import SimpleNamespace
+    from soulstruct.containers import Binder, TPF
+    binder = Binder.from_path(obj_dir / f"{model}.objbnd.dcx")
+    by_name = {e.name.replace("\\", "/").split("/")[-1].lower(): e for e in binder.entries}
+    broken_flver, broken_hkx = by_name.get(f"{model.lower()}_1.flver"), by_name.get(f"{model.lower()}_1.hkx")
+    if broken_flver is None or broken_hkx is None:
+        raise ValueError(f"{model}: objbnd has no broken variant ({'FLVER' if broken_flver is None else 'HKX'} missing)")
+    tpfs = [TPF.from_bytes(e.data) for e in binder.entries if e.name.lower().endswith(".tpf")]
+    return ObjectBinders(model, bytes(broken_flver.data), SimpleNamespace(entries=[]), tpfs,
+                         bytes(broken_flver.data), bytes(broken_hkx.data))
 
 
 def load_remo_only_binders(obj_dir: Path, model: str):

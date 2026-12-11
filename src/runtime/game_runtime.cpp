@@ -128,8 +128,11 @@ void GameRuntime::run(MapManager& maps) {
         const bool crow_frame=map_.crow_transfer.state()!=CrowTransfer::State::Idle;
         if(crow_frame) {
             const uint32_t old_cut=map_.crow_transfer.cut();
+            if(cfg.dev_prerender)f.dt=prerenderStep();
             map_.crow_transfer.update(f.dt,map_.cameras,&map_.audio);
             if(!map_.crow_transfer.active()) {finishCrowTransfer();continue;}
+            map_module_.get().cinematicFrame(*this,f.dt);
+            updateCinematicVideo();
             if(old_cut!=map_.crow_transfer.cut())logf("crow scene=%lu cut=%lu pose_bytes=%lu",
                 (unsigned long)map_.crow_transfer.scene(),(unsigned long)map_.crow_transfer.cut(),
                 (unsigned long)map_.crow_transfer.residentBytes());

@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "engine/core/finite.h"
+
 namespace ds::gameplay {
 
 namespace {
@@ -178,6 +180,12 @@ void ThirdPersonCamera::clearLockTarget() {
     if (mode_ != CameraMode::LockOn) return;
     mode_ = CameraMode::Follow;  // the aim drifts back to the focus; the yaw stays until the next automatic turn
     auto_time_ = 0;
+}
+
+void ThirdPersonCamera::translate(const Vec3& delta) {
+    if (!ds::isFinite(delta)) return;
+    pos_ += delta;
+    focus_ += delta;
 }
 
 }  // namespace ds::gameplay

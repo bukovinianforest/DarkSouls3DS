@@ -6,6 +6,9 @@
 #include <unordered_map>
 namespace host_graphics {static std::unordered_map<void*,uint32_t> blobs;static size_t live=0,peak=0;size_t liveBytes(){return live;}size_t peakBytes(){return peak;}}
 namespace { [[noreturn]] void unexpected(const char* name){std::fprintf(stderr,"unexpected host service: %s\n",name);std::abort();} }
+// A fixture that drives a source cinematic opts in: its fade frames and streaming preloads become no-ops
+// (CPU only: no geometry is reloaded). Every other fixture keeps them as unexpected services.
+namespace runtime_host { bool allow_cinematic_frames = false; }
 namespace ds::app {
 // Normalized HOST HID edges; no emulated physical input-device service.
 DeviceInput InputDevices::scan(){return {hidKeysHeld(),hidKeysDown(),hidKeysUp(),{},false};}
@@ -31,7 +34,7 @@ bool TextureCache::importPending(uint32_t)const{return false;} // acquire never 
 bool TextureCache::ready(uint32_t)const{return true;} // acquire completes at once here
 bool TextureCache::hold(uint32_t){return true;}
 bool TextureCache::beginBackgroundRead(uint32_t,TextureRead*){return false;}
-void TextureCache::finishBackgroundRead(uint32_t,bool,uint32_t,bool){}
+void TextureCache::finishBackgroundRead(uint32_t,bool,uint32_t){}
 void Ndsp3dsBackend::shutdown(){if(ready_)unexpected("DSP acquired");}
 bool Ndsp3dsBackend::upload(const SoundBankData&){unexpected("DSP upload");}
 void Ndsp3dsBackend::release(){unexpected("DSP release");}
@@ -58,7 +61,8 @@ int ThreadedBlobReader::pollQueued(uint32_t){unexpected("reader queue poll");}
 }
 
 namespace ds {
-bool Renderer::bindScene(const SceneData*,const char*,const RenderSettings&){return true;}
+bool Renderer::bindScene(const SceneData*,const char*,const RenderSettings& settings){settings_=settings;return true;}
+void Renderer::setViewRange(float zfar,float fog_far,float clear){settings_.zfar=zfar;settings_.fog_far=fog_far;settings_.fog_wall_clear=clear;}
 void Renderer::unbindScene(){}
 bool Renderer::setDiagnostics(const RenderDebugSettings&){return false;}
 bool Renderer::setSubmitSplit(uint32_t draws){return !draws;} // no GX queue on the host
@@ -75,14 +79,14 @@ namespace ds::runtime {
 // Map modules reference the crow transfer through virtual hooks (Firelink
 // activation, first Asylum departure). These CPU fixtures never call activate()
 // or run(), so its GPU fade and streaming preload are not modeled.
-void GameRuntime::preloadMap(){unexpected("streaming preload");}
+void GameRuntime::preloadMap(){if(!runtime_host::allow_cinematic_frames)unexpected("streaming preload");}
 #endif
 }
 #ifndef DS_GAMEAPP_STARTUP_HOST
 namespace ds {
-float Renderer::beginFrame(){unexpected("GPU frame");}
-void Renderer::drawFade(float){unexpected("GPU fade");}
-void Renderer::endFrame(){unexpected("GPU frame");}
+float Renderer::beginFrame(){if(!runtime_host::allow_cinematic_frames)unexpected("GPU frame");return 0;}
+void Renderer::drawFade(float){if(!runtime_host::allow_cinematic_frames)unexpected("GPU fade");}
+void Renderer::endFrame(){if(!runtime_host::allow_cinematic_frames)unexpected("GPU frame");}
 }
 #endif
 

@@ -77,7 +77,6 @@ struct PreviewConfig {
     Vec3 warmup_eyes[16]; // optional recorded cache history, diagnostics only
     int warmup_count=0;
     bool invalid_warmup=false;
-    RenderStyleConfig render_style;
     bool animate=false;
     int hollow_clip=0;
     RenderDebugSettings debug;
@@ -103,7 +102,6 @@ void loadConfig(PreviewConfig* cfg) {
         *eq = 0;
         const char* key = line;
         const char* val = eq + 1;
-        if(cfg->render_style.option(key,val))continue;
         if(!strcmp(key,"animate")){cfg->animate=atoi(val)!=0;continue;}
         if(!strcmp(key,"hollow_clip")){cfg->hollow_clip=atoi(val);continue;}
         if (!strcmp(key,"data_root")) snprintf(data_root,sizeof(data_root),"%s",val);
@@ -228,12 +226,12 @@ int main() {
                 (unsigned long)(linearSpaceFree() / 1024));
         fprintf(log, "config: %s; map_dir %s, tour %d, settle %d, measure %d, hold %d, draw distance %.0f\n",
                 cfg.source, cfg.map_dir, int(cfg.tour), cfg.settle, cfg.measure, cfg.hold, cfg.draw_distance);
-        fprintf(log,"render style=%u snap=%.2f nearest=%u variant=%s config_errors=%u animate=%u\n",unsigned(cfg.render_style.resolve().style),cfg.render_style.resolve().snap_pixels,unsigned(cfg.render_style.resolve().nearest),cfg.render_style.resolve().textureVariant(),cfg.render_style.errors,unsigned(cfg.animate));
+        fprintf(log,"animate=%u\n",unsigned(cfg.animate));
         fprintf(log,"render audit %d: A=source rendering; B=0 lighting comparison, 1 no cull, 2 no groups, 3 unlit, 4 no fog, 5 no lightmap, 6 material IDs, 7 opaque front-to-back, 8 no contact shadows\n",cfg.render_audit);
     }
 
     Renderer renderer;
-    if (!renderer.init(false,cfg.render_style.resolve())) {
+    if (!renderer.init(false)) {
         if (log) fprintf(log, "error: GPU initialisation failed\npreview: end\n");
         if (log) fclose(log);
         waitForStart("GPU initialisation failed");
@@ -565,7 +563,7 @@ int main() {
         const uint32_t n = world.buildDrawList(items, kMaxInstances);
 
         // source lighting: zone, fog override (ON only; OFF is the original path)
-        const bool on = (sc.on || cfg.render_audit>0 || renderer.style().enabled()) && have_light;
+        const bool on = (sc.on || cfg.render_audit>0) && have_light;
         renderer.enableWorldLighting(on);
         auto debug=cfg.debug;
         if(cfg.render_audit && sc.on) {
@@ -727,7 +725,6 @@ int main() {
                 printf("LightBank %d FogBank %d blend %.2f\x1b[K\n", zr->src_light, zr->src_fog, lsys.blend());
             else
                 printf("ENVL SH, RenderSettings fog\x1b[K\n");
-            printf("style %s\x1b[K\n",renderer.style().name());
             printf("world fog %s, chars fog %s\x1b[K\n", on && lsys.worldFog() ? "source" : "renderer",
                    on && lsys.characterFog() ? "source" : "renderer");
             printf("characters %lu, torches on them %lu\x1b[K\n", (unsigned long)n, (unsigned long)lights);
@@ -798,7 +795,6 @@ int main() {
                 (unsigned long)renderer.geometryBytes(),(unsigned long)renderer.geometryAllocFailures(),
                 (unsigned long)renderer.textures().residentCount(),(unsigned long)renderer.textures().residentBytes(),
                 (unsigned long)renderer.textures().failedCount());
-        fprintf(log,"PSX missing variant textures=%lu\n",(unsigned long)renderer.missingStyleTextures());
         fprintf(log, "preview: end\n");
         fclose(log);
     }

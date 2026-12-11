@@ -349,7 +349,8 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
                       tex_conv: T.Tex3dsConverter, profile: Profile, anim_ids=DEFAULT_ANIMS,
                       binders=None, texture_source=None, texel_scale: float = 4.0,
                       hidden_parts: set[int] | None = None, min_texture_px: int = 0,
-                      obj_action: tuple | None = None, combat: dict | None = None) -> CharacterResult:
+                      obj_action: tuple | None = None, combat: dict | None = None,
+                      bind_pose_clip: bool = False, simplify: tuple[float, float] | None = None) -> CharacterResult:
     """chr/<model>.chrbnd + anibnd -> <out_dir>/<model>.dsa and its textures. Animated objects pass
     `binders` (animated_objects.ObjectBinders) instead of a chr directory and `texture_source(stem)` ->
     DDS bytes or None for textures that live in the map's texture library, not in the model's binder.
@@ -361,7 +362,11 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     `combat` (combat_data.combat_sections: the NpcParam row and the BehaviorParam / AtkParam_Npc rows)
     adds optional CMB1, DMY1, ATK1 and BDV1 sections. An assembled humanoid can
     explicitly select `combat['dummy_part']` and omit unsupported ragdoll export;
-    it retains the source PC behavior/attack namespace without inventing an NPC row."""
+    it retains the source PC behavior/attack namespace without inventing an NPC row.
+    `bind_pose_clip` (static debris models: no anibnd, `anim_ids` empty) gives every bone its own track and
+    writes exactly one one-frame clip (id 0) holding each bone's bind pose; the runtime rejects anim_count 0.
+    `simplify` (error_m, min_ratio[, lock_border=True]; debris models only) reduces every mesh with geometry.simplify_mesh,
+    keeping the vertices (bones, weights, UVs) of the surviving triangles; None leaves the triangles alone."""
     from soulstruct.flver import FLVER
     import soulstruct.havok  # noqa: F401
     from soulstruct.havok.fromsoft.darksouls1r import AnimationHKX, SkeletonHKX
@@ -386,7 +391,12 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         part_rotations[name] = r
     skel_e = next((e for e in anibnd.entries if "skeleton" in e.name.lower() and e.name.lower().endswith(".hkx")), None)
     reference_only = bool(getattr(binders, "remo_reference_only", False))
-    if skel_e is None and not reference_only:
+    # An object whose HKX skeleton reference pose differs from its FLVER bind (o1460's gates) keeps the FLVER
+    # bind as every bone's static local pose, matching the inverse bind matrices.
+    flver_reference = bool(getattr(binders, "flver_reference_pose", False))
+    if bind_pose_clip and (tuple(anim_ids) or skel_e is not None or reference_only):
+        raise ValueError(f"{model}: a bind-pose clip model has no skeleton file, no REMO flag and no clip ids")
+    if skel_e is None and not reference_only and not bind_pose_clip:
         raise ValueError(f"{model}: no Skeleton.hkx in anibnd")
     if reference_only and (skel_e is not None or tuple(anim_ids)):
         raise ValueError(f"{model}: REMO-only mesh must not contain standalone animation clips")
@@ -430,7 +440,7 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
             local = np.linalg.inv(bind_model[p]) @ bind_model[old]
         else:
             local = bind_model[old]
-        if b.name in hk_index and p >= 0 and fb[p].name in hk_index:
+        if b.name in hk_index and p >= 0 and fb[p].name in hk_index and not flver_reference:
             # Animated bone: use the Havok reference pose as its static local (consistent hierarchy).
             ref = hk_ref[b.name]
             lt = np.array(list(ref.translation), dtype=np.float64)
@@ -442,6 +452,10 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         bones_out.append(dict(parent=new_of[p] if p >= 0 else -1,
                               track=hk_index.get(b.name, -1),
                               inv_bind=inv_bind, t=mirror_t(lt), q=mirror_q(lq), name=b.name))
+
+    if bind_pose_clip:  # one track per bone, in DSA bone order
+        for k, b in enumerate(bones_out):
+            b["track"] = k
 
     # --- hit volumes: a held weapon's blade (its dummy points 110 -> 100), on the weapon bone ----
     hit_volumes = []
@@ -628,6 +642,12 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         weights = np.where(w_sum > 0, weights / np.maximum(w_sum, 1e-9), [[1.0, 0, 0, 0]])
         # runtime space
         pos_rt = pos * coords.MIRROR
+        if simplify is not None:
+            # The reducer only rewrites indices; the unreferenced vertices drop out when the batches are built
+            # (G._optimise takes np.unique of the used indices), so they never reach the DSA.
+            cutout = SimpleNamespace(triangles=tris, positions=pos_rt, alpha_cutout=info.key.blend == F.BLEND_ALPHATEST,
+                                     material=SimpleNamespace(key=None))
+            tris = G.simplify_mesh(cutout, simplify[0], simplify[1], lock_border=bool(simplify[2]) if len(simplify) > 2 else True)[0].astype(np.int64)
         if chr_dir is not None and hidden_parts is None and mask_bit >= 0:
             # an NPC's optional weapon: hit volume along the mesh, active with its display-mask bit
             blade = mesh_blade(pos_rt, bone_new, weights)
@@ -814,13 +834,24 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
                 tae_error = str(ex)
                 parsed_taes[key] = {}
         return parsed_taes[key].get(local, [])
-    n_tracks = len(hk_names)
+    n_tracks = len(bones_out) if bind_pose_clip else len(hk_names)
     ref_local = []
     for name in hk_names:
         r = hk_ref[name]
         ref_local.append((np.array(list(r.translation)), np.array([r.rotation.x, r.rotation.y, r.rotation.z, r.rotation.w])))
     root_tracks = [i for i, p in enumerate(hk_parent) if p < 0]
     anim_recs, key_blob, events = [], bytearray(), []
+    if bind_pose_clip:
+        t_all = np.array([b["t"] for b in bones_out], dtype=np.float64)
+        q_all = np.array([b["q"] for b in bones_out], dtype=np.float64)
+        q_all /= np.maximum(np.linalg.norm(q_all, axis=1, keepdims=True), 1e-9)
+        tscale = max(float(np.abs(t_all).max()) / 32767.0, 1e-6)
+        keys = np.zeros((1, n_tracks), dtype=[("q", "<i2", 4), ("t", "<i2", 3), ("pad", "<i2")])
+        keys["q"][0] = np.clip(np.rint(q_all * 32767), -32767, 32767).astype(np.int16)
+        keys["t"][0] = np.clip(np.rint(t_all / tscale), -32767, 32767).astype(np.int16)
+        key_blob.extend(keys.tobytes())
+        anim_recs.append(dict(id=0, frames=1, flags=F.ANIM_LOOPING, fps=30.0, duration=0.0, tscale=tscale, koff=0,
+                              ev0=0, evn=0, name="bind_pose", motion=None))
     motion_cache = {}
     animation_sources = getattr(binders, 'animation_sources', {}) if binders else {}
     for aid in anim_ids:

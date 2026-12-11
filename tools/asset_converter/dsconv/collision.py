@@ -7,6 +7,7 @@ draw-group visibility system) and environment-light id.
 from __future__ import annotations
 
 import logging
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,7 +23,27 @@ WALKABLE_COS = 0.643  # cos(50 deg)
 def source_filter_flags(hit_filter: int) -> int:
     if not 0 <= hit_filter <= 255:
         raise ValueError('MSB hit filter does not fit DSC2')
-    return F.COLL_PART_SOURCE_FILTER | (hit_filter << F.COLL_PART_FILTER_SHIFT)
+    flags = F.COLL_PART_SOURCE_FILTER | (hit_filter << F.COLL_PART_FILTER_SHIFT)
+    return flags | F.COLL_PART_ZONE_ONLY if hit_filter == F.ZONE_ONLY_FILTER else flags
+
+
+def mark_zone_only(collision: bytes) -> bytes:
+    """Sets COLL_PART_ZONE_ONLY on every filter-17 part of a collision.dsc written before the flag existed
+    (every other byte unchanged, CRC refreshed). Idempotent; DSC1 files have no filters and are returned as is."""
+    from .collision_roles import update_crc
+    c = F.read_collision(collision)
+    if c.version < 2:
+        return collision
+    off, _, _ = c.sections["CPRT"]
+    out = bytearray(collision)
+    for i, row in enumerate(c.section("CPRT", F.COLL_PART)):
+        flags = row[-1]
+        if (flags & F.COLL_PART_SOURCE_FILTER and not flags & F.COLL_PART_OBJECT
+                and (flags >> F.COLL_PART_FILTER_SHIFT) & 0xFF == F.ZONE_ONLY_FILTER):
+            struct.pack_into("<I", out, off + i * F.COLL_PART.size + F.COLL_PART.size - 4,
+                             flags | F.COLL_PART_ZONE_ONLY)
+    update_crc(out)
+    return bytes(out)
 
 
 def bitset_words(bitset, words: int = 4) -> list[int]:
@@ -220,10 +241,16 @@ def build_grid(data: CollisionData) -> tuple[np.ndarray, float, int, int, np.nda
     return origin, cell, nx, nz, offsets, indices
 
 
-def write_collision(data: CollisionData, env_index: dict[int, int], path: Path) -> dict:
+def write_collision(data: CollisionData, env_index: dict[int, int], path: Path,
+                    version: int = F.COLLISION_VERSION) -> dict:
+    """Write a DSC file. version=1 writes DSC1, the same layout without the source-filter part bits;
+    it exists only for exports pinned to bundles made before DSC2 (see dsconv.merchant_camera)."""
+    if version not in (1, F.COLLISION_VERSION):
+        raise ValueError(f"unsupported collision version {version}")
+    source_bits = F.COLL_PART_SOURCE_FILTER | (0xFF << F.COLL_PART_FILTER_SHIFT) if version == 1 else 0
     origin, cell, nx, nz, offsets, indices = build_grid(data)
     lo, hi = data.bounds
-    w = F.ContainerWriter(F.COLLISION_MAGIC, F.COLLISION_VERSION)
+    w = F.ContainerWriter(F.COLLISION_MAGIC, version)
     w.add_section("INFO", F.COLLISION_INFO.pack(*lo, *hi, float(origin[0]), float(origin[1]), cell, nx, nz,
                                                 0, 0, 0, 0, 0), 1)
     w.add_section("CVTX", data.vertices.astype("<f4").tobytes(), len(data.vertices))
@@ -235,7 +262,7 @@ def write_collision(data: CollisionData, env_index: dict[int, int], path: Path) 
     w.add_section("CTRI", tri_rec.tobytes(), len(tri_rec))
     parts = b"".join(F.COLL_PART.pack(F.fixed_str(p.name, 16), *p.display_groups, *p.navmesh_groups,
                                        env_index.get(p.env_id, -1) if p.env_id is not None else -1,
-                                       *p.aabb_min, *p.aabb_max, p.flags) for p in data.parts)
+                                       *p.aabb_min, *p.aabb_max, p.flags & ~source_bits) for p in data.parts)
     w.add_section("CPRT", parts, len(data.parts))
     w.add_section("GRDO", offsets.astype("<u4").tobytes(), len(offsets))
     w.add_section("GRDI", indices.astype("<u4").tobytes(), len(indices))

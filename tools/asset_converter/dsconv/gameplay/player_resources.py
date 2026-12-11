@@ -149,16 +149,19 @@ def extract(game: Path) -> dict:
     soul_item = {"goods": 400, "name": names["Item_name"][400], "goods_use_anim": goods["goodsUseAnim"],
                  "effect": goods["refId"], "souls": effect["soul"], "clip": soul_clip,
                  "consume_time": consume[0].start, "esd_machine": 1, "esd_state": 15}
-    # Already awarded by the supported Firelink/Burg pickups. Same verified
+    # Already awarded by the supported Firelink/Burg/Parish pickups. Same verified
     # ESD/TAE dispatch, independently bound source effect (not the small soul's value).
-    large_goods = tables["EquipParamGoods"].rows[401]
-    large_effect = tables["SpEffectParam"].rows[large_goods["refId"]]
-    if (large_goods["goodsUseAnim"] != 9 or large_goods["refCategory"] != 2 or
-        not large_goods["isConsume"] or large_goods["refId"] != 3271 or large_effect["soul"] <= 0 or
-        any(large_effect[k] != 0 for k in ("changeHpRate", "changeHpPoint", "heroPointDamage", "effectEndurance"))):
-        raise ValueError("Large Soul401 requires unsupported source effect semantics")
-    large_soul = {**soul_item, "goods": 401, "name": names["Item_name"][401],
-                  "effect": large_goods["refId"], "souls": large_effect["soul"]}
+    # 403 (Large Soul of a Nameless Soldier) is the Parish church upper-floor corpse, lot 1010500.
+    additional_soul_items = []
+    for item, ref in ((401, 3271), (403, 3273)):
+        large_goods = tables["EquipParamGoods"].rows[item]
+        large_effect = tables["SpEffectParam"].rows[large_goods["refId"]]
+        if (large_goods["goodsUseAnim"] != 9 or large_goods["refCategory"] != 2 or
+            not large_goods["isConsume"] or large_goods["refId"] != ref or large_effect["soul"] <= 0 or
+            any(large_effect[k] != 0 for k in ("changeHpRate", "changeHpPoint", "heroPointDamage", "effectEndurance"))):
+            raise ValueError(f"Soul item {item} requires unsupported source effect semantics")
+        additional_soul_items.append({**soul_item, "goods": item, "name": names["Item_name"][item],
+                                      "effect": large_goods["refId"], "souls": large_effect["soul"]})
     definition = next(d for d in load_paramdefs(src.root).values() if "SP_EFFECT" in d.param_type)
     descriptions = {f.name: f.description for f in definition.fields.values()
                     if f.name in ("changeHpRate", "heroPointDamage")}
@@ -206,7 +209,7 @@ def extract(game: Path) -> dict:
            "source_heal":-healing["changeHpPoint"],"changeHpRate":healing["changeHpRate"],
            "effectEndurance":healing["effectEndurance"]}
     return {"schema": 1, "source_files": src.manifest(), "knight": {"chara_init": 3001, "slots": slots},
-            "weapons": weapons, "soul_item": soul_item, "additional_soul_items": [large_soul], "humanity_items": humanity_items, "estus":estus,"map_treasures": pickups,
+            "weapons": weapons, "soul_item": soul_item, "additional_soul_items": additional_soul_items, "humanity_items": humanity_items, "estus":estus,"map_treasures": pickups,
             "roll": {**roll_resources(esp, tables['MoveParam'].rows[0]),
                      "negative_stamina_esd_machine":0,"negative_stamina_states":negative_states},
             "arrow": {"clips": events, "behavior_param": 225000300,

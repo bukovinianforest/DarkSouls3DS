@@ -447,6 +447,18 @@ bool CutsceneCameraDiagnostic::sampleAhead(float seconds, CutsceneCameraPose* po
     return sampleRotation(track.keys, track.rotations, time, rotation);
 }
 
+bool CutsceneCameraDiagnostic::sampleTrack(uint32_t index, float time, CutsceneCameraPose* pose) const {
+    if (!pose || index >= tracks_.size() || tracks_[index].keys.empty() || !finite(time)) return false;
+    const auto& keys = tracks_[index].keys;
+    *pose = CutsceneController::sampleCamera(keys.data(), uint32_t(keys.size()),
+                                             std::max(0.0f, std::min(time, keys.back().time)));
+    return true;
+}
+
+float CutsceneCameraDiagnostic::trackDuration(uint32_t index) const {
+    return index < tracks_.size() && !tracks_[index].keys.empty() ? tracks_[index].keys.back().time : 0.0f;
+}
+
 uint32_t CutsceneCameraDiagnostic::trackId() const {
     return current_track_ < tracks_.size() ? tracks_[current_track_].id : 0;
 }

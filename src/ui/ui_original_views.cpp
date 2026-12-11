@@ -189,29 +189,36 @@ void lockOn(const Ctx& c) {
     c.sprite(SkinSprite::HudLock, h.lock_x - r.w / 2, h.lock_y - r.h / 2, r.w, r.h);
 }
 
-void bossBar(const Ctx& c) {
-    const HudState& h = c.m.hud;
-    if (!h.boss_visible) return;
+void bossBarAt(const Ctx& c, const char* name, int32_t hp, int32_t hp_max, int32_t trail_hp, int32_t damage, int dy) {
     SkinRect r;
     if (c.skin.place(SkinPlace::BossBar, &r)) {
+        r.y += dy;
         c.sprite(SkinSprite::BossBg, r.x, r.y, r.w, r.h);
-        const int trail=h.boss_hp_max>0?int(int64_t(r.w)*h.boss_trail/h.boss_hp_max):0;
+        const int trail=hp_max>0?int(int64_t(r.w)*trail_hp/hp_max):0;
         if(trail>0)c.out.sprite(r.x,r.y,trail,r.h,c.idx(SkinSprite::HudBarTrail),
                                   c.skin.color(SkinColor::BossTrail,kWhite));
-        const int w = h.boss_hp_max > 0 ? int(int64_t(r.w) * h.boss_hp / h.boss_hp_max) : 0;
+        const int w = hp_max > 0 ? int(int64_t(r.w) * hp / hp_max) : 0;
         // menu.drb tints the boss bar's fill with its own colour (F20_boss_HP0).
         if (w > 0) c.out.sprite(r.x, r.y, w, r.h, c.idx(SkinSprite::HudHpFill), c.skin.color(SkinColor::BossFill, kWhite));
     }
-    c.placed(SkinSprite::BossFrameL, SkinPlace::BossFrameL);
-    c.placed(SkinSprite::BossFrameC, SkinPlace::BossFrameC);
-    c.placed(SkinSprite::BossFrameR, SkinPlace::BossFrameR);
+    const SkinSprite frames[3] = {SkinSprite::BossFrameL, SkinSprite::BossFrameC, SkinSprite::BossFrameR};
+    const SkinPlace places[3] = {SkinPlace::BossFrameL, SkinPlace::BossFrameC, SkinPlace::BossFrameR};
+    for (unsigned i = 0; i < 3; ++i)
+        if (c.skin.place(places[i], &r)) c.out.sprite(r.x, r.y + dy, r.w, r.h, c.idx(frames[i]), c.tint(frames[i]));
     if (c.skin.place(SkinPlace::BossName, &r))
-        c.out.skinText(c.skin, SkinFont::Small, r.x, r.y - 1, h.boss_name[0] ? h.boss_name : "Boss",
+        c.out.skinText(c.skin, SkinFont::Small, r.x, r.y + dy - 1, name[0] ? name : "Boss",
                        c.skin.color(SkinColor::BossName, kWhite), r.w);
-    if(h.boss_damage>0 && c.skin.place(SkinPlace::BossBar,&r)) {
-        Line amount;amount.num(h.boss_damage);
-        c.out.skinTextRight(c.skin,SkinFont::Small,r.x+r.w,r.y-14,amount.c_str(),c.hud_text,54);
+    if(damage>0 && c.skin.place(SkinPlace::BossBar,&r)) {
+        Line amount;amount.num(damage);
+        c.out.skinTextRight(c.skin,SkinFont::Small,r.x+r.w,r.y+dy-14,amount.c_str(),c.hud_text,54);
     }
+}
+void bossBar(const Ctx& c) {
+    const HudState& h = c.m.hud;
+    if (h.boss_visible) bossBarAt(c, h.boss_name, h.boss_hp, h.boss_hp_max, h.boss_trail, h.boss_damage, 0);
+    // Adapted placement: one bar plus its name line above the first (no DSR two-bar layout reconstructed).
+    if (h.boss2_visible)
+        bossBarAt(c, h.boss2_name, h.boss2_hp, h.boss2_hp_max, h.boss2_trail, h.boss2_damage, h.boss_visible ? -24 : 0);
 }
 
 void enemyHealth(const Ctx& c) {

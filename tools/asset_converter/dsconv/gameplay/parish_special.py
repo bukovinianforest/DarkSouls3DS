@@ -20,12 +20,20 @@ from .asylum_return import starting_profile, _rate
 from .critical_resources import bind_alignment_dummy
 from .sources import Sources
 
-PARTS = ('c3460_0000', 'c2793_0000', 'c2560_0001', 'c2560_0003', 'c2570_0000')
+# c2560_0004..0008: the remaining ordinary Balder Knights (MSB entity -1, no source event). 0006..0008 stand
+# on the church entrance floor, 0004/0005 on the upper church floors. 0000 (entity 1010900) belongs to the
+# Black Phantom tendency event and stays out.
+BALDERS = ('c2560_0001', 'c2560_0003', 'c2560_0004', 'c2560_0005', 'c2560_0006', 'c2560_0007', 'c2560_0008')
+PARTS = ('c3460_0000', 'c2793_0000', *BALDERS, 'c2570_0000')
 GOALS = {'c3460': (346000,), 'c2793': (279001,), 'c2560': (256000, 256002), 'c2570': (257001,)}
 FAMILY = {'c3460': (3000, 3009), 'c2793': (3000, 3014)}
 # Reviewed source attack clips per placement: TAE attack windows in the NpcParam animIdOffset family.
+# Balder NpcParam 256002 (rapier) has animIdOffset 20000, 256000 (longsword) offset 0.
+BALDER_ATTACKS = {256002: set(range(23000, 23006)), 256000: set(range(3000, 3007))}
+BALDER_NPC = {'c2560_0001': 256002, 'c2560_0003': 256000, 'c2560_0004': 256002, 'c2560_0005': 256002,
+              'c2560_0006': 256000, 'c2560_0007': 256000, 'c2560_0008': 256002}
 ATTACKS = {'c3460_0000': set(range(3000, 3010)) - {3003}, 'c2793_0000': set(range(3000, 3015)),
-           'c2560_0001': set(range(23000, 23006)), 'c2560_0003': set(range(3000, 3007)),
+           **{part: BALDER_ATTACKS[npc] for part, npc in BALDER_NPC.items()},
            'c2570_0000': set(range(13000, 13006))}
 # Source event 11010860 slots: the defeated tower knight (event lot) and Berenike Knight
 # (NpcParam lot) never return.
@@ -50,7 +58,9 @@ def extract(game, out):
         slots[part] = args
     source_actors = []
     attacks = {a['id']: a for a in d['attacks']}
-    enabled_attacks = set()
+    # AtkParam id -> the NpcParam whose spEffect rates were applied to it. Placements that share an
+    # NpcParam row share its rated attacks; a second, different owner would need its own rows.
+    enabled_attacks = {}
     for actor in d['actors']:
         model = actor['model']
         p = next(p for p in msb.characters if p.name == actor['msb_part'])
@@ -66,16 +76,20 @@ def extract(game, out):
         actor['lots'] = [item_data.read_lot(tables, i).to_dict() for i in item_data.lot_chain(tables, lot_id)]
         actor['spawn_policy'] = ('Permanent MSB placement with source event death' if boar or part in slots
                                  else 'MSB placement, no source death event (returns after a rest)')
+        if part in BALDER_NPC and actor['npc_param'] != BALDER_NPC[part]:
+            raise ValueError(f'{part}: unexpected Balder NpcParam')
         windows = d['models'][model]['windows']['attack_windows']
         ids = {w['ref_id'] for clip in actor['attacks'] for w in windows[clip] if w['ref_type'] == 0}
-        if set(actor['attacks']) != ATTACKS[part] or ids & enabled_attacks:
+        shared = {i for i in ids if i in enabled_attacks}
+        if (set(actor['attacks']) != ATTACKS[part] or
+                any(enabled_attacks[i] != actor['npc_param'] for i in shared)):
             raise ValueError(f'{part}: unexpected attack family')
         if boar:
             # The long-range threat action precedes the charge. It has its own original
             # HKX/TAE and no attack or projectile window.
             actor['attacks'] = sorted([*actor['attacks'], 3003])
-        enabled_attacks.update(ids)
-        for ident in ids:
+        for ident in ids - shared:
+            enabled_attacks[ident] = actor['npc_param']
             row = attacks[ident]
             for field, rate in zip(('physical','magic','fire','lightning','stamina'),
                                    ('physicsAttackPowerRate','magicAttackPowerRate','fireAttackPowerRate',

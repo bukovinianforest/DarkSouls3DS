@@ -2,6 +2,8 @@
 #include "engine/math3d.h"
 #include "gameplay/progression/world_maps.h"
 #include "gameplay/progression/burg_source_tables.h"
+#include "gameplay/progression/firelink_lift_source.h"
+#include "engine/core/finite.h"
 #include "gameplay/core/world_collision.h"
 #include <cmath>
 namespace ds::runtime {
@@ -46,6 +48,28 @@ inline bool crossesBurgSeam(uint32_t map,const Vec3& from,const Vec3& to) {
     const float fraction=dot(hit-start,edge)/dot(edge,edge);
     return fraction>=0 && fraction<=1 && std::fabs(hit.y-(start.y+end.y)*.5f)<=.75f;
 }
+// Firelink <-> Parish doorway at the top of lift o1460 (m10_02 x = -3.28, MSB-copied floor strip on both
+// sides). Position based with a 0.05 m margin on each side of the line, so the receiving map, which places
+// the feet inside its own side, cannot bounce back. The lift platforms ride at x = -7.22 and the test only
+// reads x, z and the y band, so vertical motion alone never selects a target. Returns the destination map
+// id or 0.
+inline uint32_t liftSeamTarget(uint32_t map,const Vec3& feet) {
+    namespace L=gameplay::firelink_lift_source;
+    if(!isFinite(feet.x)||!isFinite(feet.y)||!isFinite(feet.z))return 0;
+    if(feet.z<L::kSeamZ[0]||feet.z>L::kSeamZ[1]||std::fabs(feet.y-L::kSeamY)>L::kSeamYBand)return 0;
+    if(map==gameplay::world_maps::Firelink)return feet.x>L::kSeamX+L::kSeamMargin?gameplay::world_maps::Burg:0;
+    if(map==gameplay::world_maps::Burg)return feet.x<L::kSeamX-L::kSeamMargin?gameplay::world_maps::Firelink:0;
+    return 0;
+}
+// The receiving map rejects an unsupported anchor and rolls back after a full load, so the hop is
+// gated on the same ground query as the arrival check (and BurgDepartureAnchor): floor within 0.4 m
+// under the feet, normal.y >= .65. A mid-air crossing waits and fires once the player lands.
+inline bool liftSeamGrounded(const gameplay::WorldCollision& collision,const Vec3& feet) {
+    gameplay::SurfaceHit floor;
+    return collision.ground(feet+Vec3(0,.4f,0),.8f,&floor) && floor.normal.y>=.65f;
+}
+// Distance to the lift doorway line along x, for the departure anchor and the seam block release.
+inline float liftSeamSide(const Vec3& p) { return p.x-gameplay::firelink_lift_source::kSeamX; }
 // Second existing MSB connection: Firelink h0031B2_0001 -> map10_01,
 // joining its h0031B2 floor to Burg h1127B1. The aperture is the original
 // H-bank triangle39737 outer edge; no geometry or new route is synthesized.

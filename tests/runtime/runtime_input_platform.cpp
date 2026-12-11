@@ -24,7 +24,7 @@ bool TextureCache::importPending(uint32_t)const{return false;} // nothing is acq
 bool TextureCache::ready(uint32_t)const{unexpected("texture ready");}
 bool TextureCache::hold(uint32_t){unexpected("texture hold");}
 bool TextureCache::beginBackgroundRead(uint32_t,TextureRead*){unexpected("texture read");}
-void TextureCache::finishBackgroundRead(uint32_t,bool,uint32_t,bool){unexpected("texture read");}
+void TextureCache::finishBackgroundRead(uint32_t,bool,uint32_t){unexpected("texture read");}
 void Ndsp3dsBackend::shutdown(){if(ready_)unexpected("DSP acquired");}
 bool Ndsp3dsBackend::upload(const SoundBankData&){unexpected("DSP upload");}
 void Ndsp3dsBackend::release(){unexpected("DSP release");}

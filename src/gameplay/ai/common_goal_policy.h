@@ -15,7 +15,9 @@ struct SourceAttackTurn { float seconds = 0, radians = 0; };
 // a success angle, distinct from their pre-turn tolerance. Native RVA5c8540
 // compares abs(wrapped yaw error) <= degrees*pi/180, without dividing by two.
 inline bool sourceComboAttack(uint32_t goal) {
-    return goal==2102 || goal==2103 || goal==2210 || goal==2221 || goal==2230 || goal==2231 || goal==2254;
+    // 2250 NonspinningComboAttack and 2253 ComboTunable_SuccessAngle180 pass isComboAttack=true.
+    return goal==2102 || goal==2103 || goal==2210 || goal==2221 || goal==2230 || goal==2231 || goal==2254 ||
+           goal==2250 || goal==2253;
 }
 inline float sourceAttackSuccessAngle(uint32_t goal) {
     return (goal==2102 || goal==2103 || goal==2210 || goal==2221 || goal==2254 ? 90.0f : 180.0f) *
@@ -59,11 +61,12 @@ inline SourceAttackTurn sourceAttackTurn(uint32_t goal, const float* params, uin
     switch (goal) {
         case 2100: case 2102: case 2103: case 2230: return {1.5f, sourceTurnTolerance(20)};
         case 2210: case 2211: case 2231: return {0, sourceTurnTolerance(90)};
-        case 2104: return {0, sourceTurnTolerance(180)};
+        // nonspinning_attack/_combo_attack/_combo_final.lua: turnTime 0, turnFaceAngle 180.
+        case 2104: case 2250: case 2252: return {0, sourceTurnTolerance(180)};
         // aiCommon/gaurd_break_tunable.lua supplies the same tunable pre-turn
         // fields, combo=true and successAngle90 to CommonAttack. Damage and
         // guard pressure still come from the requested source clip's AtkParam.
-        case 2220: case 2221: case 2254:
+        case 2220: case 2221: case 2253: case 2254:
             if (count < 5 || !std::isfinite(params[3]) || !std::isfinite(params[4])) return {};
             return {params[3] < 0 ? 1.5f : params[3],
                     (params[4] < 0 ? 20.0f : params[4]) * 0.01745329251994329577f};

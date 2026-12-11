@@ -43,6 +43,32 @@ int main(int argc,char**argv) {
             CHECK(state.selectConsumable(294));
         }
     }
+    {
+        // Parish corpses (MSB m10_01): lot = 50000000 + flag offset, one 100 % row each.
+        struct Want { const char* part; uint32_t lot,item; uint8_t category; };
+        const Want want[]={{"o0500_0000",1010000,2017,3},{"o0502_0012",1010280,401,3},{"o0502_0013",1010300,1451000,0},
+                           {"o0500_0011",1010140,2001,3},{"o0500_0005",1010520,1100000,0},{"o0500_0033",1010500,403,3},
+                           {"o0504_0000",1010050,396,3}};
+        ProgressionState state;state.newGame(7);CHECK(state.initializeKnightEquipment());CHECK(state.enterMap(1001));
+        for(const auto& w:want) {
+            int index=-1;for(unsigned i=0;i<sizeof(burg_encounter::kTreasures)/sizeof(burg_encounter::kTreasures[0]);++i)
+                if(!std::strcmp(burg_encounter::kTreasures[i].part,w.part))index=int(i);
+            CHECK(index>=0);if(index<0)continue;
+            const auto& t=burg_encounter::kTreasures[index];
+            CHECK(t.lot==w.lot && t.flag==50000000u+w.lot && t.item==w.item && t.count==1 && t.category==w.category && t.entity==-1);
+            CHECK(collectBurgTreasure(unsigned(index),state)==ProgressionState::LotResult::Awarded && state.flag(t.flag));
+            CHECK(collectBurgTreasure(unsigned(index),state)==ProgressionState::LotResult::AlreadyAwarded);
+        }
+        // Humanity (lot 1010040) waits for jar 1011502 in EMEVD 11010400 and is not a plain pickup.
+        for(const auto& t:burg_encounter::kTreasures)CHECK(t.lot!=1010040);
+        CHECK(state.quantity(2017)==1 && state.quantity(2001)==1 && state.quantity(396)==1 &&
+              state.quantity(ItemKind::Weapon,1100000)==1 && state.quantity(ItemKind::Weapon,1451000)==1);
+        // Nameless Soldier soul: SpEffect 3273 credits 1000 souls through the Large Soul path.
+        const uint32_t souls=state.souls();
+        CHECK(state.canConsumeResourceItem(403));
+        const auto use=state.consumeResourceItem(403);
+        CHECK(use.consumed && use.souls==1000 && state.souls()==souls+1000 && !state.has(403));
+    }
     CollisionData data;char path[1024];std::snprintf(path,sizeof(path),"%s/collision.dsc",argv[1]);
     CHECK(loadCollision(path,&data)==LoadError::None);if(!data.data)return 1;
     CollisionWorld world;CHECK(world.init(&data));CollisionQuery query;CHECK(query.init(&world));

@@ -19,6 +19,7 @@
 #include "gameplay/progression/burg_encounter_tables.h"
 #include "engine/nav/navmesh.h"
 #include "runtime/burg_transition.h"
+#include "gameplay/progression/firelink_lift_source.h"
 #include "runtime/map_paths.h"
 #include "runtime/player_session.h"
 #include <cstdio>
@@ -38,6 +39,41 @@ int main(int argc,char**argv){
  CHECK(!runtime::crossesBurgSeam(1002,mid+normal*.1f,mid-normal*.1f));
  CHECK(!runtime::crossesBurgSeam(1002,mid-normal*.1f+Vec3(0,2,0),mid+normal*.1f+Vec3(0,2,0)));
  CHECK(!runtime::crossesBurgSeam(1002,mid-normal*2,mid+normal*2));
+ {using namespace gameplay::firelink_lift_source;
+  const float zm=(kSeamZ[0]+kSeamZ[1])*.5f;
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-3.22f,kSeamY,zm})==world_maps::Burg);
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-3.24f,kSeamY,zm})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-7.22f,kSeamY,zm})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Burg,{-3.34f,kSeamY,zm})==world_maps::Firelink);
+  CHECK(runtime::liftSeamTarget(world_maps::Burg,{-3.30f,kSeamY,zm})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Burg,{-3.22f,kSeamY,zm})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-3.22f,kSeamY,kSeamZ[0]-.1f})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-3.22f,kSeamY,kSeamZ[1]+.1f})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Burg,{-3.34f,kSeamY,kSeamZ[0]-.1f})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-3.22f,30.f,zm})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Burg,{-3.34f,30.f,zm})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-3.22f,kSeamY-kSeamYBand-.1f,zm})==0);
+  CHECK(runtime::liftSeamTarget(world_maps::Asylum,{-3.22f,kSeamY,zm})==0);
+  // Vertical motion alone (lift platforms ride at x -7.22) never selects a target.
+  for(float y=-45;y<35;y+=.25f){CHECK(runtime::liftSeamTarget(world_maps::Firelink,{-7.22f,y,-106.8f})==0);}
+  CHECK(runtime::liftSeamTarget(world_maps::Firelink,{std::nanf(""),kSeamY,zm})==0);
+  // The doorway hop is gated on ground under the feet (same query as the arrival check).
+  struct SlabFloor:WorldCollision {
+    float y=0,ny=1;bool present=true;bool valid()const override{return true;}
+    bool raycast(const Vec3& o,const Vec3& d,float max,SurfaceHit* h)const override {
+      if(!present||d.y>=0||o.y<y||o.y-y>max)return false;
+      if(h){h->point={o.x,y,o.z};h->normal={0,ny,0};h->distance=o.y-y;}return true;
+    }
+    int resolveCapsule(Vec3*,float,float)const override{return 0;}
+  } slab;
+  slab.y=kSeamY;
+  CHECK(runtime::liftSeamGrounded(slab,{-3.22f,kSeamY,zm}));
+  CHECK(runtime::liftSeamGrounded(slab,{-3.22f,kSeamY+.3f,zm}));
+  CHECK(!runtime::liftSeamGrounded(slab,{-3.22f,kSeamY+.5f,zm}));   // hop: feet > 0.4 m above the floor
+  CHECK(!runtime::liftSeamGrounded(slab,{-3.22f,kSeamY+1.5f,zm}));
+  slab.ny=.5f;CHECK(!runtime::liftSeamGrounded(slab,{-3.22f,kSeamY,zm})); // too steep
+  slab.ny=1;slab.present=false;CHECK(!runtime::liftSeamGrounded(slab,{-3.22f,kSeamY,zm}));
+ }
  ProgressionState p;p.newGame(7);CHECK(p.initializeKnightEquipment());CHECK(p.addSouls(1234)==1234);
  CHECK(p.setFlag(11810000));CHECK(p.setFlag(71100026));CHECK(p.enterMap(1002));
  CHECK(p.awardLot(1082)==ProgressionState::LotResult::Awarded);

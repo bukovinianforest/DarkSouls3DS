@@ -95,9 +95,8 @@ void saves(){
 }
 }
 int main(int argc,char** argv){
-    CHECK(std::strstr(titleConfigurationPaths(0x000400000D53D400ULL,true).first,"titles/000400000D53D400/"));
     CHECK(std::strstr(titleConfigurationPaths(0x000400000D53D500ULL,true).first,"titles/000400000D53D500/"));
-    for(uint64_t title:{0x000400000D53D100ULL,0x000400000D53D200ULL,0x000400000D53D300ULL,0ULL})
+    for(uint64_t title:{0x000400000D53D100ULL,0x000400000D53D200ULL,0x000400000D53D300ULL,0x000400000D53D400ULL,0ULL})
         CHECK(!std::strcmp(titleConfigurationPaths(title,true).first,"sdmc:/3ds/DarkSouls3DS/config.ini"));
     CHECK(!std::strcmp(titleConfigurationPaths(0,false).first,"romfs:/config.ini"));
     CHECK(argc>=2);UiSkin skin;CHECK(skin.loadFile(argv[1])==SkinError::None);

@@ -10,8 +10,10 @@
 #include "map_manager.h"
 #include "development_input_state.h"
 #include "map_module.h"
+namespace ds::gameplay {class CinematicVideo;}
 namespace ds::runtime {
 struct RenderLabState;
+struct CinematicVideoPlayer;  // cinematic_video_player.h
 // Per-frame working record shared by the runtime stages and map module hooks.
 struct RuntimeFrame {
     visuals::FogGateFrame fog_gates{};
@@ -58,6 +60,7 @@ struct RuntimeFrame {
     float wait_ms{};
     float cmdbuf{};
     float submit_ms{};
+    float debris_ms{};  // updateBreakables: player sources, break events, debris piles and model cache
 };
 class GameRuntime {
 public:
@@ -88,12 +91,48 @@ private:
     bool renderLabOpen()const;
     bool renderLabFrozen()const;
     RenderLabState* renderlab_=nullptr;
+    // dev_prerender (Azahar only): the cutscene clock steps 1/30 s once the shown frame has
+    // settled, and render() writes that frame (the previously presented buffer) to the SD card.
+    struct Prerender {
+        uint32_t settled=0;     // consecutive frames whose streaming update left nothing to load
+        uint32_t holds=0;       // frames rendered at the current cutscene time
+        uint32_t captured=0, failed=0, unsettled=0;
+        bool capture=false;     // render() writes the presented frame of (cut, index)
+        uint32_t cut=0, index=0;
+    } prerender_;
+    float prerenderStep();
+    void capturePrerender();
     bool updatePlayer(Frame& frame_state);
     void decodeEvadeInput(u32 down,u32 held,u32 up,float dt);
     void updateLockAndInteractions(Frame& frame_state);
     bool applyDevelopmentInput(Frame& frame_state);
     void prepareView(Frame& frame_state);
+    // Source cinematics film past the gameplay fog wall (owner 2026-12-09, cutscenes only): a cut whose
+    // actors stand beyond the wall's clear foreground moves the wall behind the farthest of them for
+    // that cut, and films only the island of map pieces around that actor ("tower in fog": its whole
+    // view needs several times the console's geometry budget). The gameplay range otherwise, and
+    // always outside a cinematic.
+    // A cut that the cinematic video pack holds (openCinematicVideo) keeps the gameplay range.
+    struct ViewRange { float draw=0, zfar=0, fog_far=0, clear=0, island=0; Vec3 focus{}; };
+    ViewRange viewRange(unsigned cut_index) const;
+    void applyViewRange(const ViewRange& range);
+    float viewFar(const ViewRange& range) const;
+    // The map pieces with a chunk within `radius` of the focus and an extent the island can hold whole (a tower, its
+    // bell and ladders; not the church and terrain meshes that reach across the map), their chunks, and
+    // the cells those chunks live in.
+    struct CinematicIsland {
+        Vec3 focus{}; float radius=0;
+        uint32_t chunks[32]{}; unsigned chunk_count=0;
+        uint32_t cells[8]{}; unsigned count=0;
+    };
+    void updateIsland(const ViewRange& range, const VisParams& view);
+    void islandView(const VisParams& view, const Vec3& focus, float radius, VisParams* out) const;  // keeps island cells resident
+    void filterIsland(DrawList* list) const;
+    bool islandHolds(const Vec3& point) const;
     void updateCombat(Frame& frame_state);
+    // After updateActorResidency: the map module poses object units placed in it; with `budget`
+    // (gameplay updates, after preloadMap) the geometry budget follows the object units' claim.
+    void afterActorResidency(bool budget);
     void flushBurgWorldTrace();
     void updateSourceObjectAction(float dt);
     void updateChestEvent(float dt);
@@ -112,11 +151,38 @@ private:
     void updateCrowNest(Frame& frame_state);
     void finishCrowTransfer();
     void drawCrowTransfer(Frame& frame_state);
+    // Pre-rendered cuts (owner 2026-12-09): a DSV1 pack <map>/cinematics/s<scene>.dsv
+    // (dsconv.cinematic_video) opened with the cutscene. A cut it holds shows its frames in place of
+    // the world, with streaming paused; the pack's first frames are read while an earlier cut plays.
+    // Without a pack (or memory for its eight 64 KiB textures) every cut renders the world as before.
+    bool openCinematicVideo(uint32_t scene);
+    void updateCinematicVideo();             // after the cutscene update: reads, and this frame's image
+    bool cinematicVideoCovers(unsigned cut_index) const;
+    bool cinematicVideoFrame() const { return video_playing_; }
+    void drawCinematicVideo();               // renderEye, in place of the world
+    void closeCinematicVideo();              // after the GPU is idle
+    gameplay::CinematicVideo* video_=nullptr;
+    CinematicVideoPlayer* video_player_=nullptr;
+    int video_slot_=-1;
+    bool video_playing_=false;
+    uint32_t video_frames_=0, video_cut_=0, video_pending_=0;  // pending: slots read, not yet seen done
     void initializeResidentSound();
     void initializeAudio();
     void initializeDemos();
     bool initializePlayer();
     void preloadMap();
+    // Breakable props (runtime_breakables.cpp). loadBreakables: end of loadScene (after scene and
+    // collision, before preloadMap); a missing or mismatched maps/<map>/breakables.dbk turns them off.
+    // updateBreakables: once per gameplay frame after combat (roll and contact sources, then the break
+    // events: collision, save, sound, debris, hidden treasure). flushBreakableHides: at the frame
+    // boundary after beginFrame (meshes of this frame's breaks). drawBreakables: renderEye, debris piles.
+    void loadBreakables();
+    void updateBreakables(float dt);
+    void flushBreakableHides();
+    void drawBreakables(const Frame& frame_state);
+    // EMEVD 11010400 slots 2/3/4: the corpse treasure inside a prop is enabled once the prop is broken.
+    bool hiddenTreasureEnabled(unsigned row) const;
+    void updateHiddenTreasures(Frame& frame_state, bool busy);
     bool initializeSessionDiagnostics();
     bool initializeLighting();
     using ExtraRemoActor = MapSession::ExtraRemoActor;
@@ -135,10 +201,17 @@ private:
     MapModuleSlot map_module_; // gameplay of the current map; bound by initializeActors()
     MapRequest entry_request_{};
     bool initialized_ = false, activated_ = false, shutting_down_ = false;
+    // Set by loadBreakables when the map's breakable table is on and its debris cache started:
+    // preloadMap then reserves DebrisCache::kBudget of linear memory for the debris models.
+    bool breakable_table_loaded_ = false;
     const WorldCollision& gameplayCollision() const {
         return use_api_collision ? static_cast<const WorldCollision&>(api_collision) : legacy_collision;
     }
-    const WorldCollision& cameraCollision() { return map_.adjacent_camera.view(gameplayCollision()); }
+    // The follow camera sees every part except props that do not block it (kCollPartNoCamera).
+    const WorldCollision& cameraCollision() {
+        return map_.adjacent_camera.view(use_api_collision ? static_cast<const WorldCollision&>(camera_collision)
+                                                           : gameplayCollision());
+    }
     const WorldCollision& playerMotionCollision() const {
         return map_.player_passage.exempt()?map_.player_passage.collision():gameplayCollision();
     }
@@ -177,6 +250,7 @@ private:
     CharacterController& player;
     StaticWorldCollision legacy_collision{};
     EngineWorldCollision api_collision{};
+    EngineWorldCollision camera_collision{};  // api_collision's query, minus parts flagged kCollPartNoCamera
     bool use_api_collision{};
     Vec3 player_start{};
     float player_start_yaw{};
@@ -207,10 +281,22 @@ private:
     bool rendered_player_human{};
     bool game_mode{};
     VisParams stream_preview{};
+    CinematicIsland island_{};
     float stream_preview_refresh{};
     uint32_t stream_preview_cut{};
     bool stream_preview_ready{};
     uint32_t gameplay_geometry_budget{};
+    // Burg: the bytes of object residency units the gameplay budget leaves out at the moment
+    // (residencyGeometryClaim, applied by afterActorResidency); 0 far from them and on other maps.
+    uint32_t residency_claim_{};
+    // The linear-memory part of Burg's gameplay budget (preloadMap); UINT32_MAX elsewhere.
+    uint32_t gameplay_linear_budget_{UINT32_MAX};
+    // min(budget_mb cap, linear budget - claim): the claim lowers only the linear part, so a budget
+    // the budget_mb cap holds below it is not lowered.
+    uint32_t gameplayGeometryBudget() const {
+        const uint32_t linear = gameplay_linear_budget_ > residency_claim_ ? gameplay_linear_budget_ - residency_claim_ : 0;
+        return gameplay_geometry_budget < linear ? gameplay_geometry_budget : linear;
+    }
     uint64_t t_pre{};
     VisParams preload_view{};
     CameraHandle preload_camera{};
@@ -288,6 +374,7 @@ inline ds::app::Config& MapModule::config(GameRuntime& rt) { return rt.cfg; }
 inline MapSession& MapModule::session(GameRuntime& rt) { return rt.map_; }
 inline PersistentSession& MapModule::persistentSession(GameRuntime& rt) { return rt.persistent_; }
 inline CharacterController& MapModule::playerCharacter(GameRuntime& rt) { return rt.player; }
+inline ThirdPersonCamera& MapModule::followCamera(GameRuntime& rt) { return rt.follow; }
 inline ds::ui::DualScreenUI& MapModule::dualScreen(GameRuntime& rt) { return rt.ui; }
 inline bool MapModule::uiReady(const GameRuntime& rt) { return rt.ui_ready; }
 inline const WorldCollision& MapModule::collision(const GameRuntime& rt) { return rt.gameplayCollision(); }
@@ -298,4 +385,5 @@ inline MapManager* MapModule::mapManager(GameRuntime& rt) { return rt.maps_; }
 inline uint32_t MapModule::respawnEntity(const GameRuntime& rt) { return rt.active_respawn_entity; }
 inline void MapModule::saveProgression(GameRuntime& rt, bool force) { rt.saveProgression(force); }
 inline bool MapModule::beginCrowTransfer(GameRuntime& rt, bool arrival) { return rt.beginCrowTransfer(arrival); }
+inline bool MapModule::beginCrowScene(GameRuntime& rt, uint32_t scene) { return rt.beginCrowScene(scene); }
 }

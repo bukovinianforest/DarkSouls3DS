@@ -20,5 +20,6 @@ def test_container_rejects_invalid(tmp_path,p,g):
     with pytest.raises(ValueError):write_container(tmp_path/'bad.fgx',p,g)
 def test_confirmed_bindings_only():
     assert BINDINGS['m18_01_00_00']==((1811991,81802),(1811701,81805))
-    assert BINDINGS['m10_01_00_00']==((1011891,81005),(1011893,81006))
+    # Taurus entry/exit, then the Bell Gargoyle entry and tower-door walls (EMEVD 11010001).
+    assert BINDINGS['m10_01_00_00']==((1011891,81005),(1011893,81006),(1011991,81003),(1011993,81004))
     assert BINDINGS['m10_02_00_00']==()

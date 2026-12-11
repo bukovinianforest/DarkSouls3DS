@@ -95,7 +95,9 @@ class CharacterController {
 public:
     void setStart(const Vec3& feet, float yaw, const WorldCollision* world);
     // EMEVD Move(..., short_move=True): reposition a living player while preserving HP and stamina.
-    bool shortMove(const Vec3& feet, float yaw, const WorldCollision* world);
+    // end_action: a map handover that may interrupt any action (roll, attack); the controller then starts Idle
+    // with health and stamina kept. Without it an uncancellable Acting state still refuses the move.
+    bool shortMove(const Vec3& feet, float yaw, const WorldCollision* world, bool end_action = false);
     // Failure recovery to previously verified real support. Keeps HP, stamina,
     // reaction/death state and clocks; never revives or manufactures a floor.
     bool recoverSupportedPosition(const Vec3& feet,const WorldCollision* world);
@@ -139,6 +141,9 @@ public:
         combat_ = s;
     }
     const CombatSettings& combatSettings() const { return combat_; }
+    // A moving platform under the player moved by `delta` this frame: shift the feet and the fall start
+    // height with it (no landing, no fall damage). Nothing else changes; non-finite input is ignored.
+    void carry(const Vec3& delta);
     Vec3 position() const { return feet_; }
     float yaw() const { return yaw_; }
     bool grounded() const { return grounded_; }

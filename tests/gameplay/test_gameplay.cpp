@@ -2346,6 +2346,129 @@ static void asylum_save_codec() {
     CHECK(AsylumSaveCodec::encode(source, encoded, 8) == 0);
 }
 
+
+// Envelope 15 / snapshot 16 save written by the code before the breakable-props fields
+// (AsylumSaveCodec::encode of: souls 1234, humanity 3, map/recovery map 1001, checkpoint 1812960
+// at (1.5, 2.5, -3.5) yaw 0.25, no flags, full HP). Frozen bytes: decode must keep working.
+static const uint8_t kStoredV16Save[257] = {
+    0x44, 0x53, 0x41, 0x53, 0x0f, 0x00, 0xf5, 0x00, 0x14, 0xb3, 0x36, 0xee, 0x01, 0xe0, 0xa9, 0x1b,
+    0x00, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x20, 0x40, 0x00, 0x00, 0x60, 0xc0, 0x00, 0x00, 0x80,
+    0x3e, 0x50, 0x47, 0x52, 0x33, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xd0, 0x34, 0xb4,
+    0x00, 0xd2, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xf5, 0x79, 0x2b, 0x6d, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x84, 0x1e, 0x00, 0xe9, 0x03, 0x00, 0x00,
+    0xe9, 0x03, 0x00, 0x00, 0x05, 0x00, 0x0e, 0x0a, 0x0a, 0x0b, 0x0b, 0x0a, 0x09, 0x0b, 0x02, 0xe9,
+    0x03, 0x00, 0x00, 0xfa, 0x70, 0x0f, 0x00, 0x00, 0xe9, 0x03, 0x00, 0x00, 0xfc, 0x70, 0x0f, 0x00,
+    0x00, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x43, 0x68, 0x6f, 0x73,
+    0x65, 0x6e, 0x20, 0x55, 0x6e, 0x64, 0x65, 0x61, 0x64, 0x00, 0x00, 0x00, 0x00, 0xb9, 0x0b, 0x00,
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xbf, 0x00,
+    0x00
+};
+
+static AsylumSaveData breakable_save_source() {
+    ProgressionState state;state.newGame();
+    AsylumSaveData d{};d.progression=state.snapshot();
+    d.checkpoint_valid=true;d.checkpoint_entity=1812960;
+    d.checkpoint_position=msbPointToRuntime(33.34f,193.65f,26.47f);d.checkpoint_yaw=msbYawToRuntime(90.0f);
+    return d;
+}
+
+static bool bitIsSet(const uint8_t* bits,unsigned i){return (bits[i>>3]>>(i&7))&1;}
+
+static void round_trip_v17() {
+    ProgressionState state;state.newGame();
+    uint32_t n=0;
+    uint8_t* a=state.brokenBits(1001,0xA1B2C3D4u,&n);CHECK(a&&n==51);
+    a[0]|=1;a[13>>3]|=uint8_t(1u<<(13&7));a[405>>3]|=uint8_t(1u<<(405&7));
+    uint8_t* b=state.brokenBits(1801,0x11111111u,&n);CHECK(b&&n==11);b[80>>3]|=uint8_t(1u<<(80&7));
+    uint8_t* c=state.brokenBits(1002,0x22222222u,&n);CHECK(c&&n==4);c[24>>3]|=uint8_t(1u<<(24&7));
+    AsylumSaveData d=breakable_save_source();d.progression=state.snapshot();
+    CHECK(d.progression.version==17&&AsylumSaveCodec::kVersion==16);
+    uint8_t buf[AsylumSaveCodec::kMaxEncodedBytes]{};
+    const uint32_t size=AsylumSaveCodec::encode(d,buf,sizeof(buf));
+    CHECK(size>0&&buf[4]==16);
+    AsylumSaveData r{};CHECK(AsylumSaveCodec::decode(buf,size,&r));
+    CHECK(r.progression.version==17);
+    CHECK(r.progression.broken_hash[0]==0xA1B2C3D4u&&r.progression.broken_hash[1]==0x11111111u&&r.progression.broken_hash[2]==0x22222222u);
+    ProgressionState loaded;CHECK(loaded.restore(r.progression));
+    a=loaded.brokenBits(1001,0xA1B2C3D4u,&n);CHECK(a&&n==51);
+    for(unsigned i=0;i<406;++i)CHECK(bitIsSet(a,i)==(i==0||i==13||i==405));
+    b=loaded.brokenBits(1801,0x11111111u,&n);CHECK(b&&n==11);
+    for(unsigned i=0;i<81;++i)CHECK(bitIsSet(b,i)==(i==80));
+    c=loaded.brokenBits(1002,0x22222222u,&n);CHECK(c&&n==4);
+    for(unsigned i=0;i<25;++i)CHECK(bitIsSet(c,i)==(i==24));
+    CHECK(!loaded.brokenBits(1234,1,&n)&&!loaded.brokenBits(0,0,&n));
+}
+
+static void v16_save_loads_unbroken() {
+    AsylumSaveData r{};
+    CHECK(AsylumSaveCodec::decode(kStoredV16Save,sizeof(kStoredV16Save),&r));
+    const auto& s=r.progression;
+    CHECK(s.version==17);
+    for(uint32_t h:s.broken_hash)CHECK(h==0);
+    for(uint8_t v:s.broken_m10_01)CHECK(v==0);
+    for(uint8_t v:s.broken_m18_01)CHECK(v==0);
+    for(uint8_t v:s.broken_m10_02)CHECK(v==0);
+    CHECK(s.souls==1234&&s.humanity==3&&s.current_map==1001&&s.recovery_map==1001);
+    CHECK(s.estus_capacity==0&&s.goods_count==0&&s.flags_count==1&&s.flags[0]==11810000&&s.ammo==2000000);
+    CHECK(!std::strcmp(s.character_name,"Chosen Undead")&&s.source_class==3001&&s.hair==0&&s.face==0);
+    CHECK(r.checkpoint_valid&&r.checkpoint_entity==1812960);
+    CHECK(r.checkpoint_position.x==1.5f&&r.checkpoint_position.y==2.5f&&r.checkpoint_position.z==-3.5f&&r.checkpoint_yaw==0.25f);
+    CHECK(r.player_health==-1.f);
+    // The first use of a v16 save stores the real table hash and keeps the (zero) bits.
+    ProgressionState p;CHECK(p.restore(s));uint32_t n=0;
+    const uint32_t before=p.revision();
+    uint8_t* a=p.brokenBits(1001,0xCAFEF00Du,&n);CHECK(a&&n==51);
+    for(unsigned i=0;i<n;++i)CHECK(a[i]==0);
+    CHECK(p.snapshot().broken_hash[0]==0xCAFEF00Du&&p.revision()!=before);
+    // Re-encoding the migrated save yields a v17 file that decodes to the same values.
+    AsylumSaveData d=r;d.progression=p.snapshot();
+    uint8_t buf[AsylumSaveCodec::kMaxEncodedBytes]{};
+    const uint32_t size=AsylumSaveCodec::encode(d,buf,sizeof(buf));CHECK(size==sizeof(kStoredV16Save)+78);
+    AsylumSaveData again{};CHECK(AsylumSaveCodec::decode(buf,size,&again));
+    CHECK(again.progression.souls==1234&&again.progression.broken_hash[0]==0xCAFEF00Du);
+}
+
+static void stale_table_hash_drops_bitset() {
+    ProgressionState p;p.newGame();uint32_t n=0;
+    uint8_t* a=p.brokenBits(1001,0x1234u,&n);CHECK(a&&n==51);
+    for(unsigned i=0;i<n;++i)a[i]=0xff;
+    uint8_t* b=p.brokenBits(1801,0x5678u,&n);CHECK(b&&n==11);b[3]=0x80;
+    a=p.brokenBits(1001,0x1234u,&n);CHECK(a[0]==0xff&&a[50]==0xff);              // same hash keeps bits
+    const uint32_t before=p.revision();
+    a=p.brokenBits(1001,0x9999u,&n);CHECK(a&&n==51);                                // reconverted table
+    for(unsigned i=0;i<n;++i)CHECK(a[i]==0);
+    CHECK(p.snapshot().broken_hash[0]==0x9999u&&p.revision()!=before);
+    b=p.brokenBits(1801,0x5678u,&n);CHECK(b[3]==0x80);                              // other maps untouched
+    // The replacement hash itself survives a save and a reload.
+    AsylumSaveData d=breakable_save_source();d.progression=p.snapshot();
+    uint8_t buf[AsylumSaveCodec::kMaxEncodedBytes]{};
+    const uint32_t size=AsylumSaveCodec::encode(d,buf,sizeof(buf));AsylumSaveData r{};
+    CHECK(size&&AsylumSaveCodec::decode(buf,size,&r)&&r.progression.broken_hash[0]==0x9999u);
+}
+
+static void max_size_fits() {
+    AsylumSaveData d=breakable_save_source();auto& s=d.progression;
+    for(auto& h:s.broken_hash)h=0xffffffffu;
+    std::memset(s.broken_m10_01,0xff,sizeof(s.broken_m10_01));
+    std::memset(s.broken_m18_01,0xff,sizeof(s.broken_m18_01));
+    std::memset(s.broken_m10_02,0xff,sizeof(s.broken_m10_02));
+    uint8_t buf[AsylumSaveCodec::kMaxEncodedBytes]{};
+    const uint32_t base=AsylumSaveCodec::encode(d,buf,sizeof(buf));
+    CHECK(base>0&&base<=AsylumSaveCodec::kMaxEncodedBytes);
+    // Worst case of the variable-length parts (goods 8 B, flags 4 B, defeated 4 B, loot 28 B each),
+    // on top of the measured fixed part with every broken bit set.
+    const uint32_t worst=base+8u*ProgressionState::kMaxGoods+4u*ProgressionState::kMaxSavedFlags+
+        4u*ProgressionState::kMaxDefeatedEnemies+28u*ProgressionState::kMaxSavedEnemyLoot;
+    CHECK(worst<=AsylumSaveCodec::kMaxEncodedBytes);
+    std::printf("save sizes: all-bits base %u, worst case %u of %u\n",base,worst,AsylumSaveCodec::kMaxEncodedBytes);
+}
+
 #include "test_player_resources.inc"
 
 #include "test_recovery_input.inc"
@@ -2414,6 +2537,7 @@ int main(int argc,char** argv) {
     oscar_gift_and_corpse_flow();
     oscar_dialogue_bank_validation();
     asylum_save_codec();
+    round_trip_v17();v16_save_loads_unbroken();stale_table_hash_drops_bitset();max_size_fits();
     asylum_route_end_to_end();
     printf("gameplay: %d checks, %d failures\n",checks,failures);
     return failures ? 1 : 0;

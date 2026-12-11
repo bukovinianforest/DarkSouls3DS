@@ -55,11 +55,15 @@ FogCurve distanceFogCurve(const FogCurve& source) {
     return c;
 }
 
-FogCurve fogWallCurve(const FogCurve& source, float fog_far) {
+FogCurve fogWallCurve(const FogCurve& source, float fog_far, float clear) {
     FogCurve c = source;
     c.tail_end = fog_far;
-    c.tail_begin = std::fmin(kClearDistance, 0.6f * fog_far);  // a ramp even for a short draw distance
+    c.tail_begin = clear > 0.0f && clear < fog_far ? clear : fogWallClearDistance(fog_far);
     return c;
+}
+
+float fogWallClearDistance(float fog_far) {
+    return std::fmin(kClearDistance, 0.6f * fog_far);  // a ramp even for a short draw distance
 }
 
 float fogEdgeDepthFactor(float fovy_deg, float aspect) {

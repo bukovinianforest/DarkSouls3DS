@@ -112,6 +112,7 @@ void MapSession::releaseCinematics() {
     crow_transfer.shutdown(cameras);
     renderer_.freeCharacter(&crow_gpu);freeCharacter(&crow_data);
     renderer_.freeCharacter(&crow_nest_gpu);freeCharacter(&crow_nest_data);
+    renderer_.freeCharacter(&bell_cinematic_gpu);freeCharacter(&bell_cinematic_data);
     free(remo_actor_skin); remo_actor_skin = nullptr;
     for (ExtraRemoActor& slot : extra_remo_actors) {
         free(slot.skin); slot.skin=nullptr; slot.playback.shutdown();
@@ -139,7 +140,22 @@ void MapSession::releaseFrameDiagnostics() {
     if(draw_list_linear){linearFree(dl.items);dl=DrawList();draw_list_linear=false;}
     else Scene::freeDrawList(&dl);
 }
-void MapSession::closeScene() { scene.close(); }
+void MapSession::closeScene() { releaseBreakables(); scene.close(); }
+void MapSession::releaseBreakables() {
+    auto& b=breakables;
+    b.cache.stop(&renderer_);  // the GPU is idle here (waitForGpu ran first in the teardown)
+    b.piles.shutdown();
+    b.system.shutdown();
+    if(actors.breakables==&b.system)actors.breakables=nullptr;
+    if(b.cell_first || b.on)scene.setBreakableMask(nullptr,0,nullptr,nullptr,nullptr);
+    std::free(b.cell_first);std::free(b.run_order);std::free(b.hide);std::free(b.skin);
+    freeBreakables(&b.table);
+    b.cell_first=b.run_order=nullptr;b.hide=nullptr;b.skin=nullptr;b.bits=nullptr;
+    b.hide_count=b.skin_bones=b.broken=0;
+    for(auto& r:b.treasure_record)r=-1;
+    b.on=b.debris=b.skin_logged=b.sound_logged=false;
+    breakable_treasure_hint=-1;
+}
 void MapSession::stopReader() { reader.stop();logf("map teardown: reader joined=%u result=%ld async=%u",
     unsigned(reader.workerJoined()),(long)reader.lastJoinResult(),unsigned(async)); }
 void MapSession::detachSpatial() {
@@ -153,6 +169,7 @@ void MapSession::detachSpatial() {
 void MapSession::releaseCollision() {
     player_passage.clear();
     fog_barriers.clear();
+    gargoyle_barriers.clear();
     player_collision_layers.clear();
     freeCollisionBvh(&coll_bvh); world.shutdown(); freeCollision(&coll);
 }

@@ -142,6 +142,15 @@ const ItemCatalog& gameItemCatalog() {
         {goods(370), "Prism Stone", "Use is not supported in this alpha.", ItemCategory::Consumable, kIconNone, 0, 0, 0, nullptr},
         {goods(384), "Peculiar Doll", "Key item.", ItemCategory::Key, kIconKey, 0, 0, 0, nullptr},
         {goods(1070), "Titanite Slab", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
+        // Parish corpse treasures (MSB m10_01 / ItemLotParam 1010000..1010520). Keys and the Nameless
+        // Soldier soul (SpEffect 3273: 1000 souls, same ESD/TAE path as goods 401) are bound; the rest is
+        // ownership only until their equipment or bonfire actions exist.
+        {goods(2017), "Mystery Key", "Opens the cell at the top of the Parish bell tower.", ItemCategory::Key, kIconKey, 0, 0, 0, nullptr},
+        {goods(2001), "Basement Key", "Opens a locked door past the far end of the Hellkite bridge.", ItemCategory::Key, kIconKey, 0, 0, 0, nullptr},
+        {goods(403), "Large Soul of a Nameless Soldier", "Use to acquire 1000 souls.", ItemCategory::Consumable, kIconSoul, kCapUse | kCapQuickSlot, 0, 0, nullptr},
+        {goods(396), "Fire Keeper Soul", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1100000}, "Halberd", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1451000}, "Knight Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
     };
     static const ItemCatalog kCatalog(kItems, sizeof(kItems) / sizeof(kItems[0]));
     return kCatalog;

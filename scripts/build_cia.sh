@@ -3,8 +3,8 @@
 #   ./scripts/build_cia.sh [--config FILE] [--output dist/DarkSouls3DS.cia] [--work-dir DIR]
 #                          [--unique-id 0xD53D2 --product-code CTR-P-53D2]
 #                          [--banner FILE.bnr] [--expect-icon ICON.png]
-# --config bundles FILE as romfs:/config.ini. Full D500 / PSX D400 accept only their title-specific
-# SD override; other titles retain the shared SD config precedence (see ui/title_startup.h).
+# --config bundles FILE as romfs:/config.ini. Full D500 accepts only its title-specific SD override;
+# other titles retain the shared SD config precedence (see ui/title_startup.h).
 # --unique-id and --product-code build a separate test title; they are set
 # separately and must be given together. The console test agent only installs titles whose product
 # code is CTR-P-<low 16 bits of the UniqueId>; a pair that breaks that rule is built with a warning.

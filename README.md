@@ -15,6 +15,23 @@ If you enjoy the project and would like to support its development, you can [sup
 
 <a href="https://ko-fi.com/U5H32APJFR/?ref=qr&amp;v=2"><img src="docs/kofi-qr.svg" alt="Scan to support the project on Ko-fi" width="164"></a>
 
+## One-command build (Windows and Linux)
+
+`build.sh` (Linux, WSL2), `build.ps1` (PowerShell) and `build.bat` (Command Prompt) run the same
+Python pipeline in `tools/build_system/`: dependency checks, conversion of your installed game,
+runtime build, CIA/3DSX packaging, validation and a manifest with SHA-256 of every file.
+
+```bash
+./build.sh --check-dependencies
+./build.sh "/path/to/DARK SOULS REMASTERED"          # result in dist/
+./build.sh --runtime-only                            # CIA + 3DSX only, no game data needed
+```
+
+Step-by-step guides for non-programmers: [Windows](docs/BUILD_WINDOWS.md) ·
+[Linux](docs/BUILD_LINUX.md) · [Installing on the 3DS](docs/INSTALL.md) ·
+[Troubleshooting](docs/TROUBLESHOOTING.md). The CIA contains no game data; the converted
+resources are written only to your own `dist/` folder and are never part of a release.
+
 ## Requirements
 
 | What | Why | Notes |

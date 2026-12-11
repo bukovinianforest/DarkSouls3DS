@@ -43,7 +43,8 @@ public:
     static constexpr uint8_t kMaxSavedFlags = kMaxFlags + 3;
     static constexpr uint8_t kMaxSavedEnemyLoot = kMaxEnemyLoot + 4;
     static constexpr uint8_t kLegacyBonfireCount = 3; // frozen v7/v8 wire order: two Asylum, Firelink
-    static constexpr uint8_t kBonfireCount = 4; // Burg is appended, serialized by source map/object identity
+    // Burg (v11) and the Undead Parish (v16) are appended, serialized by source map/object identity.
+    static constexpr uint8_t kBonfireCount = 5;
     enum class TreasureResult : uint8_t { Collected, AlreadyCollected, Disabled };
     enum class LotResult : uint8_t { Awarded, AlreadyAwarded, UnsupportedItem, UnknownLot, Capacity };
 
@@ -106,6 +107,12 @@ public:
     bool equipHand(bool left, uint32_t item); // 0 unequips; only converted supported items accepted
     bool selectConsumable(uint32_t goods);
     uint32_t revision() const { return mutation_serial_; }
+    // Broken-prop bitset of map 1001 (m10_01, 51 bytes), 1801 (m18_01, 11) or 1002 (m10_02, 4);
+    // nullptr for any other map. *bytes receives the byte length. A stored table hash that differs
+    // from table_hash (the data was reconverted) zeroes the bitset and stores the new hash. Zero
+    // means "unset", so a v16 save gets its hash on first use and keeps its zero bits. Callers that
+    // change bits call markPlayerStateChanged().
+    uint8_t* brokenBits(uint32_t map_id, uint32_t table_hash, uint32_t* bytes);
     // Discrete session-owned vitals changes share the existing save revision.
     // Simulation clocks alone never request an SD write.
     void markPlayerStateChanged() { ++mutation_serial_; }
@@ -133,7 +140,7 @@ public:
     // Stable, versioned POD state. File IO and byte encoding live in AsylumSaveCodec.
     struct Snapshot {
         uint32_t magic = 0x33524750; // PGR3
-        uint16_t version = 15;
+        uint16_t version = 17;
         uint16_t goods_count = 0;
         uint16_t flags_count = 0;
         uint16_t estus_capacity = 0;
@@ -164,6 +171,9 @@ public:
         uint16_t face=0;
         uint32_t quick_items[kQuickSlots]{};
         uint8_t active_quick=0; // authoritative selection; consumable is legacy wire data only
+        // v17: broken props, one bit per breakable-table index, hash of that map's table beside it.
+        uint32_t broken_hash[3]{};                       // m10_01, m18_01, m10_02
+        uint8_t broken_m10_01[51]{}, broken_m18_01[11]{}, broken_m10_02[4]{};
     };
     Snapshot snapshot() const;
     bool restore(const Snapshot& snapshot);
@@ -201,7 +211,7 @@ public:
                                      PrimaryOpen, PrimaryValidation, BackupRemove, Rotate, Promote };
     struct SaveFailure { SaveStage stage = SaveStage::None; int error = 0; };
     static const char* stageName(SaveStage stage);
-    static constexpr uint16_t kVersion = 14;
+    static constexpr uint16_t kVersion = 16;
     static constexpr uint32_t kMaxEncodedBytes = 3072;
     // Returns the encoded byte count, or 0 if data is invalid / output is too small.
     static uint32_t encode(const AsylumSaveData& data, uint8_t* output, uint32_t capacity);

@@ -89,7 +89,7 @@ public:
     // owned here, then decoded by finishBackgroundRead on the calling thread. The texture stays
     // unreferenced until acquire(), which falls back to its normal load if the read did not work.
     bool beginBackgroundRead(uint32_t index, TextureRead* read);
-    void finishBackgroundRead(uint32_t index, bool ok, uint32_t bytes, bool used_fallback);
+    void finishBackgroundRead(uint32_t index, bool ok, uint32_t bytes);
     struct LoadStats {
         uint32_t direct = 0, background = 0;
         float import_max_ms = 0, import_total_ms = 0;  // main-thread part of background loads
@@ -107,8 +107,6 @@ public:
     uint32_t residentBytes() const { return bytes_; }
     uint32_t failedCount() const { return failed_; }
     float lastLoadMs() const { return last_load_ms_; }
-    void setStyleVariant(const char* variant){snprintf(variant_,sizeof(variant_),"%s",variant);}
-    uint32_t missingStyleTextures()const{return missing_style_textures_;}
 
 private:
     struct Slot {
@@ -150,8 +148,6 @@ private:
     char dir_[192] = {};
     uint32_t resident_ = 0, bytes_ = 0, failed_ = 0, budget_ = 4u << 20, release_clock_ = 0;
     float last_load_ms_ = 0;
-    char variant_[12] = {};
-    uint32_t missing_style_textures_=0;
     bool prefer_vram_=false,trilinear_=false,character_vram_=false,frame_open_=false;
     uint32_t vram_loads_=0,vram_fallbacks_=0;
     uint32_t refused_=0,retry_clock_=0,import_refusals_=0,import_retries_=0;
@@ -159,7 +155,7 @@ private:
     RefusalEvent refusal_events_[8]{};uint32_t refusal_event_count_=0;
     ImportRecovery import_recoveries_[8]{};uint32_t import_recovery_count_=0;
     uint8_t* read_buffer_ = nullptr;  // owned between beginBackgroundRead and finishBackgroundRead
-    char read_path_[256] = {}, read_fallback_[256] = {};
+    char read_path_[256] = {};
     LoadStats load_stats_{};
 };
 

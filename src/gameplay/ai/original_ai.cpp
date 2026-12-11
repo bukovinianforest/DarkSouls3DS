@@ -341,6 +341,23 @@ struct OriginalAi::Impl {
             for(uint8_t i=0;i<a->in.region_count;++i)if(a->in.regions[i]==id)return boolean(true);
             return boolean(false);
         }
+        if(!std::strcmp(method,"IsInsideMsbRegion")) {
+            // Gargoyle 535000 OnIf step safety. HYPOTHESIS (not native-verified): the point
+            // `distance` metres from the target along AI_DIR_TYPE (centres as IsInsideTarget)
+            // is tested against the MSB region. Only the owner's own yaw is known here.
+            const int target=luaL_checkint(l,2),dir=luaL_checkint(l,3);const float distance=number(4);
+            const uint32_t id=uint32_t(number(5));
+            if(dir<0||dir>4||!(distance>=0&&distance<=100)||(dir!=0&&target!=-1))
+                return luaL_error(l,"unsupported MSB region test");
+            Vec3 p;bool inside=false;
+            if(!a->in.positions_valid||!s->targetPoint(*a,target,a->in,p))return luaL_error(l,"MSB region target unavailable");
+            if(dir) {
+                const float angle=a->in.yaw+(dir==2?3.14159265359f:dir==3?-1.57079632679f:dir==4?1.57079632679f:0);
+                p.x+=std::sin(angle)*distance;p.z+=std::cos(angle)*distance;
+            }
+            if(!s->source_data.contains(id,p,inside))return luaL_error(l,"MSB region unavailable");
+            return boolean(inside);
+        }
         if(!std::strcmp(method,"AddObserveChrDmySphere") || !std::strcmp(method,"AddObserveRegion")) {
             const int i=luaL_checkint(l,2);if(i<0||i>=32)return luaL_error(l,"AI observation capacity exceeded");
             auto& o=a->observation[i];o.type=!std::strcmp(method,"AddObserveRegion")?1:3;

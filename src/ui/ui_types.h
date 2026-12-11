@@ -122,6 +122,11 @@ struct HudState {
     char boss_name[32] = {};
     int32_t boss_hp = 0, boss_hp_max = 0;
     int32_t boss_trail = 0, boss_damage = 0;
+    // Second boss of a pair (Bell Gargoyle 1010801), drawn above the first bar.
+    bool boss2_visible = false;
+    char boss2_name[32] = {};
+    int32_t boss2_hp = 0, boss2_hp_max = 0;
+    int32_t boss2_trail = 0, boss2_damage = 0;
     static constexpr uint8_t kMaxEnemyBars = 4;
     struct EnemyHealth {
         uint32_t entity = 0;

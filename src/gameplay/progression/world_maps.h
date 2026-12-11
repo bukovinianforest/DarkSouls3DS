@@ -42,6 +42,10 @@ constexpr Bonfire bonfires[] = {
     {Firelink,1021960,11020992,1022960,-51.8f,-60.1f,-55.7f,2},
     {Burg,burg_source::kBonfire,burg_source::kBonfireFlag,burg_source::kCheckpoint,
      burg_source::kBonfirePosition[0],burg_source::kBonfirePosition[1],burg_source::kBonfirePosition[2],1},
+    // Undead Parish (same m10_01 map): EMEVD 11010008 RegisterBonfire(11010960,1011964) without a
+    // kindle argument, talk proxy c1000_0005, SpawnPointEvent 1012964. Save v16 appends this slot.
+    {Burg,burg_source::kParishBonfire,burg_source::kParishBonfireFlag,burg_source::kParishCheckpoint,
+     burg_source::kParishBonfirePosition[0],burg_source::kParishBonfirePosition[1],burg_source::kParishBonfirePosition[2],1},
 };
 inline uint32_t checkpointMap(uint32_t entity) {
     if(entity==homeward_source::kFallbackSpawn)return homeward_source::kFallbackMap;

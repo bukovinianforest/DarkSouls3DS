@@ -11,9 +11,10 @@ static void evaluate(const float in[3],float out[3]) {
 }
 int main() {
     using namespace ds;
-    for(bool dither:{false,true})for(unsigned fail=1;fail<=5;++fail) {
+    DitherFrameState frame;assert(!frame.finish());frame.begin();assert(frame.finish());assert(!frame.finish());
+    for(unsigned fail=1;fail<=5;++fail) {
         mock_gpu::reset(fail);ScreenDither pass;
-        assert(!pass.init(dither));pass.shutdown();pass.shutdown();assert(!mock_gpu::live);
+        assert(!pass.init());pass.shutdown();pass.shutdown();assert(!mock_gpu::live);
     }
     mock_gpu::reset();ScreenDither pass;C3D_RenderTarget display;
     assert(!pass.active() && !pass.present(&display));assert(pass.init());
@@ -31,7 +32,7 @@ int main() {
     }
     assert(mock_gpu::splits==100 && mock_gpu::draws==100);
     pass.shutdown();assert(!pass.active() && !mock_gpu::live);
-    mock_gpu::reset();ScreenDither tonePass;assert(tonePass.init(false));
+    mock_gpu::reset();ScreenDither tonePass;assert(tonePass.init());
     SourceTone tone;tone.saturation=.83f;for(unsigned c=0;c<3;++c){tone.brightness[c]=1.06f;tone.contrast[c]=1.14f;}
     const auto count=mock_gpu::allocs;
     for(unsigned frame=0;frame<100;++frame){mock_gpu::binds.clear();tonePass.begin(0);

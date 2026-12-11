@@ -34,7 +34,7 @@ def test_alias_keys_and_local_events(game_dir):
 
 def test_character_texture_validation_without_scene_context(tmp_path):
     # Regression: scene CELL/CCTX variables were copied into character validation.
-    from test_character_style import fixture_dsa
+    from dsa_fixture import fixture_dsa
     blob=fixture_dsa(2)
     assert not validate_character_bytes(blob)['errors']
     assert validate_character_bytes(blob,tmp_path)['errors']==['texture 0: missing skin.t3x']

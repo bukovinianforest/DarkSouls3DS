@@ -23,6 +23,8 @@ bool GameRuntime::pollInput(Frame& frame_state) {
     frame_state.t0= ticks();
     legacy_collision.resetTiming();
     api_collision.resetTiming();
+    camera_collision.resetTiming();
+    frame_state.debris_ms= 0;
     frame_state.controller_ms= 0; frame_state.camera_ms= 0;
     frame_state.ai_ms= 0; frame_state.boss_ms= 0; frame_state.character_ms= 0; frame_state.combat_ms= 0; frame_state.audio_ms= 0; frame_state.ambience_ms= 0;
     frame_state.lock_rays= 0;
@@ -1010,7 +1012,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                 }
                 map_.remo_actor_playback.shutdown();
                 for (ExtraRemoActor& slot : map_.extra_remo_actors) slot.playback.shutdown();
-                map_.scfg.geometry_budget = gameplay_geometry_budget;
+                map_.scfg.geometry_budget = gameplayGeometryBudget();
                 logf("REMO memory: actors released; normal used %lu KiB, linear free %lu KiB; geometry %lu KiB",
                      (unsigned long)(mallinfo().uordblks / 1024), (unsigned long)(linearSpaceFree() / 1024),
                      (unsigned long)(map_.scfg.geometry_budget / 1024));

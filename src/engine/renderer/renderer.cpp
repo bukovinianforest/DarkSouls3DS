@@ -16,8 +16,6 @@
 
 #include "skinned_shader_shbin.h"
 #include "world_shader_shbin.h"
-#include "world_psx_shader_shbin.h"
-#include "skinned_psx_shader_shbin.h"
 #include "citro3d_fast_draw_3ds.h"
 #include "citro3d_queue_3ds.h"
 
@@ -36,9 +34,9 @@ void flushLinearHeap() {
     GSPGPU_FlushDataCache(reinterpret_cast<const void*>(uintptr_t(__ctru_linear_heap)), __ctru_linear_heap_size);
 }
 
-constexpr u32 displayTransferFlags(bool rgb565,bool dither=false) {
+constexpr u32 displayTransferFlags(bool rgb565) {
     return GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) |
-           GX_TRANSFER_IN_FORMAT(dither ? GX_TRANSFER_FMT_RGB5A1 : (rgb565 ? GX_TRANSFER_FMT_RGB565 : GX_TRANSFER_FMT_RGBA8)) |
+           GX_TRANSFER_IN_FORMAT(rgb565 ? GX_TRANSFER_FMT_RGB565 : GX_TRANSFER_FMT_RGBA8) |
            GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO);
 }
 
@@ -75,17 +73,7 @@ bool Renderer::setDiagnostics(const RenderDebugSettings& settings) {
 #endif
 }
 
-bool Renderer::init(bool rgb565) { return init(rgb565,RenderStyleSettings()); }
-
-bool Renderer::init(bool rgb565, const RenderStyleSettings& style, bool source_tone) {
-    style_=style;
-    if(unsigned(style_.style)>unsigned(RenderStyle::PsxStrong))style_=RenderStyleSettings();
-    if(!finiteRenderFloat(style_.snap_pixels) || style_.snap_pixels<=0)style_.snap_pixels=1.0f;
-    style_.snap_pixels=std::fmax(0.25f,std::fmin(2.0f,style_.snap_pixels));
-    if(!finiteRenderFloat(style_.fog_strength))style_.fog_strength=1.2f;
-    style_.fog_strength=std::fmax(.5f,std::fmin(3.0f,style_.fog_strength));
-    for(float& v:style_.fog_color)v=finiteRenderFloat(v) ? std::fmax(0.0f,std::fmin(1.0f,v)) : 0.0f;
-    if(style_.color_depth!=12 && style_.color_depth!=15 && style_.color_depth!=24)style_.color_depth=24;
+bool Renderer::init(bool rgb565, bool source_tone) {
     rgb565_ = rgb565;
     // The restored source Burg roster reached1386 draws/25 visible characters
     // and exhausted512 KiB in native GPUCMD_AddInternal. Reserve1 MiB for the
@@ -94,21 +82,18 @@ bool Renderer::init(bool rgb565, const RenderStyleSettings& style, bool source_t
     if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 4)) return false;
     c3d_ready_ = true;
     fast_layout_ok_ = Citro3dFastDraw::verifyLayout();
-    if((style_.screenDither() || (!style_.enabled() && source_tone)) &&
-       !screen_dither_.init(style_.screenDither()))return false;
-    target_ = C3D_RenderTargetCreate(240, 400, style_.screenDither() ? GPU_RB_RGBA5551 :
-                                   (rgb565 ? GPU_RB_RGB565 : GPU_RB_RGBA8),
+    if(source_tone && !screen_dither_.init())return false;
+    screen_image_.init();  // optional: pre-rendered cutscene frames only
+    target_ = C3D_RenderTargetCreate(240, 400, rgb565 ? GPU_RB_RGB565 : GPU_RB_RGBA8,
                                    screen_dither_.active() ? C3D_DEPTHTYPE(-1) : C3D_DEPTHTYPE(GPU_RB_DEPTH24_STENCIL8));
     if (!target_) return false;
-    C3D_RenderTargetSetOutput(target_, GFX_TOP, GFX_LEFT, displayTransferFlags(rgb565,style_.screenDither()));
+    C3D_RenderTargetSetOutput(target_, GFX_TOP, GFX_LEFT, displayTransferFlags(rgb565));
 
-    dvlb_ = style_.enabled() && style_.snap ? DVLB_ParseFile((u32*)world_psx_shader_shbin, world_psx_shader_shbin_size)
-        : DVLB_ParseFile((u32*)world_shader_shbin, world_shader_shbin_size);
+    dvlb_ = DVLB_ParseFile((u32*)world_shader_shbin, world_shader_shbin_size);
     if (!dvlb_) return false;
     shaderProgramInit(&program_);
     shaderProgramSetVsh(&program_, &dvlb_->DVLE[0]);
     C3D_BindProgram(&program_);
-    loc_snap_=shaderInstanceGetUniformLocation(program_.vertexShader,"psxSnap");
     loc_mvp_ = shaderInstanceGetUniformLocation(program_.vertexShader, "mvp");
     loc_uv_ = shaderInstanceGetUniformLocation(program_.vertexShader, "uvScale");
     loc_sh_[0] = shaderInstanceGetUniformLocation(program_.vertexShader, "shR");
@@ -117,7 +102,6 @@ bool Renderer::init(bool rgb565, const RenderStyleSettings& style, bool source_t
     loc_world_key_dir_ = shaderInstanceGetUniformLocation(program_.vertexShader,"keyDirection");
     loc_world_key_color_ = shaderInstanceGetUniformLocation(program_.vertexShader,"keyColor");
 
-    // PSX styling applies to the environment. Characters retain the Standard shader.
     skin_dvlb_ = DVLB_ParseFile((u32*)skinned_shader_shbin, skinned_shader_shbin_size);
     if (!skin_dvlb_) return false;
     shaderProgramInit(&skin_program_);
@@ -137,13 +121,13 @@ bool Renderer::init(bool rgb565, const RenderStyleSettings& style, bool source_t
     static const int16_t kCorners[16] = {-1, -1, 0, 1, 1, -1, 0, 1, -1, 1, 0, 1, 1, 1, 0, 1};  // strip
     memcpy(fade_quad_, kCorners, sizeof(kCorners));
     GSPGPU_FlushDataCache(fade_quad_, sizeof(kCorners));
-    return loc_mvp_ >= 0 && loc_uv_ >= 0 && loc_sh_[0] >= 0 && sk_mvp_ >= 0 && sk_bones_ >= 0 && sk_dqs_ >= 0 &&
-           (!(style_.enabled() && style_.snap) || (loc_snap_>=0 && sk_dqo_>=0 && sk_key_>=0));
+    return loc_mvp_ >= 0 && loc_uv_ >= 0 && loc_sh_[0] >= 0 && sk_mvp_ >= 0 && sk_bones_ >= 0 && sk_dqs_ >= 0;
 }
 
 void Renderer::shutdown() {
     unbindScene();
     screen_dither_.shutdown();
+    screen_image_.shutdown();
     if (dvlb_) {
         shaderProgramFree(&program_);
         DVLB_Free(dvlb_);
@@ -181,7 +165,6 @@ bool Renderer::bindScene(const SceneData* scene, const char* texture_dir, const 
     deferred_capacity_ = scene->cell_count * 2 + 16;
     deferred_geometry_ = static_cast<void**>(malloc(sizeof(void*) * deferred_capacity_));
     if (!deferred_geometry_ || !textures_.init(scene, texture_dir)) return false;
-    textures_.setStyleVariant(style_.textureVariant());
     setupFog();
     return true;
 }
@@ -203,7 +186,7 @@ void Renderer::unbindScene() {
 bool Renderer::setWorldLighting(const LightingSystem* lighting) {
     free(world_zones_);free(world_fogs_);
     world_zones_=nullptr;world_fogs_=nullptr;world_lighting_=nullptr;world_fog_count_=0;
-    if(!lighting || !scene_ || !lighting->ready() || !lighting->worldPartCount() || style_.enabled())return true;
+    if(!lighting || !scene_ || !lighting->ready() || !lighting->worldPartCount())return true;
     auto** zones=static_cast<const dsl::LightZone**>(calloc(scene_->part_count?scene_->part_count:1,sizeof(*world_zones_)));
     const uint32_t fog_count=lighting->fogCount();
     auto* fogs=static_cast<WorldFogCache*>(calloc(fog_count?fog_count:1,sizeof(WorldFogCache)));
@@ -228,20 +211,19 @@ bool Renderer::setWorldLighting(const LightingSystem* lighting) {
 }
 
 void Renderer::setupFog() {
-    if(style_.enabled() && style_.fog && scene_) {
-        auto curve=engineFogCurve(settings_.fog_near,settings_.fog_far,scene_->info->fog_color);
-        FogOverride base;memcpy(base.color,curve.color,sizeof(base.color));
-        fogVisibilityLut(curve,settings_.znear,settings_.zfar,base.visibility,settings_.fog_depth);
-        base.revision=1;styleFog(style_,base,&style_fallback_);
-    }
     float data[256], visibility[kFogLutEntries];
     auto curve=engineFogCurve(settings_.fog_near,settings_.fog_far,scene_->info->fog_color);
     if(settings_.distance_fog)curve=distanceFogCurve(curve);
-    if(settings_.fog_wall)curve=fogWallCurve(curve,settings_.fog_far);
+    if(settings_.fog_wall)curve=fogWallCurve(curve,settings_.fog_far,settings_.fog_wall_clear);
     fogVisibilityLut(curve,settings_.znear,settings_.zfar,visibility,settings_.fog_depth);
     for(float& value:visibility)value=renderlab::fogVisibility(value,tuning_.active());
     fogLutArray(visibility,data);
     FogLut_FromArray(&fog_lut_, data);
+}
+
+void Renderer::setViewRange(float zfar, float fog_far, float fog_wall_clear) {
+    settings_.zfar=zfar;settings_.fog_far=fog_far;settings_.fog_wall_clear=fog_wall_clear;
+    refreshTuning(true); // the fallback LUT, the world fog records and the tuned copies
 }
 
 void Renderer::setCharacterKeyLight(const float dir[3], const float color[3]) {
@@ -255,13 +237,7 @@ void Renderer::setCharacterKeyLight(const float dir[3], const float color[3]) {
 void Renderer::clearCharacterKeyLight() { setCharacterKeyLight(nullptr, nullptr); }
 
 void Renderer::setFogOverride(const FogOverride* world, const FogOverride* characters) {
-    if(style_.enabled() && style_.fog) {
-        if(world && (world!=source_world_ || world->revision!=source_world_rev_)) {
-            const auto rev=style_world_.revision+1;
-            styleFog(style_,*world,&style_world_);style_world_.revision=rev;source_world_=world;source_world_rev_=world->revision;
-        }
-        fog_world_=world ? &style_world_ : &style_fallback_;
-    } else {fog_world_=world;}
+    fog_world_=world;
     fog_chars_=characters ? characters : world; // Source fog, as in Standard character rendering.
     tune_world_source_=fog_world_;tune_char_source_=fog_chars_;
 }
@@ -304,7 +280,7 @@ void Renderer::refreshTuning(bool changed){
         for(uint32_t i=0;material_states_&&i<scene_->material_count;++i)material_states_[i]=renderlab::materialState(scene_->materials[i],tuning_.material(material_ids_[i]));
         auto curve=engineFogCurve(settings_.fog_near,settings_.fog_far,scene_->info->fog_color);
         if(settings_.distance_fog)curve=distanceFogCurve(curve);
-        if(settings_.fog_wall)curve=fogWallCurve(curve,settings_.fog_far);
+        if(settings_.fog_wall)curve=fogWallCurve(curve,settings_.fog_far,settings_.fog_wall_clear);
         fogVisibilityLut(curve,settings_.znear,settings_.zfar,tuned_fallback_.visibility,settings_.fog_depth);
         for(float& value:tuned_fallback_.visibility)value=renderlab::fogVisibility(value,v);
         for(unsigned c=0;c<3;++c)tuned_fallback_.color[c]=renderlab::fogColor(curve.color[c],c,v);
@@ -404,7 +380,7 @@ void Renderer::beginEye(bool right) {
     // SetOutput does not remove an existing link under the other eye's index.
     if(target_->side!=(right ? GFX_RIGHT : GFX_LEFT))C3D_RenderTargetDetachOutput(target_);
     C3D_RenderTargetSetOutput(target_,GFX_TOP,right ? GFX_RIGHT : GFX_LEFT,
-                             displayTransferFlags(rgb565_,style_.screenDither()));
+                             displayTransferFlags(rgb565_));
     const float* fc = scene_ ? scene_->info->fog_color : nullptr;
     u32 clear = fc ? (u32(fc[0] * 255) << 24) | (u32(fc[1] * 255) << 16) | (u32(fc[2] * 255) << 8) | 0xFF : 0x101418FF;
     if (settings_.fog_wall && settings_.fog && scene_) {
@@ -449,9 +425,16 @@ float Renderer::beginRightEye() {
 void Renderer::finishWorld(RenderStats* stats) {
     // UI/dither/fades use screen-space Z, never the world's W-buffer mapping.
     C3D_DepthMap(true,-1.0f,0.0f);
-    if(screen_dither_.present(target_,&tone_) && stats) {
+    if(screen_dither_.present(target_,screen_image_drawn_ ? nullptr : &tone_) && stats) {
         ++stats->draw_calls;stats->triangles+=2;stats->vertices+=4;stats->texture_binds+=3;
     }
+    screen_image_drawn_=false;
+}
+bool Renderer::drawScreenImage(const C3D_Tex& image) {
+    C3D_DepthMap(true,-1.0f,0.0f);
+    if(!screen_image_.draw(image))return false;
+    screen_image_drawn_=true;
+    return true;
 }
 void Renderer::endFrame() {
     finishWorld();
@@ -475,7 +458,7 @@ void Renderer::endFrame() {
 }
 
 bool Renderer::setSubmitSplit(uint32_t draws) {
-    const bool available = g_citro3d_queue && !style_.screenDither();
+    const bool available = g_citro3d_queue != nullptr;
     submit_split_draws_ = available ? draws : 0;
     return available || !draws;
 }
@@ -505,7 +488,6 @@ void Renderer::drawFade(float alpha) {
     // again next frame.
     C3D_BindProgram(&program_);
     if(loc_world_key_color_>=0)C3D_FVUnifSet(GPU_VERTEX_SHADER,loc_world_key_color_,0,0,0,0);
-    if(loc_snap_>=0)C3D_FVUnifSet(GPU_VERTEX_SHADER,loc_snap_,1,1,2,0.5f); // fade has W=1: bypass snapping
     C3D_AttrInfo* attr = C3D_GetAttrInfo();
     AttrInfo_Init(attr);
     AttrInfo_AddLoader(attr, 0, GPU_SHORT, 4);
@@ -673,11 +655,8 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
                              const float sh[3][4], RenderStats* stats, SceneDrawPass pass, bool fast) {
     if(pass!=SceneDrawPass::Transparent){last_world_view_=view;last_world_fov_=settings_.fovy_deg;}
     const SceneData& s = scene.data();
-    float styled_sh[3][4];
-    if(style_.enabled()){styleSh(style_,sh,styled_sh);sh=styled_sh;}
     RenderStats st=pass==SceneDrawPass::Transparent && stats ? *stats : RenderStats();
     C3D_BindProgram(&program_);  // characters switch to the skinned program after this
-    if(loc_snap_>=0)C3D_FVUnifSet(GPU_VERTEX_SHADER,loc_snap_,120.0f/style_.snap_pixels,200.0f/style_.snap_pixels,1.0f/255,0.5f);
     C3D_Mtx proj, proj_bg, mvp, vd;
     worldProjection(&proj,settings_,settings_.znear,settings_.zfar);
     worldProjection(&proj_bg,settings_,1.0f,settings_.background_far);
@@ -916,8 +895,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             bool used = m.tex[u] != dsf::kNoTexture && (u == 0 || env == kEnvLightmap || env == kEnvBlend2) &&
                         (u != 2 || env == kEnvBlend2);
             C3D_Tex* t = used ? textures_.get(m.tex[u]) : textures_.dummy();
-            const bool source_nearest=style_.enabled() && style_.nearest && used && u!=1 && m.blend!=dsf::kBlendAlpha;
-            const bool nearest=used && (tune.inherit_filter?source_nearest:tune.nearest);
+            const bool nearest=used && !tune.inherit_filter && tune.nearest;
             if (t != cur_tex[u] || nearest!=cur_nearest[u]) {
                 C3D_TexSetFilter(t,nearest ? GPU_NEAREST : GPU_LINEAR,nearest ? GPU_NEAREST : GPU_LINEAR);
                 cur_nearest[u]=nearest;
@@ -1046,8 +1024,7 @@ void Renderer::geometryWritten(void* p, uint32_t size) { GSPGPU_FlushDataCache(p
 // ------------------------------------------------------------------------------------------------
 // Characters
 
-bool Renderer::loadCharacter(const CharacterData& c, const char* dir, CharacterGpu* out,
-                             const CharacterGpu* texture_donor, const char* donor_dir) {
+bool Renderer::beginCharacterUpload(const CharacterData& c, CharacterGpu* out) {
     *out = CharacterGpu();
     if(!c.vdat || !c.vdat_size)return false; // CPU upload data may already have been released
     out->data = &c;
@@ -1064,6 +1041,33 @@ bool Renderer::loadCharacter(const CharacterData& c, const char* dir, CharacterG
     memcpy(out->vdat, c.vdat, c.vdat_size);
     GSPGPU_FlushDataCache(out->vdat, c.vdat_size);
     out->gpu_bytes = c.vdat_size;
+    return true;
+}
+
+bool Renderer::importCharacterTexture(const CharacterData& c, uint32_t i, FILE* file, const uint8_t* memory,
+                                      uint32_t memory_bytes, CharacterGpu* out) {
+    const bool vram = textures_.characterFitsVram(c.textures[i].gpu_bytes);
+    auto import = [&](bool to_vram) {
+        return file ? Tex3DS_TextureImportStdio(file, &out->textures[i], nullptr, to_vram)
+                    : Tex3DS_TextureImport(memory, memory_bytes, &out->textures[i], nullptr, to_vram);
+    };
+    Tex3DS_Texture t3x = import(vram);
+    if (!t3x && vram && (!file || !fseek(file, 0, SEEK_SET)))
+        t3x = import(false);
+    if (!t3x) return false;
+    Tex3DS_TextureFree(t3x);
+    C3D_TexSetFilter(&out->textures[i], GPU_LINEAR, GPU_LINEAR);
+    if (c.textures[i].mip_levels > 1)
+        C3D_TexSetFilterMipmap(&out->textures[i], textures_.trilinear() ? GPU_LINEAR : GPU_NEAREST);
+    C3D_TexSetWrap(&out->textures[i], GPU_REPEAT, GPU_REPEAT);
+    out->tex_ok[i] = 1;
+    out->gpu_bytes += c.textures[i].gpu_bytes;
+    return true;
+}
+
+bool Renderer::loadCharacter(const CharacterData& c, const char* dir, CharacterGpu* out,
+                             const CharacterGpu* texture_donor, const char* donor_dir) {
+    if (!beginCharacterUpload(c, out)) return false;
     for (uint32_t i = 0; i < c.texture_count; i++) {
         char path[256];
         snprintf(path, sizeof(path), "%s/%s.t3x", dir, c.textures[i].file);
@@ -1083,20 +1087,21 @@ bool Renderer::loadCharacter(const CharacterData& c, const char* dir, CharacterG
         }
         FILE* f=fopen(path,"rb"); // Original character texture, independent of world palette.
         if (!f) continue;
-        const bool vram = textures_.characterFitsVram(c.textures[i].gpu_bytes);
-        Tex3DS_Texture t3x = Tex3DS_TextureImportStdio(f, &out->textures[i], nullptr, vram);
-        if (!t3x && vram && !fseek(f, 0, SEEK_SET))
-            t3x = Tex3DS_TextureImportStdio(f, &out->textures[i], nullptr, false);
+        importCharacterTexture(c, i, f, nullptr, 0, out);
         fclose(f);
-        if (!t3x) continue;
-        Tex3DS_TextureFree(t3x);
-        C3D_TexSetFilter(&out->textures[i], GPU_LINEAR, GPU_LINEAR);
-        if (c.textures[i].mip_levels > 1)
-            C3D_TexSetFilterMipmap(&out->textures[i], textures_.trilinear() ? GPU_LINEAR : GPU_NEAREST);
-        C3D_TexSetWrap(&out->textures[i], GPU_REPEAT, GPU_REPEAT);
-        out->tex_ok[i] = 1;
-        out->gpu_bytes += c.textures[i].gpu_bytes;
     }
+    return true;
+}
+
+bool Renderer::loadCharacter(const CharacterData& c, const uint8_t* const* texture_data, const uint32_t* texture_bytes,
+                             uint32_t texture_count, CharacterGpu* out) {
+    if (texture_count != c.texture_count || (texture_count && (!texture_data || !texture_bytes))) {
+        *out = CharacterGpu();
+        return false;
+    }
+    if (!beginCharacterUpload(c, out)) return false;
+    for (uint32_t i = 0; i < c.texture_count; i++)
+        if (texture_data[i] && texture_bytes[i]) importCharacterTexture(c, i, nullptr, texture_data[i], texture_bytes[i], out);
     return true;
 }
 

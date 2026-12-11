@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from dsconv import formats as F
-from dsconv.adjacent_visuals import source_contexts,connected_contexts,coverage_bounds,intersect,group_words,MAPS,SOURCE_FLOORS,CONNECT_DISPLAY,EYE_REACH,JUMP_REACH,VIEW_DISTANCE
+from dsconv.adjacent_visuals import copy_name,source_contexts,connected_contexts,coverage_bounds,intersect,group_words,MAPS,SOURCE_FLOORS,CONNECT_DISPLAY,EYE_REACH,JUMP_REACH,VIEW_DISTANCE
 from dsconv.validate import validate_scene_bytes
 
 @pytest.fixture(params=MAPS)
@@ -78,7 +78,8 @@ def test_source_coverage_and_context_rejection(scenes):
         got=c.section('ENVL',F.ENV_LIGHT)[ctx[8]];src=b.section('ENVL',F.ENV_LIGHT)[se]
         assert got[0]==src[0] and got[13:]==src[13:]
         assert np.allclose(np.array(got[1:13]),np.array(src[1:13])*gains(fixed,base,mid,other)[1],rtol=1e-6,atol=0)
-        lo,hi=bounds[k];reach=EYE_REACH+JUMP_REACH+VIEW_DISTANCE
+        from dsconv.adjacent_visuals import VIEW_DISTANCES
+        lo,hi=bounds[k];reach=EYE_REACH+JUMP_REACH+VIEW_DISTANCES[mid][k]
         expected.append(sum(ch[20]==0 and intersect(ch[12:16],sg) and np.all(np.array(ch[3:6])>=lo-reach) and np.all(np.array(ch[:3])<=hi+reach) for ch in b.section('CHNK',F.CHUNK)))
         assert expected[-1]==sum(bool(x[0]&(1<<k))for x in bits)
     assert not any(x[0]for x in bits[:len(a.section('CHNK',F.CHUNK))])
@@ -155,14 +156,105 @@ def test_connect_display_matches_source_msb():
             assert [(c.name,tuple(c.display_groups.to_sorted_bit_list()))for c in found]==[(name,bits)]
 
 
+def test_paired_floors_show_their_connection():
+    """PAIRED_FLOORS: each connection's paired floor in the other map displays a group the connection shows."""
+    root=Path(__file__).resolve().parents[2]
+    game=Path(os.environ.get('DS_SOURCE_ROOT',root/'content/Dark Souls Remastered'))
+    if not all((game/'map/MapStudio'/f'{m}.msb').exists()for m in MAPS):
+        pytest.skip('original DSR source unavailable')
+    from soulstruct.darksouls1r.maps import MSB
+    from dsconv.adjacent_visuals import PAIRED_FLOORS
+    for mid in MAPS:
+        other=next(m for m in MAPS if m!=mid);msb=MSB.from_path(game/'map/MapStudio'/f'{other}.msb')
+        assert len(PAIRED_FLOORS[mid])==len(CONNECT_DISPLAY[mid])==len(SOURCE_FLOORS[mid])
+        for floor,(name,bits) in zip(PAIRED_FLOORS[mid],CONNECT_DISPLAY[mid]):
+            part,=[c for c in msb.collisions if c.name==floor]
+            assert set(part.display_groups.to_sorted_bit_list())&set(bits),(mid,name,floor)
+
+
 def test_connected_contexts_limit_source_groups(monkeypatch):
     """Synthetic floors (no game data): the source floor's groups are cut to the connection's groups and
     keep the source env; a floor the connection does not show is refused."""
     import dsconv.adjacent_visuals as A
-    floors={MAPS[0]:[(group_words((30,)),16),(group_words((31,)),16)],MAPS[1]:[(group_words((70,90)),37),(group_words((127,)),55)]}
-    monkeypatch.setattr(A,'source_contexts',lambda bundle,mid:floors[mid])
+    monkeypatch.setattr(A,'CONNECT_DISPLAY',{MAPS[0]:(('c0',(70,)),('c1',(70,127))),MAPS[1]:(('c2',(30,64)),('c3',(31,)))})
+    monkeypatch.setattr(A,'PAIRED_FLOORS',{MAPS[0]:('f2','f3'),MAPS[1]:('f0','f1')})
+    by_name={'f0':(group_words((30,)),16),'f1':(group_words((31,)),16),'f2':(group_words((70,90)),37),'f3':(group_words((127,)),55)}
+    monkeypatch.setattr(A,'SOURCE_FLOORS',{MAPS[0]:('f0','f1'),MAPS[1]:('f2','f3')})
+    monkeypatch.setattr(A,'VIEW_DISTANCES',{MAPS[0]:(80.,80.),MAPS[1]:(80.,80.)})
+    monkeypatch.setattr(A,'source_contexts',lambda bundle,mid,names=None:[by_name[n]for n in(A.SOURCE_FLOORS[mid]if names is None else names)])
     assert A.connected_contexts(None,MAPS[0])==[(group_words((70,)),37),(group_words((127,)),55)]
     assert A.connected_contexts(None,MAPS[1])==[(group_words((30,)),16),(group_words((31,)),16)]
-    floors[MAPS[1]][0]=(group_words((90,)),37)
+    by_name['f2']=(group_words((90,)),37)
     with pytest.raises(ValueError,match='outside the connection display groups'):
         A.connected_contexts(None,MAPS[0])
+
+
+def test_select_uses_each_context_view_distance():
+    """Synthetic chunks (no game data): a chunk 60 m past the zone is copied under an 80 m envelope, not under 45 m;
+    one 40 m past it is copied under both. The default envelope stays VIEW_DISTANCE."""
+    import dsconv.adjacent_visuals as A
+    reach=A.JUMP_REACH+A.EYE_REACH
+    def chunk(x):return (x,0.,0.,x+1,1.,1.,*[0]*6,*group_words((24,)),*[0]*4,F.CAT_MAP_PIECE)
+    class Scene:
+        def section(self,tag,fmt):return [chunk(1+reach+40),chunk(1+reach+60)]
+    ctx=[(group_words((24,)),0)]*2;bounds=[(np.zeros(3),np.ones(3))]*2
+    assert A.select(Scene(),ctx,bounds,(80.,45.))=={0:0b11,1:0b01}
+    assert A.select(Scene(),ctx,bounds)=={0:0b11,1:0b11}
+    assert A.VIEW_DISTANCE==80. and A.LIFT_VIEW_DISTANCE==0.
+    assert A.VIEW_DISTANCES=={MAPS[0]:(80.,80.,0.,0.),MAPS[1]:(80.,80.)}
+
+
+def test_copy_name_defaults_to_the_content_hash_and_pins_only_exact_content():
+    sha='3b9b436219cf6bae68585d02304b06d58ce716d2609006906f3edc0140c6e7db'
+    assert copy_name(sha)=='adj_3b9b436219cf6bae68585d02'
+    pinned={sha:'adj_e8a87318ea6113619c856a7d'}
+    assert copy_name(sha,pinned)=='adj_e8a87318ea6113619c856a7d'
+    assert copy_name('0'*64,pinned)=='adj_'+'0'*24
+    with pytest.raises(ValueError):copy_name(sha,{sha:'adj_'+'x'*28})
+
+
+def test_lift_shaft_copies(tmp_path):
+    """The lift (o1460): m10_02's GroupSwitch planes h7016B2/h7017B2 copy the m10_01 group-24 pieces around the upper
+    shaft and the lift room. DS_LIFT_PREADJ is a bundle root whose two m10 maps are as the adjacent-visuals step reads
+    them (before adjacent copies); the firelink-lift step runs on it first, as in the recipe."""
+    preadj=os.environ.get('DS_LIFT_PREADJ');game=os.environ.get('DS_SOURCE_ROOT')
+    tex3ds=Path(os.environ.get('TEX3DS', os.path.join(os.environ.get('DEVKITPRO', '/opt/devkitpro'), 'tools/bin/tex3ds')))
+    if not preadj or not game or not tex3ds.is_file():
+        pytest.skip('requires DS_LIFT_PREADJ, DS_SOURCE_ROOT and tex3ds')
+    from dsconv import adjacent_visuals as AV
+    from dsconv.gameplay import firelink_lift as FL
+    preadj=Path(preadj);lift=tmp_path/'lift'/'maps';bundle=tmp_path/'bundle'
+    FL.export(Path(game),preadj/'maps',lift,tmp_path/'cache',tex3ds)
+    for mid in MAPS:
+        d=bundle/'maps'/mid;d.mkdir(parents=True)
+        for name in ('scene.dsm','lighting.dsl','collision.dsc'):
+            src=lift/mid/name
+            (d/name).symlink_to(src if src.is_file() else preadj/'maps'/mid/name)
+        (d/'textures').symlink_to(preadj/'maps'/mid/'textures')
+    report=AV.export(bundle,tmp_path/'out',FL.MAP)
+    floors=[c['floor']for c in report['connections']]
+    views=report['scope']['view_distances']
+    assert views==[AV.VIEW_DISTANCE,AV.VIEW_DISTANCE,AV.LIFT_VIEW_DISTANCE,AV.LIFT_VIEW_DISTANCE]
+    foreign=F.read_container((bundle/'maps'/FL.BURG/'scene.dsm').read_bytes(),F.SCENE_MAGIC,F.SCENE_VERSION)
+    chunks=foreign.section('CHNK',F.CHUNK)
+    box_lo,box_hi=np.array([-9.,10.,-116.]),np.array([5.,34.,-100.])
+    for floor,active in (('h7016B2_0000',16),('h7017B2_0000',17)):
+        k=floors.index(floor);ctx=report['contexts'][k]
+        assert ctx[:4]==group_words((active,)) and ctx[4:8]==group_words((24,))
+        mine=[r for r in report['records']if r['contexts']>>k&1]
+        assert all(chunks[r['source_chunk']][12]>>24&1 for r in mine)
+        assert any(np.all(np.array(chunks[r['source_chunk']][3:6])>=box_lo) and np.all(np.array(chunks[r['source_chunk']][:3])<=box_hi)
+                   for r in mine)
+        # the lift envelope (zone extent and the jump/eye reach, LIFT_VIEW_DISTANCE 0): nothing farther is copied
+        lo,hi=(np.array(x) for x in report['scope']['source_zone_bounds'][k]);reach=AV.JUMP_REACH+AV.EYE_REACH+AV.LIFT_VIEW_DISTANCE
+        assert all(np.all(np.array(chunks[r['source_chunk']][3:6])>=lo-reach) and np.all(np.array(chunks[r['source_chunk']][:3])<=hi+reach)
+                   for r in mine)
+    # the seam contexts keep the 80 m envelope: the same chunks as the old rule, recomputed here
+    old_rule={}
+    for k in (0,1):
+        lo,hi=(np.array(x) for x in report['scope']['source_zone_bounds'][k]);reach=AV.JUMP_REACH+AV.EYE_REACH+80.
+        groups=report['contexts'][k][4:8]
+        for i,ch in enumerate(chunks):
+            if ch[20]==F.CAT_MAP_PIECE and intersect(ch[12:16],groups) and np.all(np.array(ch[3:6])>=lo-reach) and np.all(np.array(ch[:3])<=hi+reach):
+                old_rule[i]=old_rule.get(i,0)|1<<k
+    assert {r['source_chunk']:r['contexts']&3 for r in report['records']if r['contexts']&3}==old_rule

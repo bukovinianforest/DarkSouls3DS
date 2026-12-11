@@ -33,6 +33,10 @@ bool GameRuntime::initializeLighting() {
         memcpy(lcfg.scene_fog_color, map_.scene.data().info->fog_color, sizeof(lcfg.scene_fog_color));
         map_.lighting_on = lerr == LoadError::None &&
                       map_.lighting.init(&map_.light_data, collisionPartName, &map_.coll, map_.coll.part_count, lcfg);
+        // A cinematic view range applied before lighting existed (GameRuntime::applyViewRange).
+        const RenderSettings& live = renderer.settings();
+        if (map_.lighting_on && (live.zfar != lcfg.zfar || live.fog_far != lcfg.fog_far || live.fog_wall_clear != 0))
+            map_.lighting.setViewRange(live.zfar, live.fog_far, live.fog_wall_clear);
         logf("lighting: %s (lighting.dsl: %s, %lu zones, %lu point lights)", map_.lighting_on ? "source" : "original",
              loadErrorString(lerr), (unsigned long)map_.light_data.zone_count, (unsigned long)map_.light_data.point_count);
     } else {

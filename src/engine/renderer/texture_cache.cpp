@@ -90,12 +90,7 @@ bool TextureCache::load(uint32_t index) {
     char path[256];
     snprintf(path, sizeof(path), "%s/%s.t3x", dir_, e.file);
     u64 t0 = svcGetSystemTick();
-    FILE* f=nullptr;
-    if(variant_[0] && e.kind==dsf::kTexDiffuse) {
-        char variant_path[256];snprintf(variant_path,sizeof(variant_path),"%s/%s/%s.t3x",dir_,variant_,e.file);
-        f=fopen(variant_path,"rb");if(!f)++missing_style_textures_;
-    }
-    if(!f)f=fopen(path,"rb");
+    FILE* f=fopen(path,"rb");
     Slot& s = slots_[index];
     if (!f) {
         if(observeMallocFailure().sequence!=malloc_before.sequence)return refuse(index,kRefusedFileBuffer,linear);
@@ -266,18 +261,13 @@ bool TextureCache::beginBackgroundRead(uint32_t index, TextureRead* read) {
     if (!read_buffer_) return false;
     snprintf(read_path_, sizeof(read_path_), "%s/%s.t3x", dir_, e.file);
     *read = TextureRead();
-    if (variant_[0] && e.kind == dsf::kTexDiffuse) {
-        snprintf(read_fallback_, sizeof(read_fallback_), "%s", read_path_);
-        snprintf(read_path_, sizeof(read_path_), "%s/%s/%s.t3x", dir_, variant_, e.file);
-        read->fallback = read_fallback_;
-    }
     read->path = read_path_;
     read->buffer = read_buffer_;
     read->capacity = capacity;
     return true;
 }
 
-void TextureCache::finishBackgroundRead(uint32_t index, bool ok, uint32_t bytes, bool used_fallback) {
+void TextureCache::finishBackgroundRead(uint32_t index, bool ok, uint32_t bytes) {
     uint8_t* source = read_buffer_;
     read_buffer_ = nullptr;
     // Inside an open frame the read is dropped (importAllowed): acquire() loads it through load().
@@ -297,7 +287,6 @@ void TextureCache::finishBackgroundRead(uint32_t index, bool ok, uint32_t bytes,
         }
         if (t3x) {
             if (vram) ++vram_loads_;
-            if (used_fallback) ++missing_style_textures_;
             trace(ResourceOp::Allocated,index,&s.tex);
             Tex3DS_TextureFree(t3x);
             if (adopt(index, t0)) {

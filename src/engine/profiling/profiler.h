@@ -42,6 +42,10 @@ struct FrameSample {
     // Dual-screen UI instrumentation. Appended to preserve existing CSV column meanings.
     float ui_update_ms, ui_upper_ms, ui_lower_ms;
     uint32_t ui_lower_drawn, vram_free_kb;
+    // Breakable props, appended likewise: props broken on the map (saved and this visit), active debris
+    // piles, pieces of the piles still awake, time of the breakable update (sources, events, piles, cache).
+    uint32_t brk_broken, debris_piles, debris_pieces_awake;
+    float debris_ms;
 };
 
 class Profiler {

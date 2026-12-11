@@ -5,8 +5,7 @@
 #include <filesystem>
 #include <cstdlib>
 namespace ds {
-bool Renderer::init(bool,const RenderStyleSettings&){return true;}
-bool Renderer::init(bool){return true;}
+bool Renderer::init(bool,bool){return true;}
 void Renderer::shutdown(){}
 float Renderer::beginFrame(){std::abort();}
 void Renderer::drawFade(float){std::abort();}

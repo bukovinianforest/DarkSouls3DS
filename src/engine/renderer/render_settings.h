@@ -12,6 +12,7 @@ struct RenderSettings {
     FogDepthMode fog_depth=FogDepthMode::Perspective;
     bool distance_fog=false; // optional Full distance profile; defaults preserve accepted presentation
     bool fog_wall=false; // with distance_fog: opaque at fog_far (fogWallCurve), cleared to the world fog colour
+    float fog_wall_clear=0; // > 0: the wall's ramp starts here (source cinematics, Renderer::setViewRange)
     float stereo_eye=0; // signed camera-space eye offset; presentation only, metres
 };
 namespace renderlab {

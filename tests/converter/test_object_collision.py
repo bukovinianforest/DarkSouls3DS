@@ -143,7 +143,7 @@ def test_object_parts_in_collision_file(tmp_path):
     parts = c.section("CPRT", F.COLL_PART)
     assert [p[-1] for p in parts] == [3, 1]
     # unknown flag bits and a door that is not an object are reported
-    data.parts[1].flags = 8  # bit 2 became DSC2's supported source-filter marker
+    data.parts[1].flags = 64  # bits 2..5 are known (source filter, breakable, no-camera, zone-only); 64 is not
     C.write_collision(data, {}, path)
     assert any("flags" in e for e in validate_collision_bytes(path.read_bytes())["errors"])
     data.parts[1].flags = F.COLL_PART_DOOR

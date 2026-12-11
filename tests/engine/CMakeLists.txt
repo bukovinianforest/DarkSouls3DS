@@ -336,3 +336,47 @@ target_compile_options(death_audio_tail_tests PRIVATE -O1 -g -Wall -Wextra -fsan
     -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(death_audio_tail_tests PRIVATE -fsanitize=address,undefined)
 target_link_libraries(death_audio_tail_tests PRIVATE Threads::Threads)
+
+add_executable(cinematic_video_tests test_cinematic_video.cpp ${SRC}/gameplay/cutscene/cinematic_video.cpp)
+target_include_directories(cinematic_video_tests PRIVATE ${SRC})
+target_compile_options(cinematic_video_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(cinematic_video_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(breakable_file_tests test_breakable_file.cpp ${SRC}/engine/assets/breakable_file.cpp ${SRC}/engine/assets/scene_file.cpp)
+target_include_directories(breakable_file_tests PRIVATE ${SRC})
+target_compile_options(breakable_file_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(breakable_file_tests PRIVATE -fsanitize=address,undefined)
+
+# Breakable-prop collision parts: removePart, skip_part_flags, camera adapter. Counts allocations
+# by wrapping malloc, so the wrapped symbols must stay in this executable's own objects.
+add_executable(collision_remove_part_tests test_collision_remove_part.cpp
+    ${SRC}/engine/assets/scene_file.cpp
+    ${SRC}/engine/collision/collision_world.cpp
+    ${SRC}/engine/collision/collision_query.cpp
+    ${SRC}/gameplay/core/world_collision.cpp)
+target_include_directories(collision_remove_part_tests PRIVATE ${SRC})
+target_compile_options(collision_remove_part_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(collision_remove_part_tests PRIVATE -fsanitize=address,undefined
+    -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
+
+# Scene run mask for breakable props: setBreakableMask / hideBreakable, re-applied on every blob read.
+add_executable(breakable_mask_tests test_breakable_mask.cpp
+    ${SRC}/engine/scene/scene.cpp ${SRC}/engine/assets/scene_file.cpp ${SRC}/engine/assets/breakable_file.cpp)
+target_include_directories(breakable_mask_tests PRIVATE ${SRC})
+target_compile_options(breakable_mask_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(breakable_mask_tests PRIVATE -fsanitize=address,undefined)
+
+# Several vertical collision parts (CollisionWorld::bindVerticalPart / setVerticalOffset).
+add_executable(collision_vertical_parts_tests test_collision_vertical_parts.cpp
+    ${SRC}/engine/assets/scene_file.cpp
+    ${SRC}/engine/collision/collision_world.cpp
+    ${SRC}/engine/collision/collision_query.cpp
+    ${SRC}/gameplay/core/world_collision.cpp)
+target_include_directories(collision_vertical_parts_tests PRIVATE ${SRC})
+target_compile_options(collision_vertical_parts_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(collision_vertical_parts_tests PRIVATE -fsanitize=address,undefined)

@@ -1,5 +1,6 @@
 #include "actor_integration.h"
 #include "app/app_platform.h"
+#include "gameplay/props/breakable_source_tables.h"
 namespace ds::runtime {
 using namespace ds::app;
 
@@ -216,6 +217,13 @@ void updateAsylumRollingBall(Actors* A, ProgressionState* progression, Character
                     }
                 }
             }
+        }
+        // Hazard 5110 (AtkParam_Npc 5110, atkObj 100) breaks props along the ball's path during its 2.5 s
+        // hazard life, the same radius 0.8 m as the player hit below.
+        if (A->breakables && A->asylum_boulder_hazard_left > 0.0f) {
+            const Vec3 from = A->asylum_boulder_has_prev ? A->asylum_boulder_prev : center;
+            A->breakables->sweepCapsule(from, from, center, center, 0.8f, gameplay::breakable_source::atkObjNpc(5110),
+                                        BreakSource::Hazard);
         }
         A->asylum_boulder_prev = center;
         A->asylum_boulder_has_prev = true;

@@ -44,6 +44,9 @@ public:
     bool update(float dt, bool paused, CameraSystem& cameras, CameraHandle camera);
     // No allocations or timeline/event mutations. Used only to request future geometry.
     bool sampleAhead(float seconds, CutsceneCameraPose* pose, float rotation[4]) const;
+    // A prepared track's camera at `time` (clamped to the track), and the track's length. No allocations.
+    bool sampleTrack(uint32_t index, float time, CutsceneCameraPose* pose) const;
+    float trackDuration(uint32_t index) const;
 
     uint32_t trackCount() const { return static_cast<uint32_t>(tracks_.size()); }
     uint32_t trackId() const;

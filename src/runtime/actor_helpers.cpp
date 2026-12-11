@@ -142,6 +142,7 @@ int enemyAiForActor(const Actors* a, int actor) {
 const char* targetName(const Actors* A, int target) {
     if(target==kHellkiteLockId)return "Hellkite Drake";
     if(target==kTaurusLockId)return "Taurus Demon";
+    if(gargoyleOfLock(target)>=0)return "Bell Gargoyle";
     if (target == kAsylumBossLockId) return "Asylum Demon";
     return target >= 0 && target < A->actor_count ? A->world.name(A->actors[target].ch) : "?";
 }
@@ -155,6 +156,7 @@ void observePlayerCombat(Actors* actors,uint32_t source_mask) {
     }
     actors->asylum_boss_controller.observePlayerCombat(source_mask);
     actors->taurus_controller.observePlayerCombat(source_mask);
+    for(auto& g:actors->gargoyles)g.controller.observePlayerCombat(source_mask);
 }
 
 } // namespace ds::runtime

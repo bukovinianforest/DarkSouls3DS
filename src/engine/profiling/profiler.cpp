@@ -80,7 +80,8 @@ bool Profiler::startCsv(const char* path) {
           "vertices,visible_chunks,loaded_cells,textures,linear_free_kb,heap_used_kb,geometry_kb,texture_kb,"
           "flush_ms,x,y,z,phase,point,overlay_ms,anim_ms,chars_visible,char_triangles,anim_sampled,wq_kb,w_fs_ms,"
           "amb_read_ms,ai_ms,boss_ms,character_ms,combat_ms,audio_ms,ambience_ms,boss_hp,boss_state,boss_clip,"
-          "ui_update_ms,ui_upper_ms,ui_lower_ms,ui_lower_drawn,vram_free_kb\n",
+          "ui_update_ms,ui_upper_ms,ui_lower_ms,ui_lower_drawn,vram_free_kb,brk_broken,debris_piles,debris_pieces_awake,"
+          "debris_ms\n",
           csv_);
     head_ = count_ = 0;
     rows_written_ = rows_dropped_ = 0;
@@ -91,7 +92,7 @@ void Profiler::writeRows(uint32_t max_rows) {
     uint32_t end = count_ - head_ > max_rows ? head_ + max_rows : count_;
     for (uint32_t i = head_; i < end; i++) {
         const FrameSample& s = ring_[i];
-        fprintf(csv_, "%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.2f,%.2f,%.2f,%.2f,%lu,%lu,%.2f,%.3f,%lu,%lu,%lu,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%lu,%lu,%.3f,%.3f,%.3f,%lu,%lu\n",
+        fprintf(csv_, "%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.2f,%.2f,%.2f,%.2f,%lu,%lu,%.2f,%.3f,%lu,%lu,%lu,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%lu,%lu,%.3f,%.3f,%.3f,%lu,%lu,%lu,%lu,%lu,%.3f\n",
                 (unsigned long)s.frame, s.frame_ms > 0 ? 1000.0f / s.frame_ms : 0.0f, s.frame_ms, s.update_ms,
                 s.stream_ms, s.cull_ms, s.submit_ms, s.wait_ms, s.gpu_ms, s.cmdbuf, (unsigned long)s.draw_calls,
                 (unsigned long)s.triangles, (unsigned long)s.vertices, (unsigned long)s.visible_chunks,
@@ -102,7 +103,8 @@ void Profiler::writeRows(uint32_t max_rows) {
                 s.writer_queue_kb, s.writer_fs_ms, s.amb_read_ms, s.ai_ms, s.boss_ms, s.character_ms,
                 s.combat_ms, s.audio_ms, s.ambience_ms, s.boss_hp, (unsigned long)s.boss_state,
                 (unsigned long)s.boss_clip, s.ui_update_ms, s.ui_upper_ms, s.ui_lower_ms,
-                (unsigned long)s.ui_lower_drawn, (unsigned long)s.vram_free_kb);
+                (unsigned long)s.ui_lower_drawn, (unsigned long)s.vram_free_kb, (unsigned long)s.brk_broken,
+                (unsigned long)s.debris_piles, (unsigned long)s.debris_pieces_awake, s.debris_ms);
     }
     rows_written_ += end - head_;
     head_ = end;

@@ -25,17 +25,37 @@ EYE_REACH=3.2+.18+1+1.5
 # Existing controller: vY=4.6, gravity=18, run=4.5. Cover retained zone during a jump.
 JUMP_REACH=4.5*(2*4.6/18) + 4.6**2/(2*18)
 VIEW_DISTANCE=80.
+# The lift contexts' view: the zone extent plus the jump/eye reach only (no view envelope). A 45 m envelope (the
+# game-wide draw distance) copied 133 chunks (5.43 MB LOD1) and Firelink's load preloaded 17.78 MiB of geometry,
+# leaving 257 KiB linear: the bomb/gate presentation could not be allocated and the map refused to activate
+# (Azahar, 2026-12-10, out/lift-20261210). The zone extent copies 25 chunks (1.85 MB).
+LIFT_VIEW_DISTANCE=0.
 MAPS=('m10_02_00_00','m10_01_00_00')
+# m10_02 also has the lift o1460's GroupSwitch planes h7016B2/h7017B2 (the rider passes through them in the
+# shaft): they show the m10_01 lift room and upper shaft (group 24). m10_01 gets no copies back from its lift
+# room; it draws the posed o1460 instead (dsconv.gameplay.firelink_lift.export_burg_copy).
 SOURCE_FLOORS={
- 'm10_02_00_00':('h0030B2_0000','h0031B2_0000'),
+ 'm10_02_00_00':('h0030B2_0000','h0031B2_0000','h7016B2_0000','h7017B2_0000'),
  'm10_01_00_00':('h1070B1','h1127B1'),
 }
 # Original MSB ConnectCollision of each SOURCE_FLOORS entry: (name, display groups in the CONNECTED
 # map's group namespace). What the source shows across a seam is bounded by this connection;
 # tests/converter/test_adjacent_visuals.py checks the table against the local MSBs.
 CONNECT_DISPLAY={
- 'm10_02_00_00':(('h0030B2_0001',(70,)),('h0031B2_0001',(70,127))),
+ 'm10_02_00_00':(('h0030B2_0001',(70,)),('h0031B2_0001',(70,127)),('h7016B2_0001',(24,)),('h7017B2_0001',(24,))),
  'm10_01_00_00':(('h1070B1_0000',(30,64)),('h1127B1_0001',(31,))),
+}
+# View distance of each CONNECT_DISPLAY entry's copy envelope (select): the seam floors keep their 80 m.
+VIEW_DISTANCES={
+ 'm10_02_00_00':(VIEW_DISTANCE,VIEW_DISTANCE,LIFT_VIEW_DISTANCE,LIFT_VIEW_DISTANCE),
+ 'm10_01_00_00':(VIEW_DISTANCE,VIEW_DISTANCE),
+}
+# The other map's floor each CONNECT_DISPLAY entry is seen through: its display groups (cut to the
+# connection's) and env are the copied context. The seam floors pair with each other; the lift planes pair
+# with the lift room floor h1024B1 (display group 24).
+PAIRED_FLOORS={
+ 'm10_02_00_00':('h1070B1','h1127B1','h1024B1','h1024B1'),
+ 'm10_01_00_00':('h0030B2_0000','h0031B2_0000'),
 }
 
 
@@ -48,10 +68,11 @@ def group_words(bits):
     return tuple(out)
 
 
-def source_contexts(bundle,mid):
+def source_contexts(bundle,mid,names=None):
+    """(display groups, env) of mid's floors `names` (default SOURCE_FLOORS[mid]) from its collision.dsc."""
     c=F.read_collision((bundle/'maps'/mid/'collision.dsc').read_bytes());parts=c.section('CPRT',F.COLL_PART)
     result=[]
-    for name in SOURCE_FLOORS[mid]:
+    for name in SOURCE_FLOORS[mid] if names is None else names:
         p=next((p for p in parts if p[0].split(b'\0')[0].decode()==name),None)
         if p is None or not any(p[1:5]) or p[9]<0:raise ValueError(f'missing source zone {mid}/{name}')
         result.append((p[1:5],p[9]))
@@ -62,7 +83,8 @@ def connected_contexts(bundle,mid):
     """Source-map contexts seen from mid's aperture floors: the paired source floor's display groups
     limited to the active floor's ConnectCollision display groups, with the source floor's env."""
     other=next(m for m in MAPS if m!=mid);result=[]
-    for (groups,env),(name,bits) in zip(source_contexts(bundle,other),CONNECT_DISPLAY[mid]):
+    if not len(SOURCE_FLOORS[mid])==len(CONNECT_DISPLAY[mid])==len(PAIRED_FLOORS[mid])==len(VIEW_DISTANCES[mid]):raise ValueError(f'{mid}: floor tables differ in length')
+    for (groups,env),(name,bits) in zip(source_contexts(bundle,other,PAIRED_FLOORS[mid]),CONNECT_DISPLAY[mid]):
         shown=tuple(x&y for x,y in zip(groups,group_words(bits)))
         if not any(shown):raise ValueError(f'{mid}/{name}: paired source floor outside the connection display groups')
         result.append((shown,env))
@@ -79,16 +101,17 @@ def coverage_bounds(bundle, mid, contexts):
     return result
 
 
-def select(scene,contexts,bounds):
-    chunks=scene.section('CHNK',F.CHUNK);out={}
+def select(scene,contexts,bounds,views=None):
+    """{chunk: context bits}; `views` is each context's view distance (default VIEW_DISTANCE for all)."""
+    chunks=scene.section('CHNK',F.CHUNK);out={};views=views or (VIEW_DISTANCE,)*len(contexts)
     for i,ch in enumerate(chunks):
         if ch[20]!=F.CAT_MAP_PIECE:continue
         for k,(groups,env) in enumerate(contexts):
             if not intersect(ch[12:16],groups):continue
             # AABB Minkowski envelope covers any view ray from the certified
-            # feet neighbourhood, all orbit directions and configured 80m far plane.
-            lo=bounds[k][0]-(JUMP_REACH+EYE_REACH+VIEW_DISTANCE)
-            hi=bounds[k][1]+(JUMP_REACH+EYE_REACH+VIEW_DISTANCE)
+            # feet neighbourhood, all orbit directions and the context's far plane.
+            lo=bounds[k][0]-(JUMP_REACH+EYE_REACH+views[k])
+            hi=bounds[k][1]+(JUMP_REACH+EYE_REACH+views[k])
             if np.all(np.array(ch[3:6])>=lo) and np.all(np.array(ch[:3])<=hi):out[i]=out.get(i,0)|(1<<k)
     return out
 
@@ -154,11 +177,23 @@ def merge_lighting(active,foreign,part_names,prefix):
     return w.build()
 
 
-def export(bundle:Path,output:Path,mid:str):
+def copy_name(sha:str,names:dict|None=None)->str:
+    """Name of a copied texture whose name the active map already uses.
+
+    The default is adj_ + the first 24 hex digits of the copied content's sha256. `names` maps a full
+    content sha256 to a fixed name instead (an earlier bundle named the copy after content that a later
+    pass rewrote); it applies only to exactly those bytes.
+    """
+    name=(names or {}).get(sha) or 'adj_'+sha[:24]
+    if len(name.encode('ascii'))>=32:raise ValueError(f'texture name too long: {name}')
+    return name
+
+
+def export(bundle:Path,output:Path,mid:str,names:dict|None=None):
     other=next(m for m in MAPS if m!=mid);a_dir=bundle/'maps'/mid;b_dir=bundle/'maps'/other;out=output/'maps'/mid;out.mkdir(parents=True,exist_ok=True)
     raw=(a_dir/'scene.dsm').read_bytes();foreign=(b_dir/'scene.dsm').read_bytes();a=F.read_container(raw,F.SCENE_MAGIC,F.SCENE_VERSION);b=F.read_container(foreign,F.SCENE_MAGIC,F.SCENE_VERSION)
     if a.version!=2 or b.version!=2:raise ValueError('adjacent export requires original DSM2 inputs; do not append twice')
-    active_ctx=source_contexts(bundle,mid);source_ctx=connected_contexts(bundle,mid);bounds=coverage_bounds(bundle,mid,active_ctx);selected=select(b,source_ctx,bounds)
+    active_ctx=source_contexts(bundle,mid);source_ctx=connected_contexts(bundle,mid);bounds=coverage_bounds(bundle,mid,active_ctx);selected=select(b,source_ctx,bounds,VIEW_DISTANCES[mid])
     a_light=(a_dir/'lighting.dsl').read_bytes();b_light=(b_dir/'lighting.dsl').read_bytes();_,env_ratio=foreign_scale(a_light,b_light)
     textures=list(a.section('TEXT',F.TEXTURE_ENTRY));materials=list(a.section('MATL',F.MATERIAL));parts=list(a.section('PART',F.PART));env=list(a.section('ENVL',F.ENV_LIGHT));chunks=list(a.section('CHNK',F.CHUNK));batches=list(a.section('BTCH',F.BATCH));cells=[list(x)for x in a.section('CELL',F.CELL)];texrefs=list(struct.unpack('<'+'H'*a.section('TREF')[1],a.section('TREF')[0]));contexts=[]
     prefix='b1_'if other==MAPS[1]else'b2_';bits=[0]*len(chunks);blobs=[tuple(raw[c[3+l]:c[3+l]+c[5+l]]for l in [0,1])for c in cells];texmap={};matmap={};partmap={};copies=[];source_parts=set();records=[]
@@ -170,7 +205,7 @@ def export(bundle:Path,output:Path,mid:str):
         row=list(b.section('TEXT',F.TEXTURE_ENTRY)[t]);name=row[0].split(b'\0')[0].decode();p=b_dir/'textures'/f'{name}.t3x';content=p.read_bytes();sha=hashlib.sha256(content).hexdigest();newname=name
         for i,existing in enumerate(textures):
             if existing[0]==row[0] and tuple(existing)==tuple(row) and (a_dir/'textures'/f'{name}.t3x').is_file() and hashlib.sha256((a_dir/'textures'/f'{name}.t3x').read_bytes()).hexdigest()==sha:texmap[t]=i;return i
-        if any(x[0]==row[0]for x in textures):newname='adj_'+sha[:24];row[0]=F.fixed_str(newname,32)
+        if any(x[0]==row[0]for x in textures):newname=copy_name(sha,names);row[0]=F.fixed_str(newname,32)
         dest=out/'textures'/f'{newname}.t3x';dest.parent.mkdir(exist_ok=True);dest.write_bytes(content);copies.append(dict(source=str(p),file=str(dest.relative_to(output)),sha256=sha,bytes=len(content)));texmap[t]=len(textures);textures.append(tuple(row));return texmap[t]
     def material(i):
         if i not in matmap:
@@ -214,4 +249,4 @@ def export(bundle:Path,output:Path,mid:str):
     sections['TREF']=(struct.pack('<'+'H'*len(texrefs),*texrefs),len(texrefs));sections['VCTX']=(b''.join(CONTEXT.pack(*x)for x in contexts),len(contexts));sections['CCTX']=(struct.pack('<'+'I'*len(bits),*bits),len(bits))
     result=repack(cells,sections,blobs,VERSION);(out/'scene.dsm').write_bytes(result)
     lighting=merge_lighting(a_light,b_light,source_parts,prefix);(out/'lighting.dsl').write_bytes(lighting)
-    return dict(map=mid,source_map=other,exposure=dict(active=exposure(a_light),foreign=exposure(b_light)),base_scene_sha256=hashlib.sha256(raw).hexdigest(),foreign_scene_sha256=hashlib.sha256(foreign).hexdigest(),scene_sha256=hashlib.sha256(result).hexdigest(),disk_delta=len(result)-len(raw),contexts=contexts,records=records,texture_copies=copies,required_geometry=sum(x['lods'][1]['bytes']for x in records),new_metadata=F.FILE_HEADER.unpack_from(result)[6]-a.meta_end,source_parts=sorted(source_parts),connections=[dict(floor=f,connect=n,display=list(d))for f,(n,d)in zip(SOURCE_FLOORS[mid],CONNECT_DISPLAY[mid])],scope=dict(source_zone_bounds=[[lo.tolist(),hi.tolist()]for lo,hi in bounds],jump_reach=JUMP_REACH,eye_reach=EYE_REACH,view_distance=VIEW_DISTANCE,apertures=[x.tolist()for x in APERTURES]))
+    return dict(map=mid,source_map=other,exposure=dict(active=exposure(a_light),foreign=exposure(b_light)),base_scene_sha256=hashlib.sha256(raw).hexdigest(),foreign_scene_sha256=hashlib.sha256(foreign).hexdigest(),scene_sha256=hashlib.sha256(result).hexdigest(),disk_delta=len(result)-len(raw),contexts=contexts,records=records,texture_copies=copies,required_geometry=sum(x['lods'][1]['bytes']for x in records),new_metadata=F.FILE_HEADER.unpack_from(result)[6]-a.meta_end,source_parts=sorted(source_parts),connections=[dict(floor=f,connect=n,display=list(d))for f,(n,d)in zip(SOURCE_FLOORS[mid],CONNECT_DISPLAY[mid])],scope=dict(source_zone_bounds=[[lo.tolist(),hi.tolist()]for lo,hi in bounds],jump_reach=JUMP_REACH,eye_reach=EYE_REACH,view_distance=VIEW_DISTANCE,view_distances=list(VIEW_DISTANCES[mid]),apertures=[x.tolist()for x in APERTURES]))

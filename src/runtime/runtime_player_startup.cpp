@@ -23,6 +23,9 @@ bool GameRuntime::initializePlayer() {
 
     api_collision.bind(&map_.col_query);
     api_collision.setClock(ticks);
+    camera_collision.bind(&map_.col_query);
+    camera_collision.setSkipPartFlags(dsf::kCollPartNoCamera);
+    camera_collision.setClock(ticks);  // follow-camera probes count in the frame's collision_ms
     use_api_collision= !cfg.legacy_player_collision && api_collision.valid();
     // The legacy grid resolver owns one uint32 stamp per source triangle.
     // Burg has153343 triangles (599 KiB). It is not used by the standard
@@ -39,6 +42,7 @@ bool GameRuntime::initializePlayer() {
     }
     if(map_.player_collision_layers.count()) {
         if(!api_collision.setTriangleFilter(PlayerCollisionLayers::accept,&map_.player_collision_layers) ||
+           !camera_collision.setTriangleFilter(PlayerCollisionLayers::accept,&map_.player_collision_layers) ||
            (!use_api_collision && !legacy_collision.setTriangleFilter(PlayerCollisionLayers::accept,&map_.player_collision_layers))) {
             logf("player collision: source query filter unavailable");return false;
         }
@@ -128,7 +132,7 @@ bool GameRuntime::initializePlayer() {
             logf("adjacent map anchor unsupported; rollback requested");return false;
         }
     }
-    if (!persistent_.player_.place(player_start,player_start_yaw,gameplayCollision())) {
+    if (!persistent_.player_.place(player_start,player_start_yaw,gameplayCollision(),entry_request_.has_position && entry_request_.end_action)) {
         logf("map player spawn rejected: existing controller state or unsupported floor at %.3f %.3f %.3f",
              player_start.x,player_start.y,player_start.z);
         return false;
@@ -390,6 +394,7 @@ bool GameRuntime::initializePlayer() {
     // Entry, Continue and respawn: every residency unit near the placed player wakes before the
     // first frame, so no required actor appears late (a failed wake logs and retries in play).
     updateActorResidency(&map_.actors,&renderer,player.position(),true);
+    afterActorResidency(false); // preloadMap sets the budget with the claim
     return true;
 }
 }

@@ -43,7 +43,8 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
 bool reserveResidentModelKeys(Actors* A, int unit);
 // Frees the reserved key blocks not handed to the reader yet.
 void releaseResidencyReservation(ResidencyKeyOwner* owner);
-// The keys of sleeping model `model` read again from its file (residency.chars_dir) into
+// The keys of sleeping model `model` read again from its file (residencyDir: chars_dir, or objs_dir
+// for an object unit) into
 // residency.fresh, a new segmented copy for adoptCharacterKeys, into the blocks
 // reserveResidentModelKeys took: begin opens it and reads the core block, each step reads about
 // `byte_budget` key bytes.
@@ -97,6 +98,7 @@ bool startPlayerBackstep(Actors*,CharacterController&,uint32_t,uint32_t,const Ch
 void updatePlayerBackstab(Actors*,CharacterController&,float,const CollisionQuery&,const WorldCollision&,uint32_t);
 void cancelPlayerBackstab(Actors*,CharacterController* player=nullptr,const char* reason="owner-release");
 int actorOfCombatant(const Actors* A, int combatant);
+int gargoyleOfCombatant(const Actors* A, int combatant); // Bell Gargoyle index 0/1, -1 if none
 void playIdle(Actors* A, Actor& a, float fade);
 void endNpcSwing(Actors* A, Actor& a);
 void applyHits(Actors* A, CharacterController* player, ProgressionState& progression, const WorldCollision& collision,

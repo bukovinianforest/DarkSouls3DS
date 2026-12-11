@@ -90,6 +90,14 @@ void buildHud(const UiModel& m, UiDrawList& out) {
         if(h.boss_hp>0&&h.boss_hp_max>0)out.rect(kBossBarX,kBossBarY,int(int64_t(kBossBarW)*h.boss_hp/h.boss_hp_max),kBossBarH,kBoss);
         if(h.boss_damage>0){Line n;n.num(h.boss_damage);out.textRight(kBossBarX+kBossBarW,kBossBarY-12,n.c_str(),kText);}
     }
+    if (h.boss2_visible) {
+        const int y = kBossBarY - (h.boss_visible ? kBossBarH + 24 : 0);
+        out.rect(kBossBarX - 4, y - 16, kBossBarW + 8, kBossBarH + 22, kHudBack);
+        out.text(kBossBarX, y - 12, h.boss2_name[0] ? h.boss2_name : "Boss", kText, kBossBarW);
+        drawBar(out,kBossBarX,y,kBossBarW,kBossBarH,h.boss2_trail,h.boss2_hp_max,kAccent);
+        if(h.boss2_hp>0&&h.boss2_hp_max>0)out.rect(kBossBarX,y,int(int64_t(kBossBarW)*h.boss2_hp/h.boss2_hp_max),kBossBarH,kBoss);
+        if(h.boss2_damage>0){Line n;n.num(h.boss2_damage);out.textRight(kBossBarX+kBossBarW,y-12,n.c_str(),kText);}
+    }
     if (m.low_hp) {
         out.rect(6, 6, 60, 14, kHudBack);
         out.text(10, 9, "LOW HP", kWarning);

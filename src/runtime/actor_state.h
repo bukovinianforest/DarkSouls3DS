@@ -31,6 +31,7 @@
 #include "engine/combat/character_volumes.h"
 #include "engine/combat/boss_actor.h"
 #include "taurus_diagnostics.h"
+#include "gameplay/boss/bell_gargoyle_encounter.h"
 #include "engine/profiling/spatial_benchmark.h"
 #include "examples/integration_demo.h"
 #include "engine/nav/ladders.h"
@@ -118,14 +119,16 @@
 namespace ds::runtime {
 using namespace ds::gameplay;
 using ds::app::Config;
-// Burg's required roster is 29: 15 source objects (Parish lever o1200 and gate o1201 included)
-// and 14 characters (Parish knight c2793, boar c3460, Balder c2560 and Berenike c2570 included),
-// plus one spare slot. Registry slots only: a sleeping unit (actor_residency.h) keeps its slot
-// and metadata.
-constexpr int kMaxModels = 30;
-constexpr int kMaxActors = 88;
-// 24 object instances +83 map actors +2 source dragon appearances, plus spare slots.
-constexpr int kMaxWorldInstances = 112;
+// Burg's required roster is 31: 16 source objects (Parish lever o1200, gate o1201 and the Firelink
+// lift's posed copy o1460 included) and 15 characters (Parish knight c2793, boar c3460, Balder c2560,
+// Berenike c2570, the Bell Gargoyles c5350 and the Hellkite c3430/c3431 included); no spare slot.
+// Registry slots only: a sleeping unit (actor_residency.h) keeps its slot and metadata.
+constexpr int kMaxModels = 31;
+// The Burg loads 88 map actors (75 encounters, 10 Parish specials, ambush, BK and Solaire); keep the
+// former five spare slots.
+constexpr int kMaxActors = 93;
+// 24 object instances +88 map actors +2 source dragon appearances, plus spare slots.
+constexpr int kMaxWorldInstances = 117;
 // One controller per reviewed Burg placement and Parish special, plus the existing ambush,
 // BK and Solaire. Never silently truncate the source roster at the former 13-controller limit.
 constexpr int kMaxEnemyAi = int(sizeof(burg_encounter::kNpcs)/sizeof(burg_encounter::kNpcs[0]))+
@@ -309,6 +312,7 @@ struct PlayerAttack {
     bool heavy = false;
     int swing = -1;
     int blade = -1;         // source attachment hit volume of the selected weapon
+    uint8_t atk_obj = 0;    // AtkParam_Pc atkObj of the attack against breakable props (0: breaks none)
     AttackWindowFeedback feedback;
     PlayerMeleeFrame previous;
     // Source TAE2 bullet of this clip (Drake Sword two-handed R2); the source-time dummy
@@ -375,6 +379,22 @@ struct Actors {
     float taurus_dt=0;
     Vec3 taurus_wall_normal;
     uint32_t taurus_replans=0;
+    // Bell Gargoyles (c5350, Parish roof): 1010800 and 1010801 are source-only BossActors sharing
+    // the Taurus FSM/adapter; 1010802 is the tower statue (standby 7000, never hittable).
+    struct BellGargoyle {
+        BossActor boss;
+        AsylumDemonController controller;
+        OriginalBoss ai;
+        AsylumDemonCommand command;
+        ds::ui::HealthFeedback health;
+        bool bound=false,hit=false,blocked=false,error=false,dead=false;
+        Vec3 wall_normal;
+        float dt=0;
+    };
+    BellGargoyle gargoyles[2];
+    BossActor gargoyle_statue;
+    int gargoyle_model=-1;
+    BellGargoyleEncounter gargoyle_encounter;
     CombatPressure boss_pressure;
     float pressure_slot_seconds[4]{};
     uint32_t pressure_group_peak=0,pressure_group_over_limit=0;
@@ -397,6 +417,7 @@ struct Actors {
     CharHandle starting_cell_corpse;
     CharHandle source_shortcut_ladder;
     CharHandle remo_only_object;
+    CharHandle lift;  // o1460_0000 (entity 1021000): driven in m10_02, posed copy in m10_01; never a door
     int asylum_boulder_root_bone = -1;
     float asylum_boulder_duration = 0.0f;
     bool asylum_boulder_started = false, asylum_boulder_complete = false, asylum_boulder_has_prev = false;
@@ -404,6 +425,7 @@ struct Actors {
     float asylum_boulder_hazard_left = 0.0f;
     bool asylum_boulder_hazard_hit = false;
     int bonfire_hint = -1;  // registered asylum bonfire object entity
+    BreakableSystem* breakables = nullptr;  // MapSession::Breakables::system while the map's table is on
     int map_treasure_hint = -1; // source MSB open treasure table index
     int enemy_loot_hint = -1;   // saved NPC ItemLotParam drop, independent of the corpse mesh
     uint32_t view_groups[4] = {};  // draw groups of the last view: lock-on takes only actors shown there
@@ -499,5 +521,7 @@ struct Actors {
 constexpr int kAsylumBossLockId = kMaxActors;
 constexpr int kTaurusLockId = kMaxActors + 1;
 constexpr int kHellkiteLockId = kMaxActors + 2;
+constexpr int kGargoyleLockId = kMaxActors + 3; // + index (0: 1010800, 1: 1010801)
+inline int gargoyleOfLock(int id) { return id == kGargoyleLockId ? 0 : id == kGargoyleLockId + 1 ? 1 : -1; }
 
 } // namespace ds::runtime

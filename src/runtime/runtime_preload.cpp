@@ -1,5 +1,5 @@
 #include "game_runtime.h"
-#include "gameplay/cutscene/crow_transfer_source.h"
+#include "breakable_debris_cache.h"
 namespace ds::runtime {
 using namespace ds::app;
 void GameRuntime::preloadMap() {
@@ -9,7 +9,7 @@ void GameRuntime::preloadMap() {
     // free; keep texture bytes/mips, cache budget and geometry policy unchanged.
     const bool supported_map=world_maps::is(cfg.map,world_maps::Burg) ||
         world_maps::is(cfg.map,world_maps::Firelink) || world_maps::is(cfg.map,world_maps::Asylum);
-    const bool prefer_vram=supported_map && cfg.render_style.style==RenderStyle::Standard;
+    const bool prefer_vram=supported_map;
     renderer.textures().preferVram(prefer_vram);
     if (cfg.lod1_distance < 0) cfg.lod1_distance = map_.scene.data().info->lod1_distance;
 
@@ -20,6 +20,8 @@ void GameRuntime::preloadMap() {
     map_.scfg.load_background = !map_.rset.fog_wall;  // the fog wall's clear colour replaces sky and far scenery
     map_.scfg.lod0_radius = cfg.lod1_distance + 16.0f;
     gameplay_geometry_budget= uint32_t(cfg.budget_mb) << 20;
+    residency_claim_= 0;
+    gameplay_linear_budget_= UINT32_MAX;  // only Burg's resident-source budget is linear-bound here
     map_.scfg.geometry_budget = gameplay_geometry_budget;
     const bool burg_resident_ambush=map_.burg_ambush_ready;
     if ((diagnostic_mode && cfg.dev_cutscene_actor) || map_.crow_transfer.active() || burg_resident_ambush) {
@@ -44,15 +46,40 @@ void GameRuntime::preloadMap() {
         }
         // Residency units that wake during play take their keys and meshes from linear memory too.
         const uint64_t residency = burg_resident_ambush ? residencyLinearReserve(&map_.actors) : 0;
-        const uint64_t reserve = linear_textures + (2u << 20) + residency;
-        const uint64_t available = linearSpaceFree();
+        const uint64_t debris = breakable_table_loaded_ ? DebrisCache::kBudget : 0;  // LRU debris models (Task 10)
+        const uint64_t reserve = linear_textures + (2u << 20) + residency + debris;
+        // The budget caps all resident geometry, so geometry still resident counts as available:
+        // after a same-map cinematic (Parish bell 100100) its cells stay loaded and the streamer
+        // evicts them under this budget. Counting only free linear left 1185 KiB for the rest of
+        // the session (console run 20261209-234915, 12 coverage holes).
+        // Awake object residency units (the Parish lift copy) count as available: the claim takes their
+        // bytes out of the linear budget only while they are awake or waking (afterActorResidency), so
+        // the budget while they sleep is the same whichever state the load left them in.
+        const uint64_t objects = burg_resident_ambush ? residencyObjectHeld(&map_.actors) : 0;
+        const uint64_t available = uint64_t(linearSpaceFree()) + map_.scene.geometryBytes() + objects;
         const uint32_t budget = available > reserve ? uint32_t(available - reserve) : 0;
         map_.scfg.geometry_budget = std::min(map_.scfg.geometry_budget, budget);
-        if(burg_resident_ambush)gameplay_geometry_budget=map_.scfg.geometry_budget;
-        logf("%s memory: geometry budget %lu KiB (gameplay %lu), all textures %lu KiB, linear free %lu KiB, residency reserve %lu KiB",
+        if(burg_resident_ambush) {
+            gameplay_geometry_budget=map_.scfg.geometry_budget;  // min(budget_mb cap, linear)
+            gameplay_linear_budget_=budget;
+            residency_claim_=residencyGeometryClaim(&map_.actors);
+            map_.scfg.geometry_budget=gameplayGeometryBudget();
+        }
+        logf("%s memory: geometry budget %lu KiB (gameplay %lu), all textures %lu KiB, linear free %lu KiB, residency reserve %lu KiB, debris reserve %lu KiB, object claim %lu KiB",
              burg_resident_ambush?"Burg resident source":"REMO",
              (unsigned long)(map_.scfg.geometry_budget / 1024), (unsigned long)(gameplay_geometry_budget / 1024),
-             (unsigned long)(texture_bytes / 1024), (unsigned long)(available / 1024), (unsigned long)(residency / 1024));
+             (unsigned long)(texture_bytes / 1024), (unsigned long)(available / 1024), (unsigned long)(residency / 1024),
+             (unsigned long)(debris / 1024), (unsigned long)(residency_claim_ / 1024));
+    } else if (breakable_table_loaded_) {
+        // Every other map keeps the configured geometry budget, but the debris LRU still needs its linear
+        // block: the budget may not claim it.
+        const uint64_t available = uint64_t(linearSpaceFree()) + map_.scene.geometryBytes();
+        const uint64_t debris = DebrisCache::kBudget;
+        const uint32_t budget = available > debris ? uint32_t(available - debris) : 0;
+        map_.scfg.geometry_budget = std::min(map_.scfg.geometry_budget, budget);
+        logf("memory: geometry budget %lu KiB, linear free %lu KiB, debris reserve %lu KiB",
+             (unsigned long)(map_.scfg.geometry_budget / 1024), (unsigned long)(available / 1024),
+             (unsigned long)(debris / 1024));
     }
     map_.scfg.bytes_per_frame = uint32_t(cfg.stream_kb) << 10;
     map_.scfg.check_crc = cfg.crc;
@@ -66,8 +93,11 @@ void GameRuntime::preloadMap() {
     if (diagnostic_mode && !map_.cutscene_diagnostic.update(0.0f, false, map_.cameras, map_.diagnostic_camera))
         logf("REMO preload: initial camera unavailable; fallback view retained");
 
+    // A source cinematic preloads its first cut with that cut's range and island (gameplay otherwise).
+    const ViewRange range=viewRange(map_.crow_transfer.active() ? map_.crow_transfer.cutIndex() : ~0u);
+    applyViewRange(range);
     preload_view.eye = game_mode ? follow.position() : cam.position();
-    preload_view.draw_distance = cfg.draw_distance;
+    preload_view.draw_distance = range.draw;
     preload_view.lod1_distance = cfg.lod1_distance;
     preload_view.category_mask = game_mode ? (0xF & ~(1u << dsf::kCatMarker)) : 0xF;
     preload_camera= map_.cameras.active();
@@ -76,7 +106,7 @@ void GameRuntime::preloadMap() {
         map_.cameras.position(preload_camera, &preload_view.eye);
         map_.cameras.basis(preload_camera, &basis);
         preload_view.frustum.buildBasis(preload_view.eye, basis.forward, basis.right, basis.up,
-            map_.cameras.fov(preload_camera), 400.0f / 240.0f, map_.rset.znear, cfg.draw_distance);
+            map_.cameras.fov(preload_camera), 400.0f / 240.0f, map_.rset.znear, viewFar(range));
     } else {
         preload_view.frustum.build(preload_view.eye, game_mode ? follow.yaw() : cam.yaw(),
             game_mode ? follow.pitch() : cam.pitch(), cfg.fov * float(M_PI) / 180.0f,
@@ -89,13 +119,17 @@ void GameRuntime::preloadMap() {
     if(preload_part<0)logf("visual zone: initial unknown; empty display mask until a valid source floor");
     if (preload_part >= 0)
         memcpy(preload_view.draw_groups, map_.coll.parts[preload_part].display_groups, sizeof(preload_view.draw_groups));
-    if(map_.crow_transfer.active())for(const auto& v:crow_source::kVisibility)
-        if(v.scene==map_.crow_transfer.scene() && v.cut==map_.crow_transfer.cut()) {
-            preload_view.use_draw_groups=use_groups;memcpy(preload_view.draw_groups,v.groups,sizeof(v.groups));break;
+    if(map_.crow_transfer.active())
+        if(const uint32_t* groups=CrowTransfer::sourceGroups(map_.crow_transfer.scene(),map_.crow_transfer.cut())) {
+            preload_view.use_draw_groups=use_groups;memcpy(preload_view.draw_groups,groups,sizeof(preload_view.draw_groups));
         }
     pre= map_.scfg;
     if (!diagnostic_mode) pre.lod0_radius = std::min(map_.scfg.lod0_radius, 16.0f);
     pre.visibility = &preload_view;
+    updateIsland(range, preload_view);
+    if(island_.count && !diagnostic_mode) {
+        islandView(preload_view,island_.focus,island_.radius,&stream_preview);pre.prefetch_visibility=&stream_preview;
+    }
     logf("preload view: active=%u eye=(%.3f %.3f %.3f), detail radius %.1f, groups=%d part=%d",
          unsigned(bool(preload_camera)), preload_view.eye.x, preload_view.eye.y, preload_view.eye.z,
          pre.lod0_radius, int(preload_view.use_draw_groups), preload_part);

@@ -139,7 +139,7 @@ void SurfaceEffects::setup(const Mat4& view,const RenderSettings& settings,const
         else {
             auto curve=engineFogCurve(settings.fog_near,settings.fog_far,c);
             if(settings.distance_fog)curve=distanceFogCurve(curve);
-            if(settings.fog_wall)curve=fogWallCurve(curve,settings.fog_far);
+            if(settings.fog_wall)curve=fogWallCurve(curve,settings.fog_far,settings.fog_wall_clear);
             float visibility[kFogLutEntries];
             fogVisibilityLut(curve,settings.znear,settings.zfar,visibility,settings.fog_depth);
             fogLutArray(visibility,data);

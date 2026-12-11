@@ -100,7 +100,8 @@ add_executable(taurus_tests test_taurus.cpp ${SRC}/engine/nav/navmesh.cpp ${SRC}
     ${SRC}/engine/combat/combat_world.cpp ${SRC}/engine/combat/character_volumes.cpp
     ${SRC}/engine/anim/animation.cpp ${SRC}/engine/anim/character.cpp ${SRC}/engine/anim/pose.cpp
     ${SRC}/engine/scene/character_world.cpp ${SRC}/engine/assets/scene_file.cpp
-    ${SRC}/engine/collision/collision_world.cpp ${SRC}/engine/collision/collision_query.cpp)
+    ${SRC}/engine/collision/collision_world.cpp ${SRC}/engine/collision/collision_query.cpp
+    ${SRC}/gameplay/props/breakable_system.cpp)  # player_melee.h: blade sweep against breakable props
 target_include_directories(taurus_tests PRIVATE ${SRC})
 target_link_libraries(taurus_tests PRIVATE ds_lua50)
 get_target_property(BOSS_FALL_SOURCES taurus_tests SOURCES)
@@ -177,3 +178,6 @@ list(REMOVE_ITEM PARISH_CONTACT_SOURCES test_burg_combat.cpp)
 add_executable(parish_contact_tests test_parish_contacts.cpp ${PARISH_CONTACT_SOURCES})
 target_include_directories(parish_contact_tests PRIVATE ${SRC})
 target_link_libraries(parish_contact_tests PRIVATE ds_lua50)
+add_executable(bell_gargoyle_tests test_bell_gargoyles.cpp ${BOSS_FALL_SOURCES})
+target_include_directories(bell_gargoyle_tests PRIVATE ${SRC})
+target_link_libraries(bell_gargoyle_tests PRIVATE ds_lua50)

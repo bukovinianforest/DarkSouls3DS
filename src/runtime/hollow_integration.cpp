@@ -909,6 +909,12 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                 ai.stuck = 0.0f;
             }
             if (actual > 0.0f) {
+                // The awake NPC's body against breakable props (defense 0 only): velocity is this step's
+                // horizontal displacement over dt, from the positions before and after the movement step.
+                if (A->breakables && dt > 0.0f)
+                    A->breakables->npcContact(moved.feet, movement_settings.radius, movement_settings.height,
+                                              Vec3(moved.feet.x - transform.position.x, 0.0f,
+                                                   moved.feet.z - transform.position.z) * (1.0f / dt));
                 transform.position = moved.feet;
                 transforms[n].position = transform.position;
                 A->world.setPosition(a.ch, transform.position);

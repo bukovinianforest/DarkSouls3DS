@@ -29,6 +29,9 @@ EVENT_BARRIERS = (
     (1811700, "o8952_0000", "o8952", 11810090),
     (1011890, "o1405_0000", "o1405", 11010901),
     (1011892, "o1406_0000", "o1406", 11010901),
+    # Bell Gargoyles: entry wall (ActionButton 11015390) and tower-door wall, both removed by 11010001.
+    (1011990, "o1403_0000", "o1403", 11010001),
+    (1011992, "o1404_0000", "o1404", 11010001),
 )
 
 
@@ -132,18 +135,34 @@ def _mesh(shape) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(vs), np.concatenate(fs)
 
 
-def shape_triangles(shape) -> list[tuple[np.ndarray, np.ndarray, bool]]:
-    """(vertices, faces, convex) pieces in the shape's frame. Convex pieces get oriented later."""
+def reduce_points(points: np.ndarray, cap: int) -> np.ndarray:
+    """Deterministic farthest-point sampling down to `cap` points: start at the point farthest from the
+    centroid, then repeatedly take the point farthest from the chosen set (first index wins ties)."""
+    if len(points) <= cap:
+        return points
+    first = int(np.argmax(np.linalg.norm(points - points.mean(0), axis=1)))
+    chosen = [first]
+    dist = np.linalg.norm(points - points[first], axis=1)
+    while len(chosen) < cap:
+        k = int(np.argmax(dist))
+        chosen.append(k)
+        dist = np.minimum(dist, np.linalg.norm(points - points[k], axis=1))
+    return points[sorted(chosen)]
+
+
+def shape_triangles(shape, hull_cap: int | None = None) -> list[tuple[np.ndarray, np.ndarray, bool]]:
+    """(vertices, faces, convex) pieces in the shape's frame. Convex pieces get oriented later.
+    hull_cap: convex vertex sets with more points are reduced to that many (reduce_points) before hulling."""
     name = type(shape).__name__
     if name == "hkpSingleShapeContainer":
-        return shape_triangles(shape.childShape)
+        return shape_triangles(shape.childShape, hull_cap)
     if name == "hkpConvexTranslateShape":
         t = _vec(shape.translation)
-        return [(v + t, f, c) for v, f, c in shape_triangles(shape.childShape)]
+        return [(v + t, f, c) for v, f, c in shape_triangles(shape.childShape, hull_cap)]
     if name == "hkpMoppBvTreeShape":
-        return shape_triangles(shape.child)
+        return shape_triangles(shape.child, hull_cap)
     if name == "hkpListShape":
-        return [p for ci in shape.childInfo for p in shape_triangles(ci.shape)]
+        return [p for ci in shape.childInfo for p in shape_triangles(ci.shape, hull_cap)]
     if name == "hkpBoxShape":
         v, f = _box(_vec(shape.halfExtents) + float(shape.radius))
         return [(v, f, True)]
@@ -151,7 +170,8 @@ def shape_triangles(shape) -> list[tuple[np.ndarray, np.ndarray, bool]]:
         v, f = _cylinder(_vec(shape.vertexA), _vec(shape.vertexB), float(shape.cylRadius) + float(shape.radius))
         return [(v, f, True)]
     if name == "hkpConvexVerticesShape":
-        v, f = _hull(_convex_vertices(shape), float(shape.radius))
+        points = _convex_vertices(shape)
+        v, f = _hull(reduce_points(points, hull_cap) if hull_cap else points, float(shape.radius))
         return [(v, f, True)]
     if name.endswith("ExtendedMeshShape"):
         v, f = _mesh(shape)
@@ -205,14 +225,15 @@ def classify(model: str, entry_names: list[str], shapes: list[str], visible: boo
     return F.COLL_PART_OBJECT, "static"
 
 
-def object_collision_from_physics(part_name: str, model: str, flags: int, physics, msb_part) -> ObjectCollision:
-    """One MSB instance from its parsed hkpPhysicsData (all rigid bodies)."""
+def object_collision_from_physics(part_name: str, model: str, flags: int, physics, msb_part,
+                                  hull_cap: int | None = None) -> ObjectCollision:
+    """One MSB instance from its parsed hkpPhysicsData (all rigid bodies). hull_cap: see shape_triangles."""
     lin, trans = coords.msb_matrix(msb_part.translate, msb_part.rotate, getattr(msb_part, "scale", (1, 1, 1)))
     vs, fs, base = [], [], 0
     for system in physics.systems:
         for body in system.rigidBodies:
             rot, pos = _hk_transform(body.motion.motionState.transform)
-            for v, f, convex in shape_triangles(body.collidable.shape):
+            for v, f, convex in shape_triangles(body.collidable.shape, hull_cap):
                 model_space = v @ rot.T + pos
                 world = coords.to_runtime_points(model_space, lin, trans)
                 if convex:  # orientation decided in runtime space (the mirror flips winding)

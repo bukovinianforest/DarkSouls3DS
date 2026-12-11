@@ -29,14 +29,20 @@ public:
     void prepareVisuals(GameRuntime& rt,RuntimeFrame& frame) override;
     void beforeActorsLoad(GameRuntime& rt) override;
     void actorsLoaded(GameRuntime& rt) override;
+    void worldObjectsRestored(GameRuntime& rt) override { poseLiftCopy(rt, true); }
+    // The lift copy sleeps by distance (actor_residency_tables kUnits): each wake poses it from its flags.
+    void residencyObjectsPlaced(GameRuntime& rt) override { poseLiftCopy(rt, true); }
     void actorsReset(GameRuntime& rt) override;
     void beforeNpcUpdate(GameRuntime& rt, RuntimeFrame& frame) override;
     void afterBossUpdate(GameRuntime& rt, RuntimeFrame& frame) override;
     void afterFrame(GameRuntime& rt) override;
+    void cinematicFrame(GameRuntime& rt, float dt) override;
     void shutdown(GameRuntime& rt) override;
     bool uiAction(GameRuntime& rt,const ds::ui::UIAction& action) override;
     void interaction(GameRuntime& rt,RuntimeFrame& frame) override;
 private:
+    // The Firelink lift drawn in the Parish doorway, posed from its flags (firelink_lift.cpp).
+    void poseLiftCopy(GameRuntime& rt, bool log);
     bool prepareParishGate(GameRuntime& rt);
     void resetParishGate(GameRuntime& rt);
     void updateParishGate(GameRuntime& rt, float dt);
@@ -72,5 +78,16 @@ private:
     void updateTaurusBefore(GameRuntime& rt, float dt);
     void updateTaurusAfter(GameRuntime& rt);
     void flushTaurusTrace(GameRuntime& rt);
+    // Bell Gargoyles (bell_gargoyles.cpp).
+    bool prepareGargoyleFog(GameRuntime& rt);
+    bool synchronizeGargoyleFog(GameRuntime& rt);
+    void initializeGargoyles(GameRuntime& rt);
+    void resetGargoyles(GameRuntime& rt);
+    void updateGargoylesBefore(GameRuntime& rt, float dt);
+    void updateGargoylesAfter(GameRuntime& rt);
+    // First Bell of Awakening (parish_bell.cpp).
+    void useBellLever(GameRuntime& rt, RuntimeFrame& frame);
+    void updateBell(GameRuntime& rt, float dt);
+    void startBellCutscene(GameRuntime& rt);
 };
 } // namespace ds::runtime

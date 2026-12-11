@@ -366,9 +366,13 @@ enum : uint32_t {
     kCollPartObject = 1u,          // collision of an MSB object (converter --object-collision), not map HKX
     kCollPartDoor = 2u,            // object that moves as a whole (door, gate): CollisionWorld::setPartEnabled
     kCollPartSourceFilter = 4u,    // DSC2: original MSB hit filter in bits 8..15
+    kCollPartBreakable = 8u,       // intact breakable prop (needs kCollPartObject): CollisionWorld::removePart
+    kCollPartNoCamera = 16u,       // breakable whose ObjectParam.isCamHit is 0: CollisionFilter::skip_part_flags
+    kCollPartZoneOnly = 32u,       // GroupSwitch plane (source filter 17): only switches visible map groups; queries
+                                   // skip it unless CollisionFilter::include_zone_only (CollisionWorld::raycast sees it)
     kCollPartFilterShift = 8u,
     kCollPartFilterMask = 0xff00u,
-    kCollPartKnownFlags = 7u | kCollPartFilterMask,
+    kCollPartKnownFlags = 63u | kCollPartFilterMask,
 };
 
 // ---------------------------------------------------------------------------------------------

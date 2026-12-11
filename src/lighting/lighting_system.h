@@ -32,6 +32,7 @@ struct LightingConfig {
     FogDepthMode fog_depth=FogDepthMode::Perspective;
     bool distance_fog = false;
     bool fog_wall = false;     // with distance_fog: opaque at fog_far, characters take the world's fog
+    float fog_wall_clear = 0;  // > 0: the wall's ramp starts here (fogWallCurve)
 };
 
 struct LightingStats {
@@ -72,6 +73,9 @@ public:
     SourceTone sourceTone()const{return enabled_?tone_:SourceTone();}
     // nullptr: no override (the renderer's own fog). Valid until the next update().
     const FogOverride* worldFog() const;
+    // The renderer's new far plane and fog wall (Renderer::setViewRange): rebuild the LUT depths and the
+    // current zone's fog at once, without a blend.
+    void setViewRange(float zfar, float fog_far, float fog_wall_clear);
     const FogOverride* characterFog() const;
 
     int zoneOfPart(int part) const;  // -1 if none

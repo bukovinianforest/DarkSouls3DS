@@ -1,4 +1,5 @@
 #include "game_runtime.h"
+#include "gameplay/props/breakable_treasures.h"
 namespace ds::runtime {
 using namespace ds::app;
 void GameRuntime::render(Frame& frame_state) {
@@ -21,7 +22,12 @@ void GameRuntime::render(Frame& frame_state) {
     // As beginFrame's deferred geometry: the previous frame, the last to draw a unit that
     // slept in this frame's update, has completed here.
     releaseResidencyGpu(&map_.actors, &renderer);
+    // Same boundary for breakable props: debris models evicted since the last frame, and the meshes of
+    // props broken in this frame's update (the previous frame no longer reads their blobs).
+    map_.breakables.cache.releasePending(&renderer);
+    flushBreakableHides();
     captureRenderLab();
+    capturePrerender();
     // These explicitly isolated movie scenarios capture an already presented
     // source pose. Wall time includes SD preparation and can otherwise capture
     // the final gameplay buffer before the movie's first submitted frame.
@@ -128,7 +134,31 @@ void GameRuntime::render(Frame& frame_state) {
 
 }
 
+void GameRuntime::capturePrerender() {
+    // After beginFrame: the previous frames have been presented. The last ones all show the held time.
+    auto& p=prerender_;
+    if(!p.capture)return;
+    p.capture=false;
+    char path[192];
+    std::snprintf(path,sizeof(path),"%s/s%lu",cfg.prerender_root,(unsigned long)map_.crow_transfer.scene());
+    makeDirs(path);
+    std::snprintf(path,sizeof(path),"%s/s%lu/c%lu-%04lu.ppm",cfg.prerender_root,(unsigned long)map_.crow_transfer.scene(),
+                  (unsigned long)p.cut,(unsigned long)p.index);
+    const u8* top=nullptr;u16 w=0,h=0;
+    top=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&w,&h);
+    const bool ok=top && writeSnapshotPpm(path,top,w,h,gfxGetScreenFormat(GFX_TOP));
+    ok ? ++p.captured : ++p.failed;
+    logf("prerender: frame cut=%lu index=%lu ok=%u draws=%lu geometry=%lu visible=%lu linear_free=%lu",
+         (unsigned long)p.cut,(unsigned long)p.index,unsigned(ok),(unsigned long)map_.dl.count,
+         (unsigned long)map_.scene.geometryBytes(),(unsigned long)map_.sstats.visible_cells,(unsigned long)linearSpaceFree());
+}
+
 void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool primary) {
+    if(cinematicVideoFrame()) {
+        drawCinematicVideo();
+        renderer.finishWorld(&rstats);
+        return;
+    }
     // Per character: the zone's source lighting + torches + key light, or the scene SH as before.
     lighting::CharacterLight char_light;
     auto charSh = [&](const Vec3& feet, bool boss) -> const float(*)[4] {
@@ -142,6 +172,8 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
     };
     const Mat4 render_view=(frame_state.active_camera || renderLabFrozen()) ? frame_state.camera_view : viewMatrix(frame_state.eye,frame_state.view_yaw,frame_state.view_pitch);
     const FogOverride* surface_fog=renderer.worldFogOverride();
+    // A cinematic island cut films only its map cells: world dressing elsewhere would float in the fog.
+    const bool island=island_.count!=0;
     renderer.drawScene(map_.scene,map_.dl,render_view,map_.scene.data().envs[frame_state.env].sh,&rstats,SceneDrawPass::Opaque);
     if(map_.surfaces_ready && cfg.contact_shadows && game_mode && !map_.crow_transfer.active()) {
         ds::visuals::ShadowCaster casters[ds::visuals::SurfaceEffects::kMaxShadows];
@@ -178,6 +210,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                 if (map_.actors.models[mi].world_model == items[k].model) {
                     if(map_.crow_transfer.active() && map_.crow_transfer.scene()==100225 && !strcmp(map_.actors.models[mi].name,"n6270"))continue;
                     const Mat34& w = items[k].world;
+                    if(island && !islandHolds(Vec3(w.m[0][3],w.m[1][3],w.m[2][3])))continue;
                     // Knight attachment bits are an offline packing convention, independent
                     // of NPC source display masks. Other c0000 instances retain their outfit.
                     CharacterDisplayMask display_mask=!strcmp(map_.actors.models[mi].name,"c0000")
@@ -202,6 +235,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                 }
         }
     }
+    if(game_mode && !island)drawBreakables(frame_state);
     if(map_.crow_transfer.active())drawCrowTransfer(frame_state);
     if (game_mode && !map_.crow_transfer.active() && draw_local_player) {
         const Model& m = map_.actors.models[map_.actors.player_model];
@@ -225,10 +259,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
             renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
                                    frame_state.view_yaw, frame_state.view_pitch, sh, equipment_mask, &rstats);
     }
-    if(map_.surfaces_ready && cfg.water)
+    if(map_.surfaces_ready && cfg.water && !island)
         map_.surfaces.drawWater(render_view,frame_state.vp,renderer.settings(),surface_fog,map_.scene.data().info->fog_color,
                            map_.scene.data().envs[frame_state.env].sh,renderer.textures().dummy(),&rstats);
-    if(map_.surfaces_ready && map_.lighting_on) {
+    if(map_.surfaces_ready && map_.lighting_on && !island) {
         uint32_t lit=0;
         for(uint32_t i=0;i<map_.light_data.flame_count;++i)
             if(persistent_.progression.flag(map_.light_data.flames[i].lit_flag))lit|=1u<<i;
@@ -290,7 +324,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
             map_.scene.data().info->fog_color,renderer.textures().dummy(),held,bomb_use.goods()==297?1:0,bomb_use.elapsed(),&rstats);
     }
     renderer.drawScene(map_.scene,map_.dl,render_view,map_.scene.data().envs[frame_state.env].sh,&rstats,SceneDrawPass::Transparent);
-    if(map_.surfaces_ready && game_mode && map_.surfaces.treasuresReady()) {
+    if(map_.surfaces_ready && game_mode && map_.surfaces.treasuresReady() && !island) {
         auto& a=map_.actors;
         auto treasures=visuals::treasurePresentation(persistent_.progression,
             a.starting_cell_corpse && a.world.visible(a.starting_cell_corpse));
@@ -308,6 +342,14 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                 }
                 break;
             }
+        }
+        // Corpse treasures inside breakable props shine once the prop is broken (EMEVD 11010400).
+        for(unsigned i=0;i<breakable_treasure::kHiddenCount;++i) {
+            const auto& h=breakable_treasure::kHidden[i];
+            if(!hiddenTreasureEnabled(i) || persistent_.progression.flag(breakable_treasure::kItems[h.first_item].flag))continue;
+            if(treasures.count<visuals::TreasureFrame::kCapacity)
+                treasures.points[treasures.count++]={vec3(h.anchor),0,breakable_treasure::kItems[h.first_item].lot,false};
+            else ++treasures.overflow;
         }
         const auto coating=playerCoatingFrame();
         const auto& effect=persistent_.player_.effects().coating();
@@ -334,7 +376,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
     if(map_.surfaces_ready && game_mode) {
         if(primary){frame_state.fog_gates={};map_module_.get().prepareVisuals(*this,frame_state);}
         const auto& gates=frame_state.fog_gates;
-        map_.surfaces.drawGates(gates,render_view,renderer.settings(),surface_fog,
+        if(!island)map_.surfaces.drawGates(gates,render_view,renderer.settings(),surface_fog,
             map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
         if(primary && cfg.combat_log && gates.count && fog_witnesses<64 && frame%30u==0) {
             ++fog_witnesses;const auto feet=player.position();

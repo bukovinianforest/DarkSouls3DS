@@ -3,19 +3,16 @@
 #include <cstring>
 
 namespace ds {
-bool ScreenDither::init(bool dither) {
-    dither_=dither;
+bool ScreenDither::init() {
     if(!C3D_TexInitVRAM(&color_,256,512,GPU_RGBA8))return false;
     C3D_TexSetFilter(&color_,GPU_NEAREST,GPU_NEAREST);
     C3D_TexSetWrap(&color_,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
     scene_=C3D_RenderTargetCreateFromTex(&color_,GPU_TEXFACE_2D,0,GPU_RB_DEPTH24_STENCIL8);
-    if(!scene_ || !C3D_TexInit(&pattern_,8,8,GPU_L8))return false;
-    auto* pixels=static_cast<uint8_t*>(pattern_.data);
-    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)
-        pixels[screenDitherTexelOffset(x,y)]=screenDitherThreshold(x,y);
-    C3D_TexSetFilter(&pattern_,GPU_NEAREST,GPU_NEAREST);
-    C3D_TexSetWrap(&pattern_,GPU_REPEAT,GPU_REPEAT);
-    C3D_TexFlush(&pattern_);
+    if(!scene_ || !C3D_TexInit(&dummy_,8,8,GPU_L8))return false;
+    std::memset(dummy_.data,0,8*8);  // GPU_L8: one byte per texel
+    C3D_TexSetFilter(&dummy_,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexSetWrap(&dummy_,GPU_REPEAT,GPU_REPEAT);
+    C3D_TexFlush(&dummy_);
     dvlb_=DVLB_ParseFile((u32*)screen_dither_shader_shbin,screen_dither_shader_shbin_size);
     if(!dvlb_)return false;
     shaderProgramInit(&program_);
@@ -34,9 +31,9 @@ void ScreenDither::shutdown() {
     if(dvlb_){shaderProgramFree(&program_);DVLB_Free(dvlb_);dvlb_=nullptr;}
     if(corners_)linearFree(corners_);
     corners_=nullptr;
-    if(pattern_.data)C3D_TexDelete(&pattern_);
+    if(dummy_.data)C3D_TexDelete(&dummy_);
     if(color_.data)C3D_TexDelete(&color_);
-    pattern_={};color_={};frame_.pending=false;
+    dummy_={};color_={};frame_.pending=false;
 }
 void ScreenDither::begin(uint32_t clear) {
     C3D_RenderTargetClear(scene_,C3D_CLEAR_ALL,clear,0);
@@ -61,14 +58,11 @@ bool ScreenDither::present(C3D_RenderTarget* display,const SourceTone* source) {
     C3D_FogGasMode(GPU_NO_FOG,GPU_PLAIN_DENSITY,false);
     C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
     // citro3d 1.7.1 dereferences textures on units 1/2 even if the TEV does not
-    // sample them. Reuse the small valid pattern as the unused unit's dummy.
-    C3D_TexBind(0,&color_);C3D_TexBind(1,&pattern_);C3D_TexBind(2,&pattern_);
+    // sample them. A small valid texture is the unused units' dummy.
+    C3D_TexBind(0,&color_);C3D_TexBind(1,&dummy_);C3D_TexBind(2,&dummy_);
     for(int i=0;i<6;++i)C3D_TexEnvInit(C3D_GetTexEnv(i));
     auto* env=C3D_GetTexEnv(0);
-    if(dither_) {
-        C3D_TexEnvSrc(env,C3D_RGB,GPU_TEXTURE0,GPU_TEXTURE1);
-        C3D_TexEnvFunc(env,C3D_RGB,GPU_ADD_SIGNED);
-    } else {
+    {
         const SourceTone t=source && source->supported()?*source:SourceTone();
         if(t.neutral()) {
             C3D_TexEnvSrc(env,C3D_RGB,GPU_TEXTURE0);
@@ -133,6 +127,50 @@ bool ScreenDither::present(C3D_RenderTarget* display,const SourceTone* source) {
         }
         }
     }
+    C3D_TexEnvSrc(env,C3D_Alpha,GPU_CONSTANT);
+    C3D_TexEnvFunc(env,C3D_Alpha,GPU_REPLACE);
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP,0,4);
+    return true;
+}
+bool ScreenImage::init() {
+    if(dvlb_)return true;
+    if(!C3D_TexInit(&dummy_,8,8,GPU_L8))return false;
+    std::memset(dummy_.data,0,8*8);
+    C3D_TexSetFilter(&dummy_,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexFlush(&dummy_);
+    corners_=static_cast<float*>(linearAlloc(8*sizeof(float)));
+    dvlb_=corners_?DVLB_ParseFile((u32*)screen_dither_shader_shbin,screen_dither_shader_shbin_size):nullptr;
+    if(!dvlb_){shutdown();return false;}
+    shaderProgramInit(&program_);
+    shaderProgramSetVsh(&program_,&dvlb_->DVLE[0]);
+    const float corners[8]={-1,-1,1,-1,-1,1,1,1};
+    std::memcpy(corners_,corners,sizeof(corners));
+    GSPGPU_FlushDataCache(corners_,sizeof(corners));
+    return true;
+}
+void ScreenImage::shutdown() {
+    if(dvlb_){shaderProgramFree(&program_);DVLB_Free(dvlb_);dvlb_=nullptr;}
+    if(corners_)linearFree(corners_);
+    corners_=nullptr;
+    if(dummy_.data)C3D_TexDelete(&dummy_);
+    dummy_={};
+}
+bool ScreenImage::draw(const C3D_Tex& image) {
+    if(!dvlb_)return false;
+    C3D_BindProgram(&program_);
+    auto* attr=C3D_GetAttrInfo();AttrInfo_Init(attr);AttrInfo_AddLoader(attr,0,GPU_FLOAT,2);
+    auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,corners_,2*sizeof(float),1,0);
+    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+    C3D_AlphaTest(false,GPU_ALWAYS,0);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_FogGasMode(GPU_NO_FOG,GPU_PLAIN_DENSITY,false);
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
+    // citro3d 1.7.1 dereferences units 1/2 even when the TEV does not sample them (as ScreenDither).
+    C3D_TexBind(0,const_cast<C3D_Tex*>(&image));C3D_TexBind(1,&dummy_);C3D_TexBind(2,&dummy_);
+    for(int i=0;i<6;++i)C3D_TexEnvInit(C3D_GetTexEnv(i));
+    auto* env=C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(env,C3D_RGB,GPU_TEXTURE0);
+    C3D_TexEnvFunc(env,C3D_RGB,GPU_REPLACE);
     C3D_TexEnvSrc(env,C3D_Alpha,GPU_CONSTANT);
     C3D_TexEnvFunc(env,C3D_Alpha,GPU_REPLACE);
     C3D_DrawArrays(GPU_TRIANGLE_STRIP,0,4);

@@ -36,7 +36,12 @@ PARTS=('c2540_0012','c2540_0015','c2540_0034',
        'c2540_0011','c2540_0013','c2540_0023','c2540_0024','c2540_0025',
        'c2550_0001','c2550_0002','c2550_0003','c2550_0006',
        'c2550_0008','c2550_0009','c2550_0040','c2550_0041','c2550_0042') + BRIDGE_PARTS + PARISH_GARRISON + PARISH_CHURCH
-TREASURES=('o0500_0029','o0500_0006','o0500_0024','o0500_0013','o0502_0010')
+# Parish corpses after the Alluring Skull, in route order: basement (Mystery Key, Large Soul), courtyard
+# ledge (Knight Shield), Parish gate (Basement Key), church (Halberd, upper-floor Large Soul) and the
+# altar (Fire Keeper Soul). o0500_0004 (Humanity, lot 1010040) stays out: EMEVD 11010400 slot 2 keeps it
+# disabled inside jar object 1011502 until the jar is destroyed, and the jar is static scenery here.
+PARISH_TREASURES=('o0500_0000','o0502_0012','o0502_0013','o0500_0011','o0500_0005','o0500_0033','o0504_0000')
+TREASURES=('o0500_0029','o0500_0006','o0500_0024','o0500_0013','o0502_0010')+PARISH_TREASURES
 
 
 def save_key(part: str, map_id: str = MAP) -> int:

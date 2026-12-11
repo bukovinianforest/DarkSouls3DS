@@ -251,6 +251,11 @@ inline DS_HOT_INLINE bool CollisionQuery::accept(uint32_t tri, const CollisionFi
     bool walkable = (t.flags & 1) != 0;
     if ((f.walkable_only && !walkable) || (f.non_walkable_only && walkable)) return false;
     if (f.ignore_part >= 0 && t.part == uint32_t(f.ignore_part)) return false;
+    if (t.part < world_->data()->part_count) {
+        const uint32_t part_flags = world_->data()->parts[t.part].flags;
+        if ((part_flags & f.skip_part_flags) || ((part_flags & dsf::kCollPartZoneOnly) && !f.include_zone_only))
+            return false;
+    }
     if (f.material_mask && !((f.material_mask[t.material >> 5] >> (t.material & 31)) & 1)) return false;
     if (f.accept && !f.accept(tri, f.user)) return false;
     return true;

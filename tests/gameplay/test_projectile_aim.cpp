@@ -64,7 +64,7 @@ static void capturedArrow(const char* root) {
     ProjectileSpec s;s.speed=bow_source::kSpeed;s.acceleration=bow_source::kAcceleration;
     s.max_speed=bow_source::kMaxSpeed;s.gravity=bow_source::kGravity;s.range=bow_source::kRange;
     s.far_acceleration=bow_source::kFarAcceleration;s.far_gravity=bow_source::kFarGravity;
-    s.lifetime=bow_source::kLifetime;s.radius=bow_source::kRadius;
+    s.lifetime=bow_source::kLifetime;s.radius=bow_source::kRadius;s.impact_attack=2000;
     for(bool converge:{false,true}) {
         ProjectilePool pool;assert(pool.spawn(combat,player,muzzle,converge?h.point-muzzle:old_aim,s));
         unsigned delivered=0;HitEvent events[32];
@@ -74,6 +74,36 @@ static void capturedArrow(const char* root) {
             for(unsigned i=0;i<n;++i)assert(events[i].target==dragon&&events[i].part==0);
         }
         assert(delivered==(converge?1u:0u));assert(pool.worldHits()==(converge?0u:1u));
+        // The world stop is a break source for props: part, row, point and heading of the shot.
+        WorldImpact impacts[ProjectilePool::kImpactCapacity];
+        const uint32_t taken=pool.takeWorldImpacts(impacts,ProjectilePool::kImpactCapacity);
+        assert(taken==(converge?0u:1u));
+        if(!converge) {
+            assert(impacts[0].part==97 && impacts[0].atk_param==2000 && impacts[0].attacker==player);
+            assert(impacts[0].blast_radius==0 && length(impacts[0].point-wall.point)<.01f);
+            assert(dot(impacts[0].direction,old_aim)>0 && std::fabs(length(impacts[0].direction)-1)<.001f);
+        }
+        assert(pool.takeWorldImpacts(impacts,ProjectilePool::kImpactCapacity)==0); // drained
+        pool.reset(combat);
+    }
+    // Fixed ring: capacity 16, overflow drops the oldest and counts it, no allocation; the row falls back
+    // to source_attack, and an NPC owner is marked as such.
+    {
+        ProjectilePool pool;ProjectileSpec npc=s;npc.source_attack=25000;npc.impact_attack=0;
+        combat.setEnabled(player,false); // the muzzle stands inside the player body: no contact for this ring test
+        const int other=dragon;
+        WorldImpact impacts[ProjectilePool::kImpactCapacity+4];
+        for(unsigned i=0;i<ProjectilePool::kImpactCapacity+3;++i) {
+            npc.source_attack=25000+i; // tags the shot so the order of the survivors is checkable
+            assert(pool.spawn(combat,other,muzzle,old_aim,npc));
+            for(unsigned f=0;f<180 && pool.activeCount();++f)pool.update(combat,query,1.f/60);
+        }
+        assert(pool.worldHits()==ProjectilePool::kImpactCapacity+3);
+        assert(pool.droppedImpacts()==3);
+        assert(pool.takeWorldImpacts(impacts,2)==2 && impacts[0].atk_param==25003 && impacts[1].atk_param==25004 && impacts[0].attacker==other);
+        assert(pool.takeWorldImpacts(impacts,ProjectilePool::kImpactCapacity+4)==ProjectilePool::kImpactCapacity-2);
+        assert(impacts[0].atk_param==25005 && impacts[ProjectilePool::kImpactCapacity-3].atk_param==25000+ProjectilePool::kImpactCapacity+2);
+        assert(pool.takeWorldImpacts(impacts,4)==0 && !pool.takeWorldImpacts(nullptr,4));
         pool.reset(combat);
     }
     query.shutdown();world.shutdown();freeCollisionBvh(&bvh);freeCollision(&data);

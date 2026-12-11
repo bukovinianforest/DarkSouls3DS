@@ -22,11 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def find_tex3ds() -> Path | None:
+    name = "tex3ds.exe" if os.name == "nt" else "tex3ds"
     candidates = []
     if os.environ.get("DEVKITPRO"):
-        candidates.append(Path(os.environ["DEVKITPRO"]) / "tools" / "bin" / "tex3ds")
-    candidates += [ROOT / "third_party" / "devkitpro" / "tools" / "bin" / "tex3ds",
-                   Path("/opt/devkitpro/tools/bin/tex3ds")]
+        candidates.append(Path(os.environ["DEVKITPRO"]) / "tools" / "bin" / name)
+    candidates += [ROOT / "third_party" / "devkitpro" / "tools" / "bin" / name,
+                   Path("/opt/devkitpro/tools/bin") / name]
     found = shutil.which("tex3ds")
     if found:
         candidates.insert(0, Path(found))

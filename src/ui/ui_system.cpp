@@ -91,6 +91,11 @@ bool sameHud(const HudState& a, const HudState& b) {
                            a.boss_trail!=b.boss_trail || a.boss_damage!=b.boss_damage ||
                            !sameText(a.boss_name, b.boss_name, sizeof(a.boss_name))))
         return false;
+    if (a.boss2_visible != b.boss2_visible) return false;
+    if (a.boss2_visible && (a.boss2_hp != b.boss2_hp || a.boss2_hp_max != b.boss2_hp_max ||
+                            a.boss2_trail != b.boss2_trail || a.boss2_damage != b.boss2_damage ||
+                            !sameText(a.boss2_name, b.boss2_name, sizeof(a.boss2_name))))
+        return false;
     return true;
 }
 
@@ -319,6 +324,14 @@ void DualScreenUI::setHud(const HudState& in) {
         h.boss_trail=std::max(h.boss_hp,std::min(h.boss_hp_max,in.boss_trail));
         h.boss_damage=std::clamp<int32_t>(in.boss_damage,0,999999);
         copyText(h.boss_name, sizeof(h.boss_name), in.boss_name);
+    }
+    h.boss2_visible = in.boss2_visible && in.boss2_hp_max > 0;
+    if (h.boss2_visible) {
+        h.boss2_hp_max = in.boss2_hp_max;
+        h.boss2_hp = in.boss2_hp < 0 ? 0 : (in.boss2_hp > in.boss2_hp_max ? in.boss2_hp_max : in.boss2_hp);
+        h.boss2_trail = std::max(h.boss2_hp, std::min(h.boss2_hp_max, in.boss2_trail));
+        h.boss2_damage = std::clamp<int32_t>(in.boss2_damage, 0, 999999);
+        copyText(h.boss2_name, sizeof(h.boss2_name), in.boss2_name);
     }
     if (sameHud(h, model_.hud)) return;
     // The adapted dashboard shows the selected enemy's HP too. Keep the lower

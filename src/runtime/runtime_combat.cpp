@@ -3,6 +3,21 @@
 #include "player_death.h"
 namespace ds::runtime {
 using namespace ds::app;
+void GameRuntime::afterActorResidency(bool budget) {
+    auto& R=map_.actors.residency;
+    if(R.objects_placed){R.objects_placed=false;map_module_.get().residencyObjectsPlaced(*this);}
+    // Only Burg's resident-source budget (preloadMap) leaves object units out.
+    if(!budget || !map_.burg_ambush_ready)return;
+    const uint32_t claim=residencyGeometryClaim(&map_.actors);
+    if(claim==residency_claim_)return;
+    // A cinematic's own budget stays until it restores the gameplay one (gameplayGeometryBudget).
+    const bool gameplay=map_.scfg.geometry_budget==gameplayGeometryBudget();
+    residency_claim_=claim;
+    if(gameplay)map_.scfg.geometry_budget=gameplayGeometryBudget();
+    logf("Burg residency geometry claim=%lu KiB: budget %lu KiB (gameplay %lu KiB without objects)%s",
+         (unsigned long)(claim/1024),(unsigned long)(map_.scfg.geometry_budget/1024),(unsigned long)(gameplay_geometry_budget/1024),
+         gameplay?"":"; applied when the gameplay budget returns");
+}
 void GameRuntime::updateCombat(Frame& frame_state) {
     // Player, NPC animations/AI and projectiles share the bounded accepted simulation
     // duration. A long render stall must not advance enemies by .1s while the player
@@ -23,6 +38,7 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         updateAiGarbageBudget(&map_.actors, frame, size_t(cfg.ai_garbage_kb) * 1024u);
         // Sleep far, quiet residency units and wake at most one near unit before the AI reads them.
         updateActorResidency(&map_.actors, &renderer, player.position(), false);
+        afterActorResidency(true);
         uint64_t subsystem_start = ticks();
         updateHollowAi(&map_.actors, player, frame_state.combat_dt, frame, map_.navmesh, map_.nav_query, map_.col_query, gameplayCollision(),
                        estus_use.active()||soul_item_use.active()||bomb_use.active()||effect_item_use.active());
@@ -319,6 +335,13 @@ void GameRuntime::updateCombat(Frame& frame_state) {
             fade_in = std::fmax(0.0f, fade_in - frame_state.dt);
         }
         frame_state.combat_ms = msSince(subsystem_start);
+    }
+    // Breakable props after every hit source of the frame (melee was sampled in updatePlayerAttack;
+    // the player skin is this frame's display pose again here).
+    if (game_mode && !paused) {
+        const uint64_t breakables_start = ticks();
+        updateBreakables(frame_state.combat_dt);
+        frame_state.debris_ms = msSince(breakables_start);
     }
 }
 }

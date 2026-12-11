@@ -6,7 +6,7 @@ using namespace tev_reference;
 int main(int argc,char**argv){
  const bool strict=argc<2 || std::strcmp(argv[1],"--observe")!=0;
  unsigned failures=0,checks=0;auto check=[&](bool b){++checks;if(!b)++failures;};
- mock_gpu::reset();ds::ScreenDither pass;C3D_RenderTarget display;assert(pass.init(false));
+ mock_gpu::reset();ds::ScreenDither pass;C3D_RenderTarget display;assert(pass.init());
  std::puts("case,input,output,ideal,abs_codes");
  for(int zone=0;zone<4;++zone){ds::SourceTone t;
   t.saturation=zone==0?1.2f:zone==1?.9f:1.f;

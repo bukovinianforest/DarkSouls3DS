@@ -3,6 +3,8 @@
 #include <cmath>
 #include <algorithm>
 
+#include "engine/core/finite.h"
+
 namespace ds::gameplay {
 
 namespace {
@@ -171,10 +173,10 @@ void CharacterController::setStart(const Vec3& feet, float yaw, const WorldColli
     resetFallHistory();
 }
 
-bool CharacterController::shortMove(const Vec3& feet, float yaw, const WorldCollision* world) {
+bool CharacterController::shortMove(const Vec3& feet, float yaw, const WorldCollision* world, bool end_action) {
     if (!std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z) || !std::isfinite(yaw) ||
         state_ == CharacterState::Dead || state_ == CharacterState::Climbing ||
-        (state_ == CharacterState::Acting && !canChain()) || !world || !world->valid())
+        (state_ == CharacterState::Acting && !canChain() && !end_action) || !world || !world->valid())
         return false;
     SurfaceHit ground;
     if (!world->ground(feet + Vec3(0, 0.5f, 0), 2.0f, &ground) || ground.normal.y < 0.65f) return false;
@@ -1132,6 +1134,12 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
     else
         guard_time_ = -1.0f;
     if(!combat_.native_stamina || !sprinting)regenerateStamina(dt,staminaPercent());
+}
+
+void CharacterController::carry(const Vec3& delta) {
+    if (!ds::isFinite(delta)) return;
+    feet_ += delta;
+    fall_origin_y_ += delta.y;
 }
 
 }  // namespace ds::gameplay

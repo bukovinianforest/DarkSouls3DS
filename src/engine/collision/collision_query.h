@@ -38,6 +38,8 @@ struct CollisionFilter {
     bool non_walkable_only = false;  // only walls, ceilings, steep slopes
     bool backfaces = true;           // rays and sweeps also hit triangles from behind
     int32_t ignore_part = -1;        // collision part index to skip, -1 = none
+    uint32_t skip_part_flags = 0;    // triangles of parts carrying any of these dsf::kCollPart* flags are skipped
+    bool include_zone_only = false;  // parts flagged kCollPartZoneOnly (GroupSwitch planes) are skipped unless set
     const uint32_t* material_mask = nullptr;  // optional 256-bit set: hit only materials whose bit is set
     bool (*accept)(uint32_t triangle, void* user) = nullptr;  // optional final say per triangle
     void* user = nullptr;

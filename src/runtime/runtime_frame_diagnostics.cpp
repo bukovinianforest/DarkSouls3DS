@@ -83,6 +83,19 @@ void GameRuntime::finishFrame(Frame& frame_state) {
     fs.ui_upper_ms = frame_state.ui_upper_ms;
     fs.ui_lower_ms = frame_state.ui_lower_ms;
     fs.ui_lower_drawn = frame_state.ui_lower_drawn;
+    {
+        const auto& brk = map_.breakables;
+        fs.brk_broken = brk.on ? brk.broken : 0;
+        fs.debris_piles = 0;
+        fs.debris_pieces_awake = 0;  // pieces of piles not yet asleep
+        if (brk.debris)
+            for (uint32_t p = 0; p < DebrisPool::kPiles; ++p) {
+                if (!brk.piles.active(int(p))) continue;
+                ++fs.debris_piles;
+                if (!brk.piles.sleeping(int(p))) fs.debris_pieces_awake += brk.piles.pieces(int(p));
+            }
+        fs.debris_ms = frame_state.debris_ms;
+    }
     if (map_.actors.asylum_boss_spawned) {
         fs.boss_hp = map_.actors.asylum_boss_controller.hp();
         fs.boss_state = static_cast<uint32_t>(map_.actors.asylum_boss_controller.state());
@@ -106,7 +119,7 @@ void GameRuntime::finishFrame(Frame& frame_state) {
     game_frame.controller_ms = frame_state.controller_ms;
     game_frame.camera_ms = frame_state.camera_ms;
     game_frame.collision_ms =
-        float(double(legacy_collision.queryTicks() + api_collision.queryTicks()) / kTicksPerMs);
+        float(double(legacy_collision.queryTicks() + api_collision.queryTicks() + camera_collision.queryTicks()) / kTicksPerMs);
     game_frame.animation_ms = frame_state.anim_ms;
     game_frame.steps = frame_state.simulation_steps;
     game_frame.dropped_ms = game_mode && !paused ? float(fixed_clock.droppedSeconds() * 1000.0) : 0;

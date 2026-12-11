@@ -5,6 +5,7 @@
 #include "gameplay/progression/chest_loot_interaction.h"
 #include "gameplay/progression/solaire_loot_source.h"
 #include "gameplay/boss/taurus_passage_source.h"
+#include "gameplay/boss/bell_gargoyle_fog_source.h"
 namespace ds::runtime {
 using namespace ds::app;
 bool GameRuntime::nearBonfire(uint32_t entity) const {
@@ -229,10 +230,26 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
     map_.actors.taurus_fog_hint=false;
     const bool passage_controls=!busy && !paused && !opening_handoff && !bow_aim.active() &&
         !map_.cameras.active() && !map_.crow_nest.departureReady();
-    const auto& passage_source=taurus_fog_source::kEntry;
-    if(world_maps::is(cfg.map,world_maps::Burg) && passage_controls &&
-       !persistent_.progression.flag(taurus_source::kDefeated) &&
-       lineActionGeometry(passage_source,player.position(),player.yaw()) && map_.actors.player_model>=0) {
+    // Burg has two source fog walks of the same line-action shape: Taurus (EMEVD 11015380) and the
+    // Bell Gargoyles (11015390). The single passage owner is rebound, while idle, to the one in use.
+    const LineActionSource* gate=nullptr;const ObjectBarriers* gate_barriers=nullptr;uint32_t gate_flag=0;
+    if(world_maps::is(cfg.map,world_maps::Burg) && passage_controls && map_.actors.player_model>=0) {
+        if(!persistent_.progression.flag(taurus_source::kDefeated) &&
+           lineActionGeometry(taurus_fog_source::kEntry,player.position(),player.yaw()))
+            gate=&taurus_fog_source::kEntry,gate_barriers=&map_.fog_barriers;
+        else if(map_.gargoyle_barriers.count() && !persistent_.progression.flag(bell_gargoyle_source::kDefeated) &&
+                lineActionGeometry(bell_gargoyle_source::kEntry,player.position(),player.yaw()))
+            gate=&bell_gargoyle_source::kEntry,gate_barriers=&map_.gargoyle_barriers,gate_flag=bell_gargoyle_source::kFogWalked;
+    }
+    if(gate && (!map_.player_passage.source() || map_.player_passage.source()->entity!=gate->entity)) {
+        if(map_.player_passage.active() ||
+           !map_.player_passage.bind(*gate,*gate_barriers,map_.world,map_.col_query,map_.player_collision_layers)) {
+            if(!map_.player_passage.active())logf("fog passage rebind failed entity=%lu",(unsigned long)gate->entity);
+            gate=nullptr;
+        }
+    }
+    if(gate) {
+        const auto& passage_source=*gate;
         const auto& data=map_.actors.models[map_.actors.player_model].data;
         const int animation=animationIndex(data,passage_source.clip);
         CharacterController::ActionClip clip;
@@ -244,8 +261,11 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
             // begin repeats the same state/identity/support predicate, then
             // preflights real support along the actual loaded root trajectory.
             const bool started=map_.player_passage.begin(player,clip,passage_controls,gameplayCollision());
-            logf("Taurus passage A entity=%lu clip=%lu started=%u serial=%lu grounded=%u feet=%.7f %.7f %.7f",
+            // EMEVD 11015390 restarts right after ForceAnimation 7410, which sets its flag (read by 11010000).
+            if(started && gate_flag)persistent_.progression.setFlag(gate_flag);
+            logf("fog passage A entity=%lu clip=%lu started=%u refusal=%u sample=%d serial=%lu grounded=%u feet=%.7f %.7f %.7f",
                 (unsigned long)passage_source.entity,(unsigned long)passage_source.clip,unsigned(started),
+                unsigned(map_.player_passage.refusal()),map_.player_passage.refusalSample(),
                 (unsigned long)player.actionSerial(),unsigned(player.grounded()),player.position().x,player.position().y,player.position().z);
             consume_action();busy=true;map_.actors.taurus_fog_hint=false;
         }
@@ -299,6 +319,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
             frame_state.down&=~KEY_A;saveProgression(false);
         }
     }
+    updateHiddenTreasures(frame_state,busy);
     map_module_.get().interaction(*this,frame_state);
     // MSB treasure interaction for o0500_0000 / 1811600. Source position is mirrored to
     // runtime Z exactly as dsconv.game_point_to_runtime does. Event 11810350 disables the

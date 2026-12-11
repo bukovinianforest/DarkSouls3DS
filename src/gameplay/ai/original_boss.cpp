@@ -3,6 +3,16 @@
 #include <cmath>
 #include <cstdio>
 namespace ds::gameplay {
+namespace {
+// GOAL_COMMON_SpinStep clips: the 701 backstep (Asylum Demon/Taurus) and the Gargoyle 702/703 steps and
+// 711-713 jump-steps, each only when the owner reports the source clip.
+bool stepClip(const AsylumDemonInput& in,float clip) {
+    if(clip==701)return in.backstep_available;
+    const float clips[]={702,703,711,712,713};
+    for(unsigned i=0;i<5;++i)if(clip==clips[i])return (in.step_clips>>i)&1;
+    return false;
+}
+}
 bool OriginalBoss::attach(OriginalAi& vm,AsylumDemonController& c) {
     return attachSource(vm,c,"m18_01_00_00",1810800,223200,223200);
 }
@@ -42,7 +52,7 @@ OriginalAiInput OriginalBoss::observation(const AsylumDemonInput& in)const {
     for(unsigned i=0;i<5;++i)if(in.regions&bits[i])o.regions[o.region_count++]=ids[i];
     o.animation=in.clip_id;o.attack_finished=in.clip_finished;o.battle_state=2;
     o.can_combo=in.source_combo;o.hit_attack=in.attack_hit;
-    o.attacking=in.clip_id>=3000&&in.clip_id<=3023&&!in.clip_finished;
+    o.attacking=in.clip_id>=attack_first_&&in.clip_id<=attack_last_&&!in.clip_finished;
     o.path_failed=in.movement_blocked;o.last_goal_result=last_result_;
     o.subgoal_count=pending_.count-cursor_;return o;
 }
@@ -82,7 +92,8 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
     AsylumAttackPlan c;c.original=true;c.track_target=true;c.act=uint8_t(pending_.action);
     c.turn=pending_.action!=4&&pending_.action!=8&&pending_.action!=9&&pending_.action<12;
     if(cursor_>=pending_.count){c.kind=AsylumSourceAction::Wait;c.seconds=0;out=c;return true;}
-    auto attack=[](uint32_t id){return id==2100||id==2102||id==2104||id==2210||id==2211||id==2220||id==2221;};
+    auto attack=[](uint32_t id){return id==2100||id==2102||id==2104||id==2210||id==2211||id==2220||id==2221||
+                                       id==2250||id==2252||id==2253;};
     if(pending_.goals[cursor_].id==2015) {
         const auto& g=pending_.goals[cursor_++];
         if(g.count<5||g.params[1]<0)goto unsupported;
@@ -96,8 +107,8 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
         const auto& g=pending_.goals[cursor_];
         // Independent Attack/ComboAttack children retain their own preparation.
         // Only Repeat/Final extend a currently decoded combo, as for Hollow.
-        if(c.count && g.id!=2210 && g.id!=2211)break;
-        if(g.count<2||g.params[0]<3000||g.params[0]>3023)goto unsupported;
+        if(c.count && g.id!=2210 && g.id!=2211 && g.id!=2252)break;
+        if(g.count<2||g.params[0]<attack_first_||g.params[0]>attack_last_)goto unsupported;
         if(g.params[1]!=0) {
             if(c.count || !vm_->point(actor_,int(g.params[1]),observation(in),c.destination,g.event_target))goto unsupported;
             c.point_target=true;
@@ -129,9 +140,8 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
         else if(g.id==2017 && g.count>=3 && g.params[0]==0) {
             c.kind=AsylumSourceAction::Side;c.source_side=originalGoalPositive(g,1)?1:-1;
             c.source_life_success=originalGoalPositive(g,4);
-        } else if(g.id==2020 && g.count && g.params[0]==701) {
-            if(!in.backstep_available)goto unsupported;
-            c.kind=AsylumSourceAction::Step;c.clips[0]=701;c.count=1;c.turn=false;
+        } else if(g.id==2020 && g.count && stepClip(in,g.params[0])) {
+            c.kind=AsylumSourceAction::Step;c.clips[0]=uint16_t(g.params[0]);c.count=1;c.turn=false;
         } else goto unsupported;
     }
     out=c;return true;

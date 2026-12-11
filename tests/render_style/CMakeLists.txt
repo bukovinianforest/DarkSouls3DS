@@ -1,16 +1,6 @@
 cmake_minimum_required(VERSION 3.13)
 project(RenderStyleTests CXX)
 set(CMAKE_CXX_STANDARD 17)
-add_executable(render_style_tests test_render_style.cpp)
-target_include_directories(render_style_tests PRIVATE ../../src)
-target_compile_options(render_style_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
-target_link_options(render_style_tests PRIVATE -fsanitize=address,undefined)
-
-add_executable(render_style_fast_math_tests test_render_style.cpp)
-target_include_directories(render_style_fast_math_tests PRIVATE ../../src)
-target_compile_options(render_style_fast_math_tests PRIVATE -Wall -Wextra -O2 -ffast-math -g -fsanitize=address,undefined -fno-omit-frame-pointer)
-target_link_options(render_style_fast_math_tests PRIVATE -fsanitize=address,undefined)
-
 add_executable(screen_dither_call_tests test_screen_dither_calls.cpp ../../src/engine/renderer/screen_dither_3ds.cpp)
 target_include_directories(screen_dither_call_tests PRIVATE mock_gpu ../../src)
 target_compile_options(screen_dither_call_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)

@@ -645,8 +645,23 @@ ProgressionState::Snapshot ProgressionState::snapshot() const {
     Snapshot out=state_;out.consumable=consumable();return out;
 }
 
+uint8_t* ProgressionState::brokenBits(uint32_t map_id, uint32_t table_hash, uint32_t* bytes) {
+    unsigned slot;uint8_t* bits;uint32_t size;
+    switch(map_id) {
+        case 1001: slot=0;bits=state_.broken_m10_01;size=sizeof(state_.broken_m10_01);break;
+        case 1801: slot=1;bits=state_.broken_m18_01;size=sizeof(state_.broken_m18_01);break;
+        case 1002: slot=2;bits=state_.broken_m10_02;size=sizeof(state_.broken_m10_02);break;
+        default: return nullptr;
+    }
+    if(state_.broken_hash[slot]!=table_hash) {
+        std::memset(bits,0,size);state_.broken_hash[slot]=table_hash;++mutation_serial_;
+    }
+    if(bytes)*bytes=size;
+    return bits;
+}
+
 bool ProgressionState::restore(const Snapshot& s) {
-    if (s.magic != 0x33524750 || s.version < 3 || s.version > 15 || s.goods_count > kMaxGoods || s.flags_count > kMaxSavedFlags ||
+    if (s.magic != 0x33524750 || s.version < 3 || s.version > 17 || s.goods_count > kMaxGoods || s.flags_count > kMaxSavedFlags ||
         s.estus_capacity > 20)
         return false;
     if(s.flags_count>kMaxFlags && generalFlagCount(s)>kMaxFlags)return false;
@@ -708,7 +723,7 @@ bool ProgressionState::restore(const Snapshot& s) {
             return false;
         };
         if(s.rested_bonfire && !lit(s.rested_bonfire))return false;
-        for(uint8_t i=0;i<(s.version>=11?kBonfireCount:s.version>=9?kLegacyBonfireCount:2);++i)
+        for(uint8_t i=0;i<(s.version>=16?kBonfireCount:s.version>=11?4:s.version>=9?kLegacyBonfireCount:2);++i)
             if(unsigned(s.kindling[i])+world_maps::bonfires[i].initial_level>bonfire_source::kMaxLevel ||
                (s.kindling[i] && !lit(world_maps::bonfires[i].object)))return false;
     }
@@ -778,7 +793,14 @@ bool ProgressionState::restore(const Snapshot& s) {
     }
     state_.consumable=0; // never read for runtime selection
     if(s.version<15)state_.face=0;
-    state_.version = 15;
+    if(s.version<16)state_.kindling[4]=0;
+    if(s.version<17) {
+        for(auto& h:state_.broken_hash)h=0;
+        std::memset(state_.broken_m10_01,0,sizeof(state_.broken_m10_01));
+        std::memset(state_.broken_m18_01,0,sizeof(state_.broken_m18_01));
+        std::memset(state_.broken_m10_02,0,sizeof(state_.broken_m10_02));
+    }
+    state_.version = 17;
     ++mutation_serial_;
     return true;
 }
@@ -895,7 +917,7 @@ uint32_t AsylumSaveCodec::encode(const AsylumSaveData& data, uint8_t* output, ui
     payload.f32(data.checkpoint_yaw);
     const auto& s = data.progression;
     payload.u32(s.magic);
-    payload.u16(15);
+    payload.u16(17);
     payload.u16(s.goods_count);
     payload.u16(s.flags_count);
     payload.u16(s.estus_capacity);
@@ -930,12 +952,13 @@ uint32_t AsylumSaveCodec::encode(const AsylumSaveData& data, uint8_t* output, ui
     payload.u32(s.version>=9 ? s.recovery_map : world_maps::Asylum);
     const CharacterStats stats=s.version>=10?s.stats:CharacterStats{};
     payload.u16(stats.level);for(auto v:stats.values)payload.u8(v);
-    // v9 appends only the newly supported bonfire. Never reinterpret the legacy
-    // slots. The wire identity is source map/object, not actor/residency order.
+    // v9 appends only the newly supported bonfires (Burg; envelope15 adds the Parish). Never
+    // reinterpret the legacy slots. The wire identity is source map/object, not actor/residency order.
     payload.u8(ProgressionState::kBonfireCount-ProgressionState::kLegacyBonfireCount);
     for(unsigned i=ProgressionState::kLegacyBonfireCount;i<ProgressionState::kBonfireCount;++i) {
         const auto& b=world_maps::bonfires[i];
-        payload.u32(b.map);payload.u32(b.object);payload.u8(s.version>=11?s.kindling[i]:0);
+        const uint16_t since=i==3?11:16;
+        payload.u32(b.map);payload.u32(b.object);payload.u8(s.version>=since?s.kindling[i]:0);
     }
     // v10 appends the eight previously absent source slot identities and active hands.
     // Primary hands retain their old byte locations. No transient array/index is saved.
@@ -965,6 +988,11 @@ uint32_t AsylumSaveCodec::encode(const AsylumSaveData& data, uint8_t* output, ui
     payload.f32(e.poison_tick_wait);payload.u32(e.poison_effect);
     payload.u8(e.poison_expiring?1:0);payload.f32(data.player_health);
     payload.u16(s.version>=15?s.face:0);
+    // Envelope16 appends the broken-prop bitsets, each map's table hash first.
+    for(unsigned i=0;i<3;++i)payload.u32(s.version>=17?s.broken_hash[i]:0);
+    for(unsigned i=0;i<sizeof(s.broken_m10_01);++i)payload.u8(s.version>=17?s.broken_m10_01[i]:0);
+    for(unsigned i=0;i<sizeof(s.broken_m18_01);++i)payload.u8(s.version>=17?s.broken_m18_01[i]:0);
+    for(unsigned i=0;i<sizeof(s.broken_m10_02);++i)payload.u8(s.version>=17?s.broken_m10_02[i]:0);
     if (!payload.ok || payload.at > UINT16_MAX || kSaveHeaderBytes + payload.at > kMaxEncodedBytes) return 0;
     SaveWriter header{output, kSaveHeaderBytes};
     header.u32(kAsylumSaveMagic);
@@ -1007,7 +1035,7 @@ bool AsylumSaveCodec::decode(const uint8_t* input, uint32_t size, AsylumSaveData
     for (uint16_t i = 0; i < s.goods_count; ++i) s.quantities[i] = payload.u32();
     for (uint16_t i = 0; i < s.flags_count; ++i) s.flags[i] = payload.u32();
     if (version >= 2) {
-        if (s.version != (version>=14?15:version>=13?14:version+2)) return false;
+        if (s.version != (version>=16?17:version>=15?16:version>=14?15:version>=13?14:version+2)) return false;
         s.souls = payload.u32();
         s.recovery.souls = payload.u32();
         s.recovery.position.x = payload.f32();
@@ -1040,7 +1068,8 @@ bool AsylumSaveCodec::decode(const uint8_t* input, uint32_t size, AsylumSaveData
     if(version>=8){s.stats.level=payload.u16();for(auto& v:s.stats.values)v=payload.u8();}
     if(version>=9) {
         const unsigned count=payload.u8();
-        if(count!=ProgressionState::kBonfireCount-ProgressionState::kLegacyBonfireCount)return false;
+        // Envelopes 9..14 carry the Burg slot only; envelope 15 adds the Parish slot.
+        if(count!=(version>=15?2u:1u))return false;
         bool seen[ProgressionState::kBonfireCount]{};
         for(unsigned n=0;n<count;++n) {
             const uint32_t map=payload.u32(),object=payload.u32();const uint8_t level=payload.u8();
@@ -1087,9 +1116,16 @@ bool AsylumSaveCodec::decode(const uint8_t* input, uint32_t size, AsylumSaveData
     if(version>=14)s.face=payload.u16();
     else if(s.version>14)return false;
     if(s.version<15 && s.face)return false;
+    if(s.version<16 && s.kindling[4])return false;
+    if(version>=16) {
+        for(auto& h:s.broken_hash)h=payload.u32();
+        for(auto& b:s.broken_m10_01)b=payload.u8();
+        for(auto& b:s.broken_m18_01)b=payload.u8();
+        for(auto& b:s.broken_m10_02)b=payload.u8();
+    }
     if (!payload.ok || payload.at != payload.size || !validSaveState(candidate) || !validCheckpoint(candidate)) return false;
     // Legacy saves acquire the new fields in memory; no source file is rewritten by decode.
-    s.version = 15;
+    s.version = 17;
     *output = candidate;
     return true;
 }

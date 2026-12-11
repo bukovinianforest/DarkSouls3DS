@@ -38,13 +38,16 @@ def test_real_rows_keep_each_items_parameters(game_dir):
             assert row[key] == raw[source]
         assert row['model'] == raw['equipModelId']
         assert row['motion'] == (48 if row['left'] else 23)
-    goods = tables['EquipParamGoods'].rows[401]
-    effect = tables['SpEffectParam'].rows[goods['refId']]
     resources = json.loads((root / 'data/gameplay/asylum/player_resources.json').read_text())
-    item, = resources['additional_soul_items']
-    assert goods['goodsUseAnim'] == 9 and goods['refId'] == item['effect'] == 3271
-    assert item['souls'] == effect['soul'] == 400
-    assert item['clip'] == 7501 and abs(item['consume_time'] - 57/30) < 1e-6
+    items = resources['additional_soul_items']
+    # 401: Firelink/Burg corpses; 403: Parish church upper-floor corpse (lot 1010500).
+    assert [(i['goods'], i['effect'], i['souls']) for i in items] == [(401, 3271, 400), (403, 3273, 1000)]
+    for item in items:
+        goods = tables['EquipParamGoods'].rows[item['goods']]
+        effect = tables['SpEffectParam'].rows[goods['refId']]
+        assert goods['goodsUseAnim'] == 9 and goods['refId'] == item['effect']
+        assert item['souls'] == effect['soul']
+        assert item['clip'] == 7501 and abs(item['consume_time'] - 57/30) < 1e-6
 
 
 def test_real_assemblies_bind_meshes_and_preserve_every_old_motion(game_dir):

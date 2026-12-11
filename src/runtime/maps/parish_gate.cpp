@@ -1,6 +1,7 @@
 #include "burg_module.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/progression/parish_gate.h"
+#include "gameplay/props/breakable_source_tables.h"
 
 namespace ds::runtime {
 using namespace ds::app;
@@ -231,6 +232,9 @@ void BurgModule::updateParishGate(GameRuntime& rt,float dt) {
                 const Vec3 base=transform.position+dummy;
                 const Vec3 from=base+Vec3(0,h0,0),to=base+Vec3(0,h1,0);
                 a.combat.sweep(a.parish_hazard_swing,from,from,to,to,.6f);
+                // The same stroke breaks props: AtkParam_Npc 5010 atkObj 100.
+                if (a.breakables)
+                    a.breakables->sweepCapsule(from,from,to,to,.6f,gameplay::breakable_source::atkObjNpc(pg::kCrush.id),BreakSource::Hazard);
             }
         }
     } else if (a.parish_hazard_swing>=0) {

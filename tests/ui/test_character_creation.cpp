@@ -99,7 +99,7 @@ int main(int argc,char** argv) {
     assert(bytes(dest.string()+".newgame-00/progress")==old_bytes);AsylumSaveData actual;assert(AsylumSaveCodec::loadFile(dest.c_str(),&actual));assert(actual.progression.hair==1);
     auto active=bytes(dest);std::ofstream(dest.string()+".create")<<"uncommitted";assert(!commitCreatedSave(dest.c_str(),old));assert(bytes(dest)==active);
     fs::remove_all(dir);
-    if(argc>1){AsylumSaveData legacy;assert(AsylumSaveCodec::loadFile(argv[1],&legacy));assert(legacy.progression.version==15);assert(!std::strcmp(legacy.progression.character_name,"Chosen Undead"));assert(legacy.progression.hair==0&&legacy.progression.face==0);}
+    if(argc>1){AsylumSaveData legacy;assert(AsylumSaveCodec::loadFile(argv[1],&legacy));assert(legacy.progression.version==17);assert(!std::strcmp(legacy.progression.character_name,"Chosen Undead"));assert(legacy.progression.hair==0&&legacy.progression.face==0);}
     if(argc>2)for(int pass=0;pass<2;++pass) {
         char path[512];std::snprintf(path,sizeof(path),"%s/ui/creator/hair%d/c0000_f1000_h0.dsa",argv[2],pass%2);
         CharacterData data;assert(loadCharacter(path,&data)==LoadError::None);AnimationSystem animation;AnimSystemConfig cfg;cfg.max_instances=1;cfg.max_models=1;cfg.event_capacity=32;

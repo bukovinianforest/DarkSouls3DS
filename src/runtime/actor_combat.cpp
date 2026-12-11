@@ -3,6 +3,7 @@
 #include "gameplay/combat/player_bombs.h"
 #include "gameplay/combat/weapon_coating.h"
 #include "gameplay/combat/context_source_tables.h"
+#include "gameplay/props/breakable_source_tables.h"
 #include "gameplay/progression/neutral_npc_state.h"
 #include "gameplay/progression/solaire_state.h"
 #include "gameplay/progression/player_status.h"
@@ -86,6 +87,7 @@ bool actorActive(const Actors* A, int i) {
 Vec3 actorFeet(const Actors* A, int i) {
     if(i==kHellkiteLockId && A->hellkite_boss.active())return A->hellkite_boss.feet();
     if(i==kTaurusLockId && A->taurus_boss.active())return A->taurus_boss.feet();
+    if(const int g=gargoyleOfLock(i);g>=0 && A->gargoyles[g].boss.active())return A->gargoyles[g].boss.feet();
     if (i == kAsylumBossLockId && A->asylum_boss_spawned) return A->asylum_boss.feet();
     if (i < 0 || i >= A->actor_count) return Vec3();
     CharTransform t;
@@ -101,13 +103,17 @@ uint32_t lockCandidates(const Actors* A, LockCandidate* out, uint32_t max) {
         A->world.visible(A->asylum_boss.handle()) && A->asylum_boss_controller.hp() > 0.0f)
         out[n++] = LockCandidate{kAsylumBossLockId, A->asylum_boss.feet(),lockIdentity(A,kAsylumBossLockId)};
     if(n<max && A->taurus_hud && A->taurus_controller.hp()>0)out[n++]={kTaurusLockId,A->taurus_boss.feet(),lockIdentity(A,kTaurusLockId)};
+    for(int g=0;g<2;++g)if(n<max && lockState(A,kGargoyleLockId+g)==LockTargetState::Active)
+        out[n++]={kGargoyleLockId+g,A->gargoyles[g].boss.feet(),lockIdentity(A,kGargoyleLockId+g)};
     if(n<max && A->hellkite_boss.active() && A->hellkite_battle.alive() && A->world.visible(A->hellkite_actor))
         out[n++]={kHellkiteLockId,A->hellkite_boss.feet(),lockIdentity(A,kHellkiteLockId)};
     return n;
 }
 
 uint32_t lockIdentity(const Actors* A,int i) {
-    const CharHandle handle=i==kHellkiteLockId?A->hellkite_actor:i==kTaurusLockId?A->taurus_boss.handle():
+    const int gargoyle=gargoyleOfLock(i);
+    const CharHandle handle=gargoyle>=0?A->gargoyles[gargoyle].boss.handle():
+        i==kHellkiteLockId?A->hellkite_actor:i==kTaurusLockId?A->taurus_boss.handle():
         i==kAsylumBossLockId?A->asylum_boss.handle():
         i>=0 && i<A->actor_count?A->actors[i].ch:CharHandle{};
     return A->world.valid(handle)?handle.id:0;
@@ -117,6 +123,13 @@ LockTargetState lockState(const Actors* A, int i) {
     if(i==kHellkiteLockId)return !A->hellkite_boss.active() || !A->world.visible(A->hellkite_actor)?LockTargetState::Inactive:
         A->hellkite_battle.alive()?LockTargetState::Active:LockTargetState::Dead;
     if(i==kTaurusLockId)return !A->taurus_hud?LockTargetState::Inactive:A->taurus_controller.hp()<=0?LockTargetState::Dead:LockTargetState::Active;
+    if(const int g=gargoyleOfLock(i);g>=0) {
+        // Lockable while its boss bar is up (EnableBossHealthBar), like Taurus.
+        const auto& b=A->gargoyles[g];
+        if(!b.boss.active() || !A->world.visible(b.boss.handle()) || !A->gargoyle_encounter.bar(unsigned(g)))
+            return LockTargetState::Inactive;
+        return b.controller.hp()<=0?LockTargetState::Dead:LockTargetState::Active;
+    }
     if (i == kAsylumBossLockId)
         return !A->asylum_boss_spawned || !A->asylum_boss_controller.healthBarVisible()
                    ? LockTargetState::Inactive
@@ -303,6 +316,7 @@ bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, 
     at.damage=equipment.damage;at.source_physical=equipment.source_physical;at.attribute=equipment.attribute;
     at.stamina_damage=equipment.stamina_damage;at.unblockable=equipment.unblockable;
     at.legacy_damage=equipment.damage*kPlayerPhysicalScale;
+    at.atk_obj=breakable_source::atkObjPc(equipment.attack);
     at.heavy = heavy;
     at.bullet=playerBullet(weapon,id);
     at.swing = A->combat.beginSwing(A->player_combat);
@@ -333,6 +347,7 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
             at.clip=id;at.previous={0,player.position(),player.yaw()};at.feedback.cancel();
             at.source_physical=e.source_physical;at.damage=e.damage;at.legacy_damage=e.damage*kPlayerPhysicalScale;
             at.attribute=e.attribute;at.stamina_damage=e.stamina_damage;at.unblockable=e.unblockable;
+            at.atk_obj=breakable_source::atkObjPc(e.attack);
             if(A->combat_log)logf("player falling phase clip=%lu swing=%d source_physical=%.3f",(unsigned long)id,at.swing,e.source_physical);
         }
     }
@@ -357,14 +372,16 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
             const float u=(animation.duration-at.previous.time)/span;
             const PlayerMeleeFrame boundary{animation.duration,at.previous.feet+(now.feet-at.previous.feet)*u,
                 at.previous.yaw+std::remainder(now.yaw-at.previous.yaw,6.283185307f)*u};
-            sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,boundary,A->scratch_model,A->player_skin);
+            sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,boundary,A->scratch_model,A->player_skin,
+                                  A->breakables,at.atk_obj);
             at.previous={0,boundary.feet,boundary.yaw};
         }
     }
     const auto* kick=at.kick?moveset_source::kick(at.clip):nullptr;
     const auto sampled=kick?sweepPlayerBodyFrame(A->combat,at.swing,c,A->player_anim,at.body_dummy,kick->radius,
-                        kick->start,kick->end,at.previous,now,A->scratch_model,A->player_skin):
-                        sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,now,A->scratch_model,A->player_skin);
+                        kick->start,kick->end,at.previous,now,A->scratch_model,A->player_skin,A->breakables,at.atk_obj):
+                        sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,now,A->scratch_model,A->player_skin,
+                                              A->breakables,at.atk_obj);
     if(A->combat_log && sampled.poses && A->hellkite_boss.active() && A->moveset_volume_records<128) {
         ++A->moveset_volume_records;
         logBossContactGeometry(*A,A->hellkite_boss,"melee",at.swing,sampled.last_time,
@@ -450,6 +467,11 @@ void emitPlayerBullet(Actors* A,const CharacterController& player,const Collisio
 int actorOfCombatant(const Actors* A, int combatant) {
     for (int i = 0; i < A->actor_count; i++)
         if (A->actors[i].combat == combatant) return i;
+    return -1;
+}
+int gargoyleOfCombatant(const Actors* A, int combatant) {
+    for (int g = 0; g < 2; ++g)
+        if (combatant >= 0 && A->gargoyles[g].boss.active() && A->gargoyles[g].boss.combatant() == combatant) return g;
     return -1;
 }
 
@@ -578,6 +600,10 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 else if(A->asylum_boss_spawned && h.attacker==A->asylum_boss.combatant()) {
                     anchor=A->asylum_boss.feet()+Vec3(0,kBossContactAnchor,0);source_entity=1810800;
                     eligible=liveMeleeOwner(A->asylum_boss_controller.active(),A->asylum_boss_controller.hp(),false);
+                } else if(const int g=gargoyleOfCombatant(A,h.attacker);g>=0) {
+                    const auto& b=A->gargoyles[g];
+                    anchor=b.boss.feet()+Vec3(0,kBossContactAnchor,0);source_entity=g?bell_gargoyle_source::kSecond:bell_gargoyle_source::kFirst;
+                    eligible=liveMeleeOwner(b.controller.active(),b.controller.hp(),!b.boss.attacksEnabled());
                 } else {
                     const int actor=actorOfCombatant(A,h.attacker);
                     if(actor<0)continue;
@@ -601,6 +627,21 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 }
             }
             if (h.target == A->player_combat) {
+                if(const int g=gargoyleOfCombatant(A,h.attacker);g>=0) {
+                    auto& b=A->gargoyles[g];
+                    const auto* attack=b.boss.attackOfSwing(h.swing);if(!attack)continue;
+                    const float before=player->health();
+                    const auto result=player->hit(sourceNpcHit(attack->ref_id,b.boss.feet(),kNpcPhysicalScale,&player->combatSettings()));
+                    b.hit|=result!=HitResult::Ignored;
+                    A->last_hit=A->last_hit_shown=int(result);
+                    if(result==HitResult::Ignored)++A->dodged;
+                    else if(result==HitResult::Blocked)++A->blocked;
+                    else ++A->hits_taken;
+                    if(result==HitResult::GuardBroken)observePlayerCombat(A,HollowTargetGuardBreak);
+                    log->add("Bell Gargoyle %d hit player clip=%lu attack=%lu result=%s applied=%.3f hp=%.3f stamina=%.3f frame=%lu",
+                        g,(unsigned long)b.boss.clipState().anim_id,(unsigned long)attack->ref_id,hitResultName(result),before-player->health(),player->health(),player->stamina(),(unsigned long)frame);
+                    continue;
+                }
                 if(A->taurus_boss.active() && h.attacker==A->taurus_boss.combatant()) {
                     const auto* attack=A->taurus_boss.attackOfSwing(h.swing);if(!attack)continue;
                     const float before=player->health();
@@ -780,6 +821,18 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 log->add("Hellkite received part=%d bone=%s damage=%.4f HP=%.4f ->%.4f tailHP=%.4f reaction=%lu swing=%d frame=%lu",
                     part,A->hellkite_boss.bodyPartName(h.part),applied,before,A->hellkite_battle.hp(),A->hellkite_battle.tailHp(),
                     (unsigned long)reaction,h.swing,(unsigned long)frame);
+                continue;
+            }
+            if(const int g=gargoyleOfCombatant(A,h.target);g>=0) {
+                auto& b=A->gargoyles[g];
+                const uint32_t entity=g?bell_gargoyle_source::kSecond:bell_gargoyle_source::kFirst;
+                const float before=b.controller.hp();
+                const float damage=(shot && shot->spec.source_fire>0 ? playerBombDamage(shot->spec.source_fire,entity) : sourcePlayerDamage(physical,attribute,entity,legacy))+
+                    sourceCoatingDamage(coating,entity).total();
+                const bool killed=applyPlayerDamageToAsylumDemon(b.controller,b.boss,damage);
+                b.health.hit(before,b.controller.hp());++A->hits;
+                log->add("player hit Bell Gargoyle %lu body=%d bone=%s source=%.3f applied=%.3f hp=%.3f dead=%u frame=%lu swing=%d",
+                    (unsigned long)entity,h.part,b.boss.bodyPartName(h.part),physical,std::fmin(before,damage),b.controller.hp(),unsigned(killed),(unsigned long)frame,h.swing);
                 continue;
             }
             if(A->taurus_boss.active() && h.target==A->taurus_boss.combatant()) {
@@ -1305,6 +1358,7 @@ void emitPlayerArrow(Actors* A,BowUse& bow,const CharacterController& player,Pro
     spec.source_physical=attack.source_physical;
     spec.damage=spec.source_physical;spec.legacy_damage=spec.source_physical*kPlayerPhysicalScale;
     spec.stamina_damage=attack.stamina_damage;spec.attribute=attack.attribute;spec.unblockable=attack.unblockable;
+    spec.impact_attack=ammo->attack; // AtkParam_Pc 2000..2006: what the arrow does to a breakable prop
     // Precision sight already stops at the nearest map surface. Converge the
     // offset muzzle on a receiving body under that exact ray when it is nearer.
     // A distant world-only target otherwise puts close bodies under the crosshair
@@ -1439,6 +1493,21 @@ void updateNpcSwings(Actors* A) {
                     (long)a.progression_key,(unsigned long)(clip>=0?cd.anims[clip].id:0),ai.attack_prev_time,now,
                     (unsigned long)(after.windows_opened-before.windows_opened),
                     (unsigned long)(after.windows_closed-before.windows_closed),(unsigned long)(after.hits-before.hits));
+            // The open attack windows' volumes against breakable props, with the AtkParam_Npc row's atkObj.
+            // This frame's pose only: the driver keeps the previous volumes to itself.
+            if(A->breakables) {
+                const TaeAttackDriver::Window* windows=nullptr;
+                const uint32_t open=ai.awake->tae_attack_driver.activeWindows(&windows);
+                for(uint32_t k=0;k<open;++k) {
+                    const auto& w=windows[k];
+                    if(w.swing<0 || !w.attack || w.attack->ref_type!=dsf::kAttackRefAtkParam)continue;
+                    const uint8_t obj=breakable_source::atkObjNpc(w.attack->ref_id);
+                    if(!obj)continue;
+                    for(uint32_t v=0;v<w.volume_count;++v)
+                        A->breakables->sweepCapsule(w.volumes[v].a,w.volumes[v].b,w.volumes[v].a,w.volumes[v].b,
+                                                    w.volumes[v].radius,obj,BreakSource::NpcAttack);
+                }
+            }
             ai.attack_prev_time = now;
             if (A->npc_attacks.phase(i) != NpcAttackPhase::Attacking && ai.output.state!=HollowAiState::Evade &&
                 ai.output.state!=HollowAiState::Action)

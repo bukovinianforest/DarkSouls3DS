@@ -1,9 +1,11 @@
 """Collision BVH sidecar (collision.bvh): built offline from collision.dsc, read by the runtime's
 CollisionQuery as its broad phase. collision.dsc itself is not changed.
 
-Build: binary tree, split at the median centroid along the longest axis of the centroid bounds
-(stable sort: deterministic), leaves of at most `leaf_size` triangles, depth-first layout (left child
-follows its parent). Node bounds are quantised to uint16 over the map bounds (1 cm margin), rounded
+Build: binary tree, sorted by centroid along the longest axis of the centroid bounds (stable sort:
+deterministic) and split leaf-aligned: the left child takes ceil(leaves / 2) full leaves, so the tree has
+ceil(n / leaf_size) leaves, all full but the last, and 2 * leaves - 1 nodes (a median split left leaves
+half full past a power of two: 761 KiB more heap on the Burg). Depth-first layout (left child follows
+its parent). Node bounds are quantised to uint16 over the map bounds (1 cm margin), rounded
 outwards plus one step, using the float32 origin and step the runtime reads: the runtime's float32
 dequantisation always contains the triangles. tests/engine/collision_test_util.h mirrors this builder.
 """
@@ -27,7 +29,9 @@ def _collision_arrays(dsc: bytes):
     return verts, tris.astype(np.int64), meta_crc
 
 
-def build_bvh(dsc: bytes, leaf_size: int = 4) -> tuple[bytes, dict]:
+def build_bvh(dsc: bytes, leaf_size: int = 4, median: bool = False) -> tuple[bytes, dict]:
+    """median: the split before 2026-12-10 (half the triangles each side), to rebuild a BVH that an
+    earlier bundle carries exactly (breakable_pack's coverage guard)."""
     verts, tris, meta_crc = _collision_arrays(dsc)
     n = len(tris)
     if n == 0:
@@ -53,7 +57,7 @@ def build_bvh(dsc: bytes, leaf_size: int = 4) -> tuple[bytes, dict]:
         c = cen[idx]
         axis = int(np.argmax(c.max(0) - c.min(0)))
         order[lo:hi] = idx[np.argsort(c[:, axis], kind="stable")]
-        mid = (lo + hi) // 2
+        mid = (lo + hi) // 2 if median else lo + (-(-count // leaf_size) + 1) // 2 * leaf_size  # leaf-aligned
         build(lo, mid)
         nodes[node][2] = build(mid, hi)
         return node

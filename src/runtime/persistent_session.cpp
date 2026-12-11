@@ -56,7 +56,7 @@ bool PersistentSession::prepare(GameApp& app) {
                 fatalScreen(&renderer,true,cfg,"New Game cancelled.","Save creation failed; old progress preserved.");return false;
             }
             progression=candidate;created=true;
-            logf("creation committed name=%s class=%u hair=%u face=%u gift=%u snapshot=15 codec=%u",candidate.characterName(),unsigned(candidate.sourceClass()),unsigned(candidate.hair()),unsigned(candidate.face()),unsigned(app.characterDraft().gift_row),unsigned(AsylumSaveCodec::kVersion));
+            logf("creation committed name=%s class=%u hair=%u face=%u gift=%u snapshot=%u codec=%u",candidate.characterName(),unsigned(candidate.sourceClass()),unsigned(candidate.hair()),unsigned(candidate.face()),unsigned(app.characterDraft().gift_row),unsigned(candidate.snapshot().version),unsigned(AsylumSaveCodec::kVersion));
             save_migration=SaveMigration::NewGame;
         }else save_migration=valid_path
             ? prepareAsylumSave(cfg.data_root,progression_save_path,&save_data,!cfg.save_dir[0]) : SaveMigration::IoError;

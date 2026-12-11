@@ -10,6 +10,8 @@
 #include "engine/scene/scene.h"
 #include "engine/anim/character.h"
 #include "gameplay/cutscene/crow_transfer.h"
+#include "gameplay/cutscene/crow_transfer_source.h"
+#include "gameplay/progression/parish_bell_source.h"
 using namespace ds;
 using namespace ds::gameplay;
 namespace fs=std::filesystem;
@@ -37,12 +39,23 @@ int main(int argc,char** argv) {
     player.load(asylum/"chars/c0000/c0000.dsa");crow.load(asylum/"cinematics/c3510/c3510.dsa");
     crest.load(firelink/"chars/n6270/n6270.dsa");CHECK(crow.data.bone_count==235);
     CameraSystem cameras;CHECK(cameras.init());CrowTransfer scene(allocate,release);
+    // Each cut's farthest actor root from the camera and widest field of view (cinematic view range).
+    auto shots=[&]{
+        for(unsigned i=0;i<scene.cutCount();++i) {
+            const auto& shot=scene.shot(i);
+            // Not CHECK: the playback loops take their frame schedule from the parity of `checks`.
+            if(!(std::isfinite(shot.reach) && shot.reach>0 && shot.fov>0 && shot.fov<3.0f)) {
+                std::fprintf(stderr,"%d: shot range\n",__LINE__);std::exit(1);
+            }
+            std::printf("shot scene=%u cut=%u reach=%.2f m fov=%.2f deg\n",scene.scene(),scene.cutId(i),shot.reach,shot.fov*57.29578f);
+        }
+    };
     for(bool arrival:{false,true}) {
         const auto directory=arrival?firelink:asylum;
         SoundBankData bank{};CHECK(loadSoundBank((directory/"sounds.dsb").c_str(),&bank)==LoadError::None);
         Recorder recorder;AudioSystem audio;CHECK(audio.init(&recorder,&bank));
         CHECK(scene.start(directory.c_str(),arrival,&player.data,&crow.data,&crest.data,cameras));
-        CHECK(scene.active());CHECK(scene.cut()==(arrival?110u:5u));
+        CHECK(scene.active());CHECK(scene.cut()==(arrival?110u:5u));shots();
         CHECK(scene.residentBytes()<8u*1024u*1024u);const size_t allocations_before=calls;
         CHECK(std::fabs(scene.duration()-(arrival?24.333333f:39.0f))<.001f);
         CHECK(scene.pose(0).visible);CHECK(scene.pose(1).visible==arrival);
@@ -100,7 +113,7 @@ int main(int argc,char** argv) {
         SoundBankData bank{};CHECK(loadSoundBank((directory/"sounds.dsb").c_str(),&bank)==LoadError::None);
         Recorder recorder;AudioSystem audio;CHECK(audio.init(&recorder,&bank));
         CHECK(scene.startScene(directory.c_str(),id,&player.data,&crow.data,&crest.data,cameras,&nest.data));
-        CHECK(scene.scene()==id && scene.active());CHECK(std::fabs(scene.duration()-seconds)<.002f);
+        CHECK(scene.scene()==id && scene.active());CHECK(std::fabs(scene.duration()-seconds)<.002f);shots();
         CHECK(scene.pose(3).visible==(id==180130));
         for(uint32_t i=0;i<world.chunk_count;++i)map_draws[i].chunk=i;
         DrawList draws;draws.items=map_draws.data();draws.count=world.chunk_count;
@@ -129,5 +142,63 @@ int main(int argc,char** argv) {
     CHECK(!scene.startScene(asylum.c_str(),180130,&player.data,&crow.data,nullptr,cameras,&nest.data));
     scene.shutdown(cameras);CHECK(used==0 && !cameras.active());reject_at=SIZE_MAX;
     freeScene(&world);
+    // Draw groups: crow scenes read the crow table, the bell scene its generated table.
+    const auto same_groups=[](const uint32_t* a,const uint32_t* b){return a && !std::memcmp(a,b,4*sizeof(uint32_t));};
+    for(const auto& v:crow_source::kVisibility)CHECK(same_groups(CrowTransfer::sourceGroups(v.scene,v.cut),v.groups));
+    CHECK(!CrowTransfer::sourceGroups(123456,10) && !CrowTransfer::sourceGroups(100100,10));
+    // Parish bell cutscene 100100 (optional: a bundle with the bell-gargoyles step).
+    namespace pb=parish_bell_source;
+    const auto burg=assets/"maps/m10_01_00_00";
+    if(fs::exists(burg/"cutscene_100100.dcc")) {
+        for(unsigned i=0;i<3;++i)CHECK(same_groups(CrowTransfer::sourceGroups(pb::kCutscene,pb::kCutsceneCuts[i]),pb::kCutsceneGroups[i]));
+        Model bell;bell.load(burg/"cinematics/o1303/o1303.dsa");
+        Model burg_player;burg_player.load(fs::exists(burg/"chars/c0000/c0000.dsa")?burg/"chars/c0000/c0000.dsa":asylum/"chars/c0000/c0000.dsa");
+        SceneData burg_world;CHECK(loadScene((burg/"scene.dsm").c_str(),&burg_world)==LoadError::None);
+        std::vector<DrawItem> burg_draws(burg_world.chunk_count);unsigned static_bell=0;
+        for(uint32_t i=0;i<burg_world.chunk_count;++i) {
+            const auto& part=burg_world.parts[burg_world.chunks[i].part];
+            if(part.entity_id==pb::kBell && part.kind==dsf::kPartObject) {CHECK(!std::strcmp(part.name,"o1303"));++static_bell;}
+        }
+        CHECK(static_bell>0);
+        SoundBankData bank{};CHECK(loadSoundBank((burg/"sounds.dsb").c_str(),&bank)==LoadError::None);
+        Recorder recorder;AudioSystem audio;CHECK(audio.init(&recorder,&bank));
+        // A scene with cues first: none of its cues may survive into the silent bell scene.
+        CHECK(scene.startScene(firelink.c_str(),100230,&player.data,&crow.data,&crest.data,cameras,&nest.data));
+        scene.shutdown(cameras);CHECK(used==0);
+        CHECK(!scene.startBell(burg.c_str(),&burg_player.data,nullptr,cameras));scene.shutdown(cameras);CHECK(used==0);
+        CHECK(scene.startBell(burg.c_str(),&burg_player.data,&bell.data,cameras));
+        CHECK(scene.scene()==pb::kCutscene && scene.active() && scene.cut()==20);
+        CHECK(std::fabs(scene.duration()-17.666667f)<.002f);CHECK(scene.residentBytes()<8u*1024u*1024u);shots();
+        CHECK(scene.pose(0).visible && scene.pose(1).visible && !scene.pose(2).visible && !scene.pose(3).visible);
+        const Vec3 bell_root=scene.pose(1).root.position;
+        CHECK(std::fabs(bell_root.x-pb::kBellPosition[0])<.1f && std::fabs(bell_root.y-pb::kBellPosition[1])<.1f &&
+              std::fabs(bell_root.z-pb::kBellPosition[2])<.1f);
+        const Vec3 player_root=scene.pose(0).root.position;
+        CHECK(std::fabs(player_root.x-pb::kStand[0])<1.5f && std::fabs(player_root.z-pb::kStand[2])<1.5f &&
+              std::fabs(player_root.y-pb::kStand[1])<1.5f);
+        for(uint32_t i=0;i<burg_world.chunk_count;++i)burg_draws[i].chunk=i;
+        DrawList draws;draws.items=burg_draws.data();draws.count=burg_world.chunk_count;
+        scene.filterWorldDraws(burg_world,&draws);CHECK(draws.count==burg_world.chunk_count-static_bell);
+        const size_t before=calls;float elapsed=0;uint32_t last=0;unsigned cut_index=0;
+        while(scene.active()) {
+            if(scene.cut()!=last) {
+                CHECK(cut_index<3 && scene.cut()==pb::kCutsceneCuts[cut_index]);
+                for(unsigned i=0;i<4;++i)CHECK(scene.pose(i).visible==bool(pb::kCutscenePoses[cut_index]>>i&1u));
+                last=scene.cut();++cut_index;
+            }
+            const float dt=checks%3==0?1.f/20:checks%3==1?1.f/30:1.f/60;
+            CHECK(scene.update(dt,cameras,&audio));audio.update();elapsed+=dt;CHECK(elapsed<17.8f);
+            for(unsigned i=0;i<4;++i)if(scene.pose(i).visible)
+                CHECK(scene.pose(i).skin && std::isfinite(scene.pose(i).root.position.y));
+        }
+        CHECK(cut_index==3 && scene.state()==CrowTransfer::State::Finished && calls==before);
+        CHECK(audio.stats().played==0 && audio.stats().missing==0); // its bank is 'blank': no cues
+        std::printf("bell scene=%u source=%.6f elapsed=%.6f resident=%zu static_bell=%u played=%u\n",
+            scene.scene(),scene.duration(),elapsed,scene.residentBytes(),static_bell,audio.stats().played);
+        audio.shutdown();freeSoundBank(&bank);scene.shutdown(cameras);CHECK(used==0 && !cameras.active());
+        for(uint32_t i=0;i<burg_world.chunk_count;++i)burg_draws[i].chunk=i;
+        draws.count=burg_world.chunk_count;scene.filterWorldDraws(burg_world,&draws);CHECK(draws.count==burg_world.chunk_count);
+        freeScene(&burg_world);
+    } else std::printf("bell scene: skipped (no %s)\n",(burg/"cutscene_100100.dcc").c_str());
     std::printf("crow transfer: %u checks, 0 failures; DCA allocation peak=%zu bytes\n",checks,peak);
 }

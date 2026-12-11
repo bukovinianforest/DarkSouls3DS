@@ -65,3 +65,16 @@ target_compile_definitions(texture_import_frame_tests PRIVATE DS_RENDER_DIAGNOST
 target_compile_options(texture_import_frame_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(texture_import_frame_tests PRIVATE -fsanitize=address,undefined)
+
+# Renderer::loadCharacter from memory (the debris pack's textures) against the file overload.
+add_executable(character_memory_tests test_character_memory.cpp
+    ../../src/engine/renderer/renderer.cpp ../../src/engine/renderer/render_settings.cpp
+    ../../src/engine/renderer/texture_cache.cpp ../../src/engine/renderer/fog_curve.cpp
+    ../../src/engine/scene/scene.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/anim/character.cpp ../../src/lighting/lighting_system.cpp
+    ../../src/lighting/lighting_file.cpp ../../src/lighting/lighting_sampler.cpp)
+target_include_directories(character_memory_tests PRIVATE gpu_spy ../../src)
+target_compile_definitions(character_memory_tests PRIVATE DS_RENDER_DIAGNOSTICS=0 DS_LINEAR_OBSERVER=1)
+target_compile_options(character_memory_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(character_memory_tests PRIVATE -fsanitize=address,undefined)

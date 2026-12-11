@@ -9,6 +9,7 @@ from __future__ import annotations
 import struct
 import zlib
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 
 def fourcc(s: str) -> int:
@@ -40,6 +41,10 @@ COLL_PART_SOURCE_FILTER = 4  # DSC2: bits 8..15 preserve the original MSB hit fi
 COLL_PART_FILTER_SHIFT = 8
 COLL_PART_OBJECT = 1   # CollPart.flags: collision of an MSB object (not the map's own HKX)
 COLL_PART_DOOR = 2     # an object that moves as a whole (door, gate): switchable at runtime
+COLL_PART_BREAKABLE = 8   # intact breakable prop (with COLL_PART_OBJECT): CollisionWorld::removePart
+COLL_PART_NO_CAMERA = 16  # breakable with ObjectParam.isCamHit = 0: skipped by the follow camera
+COLL_PART_ZONE_ONLY = 32  # GroupSwitch plane (source filter 17): only switches visible map groups, solid to no query
+ZONE_ONLY_FILTER = 17
 NO_TEXTURE = 0xFFFF
 
 FILE_HEADER = struct.Struct("<IHHIIIIII")
@@ -159,6 +164,82 @@ CELL_ALWAYS_LOADED = 1
 GPU_RGBA8, GPU_RGB8, GPU_RGBA5551, GPU_RGB565, GPU_RGBA4 = 0, 1, 2, 3, 4
 GPU_LA8, GPU_HILO8, GPU_L8, GPU_A8, GPU_LA4, GPU_L4, GPU_A4 = 5, 6, 7, 8, 9, 10, 11
 GPU_ETC1, GPU_ETC1A4 = 12, 13
+
+
+# Breakables sidecar maps/<map>/breakables.dbk (src/engine/assets/breakable_format.h)
+BREAKABLE_MAGIC = fourcc("DBK1")
+BREAKABLE_VERSION = 1
+NO_DEBRIS_MODEL = 0xFFFF
+BREAKABLE_KNOWN_FLAGS = 7                       # kBrkPlayerCollide | kBrkChrHit | kBrkCamHit
+# magic, version, map, record/run/model/piece counts, scene meta crc, collision meta crc, table hash, payload crc
+BREAKABLE_HEADER = struct.Struct("<IHH8I")
+# entity_id, model, debris_model, coll_part, sound_event, hp, defense, flags, first_run, run_count,
+# position[3], rotation[4], box_center[3], box_half[3]
+BREAKABLE_RECORD = struct.Struct("<iHHIIhBBII3f4f3f3f")
+BREAKABLE_RUN = struct.Struct("<IIIHH")         # cell, batch, first_index, index_count, breakable
+DEBRIS_MODEL = struct.Struct("<HHIIII")         # model, piece_count, first_piece, pack_offset, pack_bytes, texture_count
+DEBRIS_PIECE = struct.Struct("<HBB3f2f")        # bone, fixed, reserved, centre[3], radius, mass
+
+
+class BreakableRecord(NamedTuple):
+    """One breakable prop; first_run/run_count are derived by pack_breakables from the run list."""
+    entity_id: int
+    model: int
+    debris_model: int      # index into the models list, or NO_DEBRIS_MODEL
+    coll_part: int
+    sound_event: int
+    hp: int
+    defense: int
+    flags: int
+    position: tuple
+    rotation: tuple        # x, y, z, w
+    box_center: tuple
+    box_half: tuple
+
+
+def breakable_table_hash(records) -> int:
+    """CRC-32 over each record's entity_id (i32) and model (u16), little-endian, in order."""
+    crc = 0
+    for r in records:
+        crc = zlib.crc32(struct.pack("<iH", r[0], r[1]), crc)
+    return crc & 0xFFFFFFFF
+
+
+def pack_breakables(map_id: int, scene_meta_crc32: int, collision_crc32: int, records, runs, models, pieces) -> bytes:
+    """Serialise breakables.dbk. records: BreakableRecord; runs: (cell, batch, first_index, index_count,
+    breakable) sorted by (breakable, cell, batch, first_index); models: (model, piece_count, first_piece,
+    pack_offset, pack_bytes, texture_count); pieces: (bone, fixed, reserved, centre, radius, mass)."""
+    runs = [tuple(r) for r in runs]
+    if runs != sorted(runs, key=lambda r: (r[4], r[0], r[1], r[2])):
+        raise FormatError("breakable runs are not sorted by (breakable, cell, batch, first_index)")
+    firsts = [0] * len(records)
+    counts = [0] * len(records)
+    for k, run in enumerate(runs):
+        if not 0 <= run[4] < len(records):
+            raise FormatError(f"run {k} names breakable {run[4]} of {len(records)}")
+        if counts[run[4]] == 0:
+            firsts[run[4]] = k
+        counts[run[4]] += 1
+    nxt = 0
+    for i in range(len(records)):  # records without runs sit at the current end of the table
+        if counts[i] == 0:
+            firsts[i] = nxt
+        nxt = firsts[i] + counts[i]
+    payload = bytearray()
+    for i, r in enumerate(records):
+        payload += BREAKABLE_RECORD.pack(r.entity_id, r.model, r.debris_model, r.coll_part, r.sound_event, r.hp,
+                                         r.defense, r.flags, firsts[i], counts[i], *r.position, *r.rotation,
+                                         *r.box_center, *r.box_half)
+    for run in runs:
+        payload += BREAKABLE_RUN.pack(*run)
+    for m in models:
+        payload += DEBRIS_MODEL.pack(*m)
+    for p in pieces:
+        payload += DEBRIS_PIECE.pack(p[0], p[1], p[2], *p[3], p[4], p[5])
+    header = BREAKABLE_HEADER.pack(BREAKABLE_MAGIC, BREAKABLE_VERSION, map_id, len(records), len(runs), len(models),
+                                   len(pieces), scene_meta_crc32, collision_crc32, breakable_table_hash(records),
+                                   zlib.crc32(bytes(payload)) & 0xFFFFFFFF)
+    return header + bytes(payload)
 
 
 def fixed_str(s: str, n: int) -> bytes:

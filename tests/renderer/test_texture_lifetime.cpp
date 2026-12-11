@@ -162,24 +162,22 @@ int main(int argc,char** argv){
     c.shutdown();CHECK(texture_mock::live.empty() && texture_mock::sources.empty());texture_mock::fail_stdio=false;
  }
  // Background load: the file arrives from another thread, decoding happens here, acquire reuses it.
- for(unsigned mode=0;mode<5;++mode){
+ for(unsigned mode=0;mode<4;++mode){
     ds::SceneData s;dsf::TextureEntry t[2]{};s.textures=t;s.texture_count=2;
     for(auto& e:t){std::snprintf(e.file,sizeof(e.file),"fixture");e.width=e.height=8;e.gpu_bytes=256;e.kind=dsf::kTexDiffuse;}
     ds::TextureCache c;texture_mock::vram_space=4096;CHECK(c.init(&s,temp,mode==3?256:4096));c.preferVram(true);
-    if(mode==4)c.setStyleVariant("psx");
     ds::TextureRead read,second;CHECK(c.beginBackgroundRead(0,&read));
     CHECK(read.path && read.buffer && read.capacity>=4);
-    CHECK((read.fallback!=nullptr)==(mode==4));
+    CHECK(read.fallback==nullptr);
     CHECK(!c.beginBackgroundRead(1,&second)); // one read at a time
     const uint16_t dims[]={8,8};std::memcpy(read.buffer,dims,sizeof(dims));
-    if(mode==1){c.finishBackgroundRead(0,false,0,false);CHECK(c.residentCount()==0 && c.failedCount()==0);}
-    else if(mode==2){texture_mock::fail_memory=true;c.finishBackgroundRead(0,true,4,false);texture_mock::fail_memory=false;
+    if(mode==1){c.finishBackgroundRead(0,false,0);CHECK(c.residentCount()==0 && c.failedCount()==0);}
+    else if(mode==2){texture_mock::fail_memory=true;c.finishBackgroundRead(0,true,4);texture_mock::fail_memory=false;
         CHECK(c.residentCount()==0 && c.failedCount()==0);}
     else {
-        c.finishBackgroundRead(0,true,4,mode==4);
+        c.finishBackgroundRead(0,true,4);
         CHECK(c.residentCount()==1 && c.get(0)->width==8 && c.failedCount()==0);
         CHECK(c.loadStats().background==1 && c.loadStats().direct==0 && c.vramLoads()==1);
-        CHECK(c.missingStyleTextures()==unsigned(mode==4));
         CHECK(!c.beginBackgroundRead(0,&second)); // already resident
     }
     if(mode==3) { // Not referenced yet, so the budget may reclaim it; acquire then loads it again.

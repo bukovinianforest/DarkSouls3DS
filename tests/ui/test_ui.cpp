@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <initializer_list>
 #include <new>
 
@@ -747,6 +748,17 @@ static void adapter() {
     CHECK(h.boss_visible && h.boss_hp == 813 && h.boss_hp_max == 813);
     setBossBar(&h, true, "Asylum Demon", 0.0f, 0.0f);
     CHECK(!h.boss_visible);
+    // Bell Gargoyles: a second, independent bar (EnableBossHealthBar slot 1).
+    setBossBar(&h, true, "Bell Gargoyle", 499.6f, 833.0f);
+    setSecondBossBar(&h, true, "Bell Gargoyle", 400.0f, 833.0f);
+    CHECK(h.boss_visible && h.boss_hp == 500 && h.boss2_visible && h.boss2_hp == 400 && h.boss2_hp_max == 833);
+    CHECK(!std::strcmp(h.boss2_name, "Bell Gargoyle"));
+    setSecondBossBar(&h, true, "Bell Gargoyle", -3.0f, 833.0f);
+    CHECK(h.boss2_visible && h.boss2_hp == 0);
+    setSecondBossBar(&h, false, "Bell Gargoyle", 400.0f, 833.0f);
+    CHECK(!h.boss2_visible && h.boss_visible);
+    setSecondBossBar(&h, true, "Bell Gargoyle", 400.0f, std::numeric_limits<float>::infinity());
+    CHECK(!h.boss2_visible);
 
     // The old count of 12 predates the source-bound loot/equipment/arrow entries.
     // Check identity and uniqueness rather than simply accepting a new count.
@@ -768,7 +780,9 @@ static void adapter() {
         // Firelink source ItemLots: 1020010/30, 1020170, 1020110,
         // 1020020, 1020150, 1020160 and 1020130 respectively.
         goods(401),goods(371),goods(292),{ItemSpace::Weapon,1410000},
-        {ItemSpace::Weapon,350000},{ItemSpace::Weapon,1001000},{ItemSpace::Ring,126},{ItemSpace::Ring,100},{ItemSpace::Ring,111}};
+        {ItemSpace::Weapon,350000},{ItemSpace::Weapon,1001000},{ItemSpace::Ring,126},{ItemSpace::Ring,100},{ItemSpace::Ring,111},
+        // Parish corpse ItemLots 1010000, 1010140, 1010500, 1010050, 1010520 and 1010300.
+        goods(2017),goods(2001),goods(403),goods(396),{ItemSpace::Weapon,1100000},{ItemSpace::Weapon,1451000}};
     CHECK(gameItemCatalog().size()==sizeof(source_items)/sizeof(source_items[0]));
     for(const auto item:source_items) {
         const auto* found=gameItemCatalog().find(item);CHECK(found && found->name && found->name[0]);
@@ -865,6 +879,20 @@ static void viewsAndHud() {
     CHECK(!ui.model().hud.lock_on);
     h.precision_aim=true;ui.setHud(h);CHECK(ui.model().hud.precision_aim);
     h.precision_aim=false;ui.setHud(h);CHECK(!ui.model().hud.precision_aim);
+    // Bell Gargoyles: both bars are drawn on the top screen; the second bar follows its HP.
+    setBossBar(&h, true, "Bell Gargoyle", 600.0f, 833.0f);
+    setSecondBossBar(&h, true, "Bell Gargoyle", 400.0f, 833.0f);
+    ui.setHud(h);
+    for (int f = 0; f < 2; ++f) ui.update(UIInput(), 1.0f / 30);
+    CHECK(ui.model().hud.boss_visible && ui.model().hud.boss2_visible && ui.model().hud.boss2_hp == 400);
+    unsigned names = 0;
+    for (uint32_t i = 0; i < ui.upperHud().count(); ++i)
+        if (ui.upperHud().cmd(i).op == DrawOp::Text && std::strstr(ui.upperHud().textAt(ui.upperHud().cmd(i).text), "Bell Gargoyle")) ++names;
+    CHECK(names == 2 && inside(ui.upperHud(), kTopWidth, kTopHeight));
+    setSecondBossBar(&h, true, "Bell Gargoyle", 350.0f, 833.0f); ui.setHud(h);
+    CHECK(ui.model().hud.boss2_hp == 350 && ui.model().hud.boss_hp == 600);
+    setSecondBossBar(&h, false, "Bell Gargoyle", 0.0f, 833.0f); ui.setHud(h);
+    CHECK(!ui.model().hud.boss2_visible && ui.model().hud.boss_visible);
     ui.shutdown();
 
     // Projection: straight ahead is the centre; behind is rejected; a point to the right is right.

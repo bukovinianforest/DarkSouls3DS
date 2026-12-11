@@ -50,6 +50,7 @@ cmake --build "$ROOT/build/runtime-tests" -j"$(nproc)" >/dev/null
 "$ROOT/build/runtime-tests/runtime_lifecycle_tests"
 "$ROOT/build/runtime-tests/map_manager_tests"
 "$ROOT/build/runtime-tests/player_session_tests"
+"$ROOT/build/runtime-tests/firelink_lift_machine_tests"
 if [ -n "${DS_TEST_FIRELINK_MAP:-}" ]; then
     "$ROOT/build/runtime-tests/firelink_tests" "$DS_TEST_FIRELINK_MAP"
     "$ROOT/build/runtime-tests/firelink_spatial_tests" "$DS_TEST_FIRELINK_MAP"

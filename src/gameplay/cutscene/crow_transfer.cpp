@@ -1,5 +1,8 @@
 #include "crow_transfer.h"
+#include "crow_transfer_source.h"
 #include "engine/scene/scene.h"
+#include "gameplay/progression/parish_bell_source.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -43,18 +46,38 @@ bool CrowTransfer::startScene(const char* dir,uint32_t id,const CharacterData* p
     std::snprintf(directory_,sizeof(directory_),"%s",dir);
     models_[0]=player;models_[1]=crow;models_[2]=id==100225 ? crestfallen : nullptr;
     models_[3]=id==180130 ? nest : nullptr;
+    for(auto& poses:poses_in_cut_)poses=0xF;
+    return begin(cameras);
+}
+bool CrowTransfer::startBell(const char* dir,const CharacterData* player,const CharacterData* bell,CameraSystem& cameras) {
+    namespace pb=parish_bell_source;
+    shutdown(cameras);scene_=pb::kCutscene;error_="none";arrival_=false;
+    static_assert(sizeof(pb::kCutsceneCuts)/sizeof(pb::kCutsceneCuts[0])==3,"three cached cuts");
+    for(unsigned i=0;i<3;++i) {cuts_[i]=pb::kCutsceneCuts[i];poses_in_cut_[i]=pb::kCutscenePoses[i];}
+    cut_count_=3;
+    if(!dir || std::strlen(dir)>=sizeof(directory_) || !player || !bell)return fail("missing map/model binding");
+    std::snprintf(directory_,sizeof(directory_),"%s",dir);
+    models_[0]=player;models_[1]=bell;models_[2]=nullptr;models_[3]=nullptr;
+    return begin(cameras);
+}
+bool CrowTransfer::begin(CameraSystem& cameras) {
+    const char* dir=directory_;
     char path[256];std::snprintf(path,sizeof(path),"%s/cutscene_%lu.dcc",dir,(unsigned long)scene());
-    const bool asylum=id/10000==18;
+    const bool asylum=scene_/10000==18;
     if(!camera_.load(path,asylum ? CameraPositionHypothesis::RemoToRuntimeY200ZMirror : CameraPositionHypothesis::ZMirrorNoYOffset,
                      CameraOrientationHypothesis::XzyWorldAndLocalMirror) ||
        camera_.trackCount()!=cut_count_ || !camera_.startSequence() || camera_.trackId()!=cuts_[0])
         return fail("source camera unavailable");
+    // The bell scene has no cues: its TAE has no PlaySound and its bank only 'blank'. The ringing is
+    // EMEVD 11015170, which the map module plays during the scene.
     std::snprintf(path,sizeof(path),"%s/cutscene_%lu.dcs",dir,(unsigned long)scene());
-    if(!sounds_.load(path))return fail("source sound cues unavailable");
+    if(scene_==parish_bell_source::kCutscene)sounds_.clear(); // no cues left from an earlier scene
+    else if(!sounds_.load(path))return fail("source sound cues unavailable");
     handle_=cameras.create();
     if(!handle_)return fail("camera allocation failed");
     for(unsigned i=0;i<cut_count_;++i)
         if(!loadCut(cuts_[i],i))return false;
+    if(!measureShots())return false;
     if(!sample() || !camera_.update(0,false,cameras,handle_)) {
         if(state_!=State::Failed)fail("camera/pose setup failed");
         return false;
@@ -63,11 +86,15 @@ bool CrowTransfer::startScene(const char* dir,uint32_t id,const CharacterData* p
 }
 bool CrowTransfer::loadCut(uint32_t id,unsigned index) {
     if(index>=cut_count_ || cuts_[index]!=id)return fail("unexpected source cut");
-    const char* roots[]={"c0000_0000","c3510_0000","c0000_0018","o8550"};
-    const uint32_t entities[]={0,scene_/10000==10 ? 1020100u : UINT32_MAX,6270,1811300};
+    const bool bell=scene_==parish_bell_source::kCutscene;
+    const char* crow_roots[]={"c0000_0000","c3510_0000","c0000_0018","o8550"};
+    const char* bell_roots[]={"c0000_0000","o1303",nullptr,nullptr};
+    const char* const* roots=bell ? bell_roots : crow_roots;
+    const uint32_t entities[]={0,bell ? parish_bell_source::kBell : scene_/10000==10 ? 1020100u : UINT32_MAX,6270,1811300};
     for(unsigned i=0;i<4;++i) {
         auto& pose=poses_[index][i];pose.model=models_[i];
-        if(!pose.model || (i==1 && ((scene_==180125 && id==5) || (scene_==100230 && id==10))))continue;
+        if(!pose.model || !(poses_in_cut_[index]>>i&1u) ||
+           (i==1 && ((scene_==180125 && id==5) || (scene_==100230 && id==10))))continue;
         char path[256];std::snprintf(path,sizeof(path),"%s/cutscene_%lu_%04lu_%s.dca",directory_,
                                     (unsigned long)scene(),(unsigned long)id,roots[i]);
         if(!pose.playback.load(path,id,entities[i],pose.model))
@@ -88,6 +115,32 @@ bool CrowTransfer::sample() {
         return fail("source pose sample failed");
     return true;
 }
+bool CrowTransfer::measureShots() {
+    // Six samples a second of the source camera and of every root the cut animates. Skins written
+    // here are sampled again before they are drawn (sample() below and on each cut's first frame).
+    constexpr float kStep=1.0f/6.0f;
+    for(unsigned i=0;i<3;++i)shots_[i]=Shot{};
+    for(unsigned i=0;i<cut_count_;++i) {
+        const float duration=camera_.trackDuration(i);
+        Shot& shot=shots_[i];
+        for(unsigned k=0;;++k) {
+            const float t=std::min(duration,float(k)*kStep);
+            CutsceneCameraPose camera;
+            if(!camera_.sampleTrack(i,t,&camera))return fail("source camera sample failed");
+            shot.fov=std::max(shot.fov,camera.fov);
+            for(auto& pose:poses_[i]) {
+                if(!pose.visible)continue;
+                CharTransform root;
+                if(!pose.playback.sample(t,&root,pose.skin,pose.model->bone_count))return fail("source pose sample failed");
+                const Vec3 d=root.position-camera.position;
+                const float reach=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
+                if(reach>shot.reach) {shot.reach=reach;shot.subject=root.position;}
+            }
+            if(t>=duration)break;
+        }
+    }
+    return true;
+}
 bool CrowTransfer::update(float dt, CameraSystem& cameras, AudioSystem* audio) {
     if(!active() || !std::isfinite(dt) || dt<0)return false;
     const uint32_t previous=cut();const float end=camera_.duration();
@@ -98,25 +151,38 @@ bool CrowTransfer::update(float dt, CameraSystem& cameras, AudioSystem* audio) {
     if(!camera_.update(dt,false,cameras,handle_))return fail("source camera sample failed");
     if(!camera_.sequenceActive()) {state_=State::Finished;return true;}
     cut_index_=camera_.trackIndex();
-    if(cut_index_>=3 || poses_[cut_index_][0].playback.cutId()!=cut())return fail("uncached source cut");
+    // The first animated pose of the cut (the player in every crow cut; the bell alone in bell cut 35).
+    const Pose* lead=nullptr;
+    if(cut_index_<3)for(const auto& pose:poses_[cut_index_])if(pose.visible) {lead=&pose;break;}
+    if(!lead || lead->playback.cutId()!=cut())return fail("uncached source cut");
     if(!sample())return false;
     if(audio) { cameras.position(handle_,&listener);audio->setListener(listener,camera_.yaw());sounds_.update(cut(),time(),listener,audio); }
     return true;
 }
 void CrowTransfer::skip() { if(active())state_=State::Finished; }
 void CrowTransfer::filterWorldDraws(const SceneData& scene,DrawList* list) const {
-    if(!active() || scene_!=180130 || !pose(3).visible || !list || !list->items)return;
+    // The nest o8550 (180130) and the bell o1303 (100100) while their source poses are drawn.
+    const bool bell=scene_==parish_bell_source::kCutscene;
+    if(!active() || !(scene_==180130 || bell) || !pose(bell ? 1 : 3).visible || !list || !list->items)return;
+    const uint32_t entity=bell ? parish_bell_source::kBell : 1811300u;
+    const char* name=bell ? "o1303" : "o8550";
     uint32_t out=0;
     for(uint32_t i=0;i<list->count;++i) {
         const auto item=list->items[i];
         if(item.chunk<scene.chunk_count) {
             const auto part=scene.chunks[item.chunk].part;
             if(part<scene.part_count && scene.parts[part].kind==dsf::kPartObject &&
-               scene.parts[part].entity_id==1811300 && !std::strcmp(scene.parts[part].name,"o8550"))continue;
+               scene.parts[part].entity_id==entity && !std::strcmp(scene.parts[part].name,name))continue;
         }
         list->items[out++]=item;
     }
     list->count=out;
+}
+const uint32_t* CrowTransfer::sourceGroups(uint32_t scene,uint32_t cut) {
+    for(const auto& v:crow_source::kVisibility)if(v.scene==scene && v.cut==cut)return v.groups;
+    if(scene==parish_bell_source::kCutscene)
+        for(unsigned i=0;i<3;++i)if(parish_bell_source::kCutsceneCuts[i]==cut)return parish_bell_source::kCutsceneGroups[i];
+    return nullptr;
 }
 size_t CrowTransfer::residentBytes() const {
     size_t bytes=0;for(const auto& cut:poses_)for(const auto& p:cut)

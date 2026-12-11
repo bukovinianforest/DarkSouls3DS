@@ -106,6 +106,9 @@ void queueSound(Actors* A, const AnimEvent& ev) {
     for (uint32_t i = 0; i < A->world.capacity(); i++) {
         CharHandle h = A->world.handleAt(i);
         if (!A->world.valid(h) || A->world.animation(h) != ev.instance) continue;
+        // The lift o1460 is seeked by its map clock every frame; FirelinkModule emits its cues itself
+        // (afterBossUpdate) and the Parish doorway copy is silent.
+        if (h == A->lift) return;
         // Visibility/LOD only affects drawing: off-screen actors may still be audible.
         // Visit-absent counterparts, however, must not emit their old demo clips.
         // This also rejects Begin records queued during load before stop() was applied.
@@ -171,6 +174,7 @@ float updateActors(Actors* A, float dt, const VisParams& vp, const Config& cfg) 
     if (!A->world.initialized()) return msSince(t0);
     A->boss_health_feedback.advance(dt,A->asylum_boss_controller.hp());
     A->taurus_health_feedback.advance(dt,A->taurus_controller.hp());
+    for(auto& g:A->gargoyles)g.health.advance(dt,g.controller.hp());
     for (int i = 0; i < A->actor_count; i++) {
         Actor& a = A->actors[i];
         a.health_feedback.advance(dt,a.health);

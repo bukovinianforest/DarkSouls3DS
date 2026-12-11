@@ -16,6 +16,7 @@
 // assets: converter file formats and loaders (scene.dsm, collision.dsc, collision.bvh, banks)
 #include "assets/dsm_format.h"
 #include "assets/scene_file.h"
+#include "assets/breakable_file.h"  // breakables.dbk: breakable props, hiding triangle runs, debris tables
 
 // scene: streaming, visibility, draw lists; character instances; doors
 #include "scene/character_world.h"

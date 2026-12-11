@@ -9,6 +9,7 @@ namespace ds::gameplay {
 class CharacterController;
 class CombatInputBuffer;
 class ProgressionState;
+class ThirdPersonCamera;
 class WorldCollision;
 }
 namespace ds::runtime {
@@ -44,6 +45,9 @@ public:
     virtual bool enterMap(GameRuntime&, gameplay::ProgressionState& next) { (void)next; return true; }
     virtual void activated(GameRuntime&) {}             // entry committed and saved
     virtual void actorsReset(GameRuntime&) {}           // actors restored after respawn or bonfire rest
+    // An object residency unit (actor_residency.h) has just placed its instance: pose it now, before
+    // the animation update samples it or a frame draws it (map placement and gameplay updates).
+    virtual void residencyObjectsPlaced(GameRuntime&) {}
     virtual void shutdown(GameRuntime&) {}              // before map resources are released
 
     // Gameplay frame, in call order. Hooks taking RuntimeFrame may consume input in it.
@@ -51,10 +55,14 @@ public:
     virtual void uiInput(GameRuntime&, RuntimeFrame&) {}          // menu keys while the UI updates
     virtual void interaction(GameRuntime&, RuntimeFrame&) {}      // map interactions (A button)
     virtual void beforeNpcUpdate(GameRuntime&, RuntimeFrame&) {}  // unpaused, before NPC AI
+    // unpaused, once per frame after the step count is known and before the player's fixed steps and
+    // before anything reads the player position: move moving platforms and carry the rider (dt = steps * 1/60)
+    virtual void beforePlayerSteps(GameRuntime&, RuntimeFrame&, float /*dt*/) {}
     virtual void afterBossUpdate(GameRuntime&, RuntimeFrame&) {}  // unpaused, after boss movement
     virtual void afterGameplayFrame(GameRuntime&, const Vec3& /*previous_position*/) {} // not during cinematics
     virtual void prepareVisuals(GameRuntime&, RuntimeFrame&) {}    // presentation state after gameplay, before drawing
     virtual void afterFrame(GameRuntime&) {}                      // every frame, after core transitions
+    virtual void cinematicFrame(GameRuntime&, float /*dt*/) {}    // instead of the gameplay hooks while a source cinematic plays
 
 protected:
     // The runtime services available to a map module (defined in game_runtime.h).
@@ -62,6 +70,7 @@ protected:
     static MapSession& session(GameRuntime&);
     static PersistentSession& persistentSession(GameRuntime&);
     static gameplay::CharacterController& playerCharacter(GameRuntime&);
+    static gameplay::ThirdPersonCamera& followCamera(GameRuntime&);
     static ds::ui::DualScreenUI& dualScreen(GameRuntime&);
     static bool uiReady(const GameRuntime&);
     static const gameplay::WorldCollision& collision(const GameRuntime&);
@@ -72,6 +81,7 @@ protected:
     static uint32_t respawnEntity(const GameRuntime&);
     static void saveProgression(GameRuntime&, bool force);
     static bool beginCrowTransfer(GameRuntime&, bool arrival);
+    static bool beginCrowScene(GameRuntime&, uint32_t scene);
 };
 
 // Owns the module of one map session in fixed storage: binding allocates nothing.

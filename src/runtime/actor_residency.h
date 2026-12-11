@@ -20,9 +20,18 @@
 // kSwitchMargin farther, so two units at about the same distance do not take turns); else it
 // waits and is logged.
 // Burg's geometry budget leaves linear room for the largest units that may be awake together.
+//
+// Object units (Unit::object: the Firelink lift's copy in the Parish doorway) are one placed object
+// with no Actor. They sleep and wake by the player's distance to their bounds only, through the same
+// admission, block reservation, phases, retry and deferred GPU release; the wake's last phase places
+// the object (its MSB transform, recorded at load) and raises objects_placed, and the caller has the
+// map module pose it before anything samples or draws it. While one is awake, waking, or asleep with
+// its upload not yet released, Burg's geometry budget leaves its bytes out (claim); otherwise they
+// belong to the streamed world.
 #pragma once
 #include "engine/anim/character.h"
 #include "engine/renderer/renderer.h"
+#include "engine/scene/character_world.h"
 #include "engine/math3d.h"
 #include <cstdint>
 namespace ds::gameplay::actor_residency { struct Unit; struct Group; }
@@ -59,6 +68,12 @@ struct ResidencyUnitState {
     uint32_t key_normal_bytes=0,key_linear_bytes=0,mesh_bytes=0,texture_bytes=0,scratch_bytes=0;
     uint32_t core_bytes=0;   // the second metadata+mesh block a wake holds until it adopts the keys
     ResidencyKeyBlocks keys; // its map load's key blocks
+    // Object units only: the Actors field that holds the object's instance (invalid while asleep),
+    // its MSB instance and transform, and its world bounds over every pose.
+    CharHandle* object=nullptr;
+    uint32_t object_instance=0;
+    CharTransform object_home;
+    Vec3 object_min,object_max;
 };
 // A placement group (actor_residency_tables kGroups): its members (Actor::residency_group) sleep and
 // wake one at a time, their models stay resident.
@@ -105,6 +120,10 @@ struct ActorResidency {
     CharacterGpu pending_gpu[kMaxUnits]; // released uploads, freed after the GPU's previous frame
     int pending_count=0;
     char chars_dir[192]{};
+    char objs_dir[192]{};    // object units' model directories
+    // An object unit's instance was placed by the last update: its map module poses it before the
+    // next animation sample (GameRuntime::afterActorResidency clears it).
+    bool objects_placed=false;
     // The wake in progress (one at a time): its unit, phase (1 reading keys, 2 keys read, 3 mesh
     // uploaded, 4 keys adopted: placing actors), reader and the second load of the model.
     int waking=-1;
@@ -133,9 +152,18 @@ struct ActorResidency {
     void reset();
 };
 enum class ResidencyWake : uint8_t { None, Woken, Failed };
+// The directory of a unit's model files (chars/ or objs/ of the map).
+inline const char* residencyDir(const ActorResidency& R, const ResidencyUnitState& unit) {
+    return unit.object ? R.objs_dir : R.chars_dir;
+}
 // In loadActors, after model `model` (a listed unit) and its actors exist: register it and put it
 // to sleep at once (no GPU upload has been drawn). Returns false when it is not a unit.
 bool sleepUnitAtLoad(Actors* A, Renderer* r, uint16_t map, int model, const char* chars_dir);
+// In loadDoors, after object model `model` (a listed object unit) placed its one instance in *slot:
+// register it and put it to sleep at once (no frame has drawn it). The instance's transform is kept
+// for its wakes. Returns false when it is not an object unit (it stays as placed).
+bool sleepObjectAtLoad(Actors* A, Renderer* r, uint16_t map, int model, uint32_t instance, CharHandle* slot,
+                       const char* objs_dir);
 // In loadActors, after every enemy AI is attached: register the map's placement groups, mark their
 // members and put each group to sleep (no frame has drawn it; the Lua environments are collected).
 void sleepGroupsAtLoad(Actors* A);
@@ -147,6 +175,13 @@ uint64_t residencyNormalNeed(const ResidencyUnitState& unit,bool placement);
 // Linear bytes Burg's geometry budget leaves for wakes: the largest maxAwake(map) units' keys and
 // meshes, less what awake units already hold (preloadMap, after the placement's wakes).
 uint32_t residencyLinearReserve(const Actors* A);
+// Linear bytes (keys and mesh) of the object units Burg's geometry budget leaves out now: those
+// awake, waking, or asleep with their GPU upload still pending (until releaseResidencyGpu). It
+// follows the units' state, so the load/release hysteresis keeps it from toggling at a radius.
+uint32_t residencyGeometryClaim(const Actors* A);
+// Linear bytes the awake object units hold (preloadMap counts them as the budget's own: the claim
+// takes them out again while it lasts).
+uint32_t residencyObjectHeld(const Actors* A);
 // At Renderer::beginFrame's deferred release point: free the GPU uploads of units that slept.
 void releaseResidencyGpu(Actors* A, Renderer* r);
 // Map unload: free the pending uploads too (the renderer is idle by then).

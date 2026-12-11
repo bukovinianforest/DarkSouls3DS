@@ -52,18 +52,35 @@ public:
     // checks vertex positions). Not thread-safe against concurrent queries.
     bool setPartEnabled(uint32_t part, bool enabled);
     bool partEnabled(uint32_t part) const;
+    // Removes a part for good (a broken prop): its own vertices move 100 km below the map, with no
+    // backup, so no later query can reach it and setPartEnabled(part, true) returns false. Never
+    // allocates (one scan over the triangles if preparePartRemoval was not called). Refused (false)
+    // if the part shares vertices with another part or is a bound vertical part. Removing a removed
+    // part succeeds. The grid cells and BVH leaf bounds keep listing the part's triangles; their
+    // exact tests see the moved vertices, so nothing is found. The loaded data stays modified after
+    // shutdown(): reload the collision to get the part back. Not thread-safe against queries.
+    bool removePart(uint32_t part);
+    bool partRemoved(uint32_t part) const { return removed_ && data_ && part < data_->part_count && removed_[part]; }
+    // Load-time check that removePart(part) will succeed; builds the vertex ownership table once
+    // (may allocate/fail). Does not change query results.
+    bool preparePartRemoval(uint32_t part);
     // Validate exclusive vertex ownership and reserve the next disable's backup at load time.
     // May allocate/fail. Does not change query results. A successful reservation is consumed
-    // by setPartEnabled(false); setPartEnabled(true) keeps its existing restore/free behavior.
-    // The collision owner releases unused reservations at shutdown, before borrowed data dies.
+    // by setPartEnabled(false) and returned by setPartEnabled(true), so later switches of the part
+    // never allocate (once any part is prepared, every re-enabled part keeps its backup this way).
+    // removePart and shutdown release the buffers, before borrowed data dies.
     bool preparePartDisable(uint32_t part);
     // One vertically animated object. The caller provides a BVH covering its full travel.
     // The XZ grids stay valid. Vertices always move from their original positions.
     // Check the original part's vertices against the leaf bounds of a parsed collision BVH.
     // parseCollisionBvh already validates all ancestor bounds. Call before the part moves.
     bool coversVerticalTravel(const CollisionBvh& bvh,uint32_t part,float low,float high) const;
+    // Up to kMaxVerticalParts parts move independently. bindVerticalPart: true if already bound; false if
+    // all slots are taken or the part lacks kCollPartDoor. setVerticalOffset: false for an unbound part.
+    static constexpr uint32_t kMaxVerticalParts = 4;
     bool bindVerticalPart(uint32_t part);
     bool setVerticalOffset(uint32_t part, float y);
+    float verticalOffset(uint32_t part) const;  // 0 for an unbound part
 
 private:
     bool cellRange(float min_x, float min_z, float max_x, float max_z, int* x0, int* z0, int* x1, int* z1) const;
@@ -71,15 +88,19 @@ private:
     Vec3 vertex(uint32_t i) const { return vec3(data_->vertices + 3 * i); }
 
     bool partVertexRange(uint32_t part, uint32_t* first, uint32_t* last);
+    bool removalRange(uint32_t part, uint32_t* first, uint32_t* last);
 
     const CollisionData* data_ = nullptr;
-    uint32_t vertical_part_ = UINT32_MAX;
-    float vertical_offset_ = 0;
+    int verticalSlot(uint32_t part) const;  // -1 if the part is not bound
+    uint32_t vertical_parts_[kMaxVerticalParts] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    float vertical_offsets_[kMaxVerticalParts] = {0, 0, 0, 0};
+    uint32_t vertical_count_ = 0;
     // Switched-off parts: original vertices of the part's range (nullptr while enabled).
     float** disabled_ = nullptr;
     float** prepared_ = nullptr;  // unused backups; never interpreted as disabled geometry
     uint32_t* range_first_ = nullptr;  // per part, vertex index range (computed on first use)
     uint32_t* range_last_ = nullptr;
+    uint8_t* removed_ = nullptr;       // per part: removePart was applied (allocated by init)
     uint16_t* owner_ = nullptr;        // per vertex: the only part using it, or kUnowned / kShared
     // Per-query de-duplication: triangles listed in several grid cells are tested once.
     mutable uint32_t* stamps_ = nullptr;

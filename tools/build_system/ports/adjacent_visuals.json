@@ -1,0 +1,8 @@
+{
+ "description": "Copied textures whose production name is not the hash of their current content. world-visuals (2026-11-28) named the Firelink copy of the Burg ivy after the Burg encoding of that day; the seam pass (2026-12-03) then edge-filled the content and kept the name. Keyed by the full sha256 of the copied bytes, so the pin applies only to exactly those bytes.",
+ "names": {
+  "m10_02_00_00": [
+   {"source": "m10_ivy_dite_m36f70b5ec090e9e2", "sha256": "3b9b436219cf6bae68585d02304b06d58ce716d2609006906f3edc0140c6e7db", "name": "adj_e8a87318ea6113619c856a7d"}
+  ]
+ }
+}

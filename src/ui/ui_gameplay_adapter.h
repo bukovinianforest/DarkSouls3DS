@@ -41,5 +41,6 @@ EquipmentSnapshot equipmentFromProgression(const gameplay::ProgressionState& sta
 
 // Boss bar (AsylumDemonController::healthBarVisible() / hp() / maxHp()).
 void setBossBar(HudState* hud, bool visible, const char* name, float hp, float hp_max);
+void setSecondBossBar(HudState* hud, bool visible, const char* name, float hp, float hp_max);
 
 }  // namespace ds::ui

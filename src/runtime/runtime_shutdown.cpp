@@ -71,7 +71,6 @@ void GameRuntime::shutdown(bool final) {
     logf("exit after %lu frames; failed blobs %lu (last error: %s), failed textures %lu, geometry alloc failures %lu",
          (unsigned long)frame, (unsigned long)map_.sstats.failed_blobs, loadErrorString(map_.scene.lastBlobError()),
          (unsigned long)renderer.textures().failedCount(), (unsigned long)renderer.geometryAllocFailures());
-    logf("PSX missing variant textures=%lu",(unsigned long)renderer.missingStyleTextures());
     const auto& allocation_trace=renderer.geometryFailures();
     logf("geometry allocation trace: retained=%lu overwritten=%lu classes=%lu classes_overflow=%lu",
         (unsigned long)allocation_trace.count(),(unsigned long)allocation_trace.overwritten(),

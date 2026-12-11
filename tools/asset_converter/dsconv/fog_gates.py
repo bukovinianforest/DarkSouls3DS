@@ -39,7 +39,8 @@ class FogReader(Reader):
 BINDINGS={
     'm18_01_00_00':((1811991,81802),(1811701,81805)),
     'm10_02_00_00':(),
-    'm10_01_00_00':((1011891,81005),(1011893,81006)),
+    # Taurus entry/exit, then the Bell Gargoyle entry (11015390) and tower-door walls (both 11010001).
+    'm10_01_00_00':((1011891,81005),(1011893,81006),(1011991,81003),(1011993,81004)),
 }
 MAX_GATES=4 # bounded records per active map; GPU pool uses actual count
 PROFILE=struct.Struct('<2I5f') # local id, supported family, veil parameters
@@ -188,7 +189,7 @@ def convert(game:Path,out:Path,tex3ds:Path,cache:Path,map_name="m18_01_00_00"):
         limitations=['Supported family only: near LOD backing917, action70 veil20032 sampled twice, smoke20035; light43 omitted',
           'PICA finite two-texture product; original named shader/HDR/gamma/lighting/soft-depth parity OPEN',
           'Uniform917 backing collapsed with 1-product(1-alpha); smoke deterministic cone/linear motion and floor atlas',
-          'Unbound CP, multiplayer, Capra/Gargoyle and basement instances are source inventory only'])
+          'Unbound CP, multiplayer, Capra and basement instances are source inventory only'])
     (out/'fog-gates-manifest.json').write_text(json.dumps(report,indent=2));return report
 
 if __name__=='__main__':

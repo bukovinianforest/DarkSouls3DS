@@ -97,6 +97,7 @@ void ProjectilePool::update(CombatWorld& cw,const CollisionQuery& collision,floa
             s.distance+=length(next-s.position);s.position=next;
             if(body_contact||blocked||s.time>=s.spec.lifetime) {
                 body_hits_+=hits;if(blocked&&!body_contact)++world_hits_;
+                if(s.spec.lure<=0)noteImpact(s,blocked&&!body_contact?&wall:nullptr,s.spec.hit_bullet && (body_contact||blocked));
                 if(s.spec.lure>0) {
                     // launchConditionType 255: the child starts where the carrier ended.
                     cw.endSwing(s.swing);s.swing=-1;s.luring=true;s.time=0;++lures_;break;
@@ -149,6 +150,7 @@ void ProjectilePool::advanceChain(Shot& s,CombatWorld& cw,const CollisionQuery& 
         body_hits_+=hits;
         if((body_contact && !s.spec.penetrate) || blocked || expiring) {
             if(blocked)++world_hits_;
+            noteImpact(s,blocked?&wall:nullptr,false);
             // A link that strikes a wall or steep slope (not walkable) ends the chain there;
             // the next link would only strike the same face (port policy).
             if(s.spec.chain_count && (!blocked || (wall.surface.flags&1)))nextLink(s,blocked?&wall:nullptr);
@@ -171,6 +173,29 @@ void ProjectilePool::nextLink(Shot& s,const CollisionHit* wall) {
     p.penetrate=l.penetrate;p.source_bullet=l.id;
     p.chain=--p.chain_count?p.chain+1:nullptr;
     ++s.link;++chain_links_;
+}
+// A shot that stopped on the map (a part that is not a prop is harmless downstream), or a bomb that
+// detonated (on the map or on a body). A shot that ended on a body or in the air touches no prop.
+void ProjectilePool::noteImpact(const Shot& s,const CollisionHit* wall,bool blast) {
+    if(!wall && !blast)return;
+    if(impact_count_==kImpactCapacity){impact_first_=(impact_first_+1)%kImpactCapacity;--impact_count_;++dropped_impacts_;}
+    WorldImpact& i=impacts_[(impact_first_+impact_count_++)%kImpactCapacity];
+    i=WorldImpact{};
+    i.part=wall?wall->surface.part:WorldImpact::kNoPart;
+    i.attacker=s.attacker;
+    i.atk_param=s.spec.impact_attack?s.spec.impact_attack:s.spec.source_attack;
+    i.blast_radius=blast?s.spec.blast_radius:0;
+    i.point=wall?wall->point:s.position;
+    i.direction=s.direction;
+}
+uint32_t ProjectilePool::takeWorldImpacts(WorldImpact* out,uint32_t capacity) {
+    if(!out)return 0;
+    uint32_t n=0;
+    while(n<capacity && impact_count_) {
+        out[n++]=impacts_[impact_first_];
+        impact_first_=(impact_first_+1)%kImpactCapacity;--impact_count_;
+    }
+    return n;
 }
 uint32_t ProjectilePool::filterHits(HitEvent* hits,uint32_t count) {
     if(!count)return 0;
@@ -231,7 +256,7 @@ bool ProjectilePool::liveOwner(const CombatWorld& cw,const HitEvent& hit)const {
     const auto* shot=shotForSwing(hit.swing);
     return !shot || (hit.attacker==shot->attacker && cw.enabled(shot->attacker));
 }
-void ProjectilePool::reset(CombatWorld& cw) {for(auto& s:shots_){cw.endSwing(s.swing);s=Shot{};}collision_=nullptr;}
+void ProjectilePool::reset(CombatWorld& cw) {for(auto& s:shots_){cw.endSwing(s.swing);s=Shot{};}collision_=nullptr;impact_first_=impact_count_=0;}
 const ProjectilePool::Shot* ProjectilePool::shotForSwing(int swing)const {
     if(swing<0)return nullptr;
     for(const auto& s:shots_)if(s.swing==swing)return &s;

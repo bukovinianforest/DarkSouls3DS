@@ -10,8 +10,6 @@ constexpr TitleConfigurationPaths titleConfigurationPaths(uint64_t id,bool ident
     if(!identified)return {bundled,shared};
     if(id==0x000400000D53E100ULL)
         return {"sdmc:/3ds/n64to3ds-agent/DarkSouls3DS/renderlab/config.ini",bundled};
-    if(id==0x000400000D53D400ULL)
-        return {"sdmc:/3ds/DarkSouls3DS/titles/000400000D53D400/config.ini",bundled};
     if(id==0x000400000D53D500ULL)
         return {"sdmc:/3ds/DarkSouls3DS/titles/000400000D53D500/config.ini",bundled};
     return {shared,bundled};

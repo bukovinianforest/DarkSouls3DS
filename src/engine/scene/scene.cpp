@@ -175,6 +175,10 @@ void Scene::close() {
 #endif
     reclaim_ = nullptr;
     blobs_ = nullptr;
+    mask_runs_ = nullptr;
+    mask_cell_first_ = mask_run_order_ = nullptr;
+    mask_hidden_ = nullptr;
+    mask_run_count_ = 0;
     loaded_ = failed_ = cell_refs_ = nullptr;
     visible_ = nullptr;
     last_visible_ = nullptr;
@@ -797,8 +801,92 @@ void Scene::cancelQueued() {
     pollQueued(nullptr);
 }
 
+// Every index of the run becomes its first index value. Idempotent. False: the run does not fit
+// the batch, the blob of this LOD or its cell (nothing written).
+bool Scene::maskRun(uint8_t* blob, int lod, const dsf::BreakableRun& run) {
+    if (run.cell >= data_.cell_count || run.batch >= data_.batch_count || !run.index_count) return false;
+    const auto& b = data_.batches[run.batch];
+    if (b.lod != lod) return false;
+    if (uint64_t(run.first_index) + run.index_count > b.index_count) return false;
+    if (uint64_t(b.index_offset) + uint64_t(run.first_index + run.index_count) * 2u >
+        data_.cells[run.cell].blob_size[lod])
+        return false;
+    uint16_t* idx = reinterpret_cast<uint16_t*>(blob + b.index_offset) + run.first_index;
+    const uint16_t v = idx[0];
+    for (uint32_t i = 1; i < run.index_count; i++) idx[i] = v;
+    backend_->geometryWritten(idx, uint32_t(run.index_count) * 2u);
+    return true;
+}
+
+// The batch lies in a LOD0 or LOD1 batch range of the run's cell (a batch carries no cell of its own).
+bool Scene::runBelongsToCell(const dsf::BreakableRun& run) const {
+    const auto& c = data_.cells[run.cell];
+    const int lod = data_.batches[run.batch].lod;
+    for (uint32_t j = c.first_chunk; j < c.first_chunk + c.chunk_count; j++) {
+        const auto& ch = data_.chunks[j];
+        const uint32_t first = lod ? ch.lod1_first_batch : ch.first_batch;
+        const uint32_t count = lod ? ch.lod1_batch_count : ch.batch_count;
+        if (run.batch >= first && run.batch - first < count) return true;
+    }
+    return false;
+}
+
+bool Scene::setBreakableMask(const dsf::BreakableRun* runs, uint32_t run_count, const uint32_t* cell_first,
+                             const uint32_t* run_order, const uint8_t* hidden_bits) {
+    mask_runs_ = nullptr;  // off until everything checks out
+    mask_cell_first_ = mask_run_order_ = nullptr;
+    mask_hidden_ = nullptr;
+    mask_run_count_ = 0;
+    if (!runs && !cell_first && !run_order && !hidden_bits) return true;  // explicitly off
+    if (!runs || !cell_first || !run_order || !hidden_bits || !file_) return false;
+    for (uint32_t i = 0; i < run_count; i++) {
+        const auto& r = runs[i];
+        if (r.cell >= data_.cell_count || r.batch >= data_.batch_count || !r.index_count) return false;
+        const auto& b = data_.batches[r.batch];
+        if (b.lod > 1 || r.first_index % 3 || r.index_count % 3) return false;
+        if (uint64_t(r.first_index) + r.index_count > b.index_count) return false;
+        if (uint64_t(b.index_offset) + uint64_t(r.first_index + r.index_count) * 2u >
+            data_.cells[r.cell].blob_size[b.lod])
+            return false;
+        if (!runBelongsToCell(r)) return false;
+    }
+    if (cell_first[0] != 0 || cell_first[data_.cell_count] != run_count) return false;
+    for (uint32_t c = 0; c < data_.cell_count; c++) {
+        if (cell_first[c] > cell_first[c + 1]) return false;
+        for (uint32_t k = cell_first[c]; k < cell_first[c + 1]; k++)
+            if (run_order[k] >= run_count || runs[run_order[k]].cell != c) return false;
+    }
+    mask_runs_ = runs;
+    mask_run_count_ = run_count;
+    mask_cell_first_ = cell_first;
+    mask_run_order_ = run_order;
+    mask_hidden_ = hidden_bits;
+    return true;
+}
+
+uint32_t Scene::hideBreakable(uint32_t breakable, uint32_t first_run, uint32_t run_count) {
+    (void)breakable;  // the caller's bit is already set; commitBlob reads it for later arrivals
+    if (!mask_runs_ || !blobs_) return 0;
+    if (first_run > mask_run_count_ || run_count > mask_run_count_ - first_run) return 0;
+    uint32_t written = 0;
+    for (uint32_t i = first_run; i < first_run + run_count; i++) {
+        const auto& run = mask_runs_[i];  // validated by setBreakableMask
+        const int lod = data_.batches[run.batch].lod;
+        uint8_t* blob = blobs_[run.cell * 2 + lod];
+        if (blob && maskRun(blob, lod, run)) written++;
+    }
+    return written;
+}
+
 void Scene::commitBlob(uint32_t cell, int lod, uint8_t* blob, StreamStats* stats) {
     const auto& c = data_.cells[cell];
+    if (blob && mask_runs_) {  // before the blob is stored: no frame draws it unmasked
+        for (uint32_t k = mask_cell_first_[cell]; k < mask_cell_first_[cell + 1]; k++) {
+            const auto& run = mask_runs_[mask_run_order_[k]];
+            if (data_.batches[run.batch].lod != lod) continue;
+            if (mask_hidden_[run.breakable >> 3] & (1u << (run.breakable & 7))) maskRun(blob, lod, run);
+        }
+    }
     if (blob) {
         geometry_bytes_ += c.blob_size[lod];
         backend_->geometryEvent(ResourceOp::Ready,cell,lod,blob,c.blob_size[lod]);

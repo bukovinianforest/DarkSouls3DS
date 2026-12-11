@@ -20,10 +20,10 @@ void GameRuntime::updateUi(Frame& frame_state) {
                                                     map_.starting_treasure_pos);
         if(map_.firelink_npc_hint>=0 || map_.solaire_hint)vitals.context_hint="A: Talk";
         if(map_.merchant_hint)vitals.context_hint="A: Talk";
-        if(map_.parish_gate.hint)vitals.context_hint="A: Pull lever";
+        if(map_.parish_gate.hint || map_.parish_bell.hint)vitals.context_hint="A: Pull lever";
         if(map_.source_object_hint)vitals.context_hint="A: Kick ladder";
         if(map_.chest_loot_hint>=0)vitals.context_hint="A: Pick up item";
-        if(map_.firelink_treasure_hint>=0 || map_.burg_treasure_hint>=0)vitals.context_hint="A: Pick up item";
+        if(map_.firelink_treasure_hint>=0 || map_.burg_treasure_hint>=0 || map_.breakable_treasure_hint>=0)vitals.context_hint="A: Pick up item";
         if (recovery_hint) vitals.context_hint = "A: Retrieve bloodstain";
         if(map_.crow_nest_hint)vitals.context_hint=map_.crow_nest.busy()?"A: Get up":"A: Curl up like a ball";
         vitals.location = map_.scene.data().info->map_id;
@@ -153,6 +153,20 @@ void GameRuntime::updateUi(Frame& frame_state) {
             ds::ui::setBossBar(&hud,map_.actors.taurus_hud,"Taurus Demon",map_.actors.taurus_controller.hp(),map_.actors.taurus_controller.maxHp());
             hud.boss_trail=int32_t(std::ceil(map_.actors.taurus_health_feedback.visible()?map_.actors.taurus_health_feedback.trail():map_.actors.taurus_controller.hp()));
             hud.boss_damage=int32_t(std::ceil(map_.actors.taurus_health_feedback.damage()));
+        }
+        // Bell Gargoyles: EnableBossHealthBar per Gargoyle (slots 0 and 1, name 5350).
+        for(unsigned g=0;g<2;++g) {
+            const auto& b=map_.actors.gargoyles[g];
+            if(!b.boss.active() || !map_.actors.gargoyle_encounter.bar(g) || b.dead)continue;
+            const int32_t trail=int32_t(std::ceil(b.health.visible()?b.health.trail():b.controller.hp()));
+            const int32_t damage=int32_t(std::ceil(b.health.damage()));
+            if(g==0 || !hud.boss_visible) {
+                ds::ui::setBossBar(&hud,true,"Bell Gargoyle",b.controller.hp(),b.controller.maxHp());
+                hud.boss_trail=trail;hud.boss_damage=damage;
+            } else {
+                ds::ui::setSecondBossBar(&hud,true,"Bell Gargoyle",b.controller.hp(),b.controller.maxHp());
+                hud.boss2_trail=trail;hud.boss2_damage=damage;
+            }
         }
         ui.setHud(hud);
         frame_state.ui_update_ms += msSince(ui_t0);

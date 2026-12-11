@@ -16,6 +16,7 @@ struct ResourceItem { uint32_t goods, souls, humanity; float heal_fraction; };
 constexpr ResourceItem kResourceItems[] = {
     {400, 200, 0, 0.0f},
     {401, 400, 0, 0.0f},
+    {403, 1000, 0, 0.0f},
     {500, 0, 1, 1.0f},
     {501, 0, 2, 1.0f},
 };

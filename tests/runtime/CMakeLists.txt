@@ -316,6 +316,9 @@ target_sources(runtime_input_tests PRIVATE
     ../../src/gameplay/cutscene/cutscene_camera_diagnostic.cpp
     ../../src/gameplay/cutscene/cutscene_sound_playback.cpp
     ../../src/runtime/runtime_crow_transfer.cpp
+    ../../src/runtime/runtime_cinematic_video.cpp
+    ../../src/gameplay/cutscene/cinematic_video.cpp
+    cinematic_video_player_host.cpp
     ../../src/ui/ui_system.cpp
     ../../src/ui/ui_draw_list.cpp
     ../../src/ui/ui_input.cpp
@@ -330,6 +333,12 @@ target_sources(runtime_input_tests PRIVATE
     ../../src/ui/ui_catalog.cpp
     ../../src/ui/ui_gameplay_adapter.cpp
     ../../src/ui/ui_skin.cpp
+    # MapSession::Breakables (by value in GameRuntime): system, piles, debris cache with the host port.
+    ../../src/gameplay/props/breakable_system.cpp
+    ../../src/gameplay/props/debris_pool.cpp
+    ../../src/engine/assets/breakable_file.cpp
+    ../../src/runtime/breakable_debris_cache.cpp
+    breakable_debris_port_host.cpp
 )
 
 # M7.5 focused diagnosis: reuse the actual polling/player translation units and
@@ -364,8 +373,8 @@ list(APPEND BURG_INTEGRATED_SOURCES ${BURG_GAMEPLAY_SOURCES})
 set(BURG_RUNTIME_CPU map_loading runtime_actor_startup runtime_player_startup runtime_view runtime_combat
     runtime_interactions runtime_player runtime_progression runtime_shutdown map_session map_manager
     actor_lifecycle actor_residency actor_animation actor_combat player_critical actor_helpers hollow_integration asylum_integration
-    runtime_diagnostics maps/map_module_registry maps/asylum_module maps/burg_module maps/parish_gate
-    maps/firelink_module maps/merchant_interaction)
+    runtime_diagnostics runtime_breakables maps/map_module_registry maps/asylum_module maps/burg_module maps/parish_gate maps/bell_gargoyles maps/parish_bell
+    maps/firelink_module maps/firelink_lift maps/merchant_interaction)
 foreach(unit IN LISTS BURG_RUNTIME_CPU)
     list(APPEND BURG_INTEGRATED_SOURCES ../../src/runtime/${unit}.cpp)
 endforeach()
@@ -669,3 +678,51 @@ target_compile_options(parish_gate_runtime_tests PRIVATE -O1 -g -fno-fast-math -
     -ffunction-sections -fdata-sections -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(parish_gate_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
 target_link_libraries(parish_gate_runtime_tests PRIVATE Threads::Threads ds_lua50)
+
+# Needs the lift overlay bundle (out/lift-20261210/bundle/DarkSouls3DS) as its argument.
+add_executable(firelink_lift_runtime_tests test_firelink_lift_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(firelink_lift_runtime_tests PRIVATE fake_3ds ../../src)
+target_compile_definitions(firelink_lift_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
+target_compile_options(firelink_lift_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(firelink_lift_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(firelink_lift_runtime_tests PRIVATE Threads::Threads ds_lua50)
+
+add_executable(bell_gargoyle_runtime_tests test_bell_gargoyle_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(bell_gargoyle_runtime_tests PRIVATE fake_3ds ../../src)
+target_compile_definitions(bell_gargoyle_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
+target_compile_options(bell_gargoyle_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(bell_gargoyle_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(bell_gargoyle_runtime_tests PRIVATE Threads::Threads ds_lua50)
+
+# Debris model cache: selection, LRU, 256 KiB budget, pinning, block validation (host port stand-in).
+add_executable(breakables_runtime_tests test_breakables_runtime.cpp breakable_debris_port_host.cpp
+    ../../src/runtime/breakable_debris_cache.cpp
+    ../../src/gameplay/props/breakable_system.cpp ../../src/gameplay/props/debris_pool.cpp
+    ../../src/engine/assets/breakable_file.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp
+    ../../src/engine/anim/character.cpp ../../src/engine/anim/animation.cpp ../../src/engine/anim/pose.cpp)
+target_include_directories(breakables_runtime_tests PRIVATE fake_3ds ../../src)
+target_compile_options(breakables_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(breakables_runtime_tests PRIVATE -fsanitize=address,undefined)
+
+# Breakable props in the complete CPU runtime (Burg): roll break, saved break on reload, camera probe.
+# Needs a bundle with maps/m10_01_00_00/breakables.dbk; prints SKIP without one.
+add_executable(breakables_world_tests test_breakables_world.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(breakables_world_tests PRIVATE fake_3ds ../../src)
+target_compile_definitions(breakables_world_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
+target_compile_options(breakables_world_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(breakables_world_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(breakables_world_tests PRIVATE Threads::Threads ds_lua50)
+add_executable(firelink_lift_machine_tests test_firelink_lift_machine.cpp
+    ../../src/gameplay/progression/firelink_lift.cpp)
+target_include_directories(firelink_lift_machine_tests PRIVATE ../../src)
+target_compile_options(firelink_lift_machine_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(firelink_lift_machine_tests PRIVATE -fsanitize=address,undefined)

@@ -74,6 +74,9 @@ public:
     CameraMode mode() const { return mode_; }
     bool recentering() const { return recenter_; }
 
+    // The followed character was carried by `delta` (a moving platform): move the eye and the focus with it
+    // so the follow smoothing sees no jump. Non-finite input is ignored.
+    void translate(const Vec3& delta);
     Vec3 position() const { return pos_; }
     float yaw() const { return yaw_; }        // view
     float pitch() const { return pitch_; }

@@ -54,8 +54,6 @@ int main() {
     CHECK(!std::strcmp(c.ui_style,"adapted"));
     CHECK(c.game && c.ui && c.title_screen && c.original_ai && c.sound && c.chars);
     CHECK(c.async && c.crc && c.anim_lod && c.chunk_major && c.fps==30);
-    CHECK(c.render_style.style==ds::RenderStyle::Standard && !c.render_style.resolve().enabled());
-    CHECK(!c.render_style.errors && !c.render_style.resolve().screenDither());
     CHECK(c.return_title==UINT64_C(0x000400000A6E7000));
     CHECK(!c.shutdown_run_id[0] && !c.has_start && !ds::app::allowFreeCameraToggle(c));
     CHECK(!c.camera_debug && !c.combat_log && !c.combat_pressure && !c.csv && !c.csv_capture_lock);

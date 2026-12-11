@@ -18,7 +18,6 @@ from ..profiles import PROFILES
 from ..validate import validate_character_bytes
 from .critical_resources import append_motions
 from .player_equipment_resources import replace_geometry
-from ..psx_textures import decode_mip0, quantize, preserve_alpha
 from ..ui import ui_extract as UX
 from ..ui.ui_append import append_subset
 from ..ui import ui_convert as UC
@@ -46,26 +45,6 @@ def merge(base_bytes, fresh_bytes):
             writer.add_section(tag, *((F.CHAR_INFO.pack(*info), 1) if tag == 'INFO' else after.section(tag)))
         merged = writer.build()
     return merged
-
-
-def psx_companions(texture, folder, tex, records, rel):
-    """The bundle's texture-space colour variants for a new diffuse texture (psx_textures)."""
-    image, header = decode_mip0(texture.read_bytes())
-    for depth, dither in ((15, True), (15, False), (12, True), (12, False)):
-        variant = f'psx{depth}' + ('d' if dither else '')
-        if not (folder / variant).is_dir():
-            continue
-        key = hashlib.sha256(texture.read_bytes() + f'psx-v1-{depth}-{dither}'.encode()).hexdigest()
-        job = T.TextureJob(texture.stem, F.TEX_DIFFUSE, header['width'], header['height'],
-                           header['format'] == F.GPU_ETC1A4, header['mip_levels'] > 1, 'medium',
-                           quantize(image, depth, dither), key)
-        tex.convert_all([job], folder / variant)
-        out = folder / variant / texture.name
-        out.write_bytes(preserve_alpha(texture.read_bytes(), out.read_bytes()))
-        if decode_mip0(out.read_bytes())[1] != header:
-            raise ValueError(f'companion metadata differs: {out}')
-        records.append({'input': rel, 'variant': variant, 'source_sha256': hashlib.sha256(texture.read_bytes()).hexdigest(),
-                        'output_sha256': hashlib.sha256(out.read_bytes()).hexdigest(), 'bytes': out.stat().st_size})
 
 
 def append_icon(game, skin):
@@ -99,8 +78,6 @@ def assemble(game, base, out, tex3ds):
         fresh[hair] = dest
     stage = out / 'staging'
     shutil.copytree(base, stage)
-    manifest_path = stage / 'psx-manifest.json'
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else None
     for folder in sorted(stage.glob('maps/*/chars/c0000')):
         for hair in (0, 1):
             file = folder / ('c0000_h1.dsa' if hair else 'c0000.dsa')
@@ -116,11 +93,6 @@ def assemble(game, base, out, tex3ds):
                         raise ValueError('existing texture changed: ' + str(dest))
                     continue
                 shutil.copy2(texture, dest)
-                if manifest is not None:
-                    psx_companions(dest, folder, tex, manifest['records'], str(dest.relative_to(stage)))
-    if manifest is not None:
-        manifest['records'].sort(key=lambda r: (r['input'], r['variant']))
-        manifest_path.write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
     icon = append_icon(game, stage / 'ui' / 'ui_original.dsu')
     (out / 'ui-icon.json').write_text(json.dumps(icon, indent=2))
     rows, delta = [], []

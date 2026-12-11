@@ -19,6 +19,9 @@ set(APP_DESCRIPTION "Dark Souls 3DS")
 set(APP_AUTHOR "DarkSouls3DS project")
 set(DS_APP_ICON "${CTR_DEFAULT_ICON}" CACHE FILEPATH "HOME Menu icon PNG (owner-extracted original art stays local)")
 option(DS_RENDER_DIAGNOSTICS "Compile optional renderer diagnostic overrides into the game" OFF)
+# Empty: the production 30 MiB linear heap (src/main.cpp). The Azahar pre-render build sets it for its
+# 96 MB app mode; never used for a console package.
+set(DS_LINEAR_HEAP_MB "" CACHE STRING "Linear heap MiB of a pre-render build (empty: 30)")
 
 set(DS_RUNTIME_SOURCES
     src/app/app_config.cpp
@@ -44,7 +47,12 @@ set(DS_RUNTIME_SOURCES
     src/runtime/runtime_audio.cpp
     src/runtime/runtime_cinematic.cpp
     src/runtime/runtime_crow_transfer.cpp
+    src/runtime/runtime_cinematic_video.cpp
+    src/runtime/cinematic_video_player_3ds.cpp
+    src/runtime/breakable_debris_cache.cpp
+    src/runtime/breakable_debris_port_3ds.cpp
     src/runtime/runtime_combat.cpp
+    src/runtime/runtime_breakables.cpp
     src/runtime/runtime_development_input.cpp
     src/runtime/runtime_diagnostics.cpp
     src/runtime/runtime_frame_diagnostics.cpp
@@ -69,13 +77,17 @@ set(DS_RUNTIME_SOURCES
     src/runtime/maps/asylum_module.cpp
     src/runtime/maps/burg_module.cpp
     src/runtime/maps/parish_gate.cpp
+    src/runtime/maps/bell_gargoyles.cpp
+    src/runtime/maps/parish_bell.cpp
     src/runtime/maps/firelink_module.cpp
+    src/runtime/maps/firelink_lift.cpp
     src/runtime/maps/merchant_interaction.cpp
 )
 
 add_executable(DarkSouls3DS
     src/main.cpp
     src/engine/platform/linear_memory_observer_3ds.cpp
+    src/engine/platform/slot_reader_3ds.cpp
     src/engine/renderer/citro3d_queue_3ds.cpp
     src/engine/renderer/citro3d_uniforms_3ds.cpp
     src/engine/renderer/citro3d_fast_draw_3ds.cpp
@@ -83,6 +95,7 @@ add_executable(DarkSouls3DS
     src/engine/anim/animation.cpp
     src/engine/anim/character.cpp
     src/engine/anim/pose.cpp
+    src/engine/assets/breakable_file.cpp
     src/engine/assets/scene_file.cpp
     src/engine/audio/ambience_system.cpp
     src/engine/audio/audio_system.cpp
@@ -96,6 +109,9 @@ add_executable(DarkSouls3DS
     src/gameplay/cutscene/cutscene_sound_playback.cpp
     src/gameplay/cutscene/remo_actor_playback.cpp
     src/gameplay/cutscene/crow_transfer.cpp
+    src/gameplay/cutscene/cinematic_video.cpp
+    src/gameplay/props/breakable_system.cpp
+    src/gameplay/props/debris_pool.cpp
     src/gameplay/progression/progression_state.cpp
     src/gameplay/progression/save_location.cpp
     src/gameplay/progression/save_queue.cpp
@@ -103,6 +119,7 @@ add_executable(DarkSouls3DS
     src/gameplay/progression/asylum_events.cpp
     src/gameplay/progression/oscar_controller.cpp
     src/gameplay/progression/oscar_dialogue.cpp
+    src/gameplay/progression/firelink_lift.cpp
     src/gameplay/boss/asylum_demon_controller.cpp
     src/gameplay/boss/asylum_demon_runtime.cpp
     src/engine/collision/collision_query.cpp
@@ -204,22 +221,6 @@ ctr_add_shader_library(skinned_shader shaders/skinned.v.pica)
 ctr_add_shader_library(surface_shader shaders/surface.v.pica)
 ctr_add_shader_library(screen_dither_shader shaders/screen_dither.v.pica)
 dkp_add_embedded_binary_library(screen_dither_shader_lib screen_dither_shader)
-# Variants are generated from the canonical shaders, avoiding a second skinning implementation.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-foreach(kind world skinned)
-    set(extra_args)
-    if(kind STREQUAL "skinned")
-        set(extra_args --skinned)
-    endif()
-    set(generated_shader "${CMAKE_CURRENT_BINARY_DIR}/psx/${kind}_psx.v.pica")
-    add_custom_command(OUTPUT "${generated_shader}"
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/rendercheck/make_psx_shader.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${kind}.v.pica" "${generated_shader}" ${extra_args}
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${kind}.v.pica"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/rendercheck/make_psx_shader.py")
-    ctr_add_shader_library(${kind}_psx_shader "${generated_shader}")
-    dkp_add_embedded_binary_library(${kind}_psx_shader_lib ${kind}_psx_shader)
-endforeach()
 
 dkp_add_embedded_binary_library(world_shader_lib world_shader)
 dkp_add_embedded_binary_library(skinned_shader_lib skinned_shader)
@@ -232,8 +233,11 @@ if(NOT DS_CITRO3D_LIBRARY OR NOT DS_CITRO3D_UNIFORM_HEADER)
 endif()
 include(cmake/VerifyCitro3DUniformABI.cmake)
 ds_verify_citro3d_uniform_abi("${DS_CITRO3D_LIBRARY}" "${DS_CITRO3D_UNIFORM_HEADER}")
-target_link_libraries(DarkSouls3DS PRIVATE world_shader_lib skinned_shader_lib world_psx_shader_lib skinned_psx_shader_lib surface_shader_lib screen_dither_shader_lib citro2d "${DS_CITRO3D_LIBRARY}" ds_lua50)
+target_link_libraries(DarkSouls3DS PRIVATE world_shader_lib skinned_shader_lib surface_shader_lib screen_dither_shader_lib citro2d "${DS_CITRO3D_LIBRARY}" ds_lua50)
 target_compile_definitions(DarkSouls3DS PRIVATE DS_RENDER_DIAGNOSTICS=$<BOOL:${DS_RENDER_DIAGNOSTICS}>)
+if(DS_LINEAR_HEAP_MB)
+    target_compile_definitions(DarkSouls3DS PRIVATE DS_LINEAR_HEAP_MB=${DS_LINEAR_HEAP_MB})
+endif()
 target_compile_definitions(DarkSouls3DS PRIVATE DS_LINEAR_OBSERVER=1)
 target_link_options(DarkSouls3DS PRIVATE -Wl,--wrap=linearAlloc,--wrap=linearMemAlign,--wrap=linearFree,--wrap=malloc,--wrap=GX_BindQueue,--wrap=C3D_UpdateUniforms)
 set_source_files_properties(${DS_UI_SOURCES} PROPERTIES COMPILE_OPTIONS "-fno-fast-math")
@@ -274,7 +278,7 @@ if(DS_UI_DEMO)
     target_compile_options(DualScreenUIDemo PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -fno-rtti -fno-exceptions
                            -ffast-math)
     target_include_directories(DualScreenUIDemo PRIVATE src)
-    target_link_libraries(DualScreenUIDemo PRIVATE world_shader_lib skinned_shader_lib world_psx_shader_lib skinned_psx_shader_lib screen_dither_shader_lib citro2d citro3d)
+    target_link_libraries(DualScreenUIDemo PRIVATE world_shader_lib skinned_shader_lib screen_dither_shader_lib citro2d citro3d)
     set_source_files_properties(${DS_UI_SOURCES} src/ui/demo/ui_demo_3ds.cpp src/ui/demo/ui_demo_data.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-fast-math")
     ctr_generate_smdh(DualScreenUIDemo.smdh
@@ -317,7 +321,7 @@ if(DS_LIGHTING_PREVIEW)
                            -ffast-math)
     target_include_directories(LightingPreview PRIVATE src)
     target_compile_definitions(LightingPreview PRIVATE DS_RENDER_DIAGNOSTICS=1)
-    target_link_libraries(LightingPreview PRIVATE world_shader_lib skinned_shader_lib world_psx_shader_lib skinned_psx_shader_lib surface_shader_lib screen_dither_shader_lib citro3d)
+    target_link_libraries(LightingPreview PRIVATE world_shader_lib skinned_shader_lib surface_shader_lib screen_dither_shader_lib citro3d)
     ctr_generate_smdh(LightingPreview.smdh
         NAME "Lighting preview"
         DESCRIPTION "DarkSouls3DS source lighting before/after"
@@ -338,6 +342,7 @@ set_source_files_properties(src/main.cpp src/gameplay/core/world_collision.cpp
     src/gameplay/progression/asylum_events.cpp
     src/gameplay/progression/oscar_controller.cpp
     src/gameplay/progression/oscar_dialogue.cpp
+    src/gameplay/progression/firelink_lift.cpp
     src/gameplay/boss/asylum_demon_controller.cpp
     src/gameplay/boss/asylum_demon_runtime.cpp
     src/gameplay/character/character_controller.cpp src/gameplay/combat/npc_attack.cpp

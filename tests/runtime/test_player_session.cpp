@@ -44,6 +44,12 @@ int main(){
     CharacterController::ActionClip action;action.clip_id=123;action.duration=2;
     CHECK(p.startAction(action,p.position(),0));CHECK(!session.canTravel());
     CHECK(!session.place({8,0,8},0,mapB));CHECK(p.health()==hp && p.stamina()==sp);
+    CHECK(!session.place({8,0,8},0,mapB,false) && p.state()==CharacterState::Acting);
+    // end_action: the lift doorway seam hands over mid-action; the action ends, resources stay.
+    CHECK(session.place({8,0,8},0,mapB,true));CHECK(p.state()==CharacterState::Idle && p.grounded());
+    CHECK(p.position().x==8 && p.position().z==8);
+    CHECK(p.health()==hp && p.stamina()==sp && p.staminaCarry()==carry && p.poise()==poise);
+    CHECK(session.canTravel());
     p.damage(1000);CHECK(!session.canTravel());CHECK(!session.place({},0,mapB));CHECK(p.health()==0);
     session.requestRespawn();mapB.ready=false;
     CHECK(!session.place({},0,mapB));CHECK(p.health()==0);

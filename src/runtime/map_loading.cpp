@@ -50,15 +50,14 @@ bool GameRuntime::loadScene() {
     map_.rset.zfar = cfg.draw_distance + 20.0f;
     map_.rset.fog_far = cfg.draw_distance;
     map_.rset.fog_near = cfg.draw_distance * 0.3f;
-    // Full keeps the foreground clear; PSX retains its existing source/style path.
+    // The distance profile keeps the foreground clear.
     // Atmospheric fog is independent of interactive fog gates and progression.
-    const bool full = !renderer.style().enabled();
-    map_.rset.fog = !full || cfg.atmospheric_fog;
-    map_.rset.distance_fog = full;
-    map_.rset.fog_depth = full && cfg.atmospheric_fog ? FogDepthMode::Linear : FogDepthMode::Perspective;
+    map_.rset.fog = cfg.atmospheric_fog;
+    map_.rset.distance_fog = true;
+    map_.rset.fog_depth = cfg.atmospheric_fog ? FogDepthMode::Linear : FogDepthMode::Perspective;
     // World pieces and characters appear by distance from the camera, fog thickens by view depth:
     // the wall is complete where a screen corner reaches the draw distance.
-    map_.rset.fog_wall = full && cfg.atmospheric_fog && cfg.fog_wall;
+    map_.rset.fog_wall = cfg.atmospheric_fog && cfg.fog_wall;
     if (map_.rset.fog_wall) map_.rset.fog_far = cfg.draw_distance * fogEdgeDepthFactor(cfg.fov, 400.0f / 240.0f);
     if (!renderer.bindScene(&map_.scene.data(), map_.tex_dir, map_.rset)) {
         fatalScreen(&renderer, true, cfg, "Out of memory while preparing textures.", "");
@@ -68,17 +67,10 @@ bool GameRuntime::loadScene() {
     renderer.textures().setTrilinear(cfg.texture_trilinear);
     renderer.textures().setCharacterVram(cfg.character_vram);
     logf("render textures: trilinear=%u character_vram=%u",unsigned(cfg.texture_trilinear),unsigned(cfg.character_vram));
-    logf("render style=%u snap=%.2f nearest=%u texture_variant=%s config_errors=%u",unsigned(renderer.style().style),renderer.style().snap_pixels,unsigned(renderer.style().nearest),renderer.style().textureVariant(),cfg.render_style.errors);
     logf("atmospheric fog=%u distance_profile=%u linear_depth=%u fog_range=%.1f m draw=%.1f m opaque_tail=%u fog_wall=%u",
          unsigned(map_.rset.fog),unsigned(map_.rset.distance_fog),unsigned(map_.rset.fog_depth==FogDepthMode::Linear),
          map_.rset.fog_far,cfg.draw_distance,unsigned(map_.rset.fog && (!map_.rset.distance_fog || map_.rset.fog_wall)),
          unsigned(map_.rset.fog_wall));
-    logf("PSX settings snap=%u color_depth=%d dither=%u fog=%u strength=%.2f affine_uv=0",
-         unsigned(renderer.style().snap),renderer.style().color_depth,unsigned(renderer.style().dither),
-         unsigned(renderer.style().fog),renderer.style().fog_strength);
-    logf("PSX screen dither=%u matrix=4x4 output=%s extra_world_vram=%u",
-         unsigned(renderer.style().screenDither()),renderer.style().screenDither() ? "RGB555" : "unchanged",
-         renderer.style().screenDither() ? ds::ScreenDither::kVramBytes : 0);
     if (cfg.submit_split > 0) {
         const bool early = renderer.setSubmitSplit(uint32_t(cfg.submit_split));
         logf("render submit split: every %d opaque world draws, at most %u splits, early GPU start=%s",
@@ -241,6 +233,7 @@ bool GameRuntime::loadScene() {
             logf("navmesh: none");
         }
     }
+    loadBreakables();  // needs the scene and the collision; before preloadMap (debris reserve)
 
     return true;
 }

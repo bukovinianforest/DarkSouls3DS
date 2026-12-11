@@ -156,6 +156,34 @@ def test_bvh_builds_and_validates(fixture_dir):
     assert stats["nodes"] <= r["stats"]["nodes"]
 
 
+@pytest.mark.parametrize("count", [5, 37, 129, 1000])
+def test_bvh_leaves_are_full(tmp_path, count):
+    """Leaf-aligned split: ceil(n / leaf) leaves, all full but the last, so 2 * leaves - 1 nodes (a median split
+    gives about twice the nodes past a power of two: 761 KiB more on the Burg)."""
+    import numpy as np
+    from dsconv import collision as C
+    coll = C.CollisionData()
+    xs = np.arange(count, dtype=np.float32) * 0.5  # a strip of floor quads' halves along x, one triangle each
+    coll.vertices = np.stack([np.stack([xs, np.zeros(count), np.zeros(count)], 1),
+                              np.stack([xs + 0.4, np.zeros(count), np.zeros(count)], 1),
+                              np.stack([xs, np.zeros(count), np.full(count, 0.4)], 1)], 1).reshape(-1, 3).astype(np.float32)
+    coll.triangles = np.arange(3 * count, dtype=np.uint32).reshape(-1, 3)[:, [0, 2, 1]]
+    coll.tri_part = np.zeros(count, np.uint16)
+    coll.tri_material = np.zeros(count, np.uint8)
+    coll.tri_flags = np.ones(count, np.uint8)
+    coll.parts = [C.CollisionPart("h0000B0", [1, 0, 0, 0], [0] * 4, 10, coll.vertices.min(0), coll.vertices.max(0))]
+    C.write_collision(coll, {10: 0}, tmp_path / "collision.dsc")
+    dsc = (tmp_path / "collision.dsc").read_bytes()
+    for leaf in (4, 8):
+        blob, stats = build_bvh(dsc, leaf_size=leaf)
+        assert validate_bvh_bytes(blob, dsc)["errors"] == []
+        leaves = -(-count // leaf)
+        assert stats["nodes"] == 2 * leaves - 1, (leaf, stats)
+        c = F.read_container(blob, F.BVH_MAGIC, F.BVH_VERSION)
+        sizes = [(n[6] >> 24) & 0x7f for n in c.section("BVHN", F.BVH_NODE) if n[6] & F.BVH_LEAF_BIT]
+        assert sum(sizes) == count and sum(s != leaf for s in sizes) <= 1, sizes
+
+
 def test_bvh_mismatch_and_corruption_are_reported(fixture_dir):
     dsc = (fixture_dir / "collision.dsc").read_bytes()
     bvh = (fixture_dir / "collision.bvh").read_bytes()

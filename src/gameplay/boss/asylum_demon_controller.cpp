@@ -249,10 +249,10 @@ AsylumDemonCommand AsylumDemonController::update(const AsylumDemonInput& in) {
         plan_=response; combo_index_=0;source_goal_time_=0;attack_hit_=false;
         out.interrupt=reason;
         out.source_act=plan_.act;
-        if (plan_.clips[0]==boss_source::kStepClip) {
+        if (plan_.clips[0]==boss_source::kStepClip || (plan_.original && plan_.kind==AsylumSourceAction::Step)) {
             enter(AsylumDemonState::BackStepping);
             out.source_goal=plan_.source_goals[0];
-            out.play_clip=true; out.clip_id=boss_source::kStepClip;
+            out.play_clip=true; out.clip_id=plan_.clips[0];
             return out;
         }
         enter(AsylumDemonState::Idle);
@@ -261,7 +261,7 @@ AsylumDemonCommand AsylumDemonController::update(const AsylumDemonInput& in) {
     if(expireSourceAttack(in,out))return out;
     if (state_==AsylumDemonState::BackStepping) {
         const float deadline=plan_.original?plan_.seconds:boss_source::kStepTimeout;
-        const bool finished=in.clip_id==701&&in.clip_finished;
+        const bool finished=in.clip_id==(plan_.clips[0]?plan_.clips[0]:701u)&&in.clip_finished;
         if (!finished && (deadline<0 || timer_<deadline) && !in.movement_blocked) return out;
         const bool source=plan_.original;
         finishSourceGoal(out,finished?AsylumGoalEvent::Completed:
@@ -368,7 +368,7 @@ AsylumDemonCommand AsylumDemonController::update(const AsylumDemonInput& in) {
             enter(AsylumDemonState::SideStepping);out.play_clip=true;out.clip_id=side_clip_;out.loop=true;return out;
         }
         if(plan_.kind==AsylumSourceAction::Step) {
-            enter(AsylumDemonState::BackStepping);out.play_clip=true;out.clip_id=701;return out;
+            enter(AsylumDemonState::BackStepping);out.play_clip=true;out.clip_id=plan_.clips[0];return out;
         }
         const bool continuing=state_==AsylumDemonState::SourceAction;
         if(!continuing)enter(AsylumDemonState::SourceAction);

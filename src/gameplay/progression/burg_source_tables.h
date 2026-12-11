@@ -4,6 +4,8 @@
 namespace ds::gameplay::burg_source {
 constexpr uint32_t kEntrySpawn=1012960, kBonfire=1011962, kBonfireFlag=11010976, kCheckpoint=1012962;
 constexpr float kBonfirePosition[3]={3.20000005f,-9.52000046f,61.20000076f};
+constexpr uint32_t kParishBonfire=1011964, kParishBonfireFlag=11010960, kParishCheckpoint=1012964;
+constexpr float kParishBonfirePosition[3]={87.90000153f,15.50000000f,-107.50000000f};
 struct FallPart { const char* name; uint8_t hit_filter; uint32_t disable_flag; };
 constexpr FallPart kFallParts[]={
 {"h7000B1",13,0},

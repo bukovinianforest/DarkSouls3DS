@@ -13,11 +13,11 @@ bool loadConfigFile(const char* path, Config* cfg) {
     while (fgets(line, sizeof(line), f)) {
         char key[32], val[150];
         if (line[0] == '#' || sscanf(line, " %31[^= ] = %149s", key, val) != 2) continue;
-        if(cfg->render_style.option(key,val))continue;
         if (!strcmp(key,"renderlab")) {cfg->renderlab=!strcmp(val,"1");continue;}
         if (!strcmp(key,"render_asset_id")) {if(strlen(val)<sizeof(cfg->render_asset_id))snprintf(cfg->render_asset_id,sizeof(cfg->render_asset_id),"%s",val);continue;}
         if (!strcmp(key,"render_preset")) {if(strlen(val)<sizeof(cfg->render_preset))snprintf(cfg->render_preset,sizeof(cfg->render_preset),"%s",val);continue;}
         if (!strcmp(key,"renderlab_root")) {if(strlen(val)<sizeof(cfg->renderlab_root))snprintf(cfg->renderlab_root,sizeof(cfg->renderlab_root),"%s",val);continue;}
+        if (!strcmp(key,"prerender_root")) {if(strlen(val)<sizeof(cfg->prerender_root))snprintf(cfg->prerender_root,sizeof(cfg->prerender_root),"%s",val);continue;}
         if (!strcmp(key, "map")) snprintf(cfg->map, sizeof(cfg->map), "%.15s", val);
         else if (!strcmp(key, "player")) snprintf(cfg->player, sizeof(cfg->player), "%.15s", val);
         else if (!strcmp(key, "data_root")) snprintf(cfg->data_root, sizeof(cfg->data_root), "%.95s", val);
@@ -85,6 +85,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
         else if (!strcmp(key, "dev_route_resume")) cfg->dev_route_resume = atoi(val);
         else if (!strcmp(key, "dev_firelink_input")) cfg->dev_firelink_input = atoi(val);
         else if (!strcmp(key, "dev_crow_input")) cfg->dev_crow_input = atoi(val);
+        else if (!strcmp(key, "dev_prerender")) cfg->dev_prerender = atoi(val);
         else if (!strcmp(key, "dev_route_autoplay")) cfg->dev_route_autoplay = atoi(val) != 0;
         else if (!strcmp(key, "dev_boss_arena")) cfg->dev_boss_arena = atoi(val) != 0;
         else if (!strcmp(key, "boss_damage_scale")) cfg->boss_damage_scale = float(atof(val));
@@ -148,7 +149,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
     return true;
 }
 
-// Standalone Full/PSX titles use their own override and bundled configuration. The hardware
+// Standalone titles use their own override and bundled configuration. The hardware
 // runner's shared SD override remains unchanged for luna/opus/production and ordinary 3DSX use.
 void loadConfig(Config* cfg) {
     u64 title=0;

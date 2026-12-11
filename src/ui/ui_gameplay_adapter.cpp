@@ -5,6 +5,7 @@
 #include "gameplay/combat/equipment_source_tables.h"
 #include "gameplay/combat/equipment_combat.h"
 #include "gameplay/progression/bonfire_source_tables.h"
+#include "engine/core/finite.h"
 
 #include <cmath>
 #include <cstring>
@@ -288,6 +289,13 @@ void setBossBar(HudState* hud, bool visible, const char* name, float hp, float h
     copy(hud->boss_name, sizeof(hud->boss_name), name);
     hud->boss_hp_max = int32_t(std::ceil(hp_max));
     hud->boss_hp = int32_t(std::ceil((hp < 0 ? 0 : (hp > hp_max ? hp_max : hp)) - 1e-3f));
+}
+void setSecondBossBar(HudState* hud, bool visible, const char* name, float hp, float hp_max) {
+    hud->boss2_visible = visible && ds::isFinite(hp) && ds::isFinite(hp_max) && hp_max > 0.0f;
+    if (!hud->boss2_visible) return;
+    copy(hud->boss2_name, sizeof(hud->boss2_name), name);
+    hud->boss2_hp_max = int32_t(std::ceil(hp_max));
+    hud->boss2_hp = int32_t(std::ceil((hp < 0 ? 0 : (hp > hp_max ? hp_max : hp)) - 1e-3f));
 }
 
 }  // namespace ds::ui

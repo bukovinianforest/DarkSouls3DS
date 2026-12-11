@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 import zlib
 
-from .. import animated_objects as objects, character, formats as F, textures
+from .. import animated_objects as objects, bvh_sweep, character, formats as F, textures
 from ..gamedir import detect_game, find_map_sources
 from ..gameparam import scan_gameparam
 from ..pipeline import _draw_groups
@@ -43,17 +43,18 @@ def seal(data, container):
     return bytes(data)
 
 
-def replace_static_draws(data):
+def replace_static_draws(data, targets=OBJECTS):
+    """Zero the static draws of `targets` ({MSB part name: entity id}) in a scene.dsm."""
     scene = F.read_container(data, F.SCENE_MAGIC, F.SCENE_VERSION)
     parts = scene.section('PART', F.PART)
     out = bytearray(data)
-    hits = {name: 0 for name in OBJECTS}
+    hits = {name: 0 for name in targets}
     for i, chunk in enumerate(scene.section('CHNK', F.CHUNK)):
         part = parts[chunk[19]]
         name = part[0].split(b'\0')[0].decode()
         if name not in hits:
             continue
-        if part[-1] != OBJECTS[name] or chunk[20] != F.CAT_OBJECT:
+        if part[-1] != targets[name] or chunk[20] != F.CAT_OBJECT:
             raise ValueError(f'wrong static object {name}')
         hits[name] += 1
         fields = list(chunk)
@@ -62,47 +63,27 @@ def replace_static_draws(data):
             fields[field] = 0
         F.CHUNK.pack_into(out, scene.sections['CHNK'][0] + i * F.CHUNK.size, *fields)
     if not all(hits.values()):
-        raise ValueError(f'missing static gate or lever in map: {hits}')
+        raise ValueError(f'missing static object in map: {hits}')
     return seal(out, scene)
 
 
 def sweep_gate_bvh(collision, data, minimum, maximum):
     """Enlarge the existing leaf and ancestor boxes for the gate's downward travel."""
-    coll = F.read_collision(collision)
-    bvh = F.read_container(data, F.BVH_MAGIC, F.BVH_VERSION)
-    header, = bvh.section('BVHH', F.BVH_HEADER)
-    if header[8] != struct.unpack_from('<I', collision, 24)[0]:
-        raise ValueError('BVH does not belong to input collision')
-    part, = [i for i, p in enumerate(coll.section('CPRT', F.COLL_PART)) if p[0].rstrip(b'\0') == b'o1201_1000']
-    affected = {i for i, tr in enumerate(coll.section('CTRI', F.COLL_TRIANGLE)) if tr[3] == part}
-    if not affected:
-        raise ValueError('no gate collision triangles')
-    indices = [v for (v,) in bvh.section('BVHT', struct.Struct('<I'))]
-    nodes = [list(node) for node in bvh.section('BVHN', F.BVH_NODE)]
-    out = bytearray(data)
-    import math
-    down = math.ceil(-minimum / header[4]) + 1
-    up = math.ceil(maximum / header[4]) + 1
-    for i in range(len(nodes)-1, -1, -1):
-        row = nodes[i]
-        link = row[6]
-        if link & F.BVH_LEAF_BIT:
-            first, count = link & 0xffffff, (link >> 24) & 0x7f
-            if not affected.intersection(indices[first:first+count]):
-                continue
-            row[1] -= down
-            row[4] += up
-            if row[1] < 0 or row[4] > 65535:
-                raise ValueError('gate motion below BVH quantization range')
-        else:
-            lower = min(nodes[i+1][1], nodes[link][1])
-            upper = max(nodes[i+1][4], nodes[link][4])
-            if row[1] <= lower and row[4] >= upper:
-                continue
-            row[1] = min(lower, row[1])
-            row[4] = max(upper, row[4])
-        F.BVH_NODE.pack_into(out, bvh.sections['BVHN'][0] + i * F.BVH_NODE.size, *row)
-    return seal(out, bvh)
+    return bvh_sweep.sweep_parts(collision, data, {b'o1201_1000': (minimum, maximum)})
+
+
+GATE_TRAVEL = 5.0   # export() verifies the lowering clip moves the gate by this much (+-0.001)
+
+
+def gate_stroke(dsa: bytes, travel: float = GATE_TRAVEL) -> tuple:
+    """(lowest, highest) height offsets of the gate mesh over every frame of every clip of an o1201.dsa."""
+    gate = F.read_character(dsa)
+    keys = gate.section('KEYS', F.ANIM_KEY)
+    heights = []
+    for clip in gate.section('ANIM', F.CHAR_ANIM):
+        first = clip[6] // F.ANIM_KEY.size
+        heights.extend(keys[first + 2*f + 1][5] * clip[5] - travel for f in range(clip[1]))
+    return min(heights), max(heights)
 
 
 def export(game, parent_map, output, cache, tex3ds):
@@ -153,14 +134,9 @@ def export(game, parent_map, output, cache, tex3ds):
         if report['errors'] or result.stats['skipped_meshes']:
             raise ValueError(f'{model}: {report["errors"]} {result.stats["skipped_meshes"]}')
     (output / 'scene.dsm').write_bytes(replace_static_draws((parent_map / 'scene.dsm').read_bytes()))
-    gate = F.read_character((output / 'objs/o1201/o1201.dsa').read_bytes())
-    keys = gate.section('KEYS', F.ANIM_KEY)
-    heights = []
-    for clip in gate.section('ANIM', F.CHAR_ANIM):
-        first = clip[6] // F.ANIM_KEY.size
-        heights.extend(keys[first + 2*f + 1][5] * clip[5] - travel for f in range(clip[1]))
+    low, high = gate_stroke((output / 'objs/o1201/o1201.dsa').read_bytes(), travel)
     swept = sweep_gate_bvh((parent_map / 'collision.dsc').read_bytes(), (parent_map / 'collision.bvh').read_bytes(),
-                           min(heights), max(heights))
+                           low, high)
     (output / 'collision.bvh').write_bytes(swept)
     return [{'path': str(p.relative_to(output)), 'bytes': p.stat().st_size,
              'sha256': hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted(output.rglob('*')) if p.is_file()]

@@ -679,9 +679,15 @@ void test_real_map_phases(const std::string& real, const CollisionData& c, const
         return;
     }
     // the converter (Python) and the test builder (C++) produce the same bytes
-    std::vector<uint8_t> mine = coltest::buildBvhFile(c, reinterpret_cast<const dsf::FileHeader*>(c.data)->meta_crc32,
-                                                      bvh.header->leaf_size);
-    CCHECK(mine.size() == bvh.size && memcmp(mine.data(), bvh.data, bvh.size) == 0);
+    const uint32_t meta_crc = reinterpret_cast<const dsf::FileHeader*>(c.data)->meta_crc32;
+    std::vector<uint8_t> mine = coltest::buildBvhFile(c, meta_crc, bvh.header->leaf_size);
+    bool same = mine.size() == bvh.size && memcmp(mine.data(), bvh.data, bvh.size) == 0;
+    if (!same) {  // a bundle converted before the leaf-aligned split
+        mine = coltest::buildBvhFile(c, meta_crc, bvh.header->leaf_size, true);
+        same = mine.size() == bvh.size && memcmp(mine.data(), bvh.data, bvh.size) == 0;
+        if (same) printf("collision real bvh: legacy median split (rebuild the bundle for the leaf-aligned one)\n");
+    }
+    CCHECK(same);
     PhaseVariant v[4];
     v[0].name = "file 4m";
     v[0].cfg.broad_phase = CollisionBroadPhase::FileGrid;
@@ -954,6 +960,15 @@ void test_fixture_bvh(const std::string& fixture) {
         CCHECK(withFlags(0) == LoadError::None && withFlags(dsf::kCollPartObject) == LoadError::None &&
                withFlags(dsf::kCollPartObject | dsf::kCollPartDoor) == LoadError::None);
         CCHECK(withFlags(dsf::kCollPartDoor) == LoadError::BadReference && withFlags(4) == LoadError::BadReference);
+        {  // zone-only (GroupSwitch plane): valid only with a source filter of 17
+            const uint32_t src17 = dsf::kCollPartSourceFilter | (17u << dsf::kCollPartFilterShift);
+            const uint32_t src8 = dsf::kCollPartSourceFilter | (8u << dsf::kCollPartFilterShift);
+            CCHECK(withFlags(src17 | dsf::kCollPartZoneOnly) == LoadError::None);
+            CCHECK(withFlags(src8 | dsf::kCollPartZoneOnly) == LoadError::BadReference);
+            CCHECK(withFlags(dsf::kCollPartObject | dsf::kCollPartZoneOnly) == LoadError::BadReference);
+            CCHECK(withFlags(dsf::kCollPartZoneOnly) == LoadError::BadReference);
+            CCHECK(withFlags(64u) == LoadError::BadReference);
+        }
     }
     CollisionBvh bvh;
     LoadError e = loadCollisionBvh((fixture + "/collision.bvh").c_str(), c, &bvh);

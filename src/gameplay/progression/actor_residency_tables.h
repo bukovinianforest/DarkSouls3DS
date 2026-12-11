@@ -2,7 +2,8 @@
 // A sleeping model keeps its metadata (clips, events, placements, combat volumes) and every
 // actor's slot and state; its animation keys and GPU mesh are released and read again on wake.
 // Every placement of a listed model belongs to the unit, so a model shared across the map
-// (c2500, c2550, the player, objects, bosses) is never listed and is always resident.
+// (c2500, c2550, the player, bosses) is never listed and is always resident. An object unit
+// (Unit::object) is one placed object of a model with no actor: drawn only, no collision or AI.
 #pragma once
 #include <cstdint>
 #include <cstring>
@@ -18,6 +19,12 @@ struct Unit {
     // Key bytes the map load puts in linear memory beyond contextMotion's clips (clips in order,
     // while they fit): normal heap they leave to the units awake beside them and to the Lua AI.
     uint32_t linear_keys;
+    // An object (objs/, one MSB placement, no Actor): distances are taken to its bounds over every
+    // pose; it follows distance even with the whole roster held (full_roster), takes no awake-limit
+    // slot and only free room (no unit or group sleeps for it, no group waits for it), and Burg's
+    // geometry budget leaves its bytes to the streamed world while it is far
+    // (residencyGeometryClaim). Its map module poses it at each wake (residencyObjectsPlaced).
+    bool object;
 };
 inline constexpr Unit kUnits[]={
     // Upper Burg: at least 74 m from the tower knight and 90 m from the Parish courtyard.
@@ -25,19 +32,23 @@ inline constexpr Unit kUnits[]={
     // (2026-12-05): with them awake the normal heap had 2 088 160 B free, 25 616 B short of the
     // boar's need and ~270 KB short of the tower knight's. 384 KiB of their keys in linear memory
     // make both pairs fit; the geometry budget leaves that much less (residencyLinearReserve).
-    {1001,"c2540",55.f,70.f,384u<<10},
-    {1001,"c2792",55.f,70.f,0},
+    {1001,"c2540",55.f,70.f,384u<<10,false},
+    {1001,"c2792",55.f,70.f,0,false},
     // n6001 (Solaire) is not a unit: BurgModule poses, names and enables him from map load on.
     // Parish tower and courtyard: the knight's tower is 33 m from the nearest altar hollow.
-    {1001,"c2793",55.f,70.f,0},
-    {1001,"c3460",55.f,70.f,0},
+    {1001,"c2793",55.f,70.f,0,false},
+    {1001,"c3460",55.f,70.f,0,false},
     // Parish: the two Balder Knights by the church (one DSA, two NpcParam motion families) and
     // the Berenike Knight under it.
-    {1001,"c2560",55.f,70.f,0},
-    {1001,"c2570",55.f,70.f,0},
+    {1001,"c2560",55.f,70.f,0,false},
+    {1001,"c2570",55.f,70.f,0,false},
+    // The Firelink lift drawn in the Parish doorway (o1460_0000, posed from the lift flags; its
+    // 351 KiB mesh): the radii of the Berenike Knight in the same room. Its bounds span
+    // 150 m of height (y -44.5..105.8), so they, not its origin at the shaft's foot, give the distance.
+    {1001,"o1460",55.f,70.f,0,true},
 };
-// Units awake at once on a map (a wake in progress counts). The nearest needed units wake first;
-// when the limit is reached, the farthest quiet unit sleeps for a nearer one.
+// Units awake at once on a map (a wake in progress counts; object units do not). The nearest
+// needed units wake first; when the limit is reached, the farthest quiet unit sleeps for a nearer one.
 struct MapLimit { uint16_t map; uint8_t max_awake; };
 inline constexpr MapLimit kLimits[]={
     // No point of Burg is within 42 m (the fog's view) of members of more than two units (a 1 m

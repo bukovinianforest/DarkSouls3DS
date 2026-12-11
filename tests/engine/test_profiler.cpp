@@ -62,6 +62,10 @@ void runProfilerTests(int* total_checks, int* total_failures) {
         s.ui_lower_ms = 0.25f;
         s.ui_lower_drawn = 1;
         s.vram_free_kb = 1536;
+        s.brk_broken = 3;
+        s.debris_piles = 2;
+        s.debris_pieces_awake = 17;
+        s.debris_ms = 0.375f;
         p.record(s);
     };
     record(0);
@@ -102,6 +106,20 @@ void runProfilerTests(int* total_checks, int* total_failures) {
             PCHECK(column < first_row.size() && first_row[column] == "3008");
         }
         PCHECK(lines[1].rfind(",0.125,0.500,0.250,1,1536") != std::string::npos);
+        // Breakable props (appended after vram_free_kb): props broken on the map, active debris piles,
+        // pieces of the piles still awake, time of the breakable update.
+        const std::string tail = "vram_free_kb,brk_broken,debris_piles,debris_pieces_awake,debris_ms";
+        PCHECK(lines[0].size() >= tail.size() && lines[0].compare(lines[0].size() - tail.size(), tail.size(), tail) == 0);
+        const char* names[] = {"brk_broken", "debris_piles", "debris_pieces_awake", "debris_ms"};
+        const char* values[] = {"3", "2", "17", "0.375"};
+        for (int k = 0; k < 4; ++k) {
+            auto at = std::find(header.begin(), header.end(), names[k]);
+            PCHECK(at != header.end());
+            if (at != header.end()) {
+                const size_t column = static_cast<size_t>(at - header.begin());
+                PCHECK(column < first_row.size() && first_row[column] == values[k]);
+            }
+        }
     }
     std::remove(path);
     // Caller-owned (e.g. platform linear) storage must never be freed by Profiler.

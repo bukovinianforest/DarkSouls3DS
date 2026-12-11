@@ -1,0 +1,34 @@
+{
+ "description": "Clip ids of production's append chains for characters converted by tracked modules (ids only). 'clips': the clip list of the first conversion where production pinned one; 'appends': the clips each later bundle step appended with critical_resources.append_motions, in order.",
+ "c2792": {
+  "appends": [
+   [2500],
+   [9930, 2510]
+  ]
+ },
+ "n6024": {
+  "clips": [0, 1, 100, 110, 140, 141, 142, 200, 201, 202, 203, 500, 700, 701, 702, 703, 710, 711, 712, 713, 720, 721, 722, 723, 730, 731, 732, 733, 2000, 6065, 30, 40, 86, 91, 695, 5, 104, 150, 151, 152, 233000, 233001, 233002, 233300, 233301, 233600, 234000, 234001, 234002, 234300, 234301, 234600],
+  "appends": [
+   [9000],
+   [160, 9010]
+  ]
+ },
+ "firelink": {
+  "pins": "Production converted these before two later converter changes; both pins keep its result. without_clips: the chase clip that npc_animation_dependencies now adds (production 2026-11-15 had none). legacy_bc1_alpha_models: models converted before commit 43c3970, which kept BC1 alpha opaque.",
+  "without_clips": [500],
+  "legacy_bc1_alpha_models": ["n6070", "n6270"],
+  "merchant_clips": [0, 2200, 2250],
+  "appends": {
+   "c2540": [
+    [2500],
+    [9930, 2510],
+    [2050]
+   ],
+   "c2550": [
+    [2500],
+    [9930, 2510],
+    [2050, 12050]
+   ]
+  }
+ }
+}

@@ -219,12 +219,21 @@ def validate_collision_bytes(data: bytes, env_count: int | None = None) -> dict:
         errors.append("collision triangle part out of range")
     if env_count is not None and any(p[9] >= env_count for p in parts):
         errors.append("collision part env index out of range")
-    known = F.COLL_PART_OBJECT | F.COLL_PART_DOOR
+    known = (F.COLL_PART_OBJECT | F.COLL_PART_DOOR | F.COLL_PART_BREAKABLE | F.COLL_PART_NO_CAMERA |
+             F.COLL_PART_ZONE_ONLY)
     if c.version >= 2: known |= F.COLL_PART_SOURCE_FILTER | 0xff00
     if any(p[-1] & ~known for p in parts):
         errors.append("collision part flags unknown")
     if any((p[-1] & F.COLL_PART_DOOR) and not (p[-1] & F.COLL_PART_OBJECT) for p in parts):
         errors.append("collision door part not flagged as object")
+    if any((p[-1] & F.COLL_PART_BREAKABLE) and (not (p[-1] & F.COLL_PART_OBJECT) or (p[-1] & F.COLL_PART_DOOR))
+           for p in parts):
+        errors.append("collision breakable part must be a plain object part")
+    if any((p[-1] & F.COLL_PART_NO_CAMERA) and not (p[-1] & F.COLL_PART_BREAKABLE) for p in parts):
+        errors.append("collision no-camera flag without breakable")
+    if any((p[-1] & F.COLL_PART_ZONE_ONLY) and (not (p[-1] & F.COLL_PART_SOURCE_FILTER) or
+           (p[-1] >> F.COLL_PART_FILTER_SHIFT) & 0xff != F.ZONE_ONLY_FILTER) for p in parts):
+        errors.append("collision zone-only needs source filter 17")
     if any((p[-1]&0xff00) and not(p[-1]&F.COLL_PART_SOURCE_FILTER) for p in parts):
         errors.append("collision source filter without marker")
     if any((p[-1]&F.COLL_PART_SOURCE_FILTER) and (p[-1]&F.COLL_PART_OBJECT) for p in parts):
@@ -304,6 +313,117 @@ def validate_bvh_bytes(data: bytes, dsc: bytes) -> dict:
     return {"errors": errors, "stats": {"nodes": len(nodes), "depth": depth, "leaf_size": h[9], "bytes": len(data)}}
 
 
+def validate_breakables_bytes(data: bytes, scene_bytes: bytes | None = None, collision_bytes: bytes | None = None) -> dict:
+    """Same structural rules as the runtime loader (breakable_file.cpp); with the scene also the source
+    CRCs and that every run addresses a real batch of a real cell inside the batch's index count."""
+    errors: list[str] = []
+    checks: list[str] = []
+    stats: dict = {}
+    hs = F.BREAKABLE_HEADER.size
+    if len(data) < hs:
+        return {"errors": ["file shorter than header"], "checks": checks, "stats": stats}
+    (magic, version, map_id, n_rec, n_run, n_mod, n_pc, scene_crc, coll_crc, table_hash,
+     payload_crc) = F.BREAKABLE_HEADER.unpack_from(data, 0)
+    if magic != F.BREAKABLE_MAGIC:
+        return {"errors": [f"bad magic {F.fourcc_str(magic)!r}"], "checks": checks, "stats": stats}
+    if version != F.BREAKABLE_VERSION:
+        return {"errors": [f"unsupported version {version}"], "checks": checks, "stats": stats}
+    sizes = [n_rec * F.BREAKABLE_RECORD.size, n_run * F.BREAKABLE_RUN.size, n_mod * F.DEBRIS_MODEL.size,
+             n_pc * F.DEBRIS_PIECE.size]
+    if hs + sum(sizes) != len(data):
+        return {"errors": [f"size {len(data)} != header + sections {hs + sum(sizes)}"], "checks": checks, "stats": stats}
+    if zlib.crc32(data[hs:]) & 0xFFFFFFFF != payload_crc:
+        return {"errors": ["payload CRC mismatch"], "checks": checks, "stats": stats}
+    checks.append("header, section sizes, payload CRC")
+    off = hs
+    tables = []
+    for rec, n in ((F.BREAKABLE_RECORD, n_rec), (F.BREAKABLE_RUN, n_run), (F.DEBRIS_MODEL, n_mod), (F.DEBRIS_PIECE, n_pc)):
+        tables.append([rec.unpack_from(data, off + i * rec.size) for i in range(n)])
+        off += rec.size * n
+    records, runs, models, pieces = tables
+    if n_rec > 0xFFFF:
+        errors.append("record_count exceeds the 16-bit run owner")
+    if F.breakable_table_hash([(r[0], r[1]) for r in records]) != table_hash:
+        errors.append("table_hash does not match the records")
+    nxt = 0
+    for i, r in enumerate(records):
+        first, count = r[8], r[9]
+        if first != nxt or first + count > n_run:
+            errors.append(f"record {i}: run range [{first}, {first + count}) is not the next slice of {n_run} runs")
+        nxt += count
+        if r[2] != F.NO_DEBRIS_MODEL and r[2] >= n_mod:
+            errors.append(f"record {i}: debris model {r[2]} of {n_mod}")
+        if r[7] & ~F.BREAKABLE_KNOWN_FLAGS:
+            errors.append(f"record {i}: unknown flags {r[7]:#x}")
+        if not all(math.isfinite(v) for v in r[10:]):
+            errors.append(f"record {i}: non-finite float")
+        for k in range(first, min(first + count, n_run)):
+            if runs[k][4] != i:
+                errors.append(f"record {i}: run {k} names record {runs[k][4]}")
+    if nxt != n_run:
+        errors.append(f"records cover {nxt} of {n_run} runs")
+    prev = None
+    for k, run in enumerate(runs):
+        cell, batch, first_index, index_count, owner = run
+        if owner >= n_rec:
+            errors.append(f"run {k}: breakable {owner} of {n_rec}")
+        if index_count == 0 or index_count % 3 or first_index % 3:
+            errors.append(f"run {k}: not whole triangles ({first_index}, {index_count})")
+        key = (owner, cell, batch, first_index)
+        if prev is not None and key < prev:
+            errors.append(f"run {k}: not sorted by (breakable, cell, batch, first_index)")
+        prev = key
+    for i, m in enumerate(models):
+        if m[2] + m[1] > n_pc:
+            errors.append(f"debris model {i}: pieces [{m[2]}, {m[2] + m[1]}) of {n_pc}")
+        if m[3] + m[4] > 0xFFFFFFFF:
+            errors.append(f"debris model {i}: pack range overflows")
+    for i, p in enumerate(pieces):
+        if not all(math.isfinite(v) for v in p[3:]):
+            errors.append(f"debris piece {i}: non-finite float")
+    checks.append("records, runs, debris models and pieces: ranges, ownership, order, finite floats")
+    if scene_bytes is not None:
+        try:
+            scene = F.read_container(scene_bytes, F.SCENE_MAGIC, F.SCENE_VERSION)
+            cells = scene.section("CELL", F.CELL)
+            chunks = scene.section("CHNK", F.CHUNK)
+            batches = scene.section("BTCH", F.BATCH)
+        except F.FormatError as ex:
+            errors.append(f"scene: {ex}")
+        else:
+            if _meta_crc(scene_bytes) != scene_crc:
+                errors.append("scene_meta_crc32 does not match the scene")
+            cell_of_batch: dict[int, set] = {}
+            for ch in chunks:
+                for first, count in ((ch[17], ch[18]), (ch[23], ch[24])):
+                    for bi in range(first, first + count):
+                        cell_of_batch.setdefault(bi, set()).add(ch[16])
+            for k, (cell, batch, first_index, index_count, _owner) in enumerate(runs):
+                if cell >= len(cells):
+                    errors.append(f"run {k}: cell {cell} of {len(cells)}")
+                elif batch >= len(batches):
+                    errors.append(f"run {k}: batch {batch} of {len(batches)}")
+                elif cell not in cell_of_batch.get(batch, ()):
+                    errors.append(f"run {k}: batch {batch} is not in cell {cell}")
+                elif first_index + index_count > batches[batch][6]:
+                    errors.append(f"run {k}: indices [{first_index}, {first_index + index_count}) exceed the batch's {batches[batch][6]}")
+            checks.append("scene: source CRC, runs address real cells and batches within their index count")
+    if collision_bytes is not None:
+        if len(collision_bytes) < F.FILE_HEADER.size:
+            errors.append("collision shorter than header")
+        elif _meta_crc(collision_bytes) != coll_crc:
+            errors.append("collision_crc32 does not match the collision")
+        else:
+            checks.append("collision: source CRC")
+    stats.update(map=map_id, records=n_rec, runs=n_run, models=n_mod, pieces=n_pc, bytes=len(data))
+    return {"errors": errors, "checks": checks, "stats": stats}
+
+
+def _meta_crc(container_bytes: bytes) -> int:
+    """FileHeader.meta_crc32 of a scene.dsm / collision.dsc."""
+    return F.FILE_HEADER.unpack_from(container_bytes, 0)[7]
+
+
 def validate_map_dir(map_dir: Path) -> dict:
     scene = map_dir / "scene.dsm"
     coll = map_dir / "collision.dsc"
@@ -328,6 +448,12 @@ def validate_map_dir(map_dir: Path) -> dict:
             out["collision"]["bvh"] = b["stats"]
     else:
         out["errors"].append("collision.dsc missing")
+    dbk = map_dir / "breakables.dbk"
+    if dbk.exists():  # optional: maps without breakables are unchanged
+        b = validate_breakables_bytes(dbk.read_bytes(), scene.read_bytes(), coll.read_bytes() if coll.exists() else None)
+        out["errors"] += [f"breakables.dbk: {e}" for e in b["errors"]]
+        out["checks"] += [f"breakables.dbk: {c}" for c in b["checks"]]
+        out["breakables"] = b["stats"]
     return out
 
 

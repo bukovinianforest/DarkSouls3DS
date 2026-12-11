@@ -215,7 +215,7 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
     const Model* key_donor=solaire_keys?loadedModel(A,"c0000"):nullptr;
     const size_t normal_key_budget=bridge_keys||solaire_keys?0:512u<<10;
     const bool ambush_keys=bridge_keys || solaire_keys || (A->fragmented_character_loads &&
-                           (!strcmp(name,"c2550") || !strcmp(name,"c2250")));
+                           (!strcmp(name,"c2550") || !strcmp(name,"c2250") || !strcmp(name,"c5350")));
     // The expanded Crestfallen motion set must use the existing segmented
     // owner too: repeated Firelink visits can fragment normal heap despite
     // sufficient aggregate free bytes. Keep every source clip and mesh.
@@ -366,7 +366,8 @@ LoadError beginResidentModelKeys(Actors* A,int model) {
     auto& R=A->residency;
     if(model<0 || model>=A->model_count || A->models[model].key_owner!=ModelKeyOwner::Context || !R.key_owner.blocks)return LoadError::BadReference;
     const Model& m=A->models[model];
-    char path[300];snprintf(path,sizeof(path),"%s/%s/%s.dsa",R.chars_dir,m.name,m.name);
+    if(m.residency_unit<0 || m.residency_unit>=R.count)return LoadError::BadReference;
+    char path[300];snprintf(path,sizeof(path),"%s/%s/%s.dsa",residencyDir(R,R.units[m.residency_unit]),m.name,m.name);
     // The streamed reader holds one clip at a time: the whole-file linear copy of a map load
     // need not fit beside the streamed world. Its compact choice is the map load's. Its key
     // blocks are the ones reserveResidentModelKeys took.
@@ -418,6 +419,7 @@ void loadDoors(Actors* A, Renderer* r, DIR* d, const char* dir, const Config& cf
                      A->asylum_boulder_root_bone, A->asylum_boulder_duration);
         }
         uint32_t placed = 0;
+        int lift_instance = -1;  // o1460_0000, when this model is the lift
         for (uint32_t i = 0; i < m.data.instance_count; i++) {
             const dsf::CharInstance& in = m.data.instances[i];
             CharTransform t;
@@ -501,12 +503,26 @@ void loadDoors(Actors* A, Renderer* r, DIR* d, const char* dir, const Config& cf
                 logf("source ladder1011149: source clip0 duration=%.6f restored_end=%u collision=original-HKX-unchanged",ci.duration,unsigned(completed));
                 continue; // event-owned prop, never a generic DoorSystem door
             }
+            if (!strcmp(m.name,"o1460")) {
+                // The Firelink lift (m10_02, driven by FirelinkModule) or its posed copy in the Parish
+                // doorway (m10_01, BurgModule): an event-owned object, never a DoorSystem door.
+                if (in.entity_id!=1021000 || strcmp(in.name,"o1460_0000") || A->world.valid(A->lift)) {
+                    A->world.destroy(ch);logf("source lift1021000: object identity rejected part=%s entity=%ld",in.name,(long)in.entity_id);continue;
+                }
+                A->lift=ch;++placed;lift_instance=int(i);
+                logf("source lift1021000: o1460_0000 at %.3f %.3f %.3f; event-owned pose (map module)",in.pos[0],in.pos[1],in.pos[2]);
+                continue;
+            }
             int door = A->doors.add(ch, !strcmp(m.name,"o0110")); // source chest body collision remains enabled
             bound += door >= 0 && A->doors.collisionPart(door) >= 0 ? 1 : 0;
             placed++;
         }
         logf("door model %s: %lu instances, %lu batches, %.1f KiB GPU", m.name, (unsigned long)placed,
              (unsigned long)m.data.batch_count, m.gpu.gpu_bytes / 1024.0f);
+        // m10_01's lift copy (actor_residency_tables kUnits) sleeps until the player's placement
+        // wakes it near the lift room; m10_02 drives its lift every frame and lists none.
+        if (lift_instance >= 0 && placed == 1)
+            sleepObjectAtLoad(A, r, A->residency.map, mi, uint32_t(lift_instance), &A->lift, dir);
     }
     uint32_t opened = cfg.doors_open ? A->doors.openAll() : 0;
     logf("doors: %lu (%lu bound to collision parts)%s", (unsigned long)A->doors.count(), (unsigned long)bound,
@@ -519,8 +535,8 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
     A->hellkite_controller=AsylumDemonController{};A->hellkite_ai=OriginalBoss{};
     char ai_path[256];snprintf(ai_path,sizeof(ai_path),"%s/ai/original.dai",cfg.data_root);
     if(cfg.original_ai) {
-        // Taurus shares this source VM and is attached after the ordinary NPCs.
-        const uint32_t capacity=world_maps::is(cfg.map,world_maps::Burg)?uint32_t(kMaxEnemyAi+2):24u;
+        // Taurus and the two Bell Gargoyles share this source VM, attached after the ordinary NPCs.
+        const uint32_t capacity=world_maps::is(cfg.map,world_maps::Burg)?uint32_t(kMaxEnemyAi+4):24u;
         if(A->original_ai.load(ai_path,capacity)) {
             logf("original AI: bounded actor capacity=%lu",(unsigned long)capacity);
             logf("original AI: %lu source records loaded; original Lua 5.0 bytecode",(unsigned long)A->original_ai.records());
@@ -591,6 +607,8 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
             logf("Asylum Demon resource omitted: persistent source defeat flag16; no live actor");continue;
         }
         if(burg && !strcmp(name,"c2250") && progression && progression->flag(taurus_source::kDefeated))continue;
+        // EMEVD 11010001 leaves both Gargoyles and the statue disabled once flag 3 is set.
+        if(burg && !strcmp(name,"c5350") && progression && progression->flag(bell_gargoyle_source::kDefeated))continue;
         if(burg && !strcmp(name,"n6001") && progression && progression->flag(1005))continue;
         if(burg && (!strcmp(name,"c3430") || !strcmp(name,"c3431")) && progression && progression->flag(hellkite_source::kDead))continue;
         if(burg && !strcmp(name,"c2792") && (cfg.dev_burg_no_npcs || cfg.dev_burg_encounter))continue;
@@ -607,7 +625,7 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
                 needed|=!progression->enemyDefeated(n.key);
             if(!needed)continue; // Source inactive first visit or both permanent deaths.
         }
-        if(burg && strcmp(name,cfg.player) && strcmp(name,"c2250") && strcmp(name,"c2792") && strcmp(name,"n6001") && strcmp(name,"c3430") && strcmp(name,"c3431")) {
+        if(burg && strcmp(name,cfg.player) && strcmp(name,"c2250") && strcmp(name,"c5350") && strcmp(name,"c2792") && strcmp(name,"n6001") && strcmp(name,"c3430") && strcmp(name,"c3431")) {
             const unsigned bit=!strcmp(name,"c2540")?1u:!strcmp(name,"c2500")?2u:0u;
             if(!strcmp(name,"c2550") || !strcmp(name,"c1201") || parish_model) {if(cfg.dev_burg_no_npcs || cfg.dev_burg_encounter)continue;}
             else if(cfg.dev_burg_no_npcs || !(unsigned(cfg.dev_burg_npc_models)&bit))continue;
@@ -635,6 +653,27 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
                     (unsigned long)m.data.combat->hp,m.data.combat->body_radius,m.data.combat->body_height,(unsigned long)m.data.anim_count);
             }
             continue; // exclusively BossActor; never enters Hollow controllers/attack slots
+        }
+        if(burg && !strcmp(m.name,"c5350")) {
+            A->gargoyle_model=model_index;
+            for(uint32_t i=0;i<m.data.instance_count;++i) {
+                const auto& in=m.data.instances[i];
+                const uint32_t entity=uint32_t(in.entity_id);
+                BossActor* boss=entity==bell_gargoyle_source::kFirst?&A->gargoyles[0].boss:
+                    entity==bell_gargoyle_source::kSecond?&A->gargoyles[1].boss:
+                    entity==bell_gargoyle_source::kStatue?&A->gargoyle_statue:nullptr;
+                if(!boss)continue;
+                if(!boss->spawn(&A->world,&A->anim,&A->combat,model_index,vec3(in.pos),in.yaw)) {
+                    logf("Bell Gargoyle source BossActor spawn failed entity=%lu; no generic fallback",(unsigned long)entity);continue;
+                }
+                A->world.setName(boss->handle(),entity==bell_gargoyle_source::kStatue?"Gargoyle statue":"Bell Gargoyle");
+                boss->setAttacksEnabled(false);boss->setHittable(false);
+                boss->playClip(bell_gargoyle_source::kStandbyClip,true,0);
+                logf("Bell Gargoyle source loaded entity=%lu model=c5350 hp=%lu radius=%.3f height=%.3f clips=%lu linear=%lu heap=%lu",
+                    (unsigned long)entity,(unsigned long)m.data.combat->hp,m.data.combat->body_radius,m.data.combat->body_height,
+                    (unsigned long)m.data.anim_count,(unsigned long)linearSpaceFree(),(unsigned long)mallinfo().uordblks);
+            }
+            continue; // exclusively BossActor, like Taurus
         }
         if (!strcmp(m.name, "c2232")) {
             // The Asylum Demon is exclusively driven by BossActor. Keep the converted MSB placement
@@ -1074,6 +1113,11 @@ void freeActors(Actors* A, Renderer* r) {
     logf("Taurus AI summary decisions=%lu If=%lu error=%s",(unsigned long)A->taurus_ai.decisions(),(unsigned long)A->taurus_ai.ifCalls(),A->taurus_ai.error()?A->taurus_ai.error():"none");
     A->taurus_nav_query.shutdown();A->taurus_nav_path={};A->taurus_nav_point=0;
     A->taurus_boss.release();A->taurus_model=-1;
+    for(auto& g:A->gargoyles) {
+        if(g.bound)logf("Bell Gargoyle AI summary decisions=%lu If=%lu error=%s",(unsigned long)g.ai.decisions(),(unsigned long)g.ai.ifCalls(),g.ai.error()?g.ai.error():"none");
+        g.boss.release();g.bound=g.dead=false;
+    }
+    A->gargoyle_statue.release();A->gargoyle_model=-1;
     A->asylum_boss.release();
     A->asylum_boss_spawned = false;
     A->doors.shutdown();
@@ -1099,6 +1143,7 @@ void freeActors(Actors* A, Renderer* r) {
     A->focus = -1;
     A->door_hint = A->ladder_hint = -1;
     A->source_shortcut_ladder={};
+    A->lift={};
     A->combat.shutdown();
     A->player_combat = -1;
     A->attack = PlayerAttack();

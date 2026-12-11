@@ -579,6 +579,13 @@ def tae_sounds_of(dsa_bytes: bytes) -> set[tuple[int, int]]:
     return out
 
 
+def tae_sound_dummy_refs(c) -> set[int]:
+    """FLVER dummy references of the DS1 PlaySound 129/130 events in a parsed .dsa (F.read_character)."""
+    return {struct.unpack_from('<i', p, 8)[0]
+            for typ, _s, _e, size, _r, p in c.section('EVNT', F.TAE_EVENT)
+            if typ in (129, 130) and size >= 16 and struct.unpack_from('<i', p, 8)[0] >= 0}
+
+
 def bind_sound_dummies(data: bytes, flver, extra_refs=()) -> tuple[bytes, dict]:
     """Append source sound emitters and explicit source points to optional DMY1.
 
@@ -588,9 +595,7 @@ def bind_sound_dummies(data: bytes, flver, extra_refs=()) -> tuple[bytes, dict]:
     upgrade; extra_refs lets player projectile points reuse this exact binding path.
     """
     c = F.read_character(data)
-    refs = {struct.unpack_from('<i', p, 8)[0]
-                   for typ, _s, _e, size, _r, p in c.section('EVNT', F.TAE_EVENT)
-                   if typ in (129, 130) and size >= 16 and struct.unpack_from('<i', p, 8)[0] >= 0}
+    refs = tae_sound_dummy_refs(c)
     extra_refs = tuple(extra_refs)
     if any(not isinstance(ref, int) or not 0 <= ref <= 65535 for ref in extra_refs):
         raise ValueError('explicit source dummy reference out of range')

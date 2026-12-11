@@ -1,0 +1,116 @@
+"""Production audio that untracked scripts made with tracked converter modules.
+
+    burg-music  --game G --out DIR                         Undead Burg ambience.dsb and boss_music.dsb
+    base-banks  --game G --record JSON --out DIR           Burg and Firelink sounds.dsb rebuilds
+    additions   --game G --record JSON --bundle B --out DIR  bomb, resin and Homeward Bone events added
+                                                           to every map bank of bundle B; an entry with
+                                                           "maps" goes only to those maps (breakable props)
+
+The recorded inputs (sound_banks.json) are the cue ids, floor materials and FEV project lists that
+production used; the sounds themselves come from the game's FEV/FSB files. Each command writes
+<out>/maps/<map>/<file> in bundle layout.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+BURG = "m10_01_00_00"
+MAPS = ("m18_01_00_00", "m10_02_00_00", BURG)
+
+
+def _player_armor(game: Path) -> int:
+    """defenseMaterial of the default player's body armour, which selects the footstep variants."""
+    from dsconv import player as P
+    from dsconv.gameparam import scan_gameparam
+
+    tables, _ = scan_gameparam(game)
+    armor = P.resolve_equipment(tables, P.DEFAULT_PLAYER)[0]
+    body = next(a for a in armor if tables["EquipParamProtector"].rows[a]["equipModelCategory"] == 2)
+    return int(tables["EquipParamProtector"].rows[body]["defenseMaterial"])
+
+
+def _cues(rows: list) -> set[tuple[int, int]]:
+    return {(int(a), int(b)) for a, b in rows}
+
+
+def burg_music(game: Path, out: Path) -> dict:
+    from soulstruct.darksouls1r.maps import MSB
+
+    from dsconv import ambience, music
+
+    folder = out / "maps" / BURG
+    folder.mkdir(parents=True)
+    msb = MSB.from_path(game / "map" / "MapStudio" / f"{BURG}.msb")
+    ambience.build_ambience(msb, game / "sound", ["frpg_m10", "frpg_sm10", "frpg_main"], folder / "ambience.dsb",
+                            out / "cache" / "ambience")
+    music.build_music(msb, game / "sound", ["frpg_sm10", "frpg_m10", "frpg_main"], folder / "boss_music.dsb",
+                      out / "cache" / "music", entity=1013802)
+    return {"ambience": (folder / "ambience.dsb").stat().st_size, "boss_music": (folder / "boss_music.dsb").stat().st_size}
+
+
+def base_banks(game: Path, record: dict, out: Path) -> dict:
+    from dsconv.sound import build_sound_bank
+
+    armor = _player_armor(game)
+    report = {}
+    for map_id, base in sorted(record["base"].items()):
+        folder = out / "maps" / map_id
+        folder.mkdir(parents=True)
+        build_sound_bank(game / "sound", base["fevs"], _cues(base["cues"]), set(base["floors"]), armor,
+                         folder / "sounds.dsb", out / "cache" / map_id)
+        report[map_id] = {"cues": len(base["cues"]), "floors": len(base["floors"])}
+    return report
+
+
+def additions(game: Path, record: dict, bundle: Path, out: Path) -> dict:
+    from dsconv.sound import add_missing_bank_events, build_sound_bank
+
+    armor = _player_armor(game)
+    built = []
+    for add in record["additions"]:
+        path = out / "additions" / f"{add['name']}-sounds.dsb"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        build_sound_bank(game / "sound", add["fevs"], _cues(add["cues"]), set(add["floors"]),
+                         armor if add["player_armor"] else 0, path, out / "cache" / add["name"])
+        built.append((add["name"], add.get("maps"), path.read_bytes()))
+    report = {}
+    for map_id in MAPS:
+        source = bundle / "maps" / map_id / "sounds.dsb"
+        if not source.is_file():
+            raise ValueError(f"{map_id} has no sounds.dsb to add to")
+        data = source.read_bytes()
+        for _name, maps, extra in built:
+            if maps is not None and map_id not in maps:   # optional "maps": limit an addition to those maps
+                continue
+            data, _ = add_missing_bank_events(data, extra)
+        folder = out / "maps" / map_id
+        folder.mkdir(parents=True)
+        (folder / "sounds.dsb").write_bytes(data)
+        report[map_id] = {"bytes": [source.stat().st_size, len(data)]}
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("command", choices=("burg-music", "base-banks", "additions"))
+    parser.add_argument("--game", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--record", type=Path)
+    parser.add_argument("--bundle", type=Path)
+    args = parser.parse_args()
+    if args.out.exists():
+        raise SystemExit(f"{args.out} exists; choose a fresh output")
+    record = json.loads(args.record.read_text(encoding="utf-8")) if args.record else None
+    if args.command == "burg-music":
+        report = burg_music(args.game, args.out)
+    elif args.command == "base-banks":
+        report = base_banks(args.game, record, args.out)
+    else:
+        report = additions(args.game, record, args.bundle, args.out)
+    print(json.dumps(report, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
