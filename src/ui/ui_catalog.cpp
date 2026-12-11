@@ -44,6 +44,14 @@ const ItemCatalog& gameItemCatalog() {
          kCapEquip, kEquipShield, 0, nullptr},
         {goods(1030), "Titanite Chunk", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,701000}, "Battle Axe", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        // EMEVD 11015397 -> ItemLot 53520000 -> weapon 705000 (owner-approved English UI name). Ownership only:
+        // the Tail Axe has no motion category or model in this alpha.
+        {{ItemSpace::Weapon,705000}, "Gargoyle Tail Axe", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        // EMEVD 11010750 -> ItemLots 53500000/01/02 and 53500100/01 (3 % rows) -> weapon 1103000, shield 1478000,
+        // protector 630000 (owner-approved English UI names). Ownership only: no model or motion in this alpha.
+        {{ItemSpace::Weapon,1103000}, "Gargoyle Halberd", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1478000}, "Gargoyle's Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Armor,630000}, "Gargoyle Helm", "Equip is not supported in this alpha.", ItemCategory::Armor, kIconHelm, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,200000}, "Shortsword", "Source equipment; requirements and preview apply.", ItemCategory::Weapon, kIconSword, kCapEquip, kEquipWeapon, 0, nullptr},
         {{ItemSpace::Weapon,1401000}, "Wooden Shield", "Source equipment; requirements and preview apply.", ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},
         {{ItemSpace::Weapon,1406000}, "Cracked Round Shield", "Source equipment; requirements and preview apply.", ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},

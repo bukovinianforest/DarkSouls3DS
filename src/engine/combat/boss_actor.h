@@ -121,6 +121,7 @@ public:
     int bodyPartBone(int part) const;             // bone index of a HitEvent::part, -1 if none
     int bodyPartSource(int part)const;
     void setBodyPartMask(uint64_t enabled){body_mask_=enabled;}
+    uint64_t bodyPartMask()const{return body_mask_;}
     const char* bodyPartName(int part) const;     // the ragdoll body's name ("" if none)
 
 private:

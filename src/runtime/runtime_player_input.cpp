@@ -1,6 +1,7 @@
 #include "game_runtime.h"
 #include "gameplay/combat/context_source_tables.h"
 #include "gameplay/combat/fall_damage.h"
+#include "gameplay/boss/bell_gargoyle_fog_source.h"
 namespace ds::runtime {
 using namespace ds::app;
 void GameRuntime::decodeEvadeInput(u32 down,u32 held,u32 up,float dt) {
@@ -24,6 +25,21 @@ void GameRuntime::decodeEvadeInput(u32 down,u32 held,u32 up,float dt) {
 void GameRuntime::synchronizePlayerPassage() {
     const auto result=map_.player_passage.synchronize(player,gameplayCollision());
     if(result==GroundedActionPassage::End::None)return;
+    // Ruling R12: the Bell Gargoyle entry fog walk (11015390, clip 7410) that ends with the living player on the
+    // arena side of wall 1011990 (its source line; the face point lies beyond it) marks this life's walk. Finished
+    // or Recovered: the walk may leave the capsule just past the landing and return it to its last supported point.
+    // Compared by entity: each translation unit has its own copy of the constexpr source.
+    const auto* walked=map_.player_passage.source();
+    if(walked && walked->entity==bell_gargoyle_source::kEntry.entity && player.health()>0 &&
+       (result==GroundedActionPassage::End::Finished || result==GroundedActionPassage::End::Recovered)) {
+        const float ex=walked->line_b[0]-walked->line_a[0],ez=walked->line_b[2]-walked->line_a[2];
+        const Vec3 at=player.position();
+        const float side=ex*(at.z-walked->line_a[2])-ez*(at.x-walked->line_a[0]);
+        const float face=ex*(walked->face[2]-walked->line_a[2])-ez*(walked->face[0]-walked->line_a[0]);
+        if(side*face>0)map_.actors.gargoyle_walked_this_life=true;
+        logf("Bell Gargoyle entry fog walk end=%u arena_side=%u: walked this life=%u",unsigned(result),unsigned(side*face>0),
+             unsigned(map_.actors.gargoyle_walked_this_life));
+    }
     if(result!=GroundedActionPassage::End::RecoveryFailed && result!=GroundedActionPassage::End::PlacementChanged && player.grounded())
         last_safe_soul_position=player.position();
     logf("player passage end=%u clip=%lu serial=%lu grounded=%u HP=%.9f feet=%.7f %.7f %.7f exemption=%u",

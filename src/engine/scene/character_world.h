@@ -85,6 +85,7 @@ public:
     bool setScale(CharHandle h, float s);              // finite and > 0
     bool setVisible(CharHandle h, bool visible);       // false: never drawn, pose not sampled
     bool setDisplayMask(CharHandle h, uint32_t mask);
+    uint32_t displayMask(CharHandle h) const;  // as set (0 for an invalid handle)
     // Optional externally sampled cinematic skin matrices. The caller owns the buffer; it must
     // remain valid until cleared or the instance is destroyed. This does not alter its AnimSystem.
     bool setExternalSkinMatrices(CharHandle h, const Mat34* skin, uint32_t bone_count);

@@ -84,7 +84,17 @@ private:
     void initializeGargoyles(GameRuntime& rt);
     void resetGargoyles(GameRuntime& rt);
     void updateGargoylesBefore(GameRuntime& rt, float dt);
-    void updateGargoylesAfter(GameRuntime& rt);
+    void updateGargoylesAfter(GameRuntime& rt, float dt);
+    void stopGargoyleBreath(GameRuntime& rt);
+    // Tail cut (EMEVD 11015397): c5352 residency under the roof claim, the cut, the 53520000 award.
+    void updateGargoyleTail(GameRuntime& rt);
+    void settleGargoyleTailLot(GameRuntime& rt);
+    void cutGargoyleTail(GameRuntime& rt);
+    // Death lots (EMEVD 11010750) and lot 9020 5 s after flag 3 (common event 970 slot 3).
+    void rollGargoyleDeathLot(GameRuntime& rt, unsigned i);
+    void settleGargoyleDeathLot(GameRuntime& rt, unsigned i);
+    void settleGargoyleLots(GameRuntime& rt, float dt);
+    void noticeGargoyleItem(GameRuntime& rt, uint32_t key, uint32_t count);
     // First Bell of Awakening (parish_bell.cpp).
     void useBellLever(GameRuntime& rt, RuntimeFrame& frame);
     void updateBell(GameRuntime& rt, float dt);

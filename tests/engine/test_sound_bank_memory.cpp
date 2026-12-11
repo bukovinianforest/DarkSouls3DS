@@ -1,6 +1,7 @@
 #include "engine/platform/audio_3ds.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -123,6 +124,74 @@ void playbackAfterTrim(SoundBankData* b, bool force_move) {
     freeSoundBank(b);
     assert(!b->data && !b->info && !b->samples);
 }
+// The overlay block on the NDSP backend: reserve, commit checks, overlay samples read from it, and the
+// free deferred until the DSP has applied the clear of a stopped overlay voice. Then release() waits
+// for a cleared channel (and gives up, counted, when the DSP keeps reporting it playing).
+void overlayOnNdsp() {
+    auto b = ownedBank();
+    dsf::SoundInfo in{};
+    in.event_count = in.variant_count = in.sample_count = 1;
+    dsf::SoundEvent ev{};
+    ev.type = 1; ev.id = 9000; ev.material = dsf::kSoundAnyMaterial;
+    ev.variant_count = 1; ev.volume = 0.5f; ev.min_distance = 2; ev.max_distance = 20;
+    dsf::SoundVariant var{};
+    var.weight = 1;
+    dsf::SoundSample sm{};
+    sm.offset = 16; sm.samples = 14; sm.bytes = 8; sm.rate = 22050; sm.ps = 0x22;
+    SoundBankData meta;
+    meta.info = &in; meta.events = &ev; meta.event_count = 1; meta.variants = &var; meta.variant_count = 1;
+    meta.samples = &sm; meta.sample_count = 1; meta.adpcm_size = 32;
+    Ndsp3dsBackend backend;
+    AudioSystem audio;
+    assert(!backend.overlayReserve(32));  // no DSP yet
+    assert(backend.init() && audio.init(&backend, &b));
+    const size_t base_bytes = fakeaudio::bytes;
+    assert(!backend.overlayCommit(meta) && !backend.overlayData());
+    assert(backend.overlayReserve(32) && !backend.overlayReserve(32) && fakeaudio::bytes == base_bytes + 32);
+    memset(backend.overlayData(), 0, 32);
+    assert(!backend.overlayCommit(meta));  // the block does not hold the recorded first frame
+    backend.overlayData()[16] = 0x22;
+    assert(backend.overlayCommit(meta) && audio.attachOverlay(&meta));
+    assert(!backend.start(0, 2, 1, 1));  // past both banks
+    fakeaudio::auto_complete = false;
+    fakeaudio::clocked = true;
+    const size_t n = fakeaudio::queued.size();
+    assert(audio.play(1, 9000, dsf::kSoundAnyMaterial, {0, 0, 0}) && audio.lastPlay().sample == 1);
+    assert(fakeaudio::queued.size() == n + 1 && fakeaudio::queued.back().first == 0x22);
+    const auto& base_event = b.events[0];
+    assert(audio.play(base_event.type, base_event.id, base_event.material, {0, 0, 0}));
+    assert(fakeaudio::queued.back().first == 0x11);
+    // stopped while queued: the DSP may still read it until the clear is applied a few frames later
+    assert(!audio.detachOverlay() && backend.overlayBytes() == 32);
+    fakeaudio::frames += Ndsp3dsBackend::kDrainFrames - 1;
+    assert(!audio.detachOverlay() && backend.overlayBytes() == 32);
+    fakeaudio::frames += 1;
+    assert(audio.detachOverlay() && backend.overlayBytes() == 0 && fakeaudio::bytes == base_bytes);
+    assert(fakeaudio::read_after_free == 0);
+    assert(audio.findEvent(1, 9000) < 0 && backend.playing(1));  // the base voice plays on
+    // release(): the base voice was queued. libctru reports the channel idle as soon as it is cleared,
+    // but the DSP decodes it until it applies the clear in a later sound frame; the fake's frame
+    // counter now runs with wall time. Nothing may be freed before those frames have passed.
+    fakeaudio::timed_frames = true;
+    fakeaudio::frame_epoch = std::chrono::steady_clock::now();
+    audio.shutdown();
+    assert(fakeaudio::read_after_free == 0 && backend.releaseTimeouts() == 0 && fakeaudio::bytes == 0);
+    // a DSP whose sound frames stall: one bounded wait, counted and logged, then freed anyway
+    fakeaudio::timed_frames = false;
+    assert(audio.init(&backend, &b) && audio.play(base_event.type, base_event.id, base_event.material, {0, 0, 0}));
+    const auto t0 = std::chrono::steady_clock::now();
+    audio.shutdown();
+    const double waited_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    assert(backend.releaseTimeouts() == 1 && fakeaudio::bytes == 0 && fakeaudio::read_after_free == 1);
+    assert(waited_ms >= Ndsp3dsBackend::kReleaseWaitNs / 1e6 && waited_ms < 1000.0);
+    fakeaudio::read_after_free = 0;
+    fakeaudio::auto_complete = true;
+    fakeaudio::completeAll();
+    backend.shutdown();
+    freeSoundBank(&b);
+    printf("sound memory overlay: blocks freed only after the DSP applied the clears; "
+           "stalled DSP: one bounded wait (%.1f ms, counted)\n", waited_ms);
+}
 } // namespace
 
 extern "C" void* __real_realloc(void*, size_t);
@@ -142,6 +211,7 @@ extern "C" void* __wrap_realloc(void* p, size_t size) {
 
 int main(int argc, char** argv) {
     rejectedLayouts();
+    overlayOnNdsp();
     auto b = ownedBank();
     playbackAfterTrim(&b, true);
     for (int i = 1; i < argc; ++i) {

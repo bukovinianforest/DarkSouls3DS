@@ -44,12 +44,96 @@ bool Ndsp3dsBackend::upload(const SoundBankData& bank) {
 }
 
 void Ndsp3dsBackend::release() {
-    if (ready_)
-        for (uint32_t i = 0; i < kVoices; i++) stop(i);
+    if (ready_) {
+        for (uint32_t i = 0; i < kVoices; i++) clearVoice(i);
+        // libctru reports a channel idle as soon as ndspChnWaveBufClear returns, but the DSP keeps
+        // decoding the cleared buffer until it applies the clear in a later sound frame. Free nothing
+        // a channel may still read before kDrainFrames frames have passed (one bound for all).
+        if (busy_ || overlay_draining_) {
+            const u32 f0 = ndspGetFrameCount();
+            const u64 t0 = svcGetSystemTick();
+            const u64 limit = kReleaseWaitNs * SYSCLOCK_ARM11 / 1000000000ULL;
+            bool drained = false;
+            while (!(drained = ndspGetFrameCount() - f0 >= kDrainFrames) && svcGetSystemTick() - t0 < limit)
+                svcSleepThread(500000);  // 0.5 ms
+            if (!drained) {
+                release_timeouts_++;
+                fprintf(stderr, "audio: DSP ran %u of %u sound frames in %u ms after the clears; freeing anyway\n",
+                        unsigned(ndspGetFrameCount() - f0), unsigned(kDrainFrames),
+                        unsigned(kReleaseWaitNs / 1000000));
+            }
+        }
+    }
+    busy_ = overlay_voices_ = overlay_draining_ = 0;
     if (adpcm_) linearFree(adpcm_);
     adpcm_ = nullptr;
     bank_ = nullptr;
     bytes_ = 0;
+    if (overlay_) linearFree(overlay_);
+    overlay_ = nullptr;
+    overlay_bytes_ = 0;
+    overlay_bank_ = nullptr;
+}
+
+bool Ndsp3dsBackend::overlayReserve(uint32_t bytes) {
+    if (!ready_ || overlay_ || bytes == 0) return false;
+    overlay_ = static_cast<u8*>(linearAlloc(bytes));
+    if (!overlay_) return false;
+    overlay_bytes_ = bytes;
+    return true;
+}
+
+bool Ndsp3dsBackend::overlayCommit(const SoundBankData& meta) {
+    if (!ready_ || !overlay_ || overlay_bank_ || !meta.samples) return false;
+    for (uint32_t i = 0; i < meta.sample_count; i++) {  // ranges inside the block, first frames as recorded
+        const dsf::SoundSample& s = meta.samples[i];
+        if (s.offset % 8 || uint64_t(s.offset) + s.bytes > overlay_bytes_ || s.bytes == 0 || s.ps != overlay_[s.offset])
+            return false;
+    }
+    if (R_FAILED(DSP_FlushDataCache(overlay_, overlay_bytes_))) return false;
+    overlay_bank_ = &meta;
+    return true;
+}
+
+bool Ndsp3dsBackend::overlayRelease() {
+    if (!overlay_) {
+        overlay_bank_ = nullptr;
+        return true;
+    }
+    if (ready_) {
+        for (uint32_t i = 0; i < kVoices; i++)
+            if ((overlay_voices_ & (1u << i)) && playing(i)) return false;  // still queued or playing
+        if (overlay_draining_) {
+            if (ndspGetFrameCount() - overlay_clear_frame_ < kDrainFrames) return false;
+            overlay_draining_ = 0;
+        }
+    }
+    // Every overlay buffer has finished or its clear has been applied by the DSP.
+    busy_ &= ~overlay_voices_;
+    overlay_voices_ = 0;
+    linearFree(overlay_);
+    overlay_ = nullptr;
+    overlay_bytes_ = 0;
+    overlay_bank_ = nullptr;
+    return true;
+}
+
+void Ndsp3dsBackend::clearVoice(uint32_t voice) {
+    const u32 bit = 1u << voice;
+    const u8 st = wave_[voice].status;
+    const bool reading = st == NDSP_WBUF_QUEUED || st == NDSP_WBUF_PLAYING;
+    ndspChnWaveBufClear(int(voice));
+    // libctru marks the cleared buffers DONE although the DSP may still decode them (above); FREE
+    // keeps a stopped voice from looking finished-and-read-out to playing() and to the next clear.
+    wave_[voice].status = NDSP_WBUF_FREE;
+    if (st == NDSP_WBUF_DONE) busy_ &= ~bit;  // the DSP has finished it
+    if (overlay_voices_ & bit) {
+        overlay_voices_ &= ~bit;
+        if (reading) {
+            overlay_draining_ |= bit;
+            overlay_clear_frame_ = ndspGetFrameCount();
+        }
+    }
 }
 
 bool Ndsp3dsBackend::start(uint32_t voice, uint32_t sample, float left, float right) {
@@ -59,10 +143,24 @@ bool Ndsp3dsBackend::startLoop(uint32_t voice,uint32_t sample,float left,float r
     return startVoice(voice,sample,left,right,true);
 }
 bool Ndsp3dsBackend::startVoice(uint32_t voice,uint32_t sample,float left,float right,bool loop) {
-    if (!ready_ || !adpcm_ || voice >= kVoices || sample >= bank_->sample_count) return false;
-    const dsf::SoundSample& s = bank_->samples[sample];
+    if (!ready_ || voice >= kVoices) return false;
+    const uint32_t base_count = bank_ ? bank_->sample_count : 0;
+    const dsf::SoundSample* sp = nullptr;
+    u8* block = nullptr;
+    bool from_overlay = false;
+    if (sample < base_count) {
+        if (!adpcm_) return false;
+        sp = &bank_->samples[sample];
+        block = adpcm_;
+    } else {  // sample indices from the base bank's count on are the overlay's
+        if (!overlay_bank_ || sample - base_count >= overlay_bank_->sample_count) return false;
+        sp = &overlay_bank_->samples[sample - base_count];
+        block = overlay_;
+        from_overlay = true;
+    }
+    const dsf::SoundSample& s = *sp;
     const int ch = int(voice);
-    ndspChnWaveBufClear(ch);
+    clearVoice(voice);
     ndspChnSetRate(ch, float(s.rate));
     u16 coefs[16];
     memcpy(coefs, s.coefs, sizeof(coefs));
@@ -72,12 +170,14 @@ bool Ndsp3dsBackend::startVoice(uint32_t voice,uint32_t sample,float left,float 
     state_[voice].history1 = s.hist2;
     ndspWaveBuf& w = wave_[voice];
     memset(&w, 0, sizeof(w));
-    w.data_adpcm = adpcm_ + s.offset;
+    w.data_adpcm = block + s.offset;
     w.nsamples = s.samples;
     w.adpcm_data = &state_[voice];
     w.looping = loop;
     setGains(voice, left, right);
     ndspChnWaveBufAdd(ch, &w);
+    busy_ |= 1u << voice;
+    if (from_overlay) overlay_voices_ |= 1u << voice;
     return true;
 }
 
@@ -91,8 +191,7 @@ void Ndsp3dsBackend::setGains(uint32_t voice, float left, float right) {
 
 void Ndsp3dsBackend::stop(uint32_t voice) {
     if (!ready_ || voice >= kVoices) return;
-    ndspChnWaveBufClear(int(voice));
-    wave_[voice].status = NDSP_WBUF_FREE;  // the clear leaves the buffer's status as it was
+    clearVoice(voice);
 }
 
 bool Ndsp3dsBackend::playing(uint32_t voice) const {

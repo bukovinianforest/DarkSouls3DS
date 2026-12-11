@@ -37,6 +37,12 @@ void printOverlayLine(int line, const Profiler& prof, const SceneData& s, const 
                       const char* point, const Benchmark& bench, const Actors& actors, float anim_ms,
                       const CharacterController* player, const GameplayFrame& game_frame, bool paused, bool avatar_ready);
 int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_t* max_bones);
+// The Bell Gargoyle's severed tail c5352 (maps/<map>/chars/c5352): loaded into the next model slot with
+// one hidden instance (Actors::gargoyle_tail), its texture borrowed from c5350; the model index, or -1
+// (logged). freeGargoyleTail releases it again (model, instance, GPU upload). Burg only, during play,
+// under the roof claim (BurgModule).
+int loadGargoyleTail(Actors* A, Renderer* r, const char* map_dir);
+void freeGargoyleTail(Actors* A, Renderer* r);
 // Takes every block a wake of residency unit `unit` will hold, before it reads a byte: the key
 // blocks its map load allocated (into residency.key_owner, each in its pool), and the reader's
 // core and scratch blocks (probed, then freed for begin). False, holding nothing, when one fails.

@@ -43,6 +43,14 @@ struct AmbienceConfig {
     uint32_t seed = 0x2545F491u;
 };
 
+// Emitters that can be switched off individually; emitters at an index >= this are always enabled
+// (setEmitterEnabled on them is ignored).
+constexpr uint32_t kMaxAmbientEmitters = 256;
+
+// Index of the single emitter whose sound_id matches and whose name equals `name` (compared within the
+// 16 name bytes); -1 if none, -2 if more than one.
+int32_t findAmbientEmitter(const AmbienceData& data, uint32_t sound_id, const char* name);
+
 class AmbienceSystem {
 public:
     AmbienceSystem() = default;
@@ -56,6 +64,11 @@ public:
 
     void setListener(const Vec3& position, float yaw);
     void update();
+
+    // A disabled emitter is skipped when the loudest emitter per stream is chosen. All start enabled
+    // (init() re-enables them); indices >= kMaxAmbientEmitters are always enabled.
+    void setEmitterEnabled(uint32_t emitter, bool enabled);
+    bool emitterEnabled(uint32_t emitter) const;
 
     // Distance from `p` to emitter `e`'s region (0 inside) and the region's nearest point.
     float distance(uint32_t e, const Vec3& p, Vec3* nearest = nullptr) const;
@@ -76,6 +89,7 @@ private:
     Vec3 listener_;
     float yaw_ = 0;
     uint32_t rng_ = 1, starts_ = 0;
+    uint32_t disabled_[kMaxAmbientEmitters / 32] = {};  // bit set = disabled
 };
 
 }  // namespace ds

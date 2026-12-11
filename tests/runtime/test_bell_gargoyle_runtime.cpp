@@ -9,7 +9,11 @@
 #include "gameplay/character/action_windows.h"
 #include "gameplay/progression/world_object_policy.h"
 #include "gameplay/progression/parish_bell_source.h"
+#include "gameplay/progression/actor_residency_tables.h"
 #include "runtime/actor_integration.h"
+#include "runtime/encounter_flames.h"
+#include "runtime/gargoyle_integration.h"
+#include "runtime/segmented_key_owner.h"
 #include "gameplay/cutscene/cinematic_video.h"
 #include "cinematic_video_player_host.h"
 #include <cmath>
@@ -21,7 +25,7 @@ using namespace ds;
 using namespace ds::gameplay;
 namespace gs = ds::gameplay::bell_gargoyle_source;
 #define REQUIRE(x) do { if (!(x)) { std::fprintf(stderr, "%s:%d REQUIRE %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
-namespace runtime_host { extern bool allow_cinematic_frames; }
+namespace runtime_host { extern bool allow_cinematic_frames; extern uint32_t music_sound, music_opens; }
 namespace ds::runtime {
 class RuntimeInputHarness {
     // Replays GroundedActionPassage::preflight sample by sample to name the refusing check.
@@ -226,6 +230,91 @@ class RuntimeInputHarness {
         for (uint32_t c = 0; c < d.cell_count; ++c)
             if (to_eye[c] >= 0 && to_eye[c] <= 45) near_eye += d.cells[c].blob_size[1] ? d.cells[c].blob_size[1] : d.cells[c].blob_size[0];
         std::printf(" eye<=45 %.2f MiB\n", near_eye / 1048576.0);
+    }
+    // Task 10 size gate (diagnostic): resident bytes of clip 8000 on c5350 and of c5352, from the files
+    // as the Burg loaders store them. c5350 (ambush owner): compact keys per distinct clip with an
+    // AmbushKeyBlock prefix, the first 512 KiB of them on the normal heap, the rest linear; the core
+    // (everything but keys and mesh) stays on the normal heap; the mesh is uploaded to linear memory.
+    // c5352 (plain loadCharacter): the whole file minus its mesh on the normal heap, the mesh linear,
+    // its texture shared with c5350. DS_T10_OLD_C5350 names a c5350.dsa without clip 8000 to compare.
+    struct DsaSizes { uint64_t keys_raw = 0, keys_compact = 0, core = 0, mesh = 0, textures = 0, file = 0; int clips = 0; };
+    static DsaSizes dsaSizes(const char* path, uint32_t clip, uint64_t* clip_compact, bool* clip_normal) {
+        DsaSizes s; CharacterData c;
+        REQUIRE(loadCharacter(path, &c) == LoadError::None);
+        const uint32_t tracks = c.info->track_count;
+        size_t remaining = 512u << 10;
+        for (uint32_t i = 0; i < c.anim_count; ++i) {
+            bool shared = false;
+            for (uint32_t j = 0; j < i; ++j)
+                shared |= c.anims[j].key_offset == c.anims[i].key_offset && c.anims[j].frame_count == c.anims[i].frame_count;
+            if (shared) continue;
+            const uint64_t raw = uint64_t(c.anims[i].frame_count) * tracks * sizeof(dsf::AnimKey);
+            const uint64_t stored = compactClipKeyBytes(c, i) + sizeof(AmbushKeyBlock);
+            const bool normal = stored <= remaining;
+            if (normal) remaining -= stored;
+            s.keys_raw += raw; s.keys_compact += stored;
+            if (c.anims[i].id == clip) { *clip_compact = stored; *clip_normal = normal; }
+        }
+        s.file = c.size; s.mesh = c.vdat_size; s.clips = int(c.anim_count);
+        s.core = c.size - uint64_t(c.key_count) * sizeof(dsf::AnimKey) - c.vdat_size;
+        for (uint32_t t = 0; t < c.texture_count; ++t) s.textures += c.textures[t].gpu_bytes;
+        freeCharacter(&c);
+        return s;
+    }
+    static int tailSizes(GameRuntime& r) {
+        auto& A = r.map_.actors;
+        char path[400];
+        std::snprintf(path, sizeof(path), "%s/chars/c5350/c5350.dsa", r.map_.map_dir);
+        uint64_t c8000 = 0; bool c8000_normal = false;
+        const DsaSizes now = dsaSizes(path, gs::kCutClip, &c8000, &c8000_normal);
+        std::printf("tail sizes c5350 file=%llu clips=%d keys raw=%llu compact+prefix=%llu core=%llu mesh=%llu textures=%llu\n",
+                    (unsigned long long)now.file, now.clips, (unsigned long long)now.keys_raw, (unsigned long long)now.keys_compact,
+                    (unsigned long long)now.core, (unsigned long long)now.mesh, (unsigned long long)now.textures);
+        std::printf("tail sizes clip8000 resident keys=%llu placement=%s (by the 512 KiB normal budget in clip order)\n",
+                    (unsigned long long)c8000, c8000_normal ? "normal" : "linear");
+        // The loaded model: where its clip 8000 block actually went.
+        for (int i = 0; i < A.model_count; ++i) {
+            if (std::strcmp(A.models[i].name, "c5350")) continue;
+            const auto& d = A.models[i].data; const int k = animationIndex(d, gs::kCutClip);
+            REQUIRE(k >= 0 && d.clip_keys && d.clip_keys[k]);
+            const auto* block = reinterpret_cast<const AmbushKeyBlock*>(d.clip_keys[k]) - 1;
+            std::printf("tail sizes loaded c5350 clip8000 index=%d compact=%u block=%s\n", k,
+                        unsigned(d.compact_clips && d.compact_clips[k].slots), block->linear ? "linear" : "normal");
+        }
+        for (int i = 0; i < A.model_count; ++i) {
+            if (std::strcmp(A.models[i].name, "c5350")) continue;
+            const auto& d = A.models[i].data;
+            for (uint32_t k = 0; k < d.instance_count; ++k)
+                std::printf("tail sizes c5350 instance entity=%d reserved=%08lx\n", d.instances[k].entity_id, (unsigned long)d.instances[k].reserved);
+            for (uint32_t k = 0; k < d.batch_count; ++k)
+                std::printf("tail sizes c5350 batch %u material=%u part=%u\n", k, unsigned(d.batches[k].material),
+                            unsigned(d.materials[d.batches[k].material].reserved));
+        }
+        for (int i = 0; i < A.model_count; ++i) {
+            if (std::strcmp(A.models[i].name, "c5350")) continue;
+            const auto& d = A.models[i].data;
+            std::printf("tail sizes c5350 dummies:");
+            for (uint32_t k = 0; k < d.dummy_count; ++k) std::printf(" %d", d.dummies[k].ref_id);
+            std::printf("\n");
+        }
+        if (const char* old = std::getenv("DS_T10_OLD_C5350")) {
+            uint64_t none = 0; bool unused = false;
+            const DsaSizes before = dsaSizes(old, gs::kCutClip, &none, &unused);
+            REQUIRE(none == 0);
+            std::printf("tail sizes c5350 without 8000: file=%llu clips=%d compact+prefix=%llu core=%llu; delta keys=%lld core=%lld\n",
+                        (unsigned long long)before.file, before.clips, (unsigned long long)before.keys_compact,
+                        (unsigned long long)before.core, (long long)(now.keys_compact - before.keys_compact),
+                        (long long)(now.core - before.core));
+        }
+        std::snprintf(path, sizeof(path), "%s/chars/c5352/c5352.dsa", r.map_.map_dir);
+        uint64_t c8100 = 0; bool c8100_normal = false;
+        const DsaSizes tail = dsaSizes(path, gs::kTailClip, &c8100, &c8100_normal);
+        std::printf("tail sizes c5352 file=%llu clips=%d keys raw=%llu compact+prefix=%llu core=%llu mesh=%llu textures=%llu (shared)\n",
+                    (unsigned long long)tail.file, tail.clips, (unsigned long long)tail.keys_raw, (unsigned long long)tail.keys_compact,
+                    (unsigned long long)tail.core, (unsigned long long)tail.mesh, (unsigned long long)tail.textures);
+        r.shutdown();
+        std::puts("TAIL sizes done");
+        return 0;
     }
     static int bell(GameRuntime& r, PersistentSession& persistent) {
         namespace pb = ds::gameplay::parish_bell_source;
@@ -455,6 +544,1037 @@ class RuntimeInputHarness {
         std::puts("PARISH_BELL runtime PASS");
         return 0;
     }
+    // Fixture (not source behaviour): gargoyle i stands at `feet` facing `target` and plays `clip` from 0.
+    // The Entrance state keeps the FSM from replacing the clip (it acts only when 7001 finishes) and keeps
+    // its melee attacks and hurt boxes off, so only the breath touches the player.
+    static void forceClip(GameRuntime& r, unsigned i, Vec3 feet, Vec3 target, uint32_t clip) {
+        auto& A = r.map_.actors; auto& g = A.gargoyles[i];
+        REQUIRE(g.controller.state() == AsylumDemonState::Standby && g.controller.beginEntrance());
+        A.world.setVisible(g.boss.handle(), true);
+        const Vec3 d = target - feet;
+        REQUIRE(g.boss.setPlacement(feet, std::atan2(d.x, d.z)));
+        REQUIRE(g.boss.playClip(clip, false, 0));
+    }
+    static bool mouth(GameRuntime& r, unsigned i, Vec3* out) {
+        auto& A = r.map_.actors; auto& g = A.gargoyles[i]; const auto& cd = A.models[A.gargoyle_model].data;
+        const PoseSource pose{&A.anim, g.boss.animation(), nullptr};
+        for (unsigned d = 0; d < cd.dummy_count; ++d)
+            if (cd.dummies[d].ref_id == 20) return dummyWorldPosition(cd, d, pose, g.boss.worldMatrix(), out);
+        return false;
+    }
+    static Vec3 rotate(const float* q, const float* v) {  // quaternion x, y, z, w
+        const Vec3 u(q[0], q[1], q[2]), p(v[0], v[1], v[2]);
+        const Vec3 t = cross(u, p) * 2.f;
+        return p + t * q[3] + cross(u, t);
+    }
+    // Task 9 (fire breath in the fight). Placements and forced clips are fixtures; the 30 FPS step only.
+    template <class Frame, class Place>
+    static int breath(GameRuntime& r, const char* mode, Frame& frame, Place& place) {
+        auto& A = r.map_.actors; auto& m = r.map_;
+        const float dt = 1.f / 30;
+        const Vec3 roof(gs::kFirstHome[0], gs::kFirstHome[1], gs::kFirstHome[2]);
+        const auto& w26 = gs::kBreath[1];
+        REQUIRE(w26.clip == 3026 && w26.attack.id == 53500);
+        if (!std::strcmp(mode, "breath_hits_player") || !std::strcmp(mode, "breath_no_hit_outside_window")) {
+            const bool outside = !std::strcmp(mode, "breath_no_hit_outside_window");
+            // 1010801 on the 1010800 roof home, the player 5 m in front of it.
+            place(roof + Vec3(0, .6f, 5), float(M_PI));
+            const Vec3 feet = r.player.position();
+            forceClip(r, 1, Vec3(roof.x, feet.y, feet.z - 5), feet, 3026);
+            auto& g = A.gargoyles[1];
+            const float hp0 = r.player.health();
+            float first_hit = -1, first_drop = 0, hp = hp0; uint32_t hits = 0, spawned_before = 0;
+            for (unsigned i = 0; i < 240; ++i) {
+                const float before = r.player.health();
+                frame(0, dt);
+                const auto clip = g.boss.clipState();
+                if (g.breath_hits != hits) {
+                    hits = g.breath_hits;
+                    std::printf("breath hit %u clip=%u time=%.3f attack=%u hp %.2f -> %.2f\n", unsigned(hits),
+                                unsigned(clip.anim_id), clip.time, unsigned(g.breath_attack), before, r.player.health());
+                    if (first_hit < 0) { first_hit = clip.time; first_drop = before - r.player.health(); }
+                }
+                if (outside && clip.time + dt >= w26.start) { spawned_before = uint32_t(g.breath.spawnedTotal()); break; }
+                if (clip.anim_id != 3026 || clip.finished) { if (!g.breath.count()) break; }
+                hp = r.player.health();
+            }
+            const Vec3 at = g.boss.feet(); Vec3 mo; const bool mok = mouth(r, 1, &mo);
+            std::printf("breath summary hits=%u attack=%u first=%.3f drop=%.3f hp=%.2f->%.2f spawned=%d live=%d gargoyle=(%.3f %.3f %.3f) mouth=%u (%.3f %.3f %.3f) player=(%.3f %.3f %.3f)\n",
+                        unsigned(g.breath_hits), unsigned(g.breath_attack), first_hit, first_drop, hp0, hp,
+                        g.breath.spawnedTotal(), g.breath.count(), at.x, at.y, at.z, unsigned(mok), mo.x, mo.y, mo.z,
+                        feet.x, feet.y, feet.z);
+            if (outside) {
+                // Clip 3026 before 1.5 s: no bullet, no swing, no hit.
+                REQUIRE(spawned_before == 0 && g.breath_hits == 0 && g.breath_swing < 0 && r.player.health() == hp0);
+                // ...and the same breath does start at the window (the check above is not vacuous).
+                for (unsigned i = 0; i < 6; ++i) frame(0, dt);
+                std::printf("breath after start time=%.3f spawned=%d swing=%d\n", g.boss.clipState().time,
+                            g.breath.spawnedTotal(), g.breath_swing);
+                REQUIRE(g.breath.spawnedTotal() > 0 && g.breath_swing >= 0);
+                r.shutdown(); std::puts("breath_no_hit_outside_window PASS"); return 0;
+            }
+            // AtkParam_Npc 53500 through the source receiving kernel: fire 225 against the player's fire
+            // defense (the player stands unguarded).
+            const HitInfo expected = sourceNpcHit(w26.attack, Vec3(), kNpcPhysicalScale, &r.player.combatSettings());
+            std::printf("breath expected damage=%.3f\n", expected.damage);
+            REQUIRE(g.breath_hits >= 1 && g.breath_hits <= 2);
+            REQUIRE(g.breath_attack == 53500 && first_hit >= w26.start);
+            REQUIRE(expected.damage > 0 && std::fabs(first_drop - expected.damage) < 1e-3f);
+            r.shutdown(); std::puts("breath_hits_player PASS"); return 0;
+        }
+        if (!std::strcmp(mode, "breath_breaks_props")) {
+            REQUIRE(A.breakables && m.breakables.on);
+            // The prop nearest the roof that atkObj 100 breaks (defense < 100).
+            const auto& t = m.breakables.table; int pick = -1; float best = 1e30f; Vec3 centre;
+            for (uint32_t k = 0; k < t.record_count; ++k) {
+                const auto& rec = t.records[k];
+                if (rec.defense >= 100 || A.breakables->broken(k)) continue;
+                const Vec3 c = Vec3(rec.position[0], rec.position[1], rec.position[2]) + rotate(rec.rotation, rec.box_center);
+                const float d = length(c - roof);
+                if (d < best) { best = d; pick = int(k); centre = c; }
+            }
+            REQUIRE(pick >= 0);
+            std::printf("breath prop index=%d entity=%ld defense=%u centre=(%.3f %.3f %.3f) roof_distance=%.1f\n", pick,
+                        long(t.records[pick].entity_id), unsigned(t.records[pick].defense), centre.x, centre.y, centre.z, best);
+            place(roof + Vec3(0, .6f, 5), float(M_PI));
+            // The gargoyle 6 m from the prop; at 1.4 s (no bullet yet) it is moved so that dummy 20 sits
+            // 3 m before the prop on the 3026 bullet line.
+            const Vec3 start = centre + Vec3(0, 0, -6);
+            forceClip(r, 1, start - Vec3(0, 3, 0), centre, 3026);
+            auto& g = A.gargoyles[1];
+            while (g.boss.clipState().time + dt < 1.4f) frame(0, dt);
+            Vec3 mo; REQUIRE(mouth(r, 1, &mo));
+            const float yaw = g.boss.yaw(), ca = std::cos(w26.angle);
+            const Vec3 dir(std::sin(yaw) * ca, std::sin(w26.angle), std::cos(yaw) * ca);
+            REQUIRE(g.boss.setPlacement(g.boss.feet() + (centre - dir * 3.f - mo), yaw));
+            bool broke = false;
+            for (unsigned i = 0; i < 150 && !broke; ++i) { frame(0, dt); broke = A.breakables->broken(uint32_t(pick)); }
+            REQUIRE(mouth(r, 1, &mo));
+            std::printf("breath prop broken=%u clip_time=%.3f spawned=%d mouth=(%.3f %.3f %.3f)\n", unsigned(broke),
+                        g.boss.clipState().time, g.breath.spawnedTotal(), mo.x, mo.y, mo.z);
+            REQUIRE(broke);
+            r.shutdown(); std::puts("breath_breaks_props PASS"); return 0;
+        }
+        if (!std::strcmp(mode, "flame_slots_capped")) {
+            place(roof + Vec3(0, .6f, 5), float(M_PI));
+            const Vec3 feet = r.player.position();
+            const Vec3 second(gs::kSecondLanding[0], gs::kSecondLanding[1], gs::kSecondLanding[2]);
+            forceClip(r, 0, roof + Vec3(-4, 0, 0), feet, 3026);
+            forceClip(r, 1, second, feet, 3026);
+            for (unsigned i = 0; i < 90 && !(A.gargoyles[0].breath.count() > 8 && A.gargoyles[1].breath.count() > 8); ++i)
+                frame(0, dt);
+            REQUIRE(A.gargoyles[0].breath.count() > 0 && A.gargoyles[1].breath.count() > 0);
+            REQUIRE(A.burg_fire_owner >= 0);
+            // The Burg's own flames, or two stand-in records when this bundle's lighting has none.
+            dsl::FlameRecord stand_in[2]{};
+            stand_in[0].entity = 1; stand_in[1].entity = 2;
+            const bool own = m.light_data.flame_count > 0;
+            const dsl::FlameRecord* map_flames = own ? m.light_data.flames : stand_in;
+            const unsigned map_count = own ? m.light_data.flame_count : 2;
+            dsl::FlameRecord out[dsl::kMaxFlames]; uint32_t lit = 0;
+            const unsigned n = composeFlames(A, map_flames, map_count, out, &lit);
+            unsigned garg[2] = {0, 0}, corpses = 0;
+            for (unsigned k = 0; k < n; ++k) {
+                if (out[k].entity == gs::kFirst) ++garg[0]; else if (out[k].entity == gs::kSecond) ++garg[1];
+                else if (k >= map_count) ++corpses;
+            }
+            std::printf("flame slots map=%u (own=%u) total=%u gargoyle=%u/%u corpses=%u lit=%08lx live=%d/%d\n", map_count,
+                        unsigned(own), n, garg[0], garg[1], corpses, (unsigned long)lit, A.gargoyles[0].breath.count(),
+                        A.gargoyles[1].breath.count());
+            REQUIRE(n <= dsl::kMaxFlames);
+            for (unsigned k = 0; k < std::min<unsigned>(map_count, dsl::kMaxFlames); ++k)
+                REQUIRE(!std::memcmp(&out[k], &map_flames[k], sizeof(dsl::FlameRecord)));
+            REQUIRE(garg[0] >= 1 && garg[0] <= 3 && garg[1] >= 1 && garg[1] <= 3);
+            const unsigned room = dsl::kMaxFlames - std::min<unsigned>(map_count, dsl::kMaxFlames);
+            REQUIRE(garg[0] + garg[1] == std::min(room, 6u));
+            for (unsigned k = map_count; k < n; ++k) REQUIRE(lit & (1u << k));
+            r.shutdown(); std::puts("flame_slots_capped PASS"); return 0;
+        }
+        return 2;
+    }
+    // Task 10 (tail cut, Tail Axe). Hits go through receiveGargoyleHit, the combat path's routing, on
+    // source bodies of the tail volumes; their damage, the placements and the filled inventory are
+    // fixtures. The 30 FPS step only.
+    static int tailVolume(int skip) {
+        for (int i = 0; i < 64; ++i)
+            if ((gs::kTailVolumes >> i) & 1u) { if (!skip--) return i; }
+        return -1;
+    }
+    static bool gargoyleDummy(Actors& A, unsigned i, int ref, Vec3* out) {
+        auto& g = A.gargoyles[i]; const auto& cd = A.models[A.gargoyle_model].data;
+        const PoseSource pose{&A.anim, g.boss.animation(), nullptr};
+        for (unsigned d = 0; d < cd.dummy_count; ++d)
+            if (cd.dummies[d].ref_id == ref) return dummyWorldPosition(cd, d, pose, g.boss.worldMatrix(), out);
+        return false;
+    }
+    static void step(GameRuntime& r, uint32_t down, float dt) {
+        static unsigned tick = 100000;
+        runtime_hid_host::down = runtime_hid_host::held = down; runtime_hid_host::up = 0; runtime_hid_host::circle = {};
+        runtime_hid_host::advance(dt); r.frame = ++tick; GameRuntime::Frame f;
+        REQUIRE(r.pollInput(f)); REQUIRE(r.updatePlayer(f)); r.prepareView(f); r.updateCombat(f);
+    }
+    static void stand(GameRuntime& r, Vec3 feet, float yaw) {
+        r.player.setStart(feet, yaw, &r.gameplayCollision());
+        for (unsigned i = 0; i < 120; ++i) r.player.update({}, 0, 1.f / 30, &r.gameplayCollision());
+        REQUIRE(r.player.grounded());
+    }
+    // Swap and first AI on the roof, then the roof wake loads c5352 under the claim.
+    static void tailArena(GameRuntime& r, bool expect_tail) {
+        auto& A = r.map_.actors; const float dt = 1.f / 30;
+        // The host preloadMap is a stub (runtime_burg_platform.cpp): stand in for the Burg gameplay budget it
+        // sets (6094 KiB, the Azahar figure used above), so the roof claim can be applied.
+        r.gameplay_geometry_budget = r.gameplay_linear_budget_ = 6094u << 10;
+        r.map_.scfg.geometry_budget = r.gameplayGeometryBudget();
+        stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
+        step(r, 0, dt);
+        REQUIRE(A.gargoyle_encounter.firstAi() && A.world.visible(A.gargoyles[0].boss.handle()));
+        unsigned waited = 0;
+        for (; waited < 30 && (A.gargoyle_tail_model < 0 || waited < 3); ++waited) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+        std::printf("tail roof wake model=%d frames=%u bytes=%lu claim=%lu applied=%u held=%lu\n", A.gargoyle_tail_model, waited,
+                    (unsigned long)A.gargoyle_tail_bytes, (unsigned long)r.map_.gargoyle_sounds.claimBytes(),
+                    unsigned(r.map_.gargoyle_sounds.fixedClaimApplied()), (unsigned long)r.map_.gargoyle_sounds.heldBytes());
+        if (!expect_tail) {
+            REQUIRE(A.gargoyle_tail_model < 0 && !A.gargoyle_tail && r.map_.gargoyle_sounds.claimBytes() == 0);
+            return;
+        }
+        REQUIRE(A.gargoyle_tail_bytes > 0 && A.gargoyle_tail_model >= 0 && A.gargoyle_tail && !A.world.visible(A.gargoyle_tail));
+        REQUIRE(!std::strcmp(A.models[A.gargoyle_tail_model].name, "c5352"));
+        REQUIRE(r.map_.gargoyle_sounds.claimBytes() == A.gargoyle_tail_bytes && r.map_.gargoyle_sounds.heldBytes() == A.gargoyle_tail_bytes);
+    }
+    static int tail(std::unique_ptr<GameRuntime>& owner, ds::app::GameApp& app, PersistentSession& persistent, const char* mode) {
+        GameRuntime& r = *owner; auto& A = r.map_.actors; auto& p = persistent.progression;
+        const float dt = 1.f / 30;
+        const uint32_t axe = inventoryKey(ItemKind::Weapon, 705000), receipt = 51010970;
+        auto& first = A.gargoyles[0]; auto& second = A.gargoyles[1];
+        // EMEVD 11015398: 1010801's partsHitMaskNo 1 and 2 volumes are off from the bind; 1010800 keeps all.
+        std::printf("tail masks first=%016llx second=%016llx display first=%08lx\n", (unsigned long long)first.boss.bodyPartMask(),
+                    (unsigned long long)second.boss.bodyPartMask(), (unsigned long)A.world.displayMask(first.boss.handle()));
+        REQUIRE((second.boss.bodyPartMask() & gs::kSecondMasked) == 0 && (second.boss.bodyPartMask() | gs::kSecondMasked) == UINT64_MAX);
+        REQUIRE(first.boss.bodyPartMask() == UINT64_MAX && !first.tail.cut() && gargoyleBrokenParts(first) == 0);
+        REQUIRE(A.gargoyle_tail_model < 0);  // not loaded with the map
+        tailArena(r, true);
+        const int tv = tailVolume(0), tv2 = tailVolume(1);
+        REQUIRE(tv >= 0 && tv2 > tv);
+        if (!std::strcmp(mode, "second_gargoyle_tail_immune")) {
+            const float hp0 = second.controller.hp();
+            for (unsigned k = 0; k < 3; ++k) { REQUIRE(!receiveGargoyleHit(A, 1, 100, k ? tv2 : tv)); step(r, 0, dt); }
+            for (unsigned k = 0; k < 30; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+            std::printf("tail second hp %.1f -> %.1f first part=%.1f cut=%u axe=%u\n", hp0, second.controller.hp(), first.tail.health(),
+                        unsigned(p.flag(gs::kTailCut)), unsigned(p.quantity(axe)));
+            REQUIRE(second.controller.hp() == hp0 - 300 && !second.tail.cutPending() && !second.tail.cut());
+            REQUIRE(first.tail.health() == gs::kTailPart.health && !first.tail.cutPending() && !p.flag(gs::kTailCut));
+            REQUIRE(p.quantity(axe) == 0 && !p.flag(receipt) && !A.world.visible(A.gargoyle_tail));
+            REQUIRE(second.boss.clipState().anim_id != gs::kCutClip && first.boss.clipState().anim_id != gs::kCutClip);
+            // Sleep beyond kSoundSleep (the Taurus bridge side, ~230 m): c5352 is freed and leaves the claim;
+            // back on the roof it loads again under it.
+            stand(r, Vec3(52.40999985f, 17.16279411f, 118.48999786f), 1.71523821f);
+            step(r, 0, dt); step(r, 0, dt);
+            std::printf("tail asleep model=%d claim=%lu\n", A.gargoyle_tail_model, (unsigned long)r.map_.gargoyle_sounds.claimBytes());
+            REQUIRE(A.gargoyle_tail_model < 0 && !A.gargoyle_tail && r.map_.gargoyle_sounds.claimBytes() == 0 &&
+                    r.map_.gargoyle_sounds.heldBytes() == 0);
+            stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
+            for (unsigned k = 0; k < 5 && A.gargoyle_tail_model < 0; ++k) step(r, 0, dt);
+            REQUIRE(A.gargoyle_tail_model >= 0 && A.gargoyle_tail && r.map_.gargoyle_sounds.claimBytes() == A.gargoyle_tail_bytes);
+            r.shutdown(); std::puts("second_gargoyle_tail_immune PASS"); return 0;
+        }
+        if (!std::strcmp(mode, "tail_no_instance_once")) {
+            // Azahar Task 13: with the whole Burg roster awake the world instance pool is full. Fixture: fill it
+            // (invisible c5350 instances), leave the roof (c5352 freed) and come back: one refusal, no file read,
+            // no claim; a freed instance then lets c5352 load once.
+            stand(r, Vec3(52.40999985f, 17.16279411f, 118.48999786f), 1.71523821f);
+            step(r, 0, dt); step(r, 0, dt);
+            REQUIRE(A.gargoyle_tail_model < 0 && r.map_.gargoyle_sounds.claimBytes() == 0);
+            // The residency roster leaves the tail's slot free while c5352 is not loaded (memberSlotFree).
+            std::printf("tail slot reserved=%u live=%lu/%lu\n", unsigned(A.gargoyle_tail_reserve), (unsigned long)A.world.count(),
+                        (unsigned long)A.world.capacity());
+            REQUIRE(A.gargoyle_tail_reserve && A.world.count() < A.world.capacity());
+            CharHandle fillers[kMaxWorldInstances]; unsigned filled = 0;
+            while (A.world.count() < A.world.capacity()) {
+                const CharHandle h = A.world.create(A.models[A.gargoyle_model].world_model);
+                REQUIRE(h && filled < kMaxWorldInstances);
+                A.world.setVisible(h, false); fillers[filled++] = h;
+            }
+            const uint32_t reads = A.gargoyle_tail_reads, refusals = A.gargoyle_tail_refusals;
+            stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
+            for (unsigned k = 0; k < 120; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+            std::printf("tail no instance filled=%u live=%lu/%lu reads=%lu refusals=%lu model=%d claim=%lu held=%lu\n", filled,
+                        (unsigned long)A.world.count(), (unsigned long)A.world.capacity(), (unsigned long)(A.gargoyle_tail_reads - reads),
+                        (unsigned long)(A.gargoyle_tail_refusals - refusals), A.gargoyle_tail_model,
+                        (unsigned long)r.map_.gargoyle_sounds.claimBytes(), (unsigned long)r.map_.gargoyle_sounds.heldBytes());
+            REQUIRE(A.gargoyle_tail_reads == reads && A.gargoyle_tail_refusals == refusals + 1 && A.gargoyle_tail_model < 0);
+            REQUIRE(r.map_.gargoyle_sounds.claimBytes() == 0 && r.map_.gargoyle_sounds.heldBytes() == 0);
+            // An instance is freed (a roster unit sleeps): c5352 loads once, under the claim.
+            A.world.destroy(fillers[--filled]);
+            for (unsigned k = 0; k < 10 && A.gargoyle_tail_model < 0; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+            std::printf("tail instance freed reads=%lu model=%d claim=%lu\n", (unsigned long)(A.gargoyle_tail_reads - reads),
+                        A.gargoyle_tail_model, (unsigned long)r.map_.gargoyle_sounds.claimBytes());
+            REQUIRE(A.gargoyle_tail_reads == reads + 1 && A.gargoyle_tail_model >= 0 && A.gargoyle_tail &&
+                    r.map_.gargoyle_sounds.claimBytes() == A.gargoyle_tail_bytes);
+            while (filled) A.world.destroy(fillers[--filled]);
+            r.shutdown(); std::puts("tail_no_instance_once PASS"); return 0;
+        }
+        if (!std::strcmp(mode, "tail_after_death_none")) {
+            // One tail-volume hit breaks the part and kills 1010800 together: the event returns (health
+            // ratio <= 0), so neither the cut nor the lot happens.
+            REQUIRE(receiveGargoyleHit(A, 0, 5000, tv));
+            REQUIRE(first.controller.hp() <= 0 && first.tail.cutPending());
+            for (unsigned k = 0; k < 150; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+            std::printf("tail after death cut=%u part=%u axe=%u model=%d clip=%u\n", unsigned(p.flag(gs::kTailCut)), unsigned(first.tail.cut()),
+                        unsigned(p.quantity(axe)), A.gargoyle_tail_model, unsigned(first.boss.clipState().anim_id));
+            REQUIRE(first.dead && !p.flag(gs::kTailCut) && !first.tail.cut() && gargoyleBrokenParts(first) == 0);
+            REQUIRE(p.quantity(axe) == 0 && !p.flag(receipt) && first.boss.clipState().anim_id != gs::kCutClip);
+            // c5352 is no longer wanted: freed, and its claim term gone.
+            REQUIRE(A.gargoyle_tail_model < 0 && !A.gargoyle_tail && r.map_.gargoyle_sounds.claimBytes() == 0);
+            r.shutdown(); std::puts("tail_after_death_none PASS"); return 0;
+        }
+        const bool victory_full = !std::strcmp(mode, "tail_full_victory_reload");
+        if (victory_full || !std::strcmp(mode, "tail_victory_frees_c5352")) {
+            uint32_t vfiller = 0;
+            if (victory_full) {
+                for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) vfiller = id;
+                REQUIRE(vfiller && !p.add(9100500, 1));
+            }
+            // HP ratio <= 0.6 (fixture damage): 1010801 joins and lands, as in the fight mode.
+            REQUIRE(!applyPlayerDamageToAsylumDemon(first.controller, first.boss, gs::kHp * .45f));
+            bool landed = false;
+            for (unsigned i = 0; i < 400 && !landed; ++i) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); landed = A.gargoyle_encounter.bar(1); }
+            REQUIRE(landed && second.controller.active() && A.gargoyle_tail_model >= 0);
+            REQUIRE(!receiveGargoyleHit(A, 0, 40, tv) && !receiveGargoyleHit(A, 0, 40, tv2));
+            step(r, 0, dt);
+            REQUIRE(p.flag(gs::kTailCut) && A.world.visible(A.gargoyle_tail));
+            REQUIRE(p.quantity(axe) == (victory_full ? 0u : 1u));
+            if (!victory_full) {
+                // Victory while c5352 is shown. Not reachable by natural timing at 30 FPS: 1010800 must live at the
+                // cut and its death clip 2200 (about 4.07 s) outlasts kTailHide (3.833 s), so 11010001 always comes
+                // after the hide. Fixture: the post-victory state (flag 3, both controllers Defeated) right now.
+                first.controller.reset(true); second.controller.reset(true);
+                REQUIRE(p.setFlag(gs::kDefeated) && A.world.visible(A.gargoyle_tail) && A.gargoyle_tail_model >= 0);
+            } else {
+                // Both deaths (fixture damage) -> 11010001 sets flag 3 after the death clips.
+                REQUIRE(applyPlayerDamageToAsylumDemon(first.controller, first.boss, first.controller.hp()));
+                REQUIRE(applyPlayerDamageToAsylumDemon(second.controller, second.boss, second.controller.hp()));
+            }
+            unsigned k = 0;
+            for (; k < 400 && !p.flag(gs::kDefeated); ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+            std::printf("tail victory after %u frames flag3=%u shown=%u model=%d claim=%lu\n", k, unsigned(p.flag(gs::kDefeated)),
+                        unsigned(A.gargoyle_tail && A.world.visible(A.gargoyle_tail)), A.gargoyle_tail_model,
+                        (unsigned long)r.map_.gargoyle_sounds.claimBytes());
+            REQUIRE(p.flag(gs::kDefeated));
+            // c5352 finishes its clip, is hidden and freed; the claim is back to the bank's own bytes (no audio
+            // in this harness: 0).
+            for (k = 0; k < 200 && A.gargoyle_tail_model >= 0; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+            std::printf("tail after victory frames=%u model=%d visible=%u claim=%lu held=%lu applied=%u\n", k, A.gargoyle_tail_model,
+                        unsigned(A.gargoyle_tail && A.world.visible(A.gargoyle_tail)), (unsigned long)r.map_.gargoyle_sounds.claimBytes(),
+                        (unsigned long)r.map_.gargoyle_sounds.heldBytes(), unsigned(r.map_.gargoyle_sounds.fixedClaimApplied()));
+            REQUIRE(A.gargoyle_tail_model < 0 && !A.gargoyle_tail && r.map_.gargoyle_sounds.claimBytes() == 0 &&
+                    r.map_.gargoyle_sounds.heldBytes() == 0 && !r.map_.gargoyle_sounds.fixedClaimApplied());
+            if (!victory_full) {
+                REQUIRE(p.quantity(axe) == 1 && p.flag(receipt));
+                r.shutdown(); std::puts("tail_victory_frees_c5352 PASS"); return 0;
+            }
+            REQUIRE(p.flag(gs::kTailCut) && p.quantity(axe) == 0 && !p.flag(receipt));
+            // Save (the progression snapshot), reload the map with flag 3 set, then make space.
+            const auto saved = p.snapshot();
+            r.shutdown();
+            ProgressionState restored; REQUIRE(restored.restore(saved)); p = restored;
+            owner = std::make_unique<GameRuntime>(app, persistent);
+            GameRuntime& again = *owner; auto& m = again.map_; auto& B = m.actors;
+            m.lifecycle_.begin(); std::strcpy(m.map_id_, app.config().map);
+            REQUIRE(again.loadScene()); again.initializeActors(); REQUIRE(again.initializePlayer());
+            stand(again, Vec3(11.f, 49.5f, -96.f), 0.f);
+            for (k = 0; k < 10; ++k) { again.player.heal(again.player.maxHealth()); step(again, 0, dt); }
+            std::printf("tail reload after victory c5350=%d bound=%u flag3=%u cut=%u axe=%u\n", B.gargoyle_model,
+                        unsigned(B.gargoyles[0].bound), unsigned(p.flag(gs::kDefeated)), unsigned(p.flag(gs::kTailCut)),
+                        unsigned(p.quantity(axe)));
+            REQUIRE(p.flag(gs::kDefeated) && p.flag(gs::kTailCut) && p.quantity(axe) == 0 && B.gargoyle_tail_model < 0);
+            REQUIRE(p.consume(vfiller, 1));
+            step(again, 0, dt);
+            std::printf("tail award after reload axe=%u receipt=%u cut=%u\n", unsigned(p.quantity(axe)), unsigned(p.flag(receipt)),
+                        unsigned(p.flag(gs::kTailCut)));
+            REQUIRE(p.quantity(axe) == 1 && p.flag(receipt) && p.flag(gs::kTailCut));
+            for (k = 0; k < 30; ++k) { again.player.heal(again.player.maxHealth()); step(again, 0, dt); }
+            REQUIRE(p.quantity(axe) == 1 && p.flag(gs::kTailCut));
+            again.shutdown(); std::puts("tail_full_victory_reload PASS"); return 0;
+        }
+        const bool full = !std::strcmp(mode, "inventory_full_retries");
+        uint32_t filler = 0;
+        if (full) {
+            for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) filler = id;
+            REQUIRE(filler && !p.add(9100500, 1));
+        }
+        // 40 leaves 25 of the 65 HP; 40 more breaks the part. The body takes both (correction 1).
+        const float hp0 = first.controller.hp();
+        REQUIRE(!receiveGargoyleHit(A, 0, 40, tv));
+        REQUIRE(!first.tail.cutPending() && first.tail.health() == 25.0f);
+        REQUIRE(!receiveGargoyleHit(A, 0, 40, tv2));
+        REQUIRE(first.tail.cutPending() && first.controller.hp() == hp0 - 80);
+        // Turning at the cut (fixture command, 0.05 rad a frame): ForceAnimation 8000 must not keep turning; the
+        // yaw follows only clip 8000's own root yaw (it turns about 3.34 rad by itself).
+        first.command.turn = 0.05f;
+        const float yaw_cut = first.boss.yaw();
+        step(r, 0, dt);
+        Vec3 anchor; CharTransform t;
+        const bool anchored = gargoyleDummy(A, 0, int(gs::kTailDummy), &anchor);
+        A.world.getTransform(A.gargoyle_tail, &t);
+        const auto th = A.world.animation(A.gargoyle_tail);
+        const uint32_t display = A.world.displayMask(first.boss.handle());
+        std::printf("tail cut flag=%u clip=%u visible=%u tail=(%.3f %.3f %.3f) dummy130=(%.3f %.3f %.3f) display=%08lx mask=%016llx axe=%u receipt=%u\n",
+                    unsigned(p.flag(gs::kTailCut)), unsigned(first.boss.clipState().anim_id), unsigned(A.world.visible(A.gargoyle_tail)),
+                    t.position.x, t.position.y, t.position.z, anchor.x, anchor.y, anchor.z, (unsigned long)display,
+                    (unsigned long long)first.boss.bodyPartMask(), unsigned(p.quantity(axe)), unsigned(p.flag(receipt)));
+        REQUIRE(p.flag(gs::kTailCut) && first.tail.cut() && gargoyleBrokenParts(first) == 1);
+        REQUIRE(first.boss.clipState().anim_id == gs::kCutClip);
+        REQUIRE(anchored && A.world.visible(A.gargoyle_tail) && length(t.position - anchor) < 1e-3f);
+        REQUIRE(A.anim.clip(th) == animationIndex(A.models[A.gargoyle_tail_model].data, gs::kTailClip));
+        REQUIRE((display & 1u) == 0 && (display & (1u << 31)) && first.boss.bodyPartMask() == ~gs::kTailVolumes);
+        // c5352 hides at kTailHide (TAE 193 opacity reaches 0); clip 8000 runs once.
+        unsigned frames = 0, cut_starts = 1; uint32_t previous = gs::kCutClip; bool resumed = false;
+        const int cut_index = animationIndex(A.models[A.gargoyle_model].data, gs::kCutClip);
+        REQUIRE(cut_index >= 0);
+        // Yaw since the cut minus the clip's root yaw over [0, clip time], wrapped to (-pi, pi].
+        auto turnBeyondClip = [&]() {
+            Vec3 d; float root = 0;
+            REQUIRE(rootMotionDelta(A.models[A.gargoyle_model].data, uint32_t(cut_index), 0, first.boss.clipState().time, &d, &root));
+            const float e = first.boss.yaw() - yaw_cut - root;
+            return std::fabs(std::atan2(std::sin(e), std::cos(e)));
+        };
+        float yaw_drift = turnBeyondClip(); unsigned yaw_frames = 1;
+        for (; frames < 400 && (A.world.visible(A.gargoyle_tail) || frames < 200); ++frames) {
+            const bool shown = A.world.visible(A.gargoyle_tail);
+            r.player.heal(r.player.maxHealth()); step(r, 0, dt);
+            if (shown && !A.world.visible(A.gargoyle_tail))
+                std::printf("tail hidden after %u frames = %.4f s (kTailHide %.4f) clip time %.4f\n", frames + 1, (frames + 1) * dt,
+                            gs::kTailHide, A.anim.time(th));
+            if (shown && !A.world.visible(A.gargoyle_tail)) {
+                REQUIRE(std::fabs((frames + 1) * dt - gs::kTailHide) <= dt + 1e-4f);
+            }
+            const uint32_t clip = first.boss.clipState().anim_id;
+            if (clip == gs::kCutClip && first.cut_reaction) {
+                REQUIRE(first.command.turn == 0.f);
+                yaw_drift = std::fmax(yaw_drift, turnBeyondClip()); ++yaw_frames;
+            }
+            if (clip == gs::kCutClip && previous != gs::kCutClip) ++cut_starts;
+            resumed |= previous == gs::kCutClip && clip != gs::kCutClip;
+            previous = clip;
+        }
+        std::printf("tail after %u frames visible=%u cut_starts=%u resumed=%u reaction=%u state=%s decisions=%u axe=%u\n", frames,
+                    unsigned(A.world.visible(A.gargoyle_tail)), cut_starts, unsigned(resumed), unsigned(first.cut_reaction),
+                    asylumDemonStateName(first.controller.state()), first.ai.decisions(), unsigned(p.quantity(axe)));
+        std::printf("tail yaw during 8000 frames=%u turn beyond the clip root yaw=%.6f\n", yaw_frames, yaw_drift);
+        REQUIRE(yaw_frames > 100 && yaw_drift <= 1e-4f);
+        REQUIRE(!A.world.visible(A.gargoyle_tail) && cut_starts == 1 && resumed && !first.cut_reaction && first.controller.active());
+        if (full) {
+            // Capacity: the event flag stays (the entitlement), the lot is retried when the inventory changes.
+            REQUIRE(p.flag(gs::kTailCut) && p.quantity(axe) == 0 && !p.flag(receipt));
+            REQUIRE(p.awardLot(gs::kTailLot) == ProgressionState::LotResult::Capacity);
+            REQUIRE(p.consume(filler, 1));
+            step(r, 0, dt);
+            std::printf("tail award after space axe=%u receipt=%u\n", unsigned(p.quantity(axe)), unsigned(p.flag(receipt)));
+            REQUIRE(p.quantity(axe) == 1 && p.flag(receipt));
+            for (unsigned k = 0; k < 30; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
+            REQUIRE(p.quantity(axe) == 1 && first.boss.clipState().anim_id != gs::kCutClip && !A.world.visible(A.gargoyle_tail));
+            r.shutdown(); std::puts("inventory_full_retries PASS"); return 0;
+        }
+        REQUIRE(p.quantity(axe) == 1 && p.flag(receipt));
+        // c5352 is freed once hidden: the cut needs it no more.
+        REQUIRE(A.gargoyle_tail_model < 0 && r.map_.gargoyle_sounds.claimBytes() == 0);
+        if (!std::strcmp(mode, "tail_cut_awards_axe")) { r.shutdown(); std::puts("tail_cut_awards_axe PASS"); return 0; }
+        REQUIRE(!std::strcmp(mode, "reload_keeps_cut"));
+        // Save (the progression snapshot) and reload the map from it.
+        const auto saved = p.snapshot();
+        r.shutdown();
+        ProgressionState restored; REQUIRE(restored.restore(saved)); p = restored;
+        owner = std::make_unique<GameRuntime>(app, persistent);
+        GameRuntime& again = *owner; auto& m = again.map_; auto& B = m.actors;
+        m.lifecycle_.begin(); std::strcpy(m.map_id_, app.config().map);
+        REQUIRE(again.loadScene()); again.initializeActors(); REQUIRE(again.initializePlayer());
+        auto& g0 = B.gargoyles[0];
+        const uint32_t shown = B.world.displayMask(g0.boss.handle());
+        std::printf("tail reload cut=%u broken=%u display=%08lx mask=%016llx axe=%u model=%d\n", unsigned(g0.tail.cut()),
+                    unsigned(gargoyleBrokenParts(g0)), (unsigned long)shown, (unsigned long long)g0.boss.bodyPartMask(),
+                    unsigned(p.quantity(axe)), B.gargoyle_tail_model);
+        REQUIRE(g0.tail.cut() && gargoyleBrokenParts(g0) == 1 && (shown & 1u) == 0 && (shown & (1u << 31)));
+        REQUIRE(g0.boss.bodyPartMask() == ~gs::kTailVolumes && (B.gargoyles[1].boss.bodyPartMask() & gs::kSecondMasked) == 0);
+        tailArena(again, false);
+        for (unsigned k = 0; k < 30; ++k) { again.player.heal(again.player.maxHealth()); step(again, 0, dt); }
+        REQUIRE(p.quantity(axe) == 1 && B.gargoyle_tail_model < 0 && g0.boss.clipState().anim_id != gs::kCutClip);
+        // Tail hits after the reload: the volumes are off, and the part stays cut.
+        REQUIRE(!receiveGargoyleHit(B, 0, 30, tv) && g0.tail.cut() && !g0.tail.cutPending());
+        again.shutdown(); std::puts("reload_keeps_cut PASS"); return 0;
+    }
+    // Task 11 (death lots 53500000/53500100, lot 9020). The deaths are fixture damage; the fight starts from the
+    // swap on the roof (fixture flags 11015390/11015393). The 30 FPS step only.
+    static uint32_t xorshiftStep(uint32_t x) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
+    static GameRuntime& reload(std::unique_ptr<GameRuntime>& owner, ds::app::GameApp& app, PersistentSession& persistent) {
+        auto& p = persistent.progression;
+        const auto saved = p.snapshot();
+        owner->shutdown();
+        ProgressionState restored; REQUIRE(restored.restore(saved)); p = restored;
+        owner = std::make_unique<GameRuntime>(app, persistent);
+        GameRuntime& again = *owner; auto& m = again.map_;
+        m.lifecycle_.begin(); std::strcpy(m.map_id_, app.config().map);
+        REQUIRE(again.loadScene()); again.initializeActors(); REQUIRE(again.initializePlayer());
+        REQUIRE(!m.actors.gargoyle_walked_this_life);  // ruling R12: runtime only, cleared at map load
+        return again;
+    }
+    static void lotArena(GameRuntime& r) {
+        auto& A = r.map_.actors;
+        stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
+        step(r, 0, 1.f / 30);
+        REQUIRE(A.gargoyle_encounter.firstAi() && A.world.visible(A.gargoyles[0].boss.handle()));
+    }
+    // Kills gargoyle i (fixture damage) and steps until its death clip ends (cmd.victory, g.dead).
+    static unsigned killGargoyle(GameRuntime& r, unsigned i) {
+        auto& g = r.map_.actors.gargoyles[i];
+        REQUIRE(applyPlayerDamageToAsylumDemon(g.controller, g.boss, g.controller.hp()));
+        unsigned k = 0;
+        for (; k < 400 && !g.dead; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, 1.f / 30); }
+        REQUIRE(g.dead);
+        return k;
+    }
+    static int lots(std::unique_ptr<GameRuntime>& owner, ds::app::GameApp& app, PersistentSession& persistent, const char* mode) {
+        auto& p = persistent.progression;
+        const float dt = 1.f / 30;
+        const uint32_t seed = p.snapshot().loot_rng;
+        lotArena(*owner);
+        if (!std::strcmp(mode, "death_roll_once")) {
+            REQUIRE(!p.flag(gs::kDeathRolled[0]) && !p.flag(gs::kDeathRolled[1]));
+            const unsigned frames = killGargoyle(*owner, 0);
+            const uint32_t rolled = p.snapshot().loot_rng;
+            std::printf("death roll gargoyle0 after %u frames flag=%u/%u rng %08lx -> %08lx (expected %08lx) notice=%08lx\n", frames,
+                        unsigned(p.flag(gs::kDeathRolled[0])), unsigned(p.flag(gs::kDeathRolled[1])), (unsigned long)seed,
+                        (unsigned long)rolled, (unsigned long)xorshiftStep(xorshiftStep(xorshiftStep(seed))),
+                        (unsigned long)owner->map_.actors.gargoyle_lot_notice);
+            REQUIRE(p.flag(gs::kDeathRolled[0]) && !p.flag(gs::kDeathRolled[1]));
+            REQUIRE(rolled == xorshiftStep(xorshiftStep(xorshiftStep(seed))));
+            REQUIRE(owner->map_.actors.gargoyle_pending_lot[0] == 0);
+            const auto items = p.snapshot();
+            // Reload (flag 3 off: both gargoyles are back) and kill 1010800 again: the roll flag holds, no draw.
+            GameRuntime& again = reload(owner, app, persistent);
+            REQUIRE(again.map_.actors.gargoyles[0].controller.hp() == gs::kHp && !p.flag(gs::kDefeated));
+            lotArena(again);
+            killGargoyle(again, 0);
+            for (unsigned k = 0; k < 30; ++k) { again.player.heal(again.player.maxHealth()); step(again, 0, dt); }
+            const auto after = p.snapshot();
+            std::printf("death roll after reload rng=%08lx pending=%lu\n", (unsigned long)after.loot_rng,
+                        (unsigned long)again.map_.actors.gargoyle_pending_lot[0]);
+            REQUIRE(after.loot_rng == rolled && after.goods_count == items.goods_count);
+            REQUIRE(!std::memcmp(after.goods, items.goods, sizeof(items.goods)) &&
+                    !std::memcmp(after.quantities, items.quantities, sizeof(items.quantities)));
+            REQUIRE(again.map_.actors.gargoyle_pending_lot[0] == 0 && !p.flag(gs::kDeathRolled[1]));
+            again.shutdown(); std::puts("death_roll_once PASS"); return 0;
+        }
+        if (!std::strcmp(mode, "death_lot_capacity_retries")) {
+            // Seed 45 wins row 53500002 (protector 630000) by the rule (gameplay_tests' search finds it first).
+            auto s = p.snapshot(); s.loot_rng = 45; REQUIRE(p.restore(s));
+            const uint32_t helm = inventoryKey(ItemKind::Protector, 630000);
+            uint32_t filler = 0;
+            for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) filler = id;
+            REQUIRE(filler && !p.add(9100500, 1));
+            killGargoyle(*owner, 0);
+            auto& A = owner->map_.actors;
+            std::printf("capacity roll flag=%u pending=%lu rng=%08lx helm=%u\n", unsigned(p.flag(gs::kDeathRolled[0])),
+                        (unsigned long)A.gargoyle_pending_lot[0], (unsigned long)p.snapshot().loot_rng, unsigned(p.quantity(helm)));
+            // The roll flag is set at the roll; the lot waits with the RNG untouched.
+            REQUIRE(p.flag(gs::kDeathRolled[0]) && A.gargoyle_pending_lot[0] == gs::kDeathLot[0]);
+            REQUIRE(p.snapshot().loot_rng == 45 && p.quantity(helm) == 0);
+            for (unsigned k = 0; k < 45; ++k) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+            REQUIRE(A.gargoyle_pending_lot[0] == gs::kDeathLot[0] && p.snapshot().loot_rng == 45 && p.quantity(helm) == 0);
+            REQUIRE(p.consume(filler, 1));
+            unsigned k = 0;
+            for (; k < 40 && A.gargoyle_pending_lot[0]; ++k) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+            std::printf("capacity retry after %u frames helm=%u notice=%08lx rng=%08lx\n", k, unsigned(p.quantity(helm)),
+                        (unsigned long)A.gargoyle_lot_notice, (unsigned long)p.snapshot().loot_rng);
+            REQUIRE(A.gargoyle_pending_lot[0] == 0 && k <= 31 && p.quantity(helm) == 1 && A.gargoyle_lot_notice == helm);
+            REQUIRE(p.snapshot().loot_rng == xorshiftStep(xorshiftStep(xorshiftStep(45))));
+            for (k = 0; k < 60; ++k) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+            REQUIRE(p.quantity(helm) == 1 && p.snapshot().loot_rng == xorshiftStep(xorshiftStep(xorshiftStep(45))));
+            owner->shutdown(); std::puts("death_lot_capacity_retries PASS"); return 0;
+        }
+        const uint32_t twin0 = p.quantity(501);
+        killGargoyle(*owner, 0);
+        REQUIRE(applyPlayerDamageToAsylumDemon(owner->map_.actors.gargoyles[1].controller, owner->map_.actors.gargoyles[1].boss,
+                                               owner->map_.actors.gargoyles[1].controller.hp()));
+        unsigned k = 0;
+        for (; k < 400 && !p.flag(gs::kDefeated); ++k) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+        REQUIRE(p.flag(gs::kDefeated) && p.flag(gs::kDeathRolled[0]) && p.flag(gs::kDeathRolled[1]));
+        REQUIRE(p.snapshot().loot_rng == xorshiftStep(xorshiftStep(xorshiftStep(xorshiftStep(xorshiftStep(seed))))));
+        const uint32_t twin1 = p.quantity(501);
+        std::printf("victory after %u frames twin humanities %lu -> %lu timer=%.4f\n", k, (unsigned long)twin0, (unsigned long)twin1,
+                    owner->map_.actors.gargoyle_lot_timer);
+        REQUIRE(twin1 == twin0);  // the death rows hold no goods 501
+        if (!std::strcmp(mode, "victory_lot_after_5s")) {
+            // The frame of flag 3 was the last step; n more steps are n/30 s after it.
+            unsigned n = 0;
+            for (; n < 147; ++n) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+            std::printf("victory lot at %.4f s: 501=%lu\n", n * dt, (unsigned long)p.quantity(501));
+            REQUIRE(p.quantity(501) == twin1);
+            for (; n < 160 && p.quantity(501) == twin1; ++n) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+            std::printf("victory lot 9020 awarded after %u frames = %.4f s: 501=%lu notice=%08lx timer=%.4f\n", n, n * dt,
+                        (unsigned long)p.quantity(501), (unsigned long)owner->map_.actors.gargoyle_lot_notice,
+                        owner->map_.actors.gargoyle_lot_timer);
+            REQUIRE(p.quantity(501) == twin1 + 1 && n >= 149 && n <= 151);
+            REQUIRE(owner->map_.actors.gargoyle_lot_notice == 501 && owner->map_.actors.gargoyle_lot_timer < 0);
+            // Once per victory: nothing more on later frames.
+            for (unsigned j = 0; j < 300; ++j) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+            REQUIRE(p.quantity(501) == twin1 + 1);
+            owner->shutdown(); std::puts("victory_lot_after_5s PASS"); return 0;
+        }
+        if (!std::strcmp(mode, "victory_lot_survives_death")) {
+            // Ruling R14: common event 970 is ContinueOnRest; a death after flag 3 keeps the 9020 wait. The death is at
+            // 1 s, not 2 s: the respawn (actorsReset) takes about 95 updates, so a death at 2 s respawns after the award.
+            unsigned n = 0;
+            for (; n < 30; ++n) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+            REQUIRE(p.quantity(501) == twin1 && owner->map_.actors.gargoyle_lot_timer >= 0);
+            owner->player.kill();
+            unsigned awarded = 0, respawned = 0;
+            for (; n < 460; ++n) {
+                const bool dead = owner->player.health() <= 0 || owner->player.state() == CharacterState::Dead;
+                if (!dead) owner->player.heal(owner->player.maxHealth());
+                step(*owner, 0, dt);
+                if (!respawned && dead && owner->player.health() > 0 && owner->player.state() != CharacterState::Dead) respawned = n + 1;
+                if (!awarded && p.quantity(501) != twin1) awarded = n + 1;
+            }
+            std::printf("victory lot with a death at 1 s: respawn after %u frames, 9020 after %u frames = %.4f s: 501=%lu "
+                        "notice=%08lx timer=%.4f\n", respawned, awarded, awarded * dt, (unsigned long)p.quantity(501),
+                        (unsigned long)owner->map_.actors.gargoyle_lot_notice, owner->map_.actors.gargoyle_lot_timer);
+            REQUIRE(respawned > 30 && respawned < awarded && awarded >= 149 && awarded <= 151);
+            REQUIRE(p.quantity(501) == twin1 + 1 && owner->map_.actors.gargoyle_lot_timer < 0);
+            REQUIRE(owner->map_.actors.gargoyle_lot_notice == 501);
+            owner->shutdown(); std::puts("victory_lot_survives_death PASS"); return 0;
+        }
+        REQUIRE(!std::strcmp(mode, "victory_lot_lost_on_reload"));
+        for (unsigned n = 0; n < 90; ++n) { owner->player.heal(owner->player.maxHealth()); step(*owner, 0, dt); }
+        REQUIRE(p.quantity(501) == twin1 && owner->map_.actors.gargoyle_lot_timer >= 0);
+        // Reload 3 s after flag 3: common event 970 ends on the set flag at load, 9020 is never awarded.
+        GameRuntime& again = reload(owner, app, persistent);
+        stand(again, Vec3(11.f, 49.5f, -96.f), 0.f);
+        for (unsigned n = 0; n < 300; ++n) { again.player.heal(again.player.maxHealth()); step(again, 0, dt); }
+        std::printf("victory lot after reload 501=%lu timer=%.4f\n", (unsigned long)p.quantity(501), again.map_.actors.gargoyle_lot_timer);
+        REQUIRE(p.quantity(501) == twin1 && again.map_.actors.gargoyle_lot_timer < 0);
+        again.shutdown(); std::puts("victory_lot_lost_on_reload PASS"); return 0;
+    }
+    // Task 12: the Burg music (Taurus / Bell Gargoyle track) and the roof wind. The production audio order of
+    // runtime_audio.cpp on the host's CPU music model (runtime_burg_platform.cpp): select, then BossMusic::update.
+    static void musicFrame(GameRuntime& r) {
+        r.selectBurgMusic();
+        r.map_.boss_music.update(!r.map_.crow_transfer.active() && r.burgMusicEncounter(),
+                                 r.player.health() > 0 && r.player.state() != CharacterState::Dead);
+    }
+    static void musicStep(GameRuntime& r) { r.player.heal(r.player.maxHealth()); step(r, 0, 1.f / 30); r.gateRoofWind(); musicFrame(r); }
+    static void printMusic(const char* what, GameRuntime& r) {
+        const auto& m = r.map_;
+        std::printf("music %s track=%u sound=%lu opens=%lu playing=%u starts=%lu stops=%lu first_ai=%u flag3=%u taurus_hud=%u\n", what,
+                    unsigned(m.music_track), (unsigned long)runtime_host::music_sound, (unsigned long)runtime_host::music_opens,
+                    unsigned(m.boss_music.playing()), (unsigned long)m.boss_music.starts(), (unsigned long)m.boss_music.stops(),
+                    unsigned(m.actors.gargoyle_encounter.firstAi()), unsigned(r.persistent_.progression.flag(gs::kDefeated)),
+                    unsigned(m.actors.taurus_hud));
+    }
+    static int music(std::unique_ptr<GameRuntime>& owner, ds::app::GameApp& app, PersistentSession& persistent, const char* mode) {
+        namespace bm = ds::gameplay::burg_music;
+        GameRuntime& r = *owner; auto& m = r.map_; auto& A = m.actors; auto& p = persistent.progression;
+        const uint32_t opens0 = runtime_host::music_opens;
+        REQUIRE(r.loadBurgMusic());
+        printMusic("loaded", r);
+        if (!std::strcmp(mode, "music_old_bundle")) {
+            // A bundle without gargoyle_music.dsb (logged once at load): the Taurus track alone, as before Task 12.
+            REQUIRE(!m.gargoyle_music_data.info && m.music_track == bm::kTaurus && runtime_host::music_opens == opens0 + 1);
+            lotArena(r);
+            for (unsigned k = 0; k < 30; ++k) musicStep(r);
+            printMusic("gargoyle ai without track", r);
+            REQUIRE(A.gargoyle_encounter.firstAi() && m.music_track == bm::kTaurus && !m.boss_music.playing());
+            REQUIRE(runtime_host::music_opens == opens0 + 1 && runtime_host::music_sound == bm::kTaurusSound);
+            A.taurus_hud = true; musicFrame(r);
+            REQUIRE(m.boss_music.playing() && m.music_track == bm::kTaurus);
+            r.shutdown(); std::puts("music_old_bundle PASS"); return 0;
+        }
+        REQUIRE(m.gargoyle_music_data.info && m.gargoyle_music_data.emitter_count == 1 &&
+                m.gargoyle_music_data.emitters[0].sound_id == bm::kGargoyleSound);
+        REQUIRE(m.music_track == bm::kTaurus && runtime_host::music_sound == bm::kTaurusSound && runtime_host::music_opens == opens0 + 1);
+        // Before the first AI nothing plays and the Taurus track stays resident.
+        for (unsigned k = 0; k < 3; ++k) musicStep(r);
+        REQUIRE(!m.boss_music.playing() && m.music_track == bm::kTaurus && runtime_host::music_opens == opens0 + 1);
+        if (!std::strcmp(mode, "taurus_music_kept")) {
+            // The Taurus boss bar (fixture: set as BurgModule does in 1012890) keeps the Taurus track and plays it.
+            A.taurus_hud = true; musicFrame(r); printMusic("taurus hud", r);
+            REQUIRE(m.music_track == bm::kTaurus && runtime_host::music_sound == bm::kTaurusSound && m.boss_music.playing());
+            REQUIRE(runtime_host::music_opens == opens0 + 1);
+            A.taurus_hud = false; musicFrame(r);
+            REQUIRE(!m.boss_music.playing() && m.music_track == bm::kTaurus);
+            // After a gargoyle fight the Taurus bar switches back to 100100001 once the gargoyle track is silent.
+            lotArena(r); musicFrame(r); printMusic("gargoyle ai", r);
+            REQUIRE(m.music_track == bm::kGargoyles && runtime_host::music_sound == bm::kGargoyleSound && m.boss_music.playing());
+            A.taurus_hud = true; musicFrame(r); printMusic("taurus hud during gargoyles", r);
+            REQUIRE(m.music_track == bm::kGargoyles && m.boss_music.playing());  // no switch while playing
+            r.player.kill(); musicFrame(r); printMusic("player dead", r);
+            REQUIRE(!m.boss_music.playing());
+            musicFrame(r); printMusic("taurus hud after silence", r);
+            REQUIRE(m.music_track == bm::kTaurus && runtime_host::music_sound == bm::kTaurusSound && runtime_host::music_opens == opens0 + 3);
+            r.shutdown(); std::puts("taurus_music_kept PASS"); return 0;
+        }
+        lotArena(r); musicFrame(r); printMusic("gargoyle ai", r);
+        REQUIRE(m.music_track == bm::kGargoyles && runtime_host::music_sound == bm::kGargoyleSound && m.boss_music.playing());
+        REQUIRE(m.boss_music.starts() == 1 && runtime_host::music_opens == opens0 + 2);
+        if (!std::strcmp(mode, "music_after_death")) {
+            r.player.kill();
+            unsigned k = 0;
+            for (; k < 900 && (r.player.health() <= 0 || r.player.state() == CharacterState::Dead); ++k) {
+                step(r, 0, 1.f / 30); musicFrame(r);
+                REQUIRE(!m.boss_music.playing());
+            }
+            printMusic("respawned", r);
+            std::printf("music respawn after %u frames feet=(%.2f %.2f %.2f)\n", k, r.player.position().x, r.player.position().y,
+                        r.player.position().z);
+            REQUIRE(r.player.health() > 0 && !A.gargoyle_encounter.firstAi() && !m.boss_music.playing());
+            REQUIRE(m.music_track == bm::kGargoyles && m.boss_music.stops() == 1);
+            for (unsigned j = 0; j < 3; ++j) { r.player.heal(r.player.maxHealth()); step(r, 0, 1.f / 30); musicFrame(r); }
+            REQUIRE(!m.boss_music.playing());
+            lotArena(r); musicFrame(r); printMusic("gargoyle ai again", r);
+            REQUIRE(m.music_track == bm::kGargoyles && m.boss_music.playing() && m.boss_music.starts() == 2);
+            REQUIRE(runtime_host::music_opens == opens0 + 2);  // the resident track is kept, not re-opened
+            r.shutdown(); std::puts("music_after_death PASS"); return 0;
+        }
+        REQUIRE(!std::strcmp(mode, "music_starts_with_ai"));
+        // Plays through the fight until flag 3 (both deaths, fixture damage), then stops; the track stays.
+        auto& g0 = A.gargoyles[0]; auto& g1 = A.gargoyles[1];
+        REQUIRE(applyPlayerDamageToAsylumDemon(g0.controller, g0.boss, g0.controller.hp()));
+        for (unsigned k = 0; k < 400 && !g0.dead; ++k) { musicStep(r); REQUIRE(m.boss_music.playing()); }
+        REQUIRE(g0.dead && !p.flag(gs::kDefeated) && m.boss_music.playing());
+        REQUIRE(applyPlayerDamageToAsylumDemon(g1.controller, g1.boss, g1.controller.hp()));
+        unsigned k = 0;
+        for (; k < 400 && !p.flag(gs::kDefeated); ++k) {
+            r.player.heal(r.player.maxHealth()); step(r, 0, 1.f / 30);
+            const bool defeated = p.flag(gs::kDefeated);
+            musicFrame(r);
+            REQUIRE(m.boss_music.playing() == !defeated);
+        }
+        printMusic("flag 3", r);
+        REQUIRE(p.flag(gs::kDefeated) && !m.boss_music.playing() && m.boss_music.stops() == 1 && m.music_track == bm::kGargoyles);
+        for (unsigned j = 0; j < 30; ++j) musicStep(r);
+        REQUIRE(!m.boss_music.playing() && m.boss_music.starts() == 1 && runtime_host::music_opens == opens0 + 2);
+        r.shutdown(); std::puts("music_starts_with_ai PASS"); return 0;
+    }
+    // Roof wind = MSB sound 1013801, the one ambience emitter named kRoofWindName among the seven with sound 100100001.
+    static int roofWind(std::unique_ptr<GameRuntime>& owner, ds::app::GameApp& app, PersistentSession& persistent) {
+        auto& p = persistent.progression;
+        char path[256];
+        const auto bind = [&](GameRuntime& r) {
+            std::snprintf(path, sizeof(path), "%s/ambience.dsb", r.map_.map_dir);
+            REQUIRE(loadAmbience(path, &r.map_.ambience) == LoadError::None);
+            r.bindRoofWind();
+            return r.map_.roof_wind_emitter;
+        };
+        // The other emitters with the roof wind's sound id are never gated.
+        const auto others_on = [](GameRuntime& r) {
+            unsigned n = 0, on = 0;
+            for (uint32_t e = 0; e < r.map_.ambience.emitter_count; ++e)
+                if (r.map_.ambience.emitters[e].sound_id == gs::kRoofWindSound && int32_t(e) != r.map_.roof_wind_emitter) {
+                    ++n; on += r.map_.amb.emitterEnabled(e);
+                }
+            std::printf("roof wind siblings=%u enabled=%u\n", n, on);
+            return n == 6 && on == 6;
+        };
+        GameRuntime& r = *owner;
+        const int32_t e = bind(r);
+        std::printf("roof wind emitter=%ld of %lu name='%.16s' enabled=%u flag3=%u\n", (long)e, (unsigned long)r.map_.ambience.emitter_count,
+                    e >= 0 ? r.map_.ambience.emitters[e].name : "", e >= 0 ? unsigned(r.map_.amb.emitterEnabled(uint32_t(e))) : 0u,
+                    unsigned(p.flag(gs::kDefeated)));
+        REQUIRE(e >= 0 && r.map_.ambience.emitters[e].sound_id == gs::kRoofWindSound);
+        REQUIRE(!r.map_.amb.emitterEnabled(uint32_t(e)) && others_on(r));
+        lotArena(r); r.gateRoofWind();
+        REQUIRE(!r.map_.amb.emitterEnabled(uint32_t(e)));
+        killGargoyle(r, 0); r.gateRoofWind();
+        REQUIRE(!p.flag(gs::kDefeated) && !r.map_.amb.emitterEnabled(uint32_t(e)));
+        auto& g1 = r.map_.actors.gargoyles[1];
+        REQUIRE(applyPlayerDamageToAsylumDemon(g1.controller, g1.boss, g1.controller.hp()));
+        for (unsigned k = 0; k < 400 && !p.flag(gs::kDefeated); ++k) {
+            r.player.heal(r.player.maxHealth()); step(r, 0, 1.f / 30); r.gateRoofWind();
+            REQUIRE(r.map_.amb.emitterEnabled(uint32_t(e)) == p.flag(gs::kDefeated));
+        }
+        std::printf("roof wind at flag 3 enabled=%u\n", unsigned(r.map_.amb.emitterEnabled(uint32_t(e))));
+        REQUIRE(p.flag(gs::kDefeated) && r.map_.amb.emitterEnabled(uint32_t(e)) && others_on(r));
+        // Reload with flag 3 (event 0 skips the disable): on from the load.
+        GameRuntime& again = reload(owner, app, persistent);
+        const int32_t e2 = bind(again);
+        std::printf("roof wind after reload emitter=%ld enabled=%u\n", (long)e2, unsigned(again.map_.amb.emitterEnabled(uint32_t(e2))));
+        REQUIRE(e2 == e && again.map_.amb.emitterEnabled(uint32_t(e2)) && others_on(again));
+        again.gateRoofWind();
+        REQUIRE(again.map_.amb.emitterEnabled(uint32_t(e2)));
+        again.shutdown(); std::puts("roof_wind_gated PASS"); return 0;
+    }
+    // Task 14 (owner decision 2026-12-11): the Parish residency units sleep while the arena is sealed. The
+    // whole roster (config default) is awake at placement; the lift copy o1460 (object unit) wakes at the Burg
+    // side of its doorway. Placements, the member HP fixture and the deaths are fixtures. The HOST renderer has
+    // no frame: releaseResidencyGpu after each update stands in for beginFrame's deferred release.
+    static void sealStep(GameRuntime& r) {
+        r.player.heal(r.player.maxHealth()); step(r, 0, 1.f / 30); releaseResidencyGpu(&r.map_.actors, &r.renderer);
+    }
+    // The entry fog walk (EMEVD 11015390, clip 7410) from the source anchor box 1012998, facing the wall, at 30 FPS.
+    // Ruling R12: its end on the arena side marks this life's walk.
+    static void fogWalk(GameRuntime& r) {
+        auto& m = r.map_;
+        stand(r, Vec3(17.34f, 47.9f, -72.9f), 0.f);
+        sealStep(r);
+        REQUIRE(m.actors.taurus_fog_hint);
+        r.player.heal(r.player.maxHealth()); step(r, KEY_A, 1.f / 30); releaseResidencyGpu(&m.actors, &r.renderer);
+        REQUIRE(m.player_passage.active() && r.player.actionClipId() == 7410);
+        unsigned k = 0;
+        for (; k < 120 && (m.player_passage.active() || r.player.actionClipId() == 7410); ++k) {
+            REQUIRE(!m.actors.gargoyle_walked_this_life);
+            sealStep(r);
+        }
+        const Vec3 through = r.player.position();
+        std::printf("fog walk end after %u updates feet=(%.3f %.3f %.3f) walked=%u sealed=%u first_ai=%u\n", k, through.x,
+                    through.y, through.z, unsigned(m.actors.gargoyle_walked_this_life), unsigned(m.actors.residency.sealed),
+                    unsigned(m.actors.gargoyle_encounter.firstAi()));
+        REQUIRE(!m.player_passage.active() && through.z < -74.8f && r.player.grounded() && m.actors.gargoyle_walked_this_life);
+    }
+    // Kills the player and steps (no heal) until the respawn; the seal is off throughout.
+    static unsigned dieAndRespawn(GameRuntime& r) {
+        auto& A = r.map_.actors; auto& R = A.residency;
+        r.player.kill();
+        step(r, 0, 1.f / 30); releaseResidencyGpu(&A, &r.renderer);
+        REQUIRE(!R.sealed && R.seal_held == 0);
+        unsigned k = 0;
+        for (; k < 900 && (r.player.health() <= 0 || r.player.state() == CharacterState::Dead); ++k) {
+            step(r, 0, 1.f / 30); releaseResidencyGpu(&A, &r.renderer); REQUIRE(!R.sealed);
+        }
+        REQUIRE(r.player.health() > 0 && !A.gargoyle_walked_this_life && !A.gargoyle_encounter.firstAi());
+        return k;
+    }
+    static uint64_t unitLinear(const ResidencyUnitState& u) { return uint64_t(u.key_linear_bytes) + u.mesh_bytes; }
+    static bool unitAlive(const Actors& A, int u) {
+        const auto& unit = A.residency.units[u];
+        if (unit.object) return true;
+        for (int i = 0; i < A.actor_count; ++i)
+            if (A.actors[i].model == unit.model && A.actors[i].visit_enabled && !A.actors[i].dead) return true;
+        return false;
+    }
+    static void printSeal(const char* what, GameRuntime& r) {
+        const auto& R = r.map_.actors.residency; int awake = 0;
+        for (int u = 0; u < R.count; ++u) awake += R.units[u].resident;
+        std::printf("seal %s sealed=%u awake=%d/%d waking=%d seal_sleeps=%u linear=%lu normal=%lu credit=%lu claim=%lu budget=%lu\n",
+                    what, unsigned(R.sealed), awake, R.count, R.waking, unsigned(R.seal_sleeps), (unsigned long)R.seal_linear,
+                    (unsigned long)R.seal_normal, (unsigned long)r.residency_credit_, (unsigned long)r.residency_claim_,
+                    (unsigned long)r.map_.scfg.geometry_budget);
+    }
+    // The roof first AI (fixture flags 11015390/11015393): the seal begins in the same update. Returns the
+    // budget gain the credit gives (budget with the credit less the budget without it).
+    static uint32_t creditGain(GameRuntime& r) {
+        const uint32_t with = r.gameplayGeometryBudget(), credit = r.residency_credit_;
+        r.residency_credit_ = 0; const uint32_t without = r.gameplayGeometryBudget(); r.residency_credit_ = credit;
+        REQUIRE(with >= without);
+        return with - without;
+    }
+    static int seal(std::unique_ptr<GameRuntime>& owner, PersistentSession& persistent, const char* mode) {
+        GameRuntime& r = *owner; auto& A = r.map_.actors; auto& R = A.residency; auto& p = persistent.progression;
+        // The host preloadMap is a stub: the Burg gameplay budget it sets (6094 KiB, the Azahar figure used
+        // above) and its budget_mb cap.
+        r.gameplay_geometry_budget = r.gameplay_linear_budget_ = 6094u << 10;
+        r.gameplay_budget_cap_ = uint32_t(r.cfg.budget_mb) << 20;
+        r.map_.scfg.geometry_budget = r.gameplayGeometryBudget();
+        REQUIRE(R.whole_map && R.count >= 3 && !R.sealed);
+        int lift = -1;
+        for (int u = 0; u < R.count; ++u) if (R.units[u].object) lift = u;
+        REQUIRE(lift >= 0);
+        // The lift copy wakes by its distance (Burg side of its doorway, outside the arena).
+        stand(r, Vec3(-1.5f, 28.5f, -108.f), 0.f);
+        for (unsigned k = 0; k < 300 && !R.units[lift].resident; ++k) { sealStep(r); REQUIRE(!R.sealed); }
+        for (unsigned k = 0; k < 3; ++k) sealStep(r);
+        printSeal("doorway", r);
+        REQUIRE(R.units[lift].resident && R.waking < 0);
+        for (int u = 0; u < R.count; ++u) if (unitAlive(A, u)) REQUIRE(R.units[u].resident);
+        if (!std::strcmp(mode, "no_seal_outside_fight")) {
+            // On the roof before the fog walk: no swap, no first AI, no seal; residency as before.
+            bool resident[ActorResidency::kMaxUnits]; uint32_t sleeps[ActorResidency::kMaxUnits];
+            for (int u = 0; u < R.count; ++u) { resident[u] = R.units[u].resident; sleeps[u] = R.units[u].sleeps; }
+            const uint32_t budget = r.map_.scfg.geometry_budget;
+            stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
+            for (unsigned k = 0; k < 60; ++k) {
+                sealStep(r);
+                REQUIRE(!R.sealed && !A.gargoyle_encounter.firstAi() && r.residency_credit_ == 0 && R.seal_sleeps == 0);
+            }
+            printSeal("roof before the fog", r);
+            for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == resident[u] && R.units[u].sleeps == sleeps[u]);
+            REQUIRE(!p.flag(gs::kFogWalked) && R.units[lift].resident && r.map_.scfg.geometry_budget <= budget);
+            r.shutdown(); std::puts("no_seal_outside_fight PASS"); return 0;
+        }
+        if (!std::strcmp(mode, "arena_seal_pinned_unit")) {
+            // Ruling R13: a living member of an awake character unit is engaged (fixture: critical_reserved) when the
+            // seal starts. Its unit stays awake while the others sleep, and still after it calms, until the seal ends.
+            int pu = -1, pi = -1;
+            for (int u = 0; u < R.count && pu < 0; ++u) {
+                if (R.units[u].object || !R.units[u].resident) continue;
+                for (int i = 0; i < A.actor_count && pu < 0; ++i)
+                    if (A.actors[i].model == R.units[u].model && A.actors[i].visit_enabled && !A.actors[i].dead &&
+                        !A.actors[i].dormant) { pu = u; pi = i; }
+            }
+            REQUIRE(pu >= 0);
+            A.actors[pi].critical_reserved = true; REQUIRE(residencyPinned(&A, pi));
+            fogWalk(r); lotArena(r);
+            REQUIRE(R.sealed);
+            for (unsigned k = 0; k < 30; ++k) sealStep(r);
+            printSeal("pinned at the seal", r);
+            for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == (u == pu));
+            REQUIRE(R.waking < 0);
+            A.actors[pi].critical_reserved = false; REQUIRE(!residencyPinned(&A, pi));
+            for (unsigned k = 0; k < 90; ++k) { sealStep(r); REQUIRE(R.sealed && R.units[pu].resident && R.waking < 0); }
+            printSeal("calm, still sealed", r);
+            REQUIRE(R.seal_held >> pu & 1u);
+            std::printf("seal pinned unit %d (%s) awake 90 updates after it calmed\n", pu, A.models[R.units[pu].model].name);
+            // The seal ends (death): the hold ends with it, the roster's rules apply; sealed again, the quiet unit
+            // sleeps like the others.
+            dieAndRespawn(r);
+            REQUIRE(R.seal_held == 0);
+            fogWalk(r); lotArena(r);
+            REQUIRE(R.sealed);
+            for (unsigned k = 0; k < 30; ++k) sealStep(r);
+            printSeal("sealed again", r);
+            for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident);
+            REQUIRE(R.seal_held == 0);
+            r.shutdown(); std::puts("arena_seal_pinned_unit PASS"); return 0;
+        }
+        // Member state across the seal: one living member at 37 % HP (fixture), every member's HP and death.
+        float health[kMaxActors]; bool dead[kMaxActors]; int hurt = -1;
+        for (int i = 0; i < A.actor_count; ++i) {
+            bool unit = false;
+            for (int u = 0; u < R.count; ++u) unit |= !R.units[u].object && A.actors[i].model == R.units[u].model;
+            if (unit && hurt < 0 && A.actors[i].visit_enabled && !A.actors[i].dead) {
+                hurt = i; A.actors[i].health = A.actors[i].max_health * .37f;
+            }
+            health[i] = A.actors[i].health; dead[i] = A.actors[i].dead;
+        }
+        REQUIRE(hurt >= 0);
+        uint64_t awake_linear = 0, char_linear = 0, object_linear = 0; int awake = 0;
+        for (int u = 0; u < R.count; ++u) if (R.units[u].resident) {
+            ++awake; awake_linear += unitLinear(R.units[u]);
+            (R.units[u].object ? object_linear : char_linear) += unitLinear(R.units[u]);
+        }
+        const uint32_t claim_before = r.residency_claim_;
+        // Placed group members (the whole roster leaves some waiting for an instance): none is placed while sealed.
+        const auto placedMembers = [&A] { int n = 0; for (int i = 0; i < A.actor_count; ++i) n += A.actors[i].residency_group >= 0 && !A.actors[i].dormant; return n; };
+        const int placed = placedMembers();
+        fogWalk(r);
+        lotArena(r);
+        printSeal("first AI", r);
+        REQUIRE(R.sealed && r.map_.gargoyle_barriers.part(gs::kEntryFog) >= 0 && !p.flag(gs::kDefeated));
+        unsigned updates = 1;
+        for (; updates < 30; ++updates) {
+            bool any = R.waking >= 0;
+            for (int u = 0; u < R.count; ++u) any |= R.units[u].resident;
+            if (!any && R.pending_count == 0 && r.residency_credit_) break;
+            sealStep(r);
+        }
+        sealStep(r);  // the budget follows the released uploads in the next update
+        printSeal("sealed", r);
+        const uint32_t gain = creditGain(r);
+        std::printf("seal slept %d units in %u updates: linear %llu (characters %llu, lift %llu); credit %lu, budget gain %lu, "
+                    "claim %lu -> %lu (lift claim %lu)\n", awake, updates, (unsigned long long)awake_linear,
+                    (unsigned long long)char_linear, (unsigned long long)object_linear, (unsigned long)r.residency_credit_,
+                    (unsigned long)gain, (unsigned long)claim_before, (unsigned long)r.residency_claim_,
+                    (unsigned long)residencyGeometryClaim(&A));
+        for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident);
+        REQUIRE(R.waking < 0 && R.seal_sleeps == awake && R.seal_linear == awake_linear);
+        // The characters' bytes through the credit, the lift's through the claim it no longer holds.
+        REQUIRE(gain >= char_linear && residencyGeometryClaim(&A) == 0);
+        REQUIRE(r.map_.scfg.geometry_budget == r.gameplayGeometryBudget());
+        for (int i = 0; i < A.actor_count; ++i) REQUIRE(A.actors[i].health == health[i] && A.actors[i].dead == dead[i]);
+        // Still sealed: nothing wakes, and no group member takes what the units freed.
+        for (unsigned k = 0; k < 60; ++k) {
+            sealStep(r);
+            for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident && R.waking < 0);
+        }
+        std::printf("seal group members placed %d before, %d sealed\n", placed, placedMembers());
+        REQUIRE(placedMembers() == placed);
+        // Ruling R10: the seal follows the fight, not region 1012990. The 1 m roof strip at x = -6 behind the fog lies
+        // outside the region (HOST floor probe): standing there keeps the seal and nothing wakes.
+        {
+            stand(r, Vec3(-6.f, 49.5f, -108.f), 0.f);
+            bool inside = true; REQUIRE(A.original_ai.data()->contains(gs::kArena, r.player.position(), inside));
+            for (unsigned k = 0; k < 30; ++k) {
+                sealStep(r);
+                REQUIRE(R.sealed && R.waking < 0);
+                for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident);
+            }
+            const Vec3 at = r.player.position();
+            std::printf("seal outside 1012990 feet=(%.2f %.2f %.2f) inside=%u sealed=%u\n", at.x, at.y, at.z, unsigned(inside),
+                        unsigned(R.sealed));
+            REQUIRE(!inside && R.sealed);
+            stand(r, Vec3(11.f, 49.5f, -96.f), 0.f); sealStep(r); REQUIRE(R.sealed);
+        }
+        if (!std::strcmp(mode, "arena_seal_sleeps_parish")) { r.shutdown(); std::puts("arena_seal_sleeps_parish PASS"); return 0; }
+        if (!std::strcmp(mode, "arena_death_unseals")) {
+            r.player.kill();
+            sealStep(r);
+            printSeal("player dead", r);
+            REQUIRE(!R.sealed && r.residency_credit_ == 0 && r.map_.scfg.geometry_budget == r.gameplayGeometryBudget());
+            unsigned k = 0;
+            for (; k < 900 && (r.player.health() <= 0 || r.player.state() == CharacterState::Dead); ++k) {
+                step(r, 0, 1.f / 30); releaseResidencyGpu(&A, &r.renderer); REQUIRE(!R.sealed);
+            }
+            for (unsigned j = 0; j < 3; ++j) { sealStep(r); REQUIRE(!R.sealed); }
+            printSeal("respawned", r);
+            std::printf("seal respawn after %u frames feet=(%.2f %.2f %.2f) first_ai=%u walked=%u\n", k, r.player.position().x,
+                        r.player.position().y, r.player.position().z, unsigned(A.gargoyle_encounter.firstAi()),
+                        unsigned(A.gargoyle_walked_this_life));
+            REQUIRE(r.player.health() > 0 && !A.gargoyle_encounter.firstAi() && R.seal_sleeps == 0);
+            REQUIRE(!A.gargoyle_walked_this_life);
+            // Ruling R12: back in front of the fog with 11015390/11015393/11010000 still set. Region 1012990 covers the
+            // anchor, so the first AI fires again (as in the source), but the player has not walked through in this
+            // life: no seal, and the Parish wakes.
+            REQUIRE(p.flag(gs::kFogWalked) && p.flag(gs::kBattle) && p.flag(gs::kSwap));
+            stand(r, Vec3(17.34f, 47.9f, -72.9f), 0.f);
+            unsigned w = 0;
+            for (; w < 1200; ++w) {
+                sealStep(r);
+                REQUIRE(!R.sealed && R.seal_sleeps == 0 && r.residency_credit_ == 0);
+                bool all = R.waking < 0 && w >= 30;
+                for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) all &= R.units[u].resident;
+                if (all) break;
+            }
+            printSeal("in front of the fog", r);
+            std::printf("seal in front of the fog: first_ai=%u, roster awake after %u updates\n",
+                        unsigned(A.gargoyle_encounter.firstAi()), w);
+            REQUIRE(A.gargoyle_encounter.firstAi() && w < 1200);
+            for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) REQUIRE(R.units[u].resident);
+            // Walking through again seals the arena.
+            fogWalk(r);
+            printSeal("walked again", r);
+            REQUIRE(R.sealed);
+            lotArena(r);
+            printSeal("fight again", r);
+            REQUIRE(R.sealed);
+            r.shutdown(); std::puts("arena_death_unseals PASS"); return 0;
+        }
+        REQUIRE(!std::strcmp(mode, "arena_unseal_wakes"));
+        // Victory (both deaths, fixture damage): flag 3 ends the seal; the whole roster wakes again and the lift
+        // copy follows its distance (bounds within 55 m of the roof: needed).
+        killGargoyle(r, 0); REQUIRE(R.sealed);
+        auto& g1 = A.gargoyles[1];
+        REQUIRE(applyPlayerDamageToAsylumDemon(g1.controller, g1.boss, g1.controller.hp()));
+        for (unsigned k = 0; k < 400 && !p.flag(gs::kDefeated); ++k) { sealStep(r); REQUIRE(R.sealed == !p.flag(gs::kDefeated)); }
+        REQUIRE(p.flag(gs::kDefeated) && !R.sealed && r.residency_credit_ == 0 && R.seal_sleeps == 0);
+        printSeal("flag 3", r);
+        const auto gap = [](float v, float lo, float hi) { return v < lo ? lo - v : v > hi ? v - hi : 0.f; };
+        const auto& L = R.units[lift]; const Vec3 at = r.player.position();
+        const float lift_distance = length(Vec3(gap(at.x, L.object_min.x, L.object_max.x), gap(at.y, L.object_min.y, L.object_max.y),
+                                                gap(at.z, L.object_min.z, L.object_max.z)));
+        const bool lift_needed = lift_distance < L.source->load_radius;
+        unsigned k = 0;
+        for (; k < 1200; ++k) {
+            bool all = R.waking < 0 && R.units[lift].resident == lift_needed;
+            for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) all &= R.units[u].resident;
+            if (all) break;
+            sealStep(r);
+        }
+        printSeal("after victory", r);
+        std::printf("seal woke the roster in %u updates; lift %.1f m from its bounds, resident=%u\n", k, lift_distance,
+                    unsigned(R.units[lift].resident));
+        for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) REQUIRE(R.units[u].resident);
+        REQUIRE(R.units[lift].resident == lift_needed);
+        for (int i = 0; i < A.actor_count; ++i) REQUIRE(A.actors[i].health == health[i] && A.actors[i].dead == dead[i]);
+        r.shutdown(); std::puts("arena_unseal_wakes PASS"); return 0;
+    }
 public:
     static int run(const char* assets, const char* mode) {
         ds::app::GameApp app; PersistentSession persistent;
@@ -466,6 +1586,22 @@ public:
         REQUIRE(p.initializeKnightEquipment()); REQUIRE(p.enterMap(world_maps::Burg));
         const bool after = !std::strcmp(mode, "tower") || !std::strcmp(mode, "bell") || !std::strcmp(mode, "church");
         if (after) REQUIRE(p.setFlag(gs::kDefeated));
+        const bool tail_mode = !std::strcmp(mode, "tail_cut_awards_axe") || !std::strcmp(mode, "tail_after_death_none") ||
+                               !std::strcmp(mode, "second_gargoyle_tail_immune") || !std::strcmp(mode, "reload_keeps_cut") ||
+                               !std::strcmp(mode, "inventory_full_retries") || !std::strcmp(mode, "tail_victory_frees_c5352") ||
+                               !std::strcmp(mode, "tail_full_victory_reload") || !std::strcmp(mode, "tail_no_instance_once");
+        const bool lot_mode = !std::strcmp(mode, "death_roll_once") || !std::strcmp(mode, "victory_lot_after_5s") ||
+                              !std::strcmp(mode, "victory_lot_lost_on_reload") || !std::strcmp(mode, "death_lot_capacity_retries") ||
+                              !std::strcmp(mode, "victory_lot_survives_death");
+        const bool music_mode = !std::strcmp(mode, "music_starts_with_ai") || !std::strcmp(mode, "music_after_death") ||
+                                !std::strcmp(mode, "taurus_music_kept") || !std::strcmp(mode, "music_old_bundle");
+        const bool wind_mode = !std::strcmp(mode, "roof_wind_gated");
+        const bool seal_mode = !std::strcmp(mode, "arena_seal_sleeps_parish") || !std::strcmp(mode, "arena_unseal_wakes") ||
+                               !std::strcmp(mode, "arena_death_unseals") || !std::strcmp(mode, "no_seal_outside_fight") ||
+                               !std::strcmp(mode, "arena_seal_pinned_unit");
+        const bool sealed_fight = seal_mode && std::strcmp(mode, "no_seal_outside_fight");
+        // Fixture: the fog walk (11015390) and the battle region (11015393) already happened.
+        if (tail_mode || lot_mode || music_mode || wind_mode || sealed_fight) REQUIRE(p.setFlag(gs::kFogWalked) && p.setFlag(gs::kBattle));
         m.lifecycle_.begin(); std::strcpy(m.map_id_, c.map);
         REQUIRE(r.loadScene()); r.initializeActors(); REQUIRE(r.initializePlayer());
         auto& A = m.actors;
@@ -473,8 +1609,10 @@ public:
         if (!std::strcmp(mode, "tower")) return tower(r);
         if (!std::strcmp(mode, "church")) return church(r);
         if (!std::strcmp(mode, "bell")) return bell(r, persistent);
+        if (!std::strcmp(mode, "tail_sizes")) return tailSizes(r);
         REQUIRE(A.gargoyle_model >= 0 && A.gargoyles[0].bound && A.gargoyles[1].bound && A.gargoyle_statue.active());
         REQUIRE(m.gargoyle_barriers.count() == 2);
+        if (seal_mode) return seal(owner, persistent, mode);
         const int entry = m.gargoyle_barriers.part(gs::kEntryFog), exit = m.gargoyle_barriers.part(gs::kExitFog);
         REQUIRE(entry >= 0 && exit >= 0 && m.world.partEnabled(entry) && m.world.partEnabled(exit));
         // EMEVD 11010000 before the swap: statue on the tower, 1010800 disabled, 1010801 perched (7000).
@@ -493,6 +1631,11 @@ public:
             for (unsigned i = 0; i < 120; ++i) r.player.update({}, 0, 1.f / 60, &r.gameplayCollision());
             REQUIRE(r.player.grounded());
         };
+        if (!std::strncmp(mode, "breath_", 7) || !std::strcmp(mode, "flame_slots_capped")) return breath(r, mode, frame, place);
+        if (tail_mode) return tail(owner, app, persistent, mode);
+        if (lot_mode) return lots(owner, app, persistent, mode);
+        if (music_mode) return music(owner, app, persistent, mode);
+        if (wind_mode) return roofWind(owner, app, persistent);
         // Fog walk: the source anchor box 1012998 facing the wall (forward is -z at yaw 0). "near"
         // starts at the region's wall side, where the capsule already touches the doorway sill.
         const bool near = !std::strcmp(mode, "near");

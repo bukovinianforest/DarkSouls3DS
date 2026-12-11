@@ -314,8 +314,10 @@ def bell_gargoyles(ctx: StepContext) -> None:
                "--bell-header", ctx.headers / "parish_bell_source.h", "--map-dir", ctx.scratch("map"),
                "--bell-cutscene", ctx.scratch("bell-cutscene"),
                "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds)
-    ctx.take_tree(ctx.root / "map" / "chars" / "c5350", f"maps/{BURG}/chars/c5350",
-                  skip=lambda p: p.suffix in (".h", ".json"))
+    # c5350 with the tail-cut clip 8000, and the cut tail c5352 (clip 8100 only; EMEVD 11015397).
+    for model in ("c5350", "c5352"):
+        ctx.take_tree(ctx.root / "map" / "chars" / model, f"maps/{BURG}/chars/{model}",
+                      skip=lambda p: p.suffix in (".h", ".json"))
     # Cutscene 100100: camera, player/bell poses and the cinematic bell o1303 (CrowTransfer).
     ctx.take_tree(ctx.root / "bell-cutscene", f"maps/{BURG}", skip=lambda p: p.suffix in (".h", ".json"))
 
@@ -489,7 +491,7 @@ def _port_tree(ctx: StepContext, name: str, *args: object) -> None:
 
 
 def burg_music(ctx: StepContext) -> None:
-    # Undead Burg ambience and the Taurus Demon music (dsconv.ambience, dsconv.music, entity 1013802).
+    # Undead Burg ambience and the Taurus Demon music (dsconv.ambience, dsconv.music, entity 1013802) and the gargoyle music (entity 1013800).
     _port_tree(ctx, "audio", "burg-music", "--game", ctx.game)
 
 
@@ -505,6 +507,15 @@ def crow_return(ctx: StepContext) -> None:
 
 def sound_additions(ctx: StepContext) -> None:
     _port_tree(ctx, "audio", "additions", "--game", ctx.game, "--record", SOUND_RECORD, "--bundle", ctx.dataset)
+
+
+def gargoyle_sounds(ctx: StepContext) -> None:
+    # gargoyle_sounds.dsb: the c5350/c5352 TAE cues of the exported clips, 535099999, 888888888 and the bell
+    # 130300002 (inputs in ports/sound_banks.json "gargoyle"). Reads the c5350/c5352 .dsa of the bundle so far.
+    out = ctx.scratch("gargoyle-sounds")
+    ctx.module("dsconv.gameplay.gargoyle_sounds", "--game", ctx.game, "--map-dir", ctx.map_dataset(BURG),
+               "--out", out / "gargoyle_sounds.dsb", "--report", ctx.root / "gargoyle_sounds.json")
+    ctx.take(out / "gargoyle_sounds.dsb", f"maps/{BURG}/gargoyle_sounds.dsb")
 
 
 ADJACENT_NAMES = PORTS / "adjacent_visuals.json"
@@ -590,7 +601,7 @@ def production_steps() -> list[Step]:
              description="treasure shine texture"),
         Step("crow-transfer", 6, crow_transfer, reads_bundle=True, description="crow transfer cutscenes"),
         Step("burg-music", 7, burg_music, params={"port": _file_digest(PORTS / "audio.py")},
-             description="Burg ambience and boss music"),
+             description="Burg ambience, boss music and gargoyle music"),
         Step("sound-banks", 7, sound_banks,
              params={"port": _file_digest(PORTS / "audio.py"), "record": _file_digest(SOUND_RECORD)},
              description="Burg and Firelink sound bank rebuilds"),
@@ -641,7 +652,7 @@ def production_steps() -> list[Step]:
              requires=tuple(f"maps/{BURG}/chars/{m}/{m}.dsa" for m in ("c2500", "c2550")),
              description="Parish church instances"),
         Step("parish-special", 7, parish_special, description="Parish boar, Balder and Berenike knights"),
-        Step("bell-gargoyles", 7, bell_gargoyles, description="Bell Gargoyles (c5350) on the Parish roof, the first bell and cutscene 100100"),
+        Step("bell-gargoyles", 7, bell_gargoyles, description="Bell Gargoyles (c5350, cut tail c5352) on the Parish roof, the first bell and cutscene 100100"),
         Step("optional-characters", 7, optional_characters,
              params={"port": _file_digest(PORTS / "optional_characters.py"), "record": _file_digest(CHARACTER_CHAINS)},
              description="c2792 (Burg, Asylum) and Hollow Oscar n6024"),
@@ -653,6 +664,11 @@ def production_steps() -> list[Step]:
         Step("sound-additions", 7, sound_additions, reads_bundle=True,
              params={"port": _file_digest(PORTS / "audio.py"), "record": _file_digest(SOUND_RECORD)},
              description="bomb, resin and Homeward Bone sounds in every map bank"),
+        Step("gargoyle-sounds", 7, gargoyle_sounds, reads_bundle=True,
+             requires=(f"maps/{BURG}/chars/c5350/c5350.dsa",),
+             params={"port": _file_digest(CONVERTER / "dsconv" / "gameplay" / "gargoyle_sounds.py"),
+                     "record": _file_digest(SOUND_RECORD)},
+             description="Bell Gargoyles sound bank gargoyle_sounds.dsb"),
         Step("breakables", 7, breakables, reads_bundle=True,
              requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in ("scene.dsm", "collision.dsc")),
              description="breakable props: breakables.dbk, collision parts and debris pack (last: binds the final scene and collision)"),

@@ -96,7 +96,8 @@ void MapSession::waitForGpu() { renderer_.waitIdle(); }
 void MapSession::releaseSurfaces() { surfaces.shutdown(); }
 void MapSession::closeMusic() {
     boss_music.shutdown(); music_streamer.shutdown();
-    if(music_streamer.workerJoined())freeAmbience(&boss_music_data);
+    if(music_streamer.workerJoined()){freeAmbience(&boss_music_data);freeAmbience(&gargoyle_music_data);}
+    music_track=0;
     logf("map teardown: music joined=%u result=%ld",unsigned(music_streamer.workerJoined()),(long)music_streamer.lastJoinResult());
 }
 void MapSession::closeAmbience() {
@@ -105,6 +106,10 @@ void MapSession::closeAmbience() {
     logf("map teardown: ambience joined=%u result=%ld",unsigned(streamer.workerJoined()),(long)streamer.lastJoinResult());
 }
 void MapSession::closeSound() {
+    // The overlay first: its reader stops before the block can go, and it detaches while the base bank is
+    // still uploaded (a re-upload or release() would free the overlay block too). A block still draining
+    // is freed by sound_backend.shutdown() (release); the bank's metadata is a member, valid until then.
+    gargoyle_sounds.close();
     audio.shutdown(); sound_backend.shutdown(); freeSoundBank(&sound_bank);
     coating_audio={};coating_sound=0;
 }

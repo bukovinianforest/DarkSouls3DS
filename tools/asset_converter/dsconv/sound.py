@@ -378,9 +378,10 @@ def _event_names(stype: int, sid: int, floor_mats, armor_mat: int) -> list[tuple
 def build_sound_bank(sound_dir: Path, fev_names: list[str], tae_sounds: set[tuple[int, int]], floor_mats: set[int],
                      armor_mat: int, out_path: Path, cache_dir: Path | None = None,
                      max_seconds: float = MAX_SECONDS,
-                     explicit_names: dict[tuple[int, int], str] | None = None) -> dict:
+                     explicit_names: dict[tuple[int, int], str] | None = None,
+                     sample_rate: int = SAMPLE_RATE) -> dict:
     """Resolve the TAE sounds through the FEV files (first playable match in project order), encode the
-    waveforms they need and write the bank. Returns report statistics."""
+    waveforms they need at `sample_rate` and write the bank. Returns report statistics."""
     projects = []
     fallbacks = sorted({EVENT_BANK_FALLBACKS[key] for key in tae_sounds if key in EVENT_BANK_FALLBACKS})
     for name in dict.fromkeys([*fev_names, *fallbacks]):
@@ -443,13 +444,13 @@ def build_sound_bank(sound_dir: Path, fev_names: list[str], tae_sounds: set[tupl
             encoded.append(None)
             skipped_long.append(f"{bank}:{s.name}")
             continue
-        key = hashlib.blake2b(s.data + f"{SAMPLE_RATE}|v1".encode(), digest_size=12).hexdigest()
+        key = hashlib.blake2b(s.data + f"{sample_rate}|v1".encode(), digest_size=12).hexdigest()
         cached = cache_dir / f"{key}.npz" if cache_dir else None
         if cached is not None and cached.exists():
             z = np.load(cached)
             encoded.append((z["coefs"], z["adpcm"].tobytes(), int(z["n"])))
             continue
-        pcm = to_mono_rate(decode_sample(s), s.freq)
+        pcm = to_mono_rate(decode_sample(s), s.freq, sample_rate)
         coefs, adpcm = dsp_encode(pcm)
         encoded.append((coefs, adpcm, len(pcm)))
         if cached is not None:
@@ -465,17 +466,18 @@ def build_sound_bank(sound_dir: Path, fev_names: list[str], tae_sounds: set[tupl
             e.samples = refs
             out_events.append(e)
     out_events.sort(key=lambda e: (e.type, e.id, e.material))
-    write_bank(out_path, out_events, [encoded[i] for i in keep], [wave_list[i][2] for i in keep])
+    write_bank(out_path, out_events, [encoded[i] for i in keep], [wave_list[i][2] for i in keep], sample_rate)
     total = sum(len(encoded[i][1]) for i in keep)
     return {"events": len(out_events), "samples": len(keep), "adpcm_bytes": total,
-            "seconds": round(sum(encoded[i][2] for i in keep) / SAMPLE_RATE, 2), "missing": missing[:40],
+            "seconds": round(sum(encoded[i][2] for i in keep) / sample_rate, 2), "missing": missing[:40],
             "missing_count": len(missing), "skipped_long": skipped_long,
             "fev": [n for n, _ in projects], "literal_armor_events": literal_armor,
             "floor_family_bases": sorted(sid for stype, sid in tae_sounds
                                          if stype == TYPE_FLOOR and sid > 0 and sid % 1000 == 0)}
 
 
-def write_bank(path: Path, events: list[BankEvent], samples: list[tuple[np.ndarray, bytes, int]], names: list[str]):
+def write_bank(path: Path, events: list[BankEvent], samples: list[tuple[np.ndarray, bytes, int]], names: list[str],
+               sample_rate: int = SAMPLE_RATE):
     variants = []
     ev_recs = []
     for e in events:
@@ -489,11 +491,11 @@ def write_bank(path: Path, events: list[BankEvent], samples: list[tuple[np.ndarr
         off = F.align(len(blob), 16)
         blob.extend(b"\0" * (off - len(blob)))
         blob.extend(adpcm)
-        smp_recs.append(F.SOUND_SAMPLE.pack(off, len(adpcm), n, SAMPLE_RATE, 0, *[int(c) for c in coefs],
+        smp_recs.append(F.SOUND_SAMPLE.pack(off, len(adpcm), n, sample_rate, 0, *[int(c) for c in coefs],
                                             adpcm[0] if adpcm else 0, 0, 0, 0, F.fixed_str(name, 24)))
     blob.extend(b"\0" * (F.align(len(blob), 16) - len(blob)))
     w = F.ContainerWriter(F.SOUND_MAGIC, F.SOUND_VERSION)
-    w.add_section("SINF", F.SOUND_INFO.pack(len(ev_recs), len(variants), len(smp_recs), SAMPLE_RATE, 0, 0, 0, 0), 1)
+    w.add_section("SINF", F.SOUND_INFO.pack(len(ev_recs), len(variants), len(smp_recs), sample_rate, 0, 0, 0, 0), 1)
     w.add_section("SEVT", b"".join(ev_recs), len(ev_recs))
     w.add_section("SVAR", b"".join(F.SOUND_VARIANT.pack(s, wt) for s, wt in variants), len(variants))
     w.add_section("SSMP", b"".join(smp_recs), len(smp_recs))

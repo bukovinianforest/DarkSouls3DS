@@ -116,6 +116,7 @@ bool startWake(Actors* A,Renderer* r,int u,uint64_t started) {
 bool memberSlotFree(const Actors* A) {
     const auto& R=A->residency;uint32_t kept=0;
     for(int u=0;u<R.count;++u)kept+=R.units[u].object && !A->world.valid(*R.units[u].object);
+    kept+=A->gargoyle_tail_reserve && A->gargoyle_tail_model<0; // the Bell Gargoyle's severed tail c5352
     return A->world.count()+kept<A->world.capacity();
 }
 // Places member `i` at its MSB home: instance, pose, combat volume, AI. False: no instance.
@@ -417,7 +418,7 @@ void ActorResidency::reset() {
     for(auto& u:units)u=ResidencyUnitState();
     for(auto& g:groups)g=ResidencyGroupState();group_count=0;
     for(auto& g:pending_gpu)g=CharacterGpu();
-    count=pending_count=0;map=0;whole_map=false;chars_dir[0]=objs_dir[0]=0;objects_placed=false;
+    count=pending_count=0;map=0;whole_map=sealed=false;seal_sleeps=0;seal_linear=seal_normal=0;seal_held=0;chars_dir[0]=objs_dir[0]=0;objects_placed=false;
     key_owner=ResidencyKeyOwner();wake_updates=0;
     last_wake_ms=last_wake_max_step_ms=max_step_ms=0;fail_next_wake_at=0;
     phase_begin_ms=phase_keys_ms=phase_gpu_ms=phase_adopt_ms=phase_place_ms=0;place_updates=0;
@@ -507,12 +508,15 @@ bool sleepObjectAtLoad(Actors* A,Renderer* r,uint16_t map,int model,uint32_t ins
 
 ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool all) {
     auto& R=A->residency;ResidencyWake result=ResidencyWake::None;
+    // The sealed arena: no unit is needed and every one is far, the whole roster's too (pins still hold, and a
+    // pinned unit is held awake until the seal ends: seal_held, ruling R13).
+    const bool sealed=R.sealed;
     float need[ActorResidency::kMaxUnits],present[ActorResidency::kMaxUnits];
     bool pinned[ActorResidency::kMaxUnits];int alive[ActorResidency::kMaxUnits],members[ActorResidency::kMaxUnits];
     for(int u=0;u<R.count;++u) {
         need[u]=present[u]=1e30f;pinned[u]=false;alive[u]=members[u]=0;
         if(R.units[u].object) { // by distance only, whole roster or not; never pinned
-            members[u]=alive[u]=1;need[u]=present[u]=objectDistance(R.units[u],player);
+            members[u]=alive[u]=1;need[u]=present[u]=sealed?1e30f:objectDistance(R.units[u],player);
             continue;
         }
         for(int i=0;i<A->actor_count;++i) {
@@ -526,8 +530,18 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
             ++alive[u];need[u]=d<need[u]?d:need[u];
             pinned[u]|=residencyPinned(A,i);
         }
-        if(R.whole_map && alive[u]){need[u]=0.f;present[u]=0.f;} // a dead unit still leaves by distance
+        if(sealed){need[u]=1e30f;present[u]=1e30f;}
+        else if(R.whole_map && alive[u]){need[u]=0.f;present[u]=0.f;} // a dead unit still leaves by distance
     }
+    // Ruling R13: a unit pinned when the seal starts or while it holds stays awake until the seal ends, also once
+    // its members are quiet (never put to sleep mid-fight in view); the seal's credit stays partial meanwhile.
+    static_assert(ActorResidency::kMaxUnits<=8,"seal_held holds one bit per unit");
+    if(sealed) {
+        for(int u=0;u<R.count;++u) {
+            if(pinned[u] && R.units[u].resident)R.seal_held|=uint8_t(1u<<u);
+            if(R.seal_held>>u&1u)pinned[u]=true;
+        }
+    } else R.seal_held=0;
     // The wake in progress: cancelled when the player left while it read keys, else one phase
     // (all of them at placement). Sleeps still run; a new wake waits for the next update.
     bool worked=false;int touched=-1; // the unit whose wake ran or ended in this update
@@ -550,7 +564,10 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
         if(unit.resident && !pinned[u] && present[u]>unit.source->release_radius && R.pending_count<ActorResidency::kMaxUnits) {
             const uint64_t started=svcGetSystemTick();
             sleepUnit(A,r,unit,true);
-            logResidency(A,"sleep",unit,members[u],alive[u],msSinceTicks(started));
+            if(sealed) {
+                ++R.seal_sleeps;R.seal_linear+=uint32_t(wakeLinear(unit));R.seal_normal+=unit.key_normal_bytes;
+            }
+            logResidency(A,sealed?"sleep-sealed":"sleep",unit,members[u],alive[u],msSinceTicks(started));
         }
     }
     // Then the nearest needed unit wakes (at placement, the nearest ones), within the map's limit
@@ -647,7 +664,9 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
     // keeps that room from the groups until its retry wakes it. A unit that has no slot or room
     // does not hold the groups back (one short of what the groups hold had them sleep above).
     // An object unit's wake in progress takes the update too, but a waiting object holds nothing.
-    bool unit_first=R.waking>=0 || worked || yielded;
+    // The sealed arena keeps what the sleeping units freed (world instances, memory) for their return:
+    // no group member is placed meanwhile (the whole roster's waiting members would take the instances).
+    bool unit_first=R.waking>=0 || worked || yielded || sealed;
     int awake=0;for(int u=0;u<R.count;++u)awake+=R.units[u].resident && !R.units[u].object;
     for(int u=0;u<R.count && !unit_first;++u) {
         const ResidencyUnitState& unit=R.units[u];
@@ -688,18 +707,27 @@ uint64_t residencyNormalNeed(const ResidencyUnitState& unit,bool placement) {
                    held=uint64_t(unit.key_normal_bytes)+ActorResidency::kNormalReserve;
     return (peak>held?peak:held)+(placement?ActorResidency::kPlacementMargin:0);
 }
-uint32_t residencyLinearReserve(const Actors* A) {
-    const auto& R=A->residency;uint64_t largest[ActorResidency::kMaxUnits]{},held=0;
-    int listed=0; // character units only: object units are the geometry claim's (residencyGeometryClaim)
+namespace {
+// The linear bytes (keys and mesh) of the largest maxAwake(map) character units (all of them with the
+// whole roster), which Burg's geometry budget keeps for their wakes; object units are the geometry
+// claim's (residencyGeometryClaim).
+uint64_t largestUnitsLinear(const ActorResidency& R) {
+    uint64_t largest[ActorResidency::kMaxUnits]{};int listed=0;
     for(int u=0;u<R.count;++u) {
         const ResidencyUnitState& unit=R.units[u];if(unit.object)continue;
-        const uint64_t bytes=uint64_t(unit.key_linear_bytes)+unit.mesh_bytes;
-        if(unit.resident)held+=bytes;
+        const uint64_t bytes=wakeLinear(unit);
         int at=listed++;while(at>0 && largest[at-1]<bytes){largest[at]=largest[at-1];--at;} // descending
         largest[at]=bytes;
     }
     uint64_t total=0;const int limit=R.whole_map?listed:gameplay::actor_residency::maxAwake(R.map);
     for(int u=0;u<listed && u<limit;++u)total+=largest[u];
+    return total;
+}
+}
+uint32_t residencyLinearReserve(const Actors* A) {
+    const auto& R=A->residency;uint64_t held=0;
+    for(int u=0;u<R.count;++u)if(!R.units[u].object && R.units[u].resident)held+=wakeLinear(R.units[u]);
+    const uint64_t total=largestUnitsLinear(R);
     return uint32_t(total>held?total-held:0);
 }
 uint32_t residencyGeometryClaim(const Actors* A) {
@@ -719,6 +747,22 @@ uint32_t residencyObjectHeld(const Actors* A) {
     const auto& R=A->residency;uint64_t bytes=0;
     for(int u=0;u<R.count;++u)if(R.units[u].object && R.units[u].resident)bytes+=wakeLinear(R.units[u]);
     return uint32_t(bytes);
+}
+
+uint32_t residencySealedCredit(const Actors* A) {
+    // What the reserve keeps less what character units hold: awake, waking (its blocks are taken), or
+    // asleep with the upload the GPU may still draw (freed at the next beginFrame).
+    const auto& R=A->residency;
+    if(!R.sealed)return 0;
+    uint64_t held=0;
+    for(int u=0;u<R.count;++u) {
+        const ResidencyUnitState& unit=R.units[u];if(unit.object)continue;
+        bool holds=unit.resident || u==R.waking;
+        for(int p=0;p<R.pending_count && !holds;++p)holds=R.pending_gpu[p].data==&A->models[unit.model].data;
+        if(holds)held+=wakeLinear(unit);
+    }
+    const uint64_t total=largestUnitsLinear(R);
+    return uint32_t(total>held?total-held:0);
 }
 
 void releaseResidencyGpu(Actors* A,Renderer* r) {

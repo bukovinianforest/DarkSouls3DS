@@ -168,6 +168,20 @@ private:
     uint32_t video_frames_=0, video_cut_=0, video_pending_=0;  // pending: slots read, not yet seen done
     void initializeResidentSound();
     void initializeAudio();
+    // Burg music and roof wind (bell_gargoyles.cpp; gameplay::burg_music). loadBurgMusic: from initializeAudio,
+    // reads boss_music.dsb and gargoyle_music.dsb and opens the Taurus track (a missing gargoyle file leaves
+    // the Taurus behaviour alone). selectBurgMusic: each frame before the music update; switches the track
+    // only while the music is silent. burgMusicEncounter: the update's demand for the resident track.
+    // openMusicTrack (runtime_map_audio.cpp; HOST: runtime_burg_platform.cpp): re-opens the music streamer
+    // on `data` (channels 22/23) and BossMusic on it with `sound`; false leaves the music shut down.
+    // bindRoofWind: after the ambience loads, finds MSB sound 1013801's emitter; gateRoofWind: before each
+    // ambience update, the emitter is on exactly while flag 3 is set (EMEVD 11015395, event 0).
+    bool loadBurgMusic();
+    bool openMusicTrack(const AmbienceData& data, uint32_t sound);
+    void selectBurgMusic();
+    bool burgMusicEncounter() const;
+    void bindRoofWind();
+    void gateRoofWind();
     void initializeDemos();
     bool initializePlayer();
     void preloadMap();
@@ -291,11 +305,23 @@ private:
     uint32_t residency_claim_{};
     // The linear-memory part of Burg's gameplay budget (preloadMap); UINT32_MAX elsewhere.
     uint32_t gameplay_linear_budget_{UINT32_MAX};
-    // min(budget_mb cap, linear budget - claim): the claim lowers only the linear part, so a budget
-    // the budget_mb cap holds below it is not lowered.
+    // Burg, while the Bell Gargoyle arena is sealed: the linear bytes of sleeping residency units the
+    // gameplay budget may use (residencySealedCredit, applied by afterActorResidency); 0 otherwise.
+    uint32_t residency_credit_{};
+    // The budget_mb cap of the gameplay budget (preloadMap): the cap while a credit raises the linear part.
+    uint32_t gameplay_budget_cap_{UINT32_MAX};
+    // The seal state afterActorResidency logged last, its line still owed (after the sleeping units'
+    // uploads are freed), and the gameplay budget before the seal.
+    bool arena_sealed_{}, arena_seal_report_{};
+    uint32_t arena_budget_before_{};
+    // min(budget_mb cap, linear budget + credit - claim): the claim lowers only the linear part, so a
+    // budget the budget_mb cap holds below it is not lowered. Without a credit the cap is
+    // gameplay_geometry_budget (already min(cap, linear budget)), as before the credit existed.
     uint32_t gameplayGeometryBudget() const {
-        const uint32_t linear = gameplay_linear_budget_ > residency_claim_ ? gameplay_linear_budget_ - residency_claim_ : 0;
-        return gameplay_geometry_budget < linear ? gameplay_geometry_budget : linear;
+        const uint64_t room = uint64_t(gameplay_linear_budget_) + residency_credit_;
+        const uint64_t linear = room > residency_claim_ ? room - residency_claim_ : 0;
+        const uint64_t cap = residency_credit_ ? gameplay_budget_cap_ : gameplay_geometry_budget;
+        return uint32_t(cap < linear ? cap : linear);
     }
     uint64_t t_pre{};
     VisParams preload_view{};
@@ -382,6 +408,7 @@ inline CombatInputBuffer& MapModule::combatInput(GameRuntime& rt) { return rt.co
 inline bool MapModule::playerUsingItem(const GameRuntime& rt) { return rt.estus_use.active() || rt.soul_item_use.active() || rt.bomb_use.active() || rt.effect_item_use.active(); }
 inline uint32_t MapModule::frameNumber(const GameRuntime& rt) { return rt.frame; }
 inline MapManager* MapModule::mapManager(GameRuntime& rt) { return rt.maps_; }
+inline Renderer& MapModule::renderer(GameRuntime& rt) { return rt.renderer; }
 inline uint32_t MapModule::respawnEntity(const GameRuntime& rt) { return rt.active_respawn_entity; }
 inline void MapModule::saveProgression(GameRuntime& rt, bool force) { rt.saveProgression(force); }
 inline bool MapModule::beginCrowTransfer(GameRuntime& rt, bool arrival) { return rt.beginCrowTransfer(arrival); }

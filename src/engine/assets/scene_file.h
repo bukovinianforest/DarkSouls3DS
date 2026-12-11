@@ -147,6 +147,19 @@ struct SoundBankData {
 // each sample's initial predictor matches its first frame.
 LoadError parseSoundBank(uint8_t* buffer, uint32_t size, SoundBankData* out);
 LoadError loadSoundBank(const char* path, SoundBankData* out);
+// Metadata-only bank (an overlay whose samples are read straight into a backend's block): the file's
+// prefix up to SDAT. soundBankMetaBytes() reads the header and section table from the first `size`
+// bytes and returns the bytes parseSoundBankMeta() needs (SDAT's offset); 0 if the table is not in
+// `size` yet or the file is not a bank whose SDAT is its last section. parseSoundBankMeta() validates
+// and binds SINF, SEVT, SVAR and SSMP like parseSoundBank and only locates SDAT (*sdat_offset,
+// *sdat_bytes, in the file); the sample ranges are checked against SDAT's size, the samples'
+// predictors cannot be (no data). `out` views `data` (4-byte aligned; the caller keeps it alive):
+// out->data and out->adpcm are null, out->adpcm_size is SDAT's size. The metadata CRC covers SDAT, so
+// it is checked separately once SDAT has been read: soundBankCrcMatches(prefix, prefix_size, sdat, n).
+uint32_t soundBankMetaBytes(const uint8_t* data, uint32_t size);
+LoadError parseSoundBankMeta(const uint8_t* data, uint32_t size, SoundBankData* out, uint32_t* sdat_offset,
+                             uint32_t* sdat_bytes);
+bool soundBankCrcMatches(const uint8_t* prefix, uint32_t prefix_size, const uint8_t* sdat, uint32_t sdat_bytes);
 // After a backend has made an independent sample copy, discard the owned CPU SDAT tail while
 // retaining/rebasing all metadata views. Returns the bytes released (0: unchanged, including a
 // failed realloc or a layout whose metadata follows SDAT). No backend may still borrow `adpcm`.

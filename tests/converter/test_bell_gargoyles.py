@@ -29,6 +29,60 @@ def test_identities_and_generated_header(source):
     assert B.header(source) == (ROOT/'src/gameplay/boss/bell_gargoyle_source_tables.h').read_text()
 
 
+def test_breath_and_lot_tables(source):
+    # TAE type 2 on dummy 20 -> BehaviorParam 253500330/253500400 -> Bullet 53500/53501.
+    rows = {b['clip']: b for b in source['breath']}
+    assert sorted(rows) == [3011, 3026]
+    assert (rows[3011]['bullet'], rows[3011]['dummy']) == (53501, 20)
+    assert rows[3011]['start'] == pytest.approx(1.733, abs=.001) and rows[3011]['end'] == pytest.approx(3.867, abs=.001)
+    assert rows[3026]['bullet'] == 53500
+    assert rows[3026]['start'] == pytest.approx(1.5, abs=.001) and rows[3026]['end'] == pytest.approx(4.333, abs=.001)
+    for b in rows.values():
+        assert (b['interval'], b['life'], b['radius0'], b['radius1'], b['spread'], b['hit_record']) == \
+            pytest.approx((.04, 1.2, .3, 1.2, .7, 1.5))
+        assert b['attack']['atkFire'] == 225  # before scaling
+    assert (rows[3011]['speed'], rows[3026]['speed']) == (10, 9)
+    assert (rows[3011]['angle_deg'], rows[3026]['angle_deg']) == (20, -7)
+    lots = source['lots']
+    assert tuple(lots[53500000]['weights']) == (97, 3) and lots[53500000]['item'] == 1103000
+    assert lots[53500002]['item'] == 630000
+    assert (lots[9020]['category'], lots[9020]['item'], lots[9020]['count']) == ('goods', 501, 1)
+    assert tuple(lots[53520000]['weights']) == (0, 100) and lots[53520000]['flag'] == 51010970
+    text = B.header(source)
+    assert 'kBreath[2]' in text and 'kDeathRolled[2]={11010750,11010751}' in text
+
+
+def test_tail_tables(source):
+    # EMEVD 11015397: CreateNPCPart(1010800, part_health 65); the cut moves c5352 1010810 to dummy 130 and
+    # plays 8000/8100. Tail volumes = c5350 ragdoll bodies with RagdollParam partsHitMaskNo 1 (HKXPWV).
+    import re
+    t = source['tail']
+    text = B.header(source)
+    tail = int(re.search(r'kTailVolumes=UINT64_C\((\d+)\)', text).group(1))
+    second = int(re.search(r'kSecondMasked=UINT64_C\((\d+)\)', text).group(1))
+    names = {p['index']: p['bone'] for p in t['volumes']}
+    assert bin(tail).count('1') == 5
+    assert sorted(names[i] for i in range(64) if tail >> i & 1) == [f'Ragdoll_Tail0{n}' for n in range(1, 6)]
+    assert second & tail == tail and second != tail   # 1010801 also loses its partsHitMaskNo 2 volumes
+    assert t['part']['part_health'] == 65
+    assert 8000 in B.CLIPS
+    assert 'constexpr PartDamageProfile kTailPart{65.000000000f,' in text
+    assert (t['chr'], t['dummy'], t['cut_clip'], t['tail_clip'], t['lot']) == (1010810, 130, 8000, 8100, 53520000)
+    assert t['hide'] == pytest.approx(3.833, abs=.001)   # c5352 clip 8100 opacity reaches 0
+
+
+def test_converted_c5350_keeps_tail_dummy():
+    # The cut tail is moved to dummy 130 of 1010800 (EMEVD 11015397); no TAE event names that dummy, so the
+    # c5350 conversion keeps it explicitly. Needs a converted map (DS_BUNDLE_MAPS).
+    maps = os.environ.get('DS_BUNDLE_MAPS')
+    dsa = Path(maps or '') / 'm10_01_00_00/chars/c5350/c5350.dsa'
+    if not maps or not dsa.exists():
+        pytest.skip('set DS_BUNDLE_MAPS to a converted bundle maps/ directory')
+    from dsconv import formats as F
+    c = F.read_character(dsa.read_bytes())
+    assert 130 in {row[0] for row in c.section('DMY1', F.CHAR_DUMMY)}
+
+
 def test_fog_walls_and_header(source, tmp_path):
     assert [(f['entity'], f['part'], f['vfx_entity'], f['vfx']) for f in source['fogs']] == [
         (1011990, 'o1403_0000', 1011991, 81003), (1011992, 'o1404_0000', 1011993, 81004)]

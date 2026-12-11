@@ -555,22 +555,11 @@ void freeCollisionBvh(CollisionBvh* b) {
     *b = CollisionBvh();
 }
 
-LoadError parseSoundBank(uint8_t* buf, uint32_t size, SoundBankData* out) {
-    uint32_t meta_end, nsec;
-    const dsf::SectionEntry* table;
-    DS_TRY(parseContainer(buf, size, size, dsf::kSoundMagic, dsf::kSoundVersion, &meta_end, &table, &nsec));
-    SoundBankData b;
-    b.data = buf;
-    b.size = size;
-    uint32_t info_n = 0;
-    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundInfo), &b.info, &info_n));
-    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundEvents), &b.events, &b.event_count));
-    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundVariants), &b.variants, &b.variant_count));
-    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundSamples), &b.samples, &b.sample_count));
-    SectionView sdat = findSection(buf, table, nsec, dsf::kSecSoundData);
-    if (!sdat.present) return LoadError::MissingSection;
-    b.adpcm = sdat.data;
-    b.adpcm_size = sdat.size;
+namespace {
+
+// Counts, event order, variant and sample references, sample ranges inside SDAT (adpcm_size) and,
+// when the samples are present (adpcm), each sample's initial predictor against its first frame.
+LoadError validateSoundBank(const SoundBankData& b, uint32_t info_n) {
     const dsf::SoundInfo& in = *b.info;
     if (info_n != 1 || in.event_count != b.event_count || in.variant_count != b.variant_count ||
         in.sample_count != b.sample_count || b.sample_count > 0xFFFF)
@@ -593,11 +582,104 @@ LoadError parseSoundBank(uint8_t* buf, uint32_t size, SoundBankData* out) {
     for (uint32_t i = 0; i < b.sample_count; i++) {
         const dsf::SoundSample& s = b.samples[i];
         if (s.offset % 8 || uint64_t(s.offset) + s.bytes > b.adpcm_size || s.bytes != (s.samples + 13) / 14 * 8 ||
-            s.samples == 0 || s.rate < 4000 || s.rate > 48000 || s.ps != b.adpcm[s.offset])
+            s.samples == 0 || s.rate < 4000 || s.rate > 48000 || (b.adpcm && s.ps != b.adpcm[s.offset]))
             return LoadError::BadReference;
     }
+    return LoadError::None;
+}
+
+// Header and section table of a bank whose SDAT is the last section, ending at meta_end (as the
+// converter writes it), from the first `size` bytes. SDAT's payload need not be in `size`.
+LoadError soundBankTable(const uint8_t* data, uint32_t size, dsf::FileHeader* h, const dsf::SectionEntry** table,
+                         const dsf::SectionEntry** sdat) {
+    if (!data || size < sizeof(dsf::FileHeader)) return LoadError::Truncated;
+    memcpy(h, data, sizeof(*h));
+    if (h->magic != dsf::kSoundMagic) return LoadError::BadMagic;
+    if (h->version != dsf::kSoundVersion) return LoadError::BadVersion;
+    if (h->header_size != sizeof(dsf::FileHeader) || h->section_table_offset != sizeof(dsf::FileHeader) ||
+        h->section_count > 64)
+        return LoadError::BadSectionTable;
+    const uint64_t table_end =
+        uint64_t(h->section_table_offset) + uint64_t(h->section_count) * sizeof(dsf::SectionEntry);
+    if (table_end > size) return LoadError::Truncated;
+    if (table_end > h->meta_end || h->meta_end > h->file_size) return LoadError::BadSectionTable;
+    const auto* t = reinterpret_cast<const dsf::SectionEntry*>(data + h->section_table_offset);
+    const dsf::SectionEntry* d = nullptr;
+    for (uint32_t i = 0; i < h->section_count; i++) {
+        const uint64_t end = uint64_t(t[i].offset) + t[i].size;
+        if (t[i].offset % 4 || t[i].offset < table_end || end > h->meta_end) return LoadError::BadSectionTable;
+        if (t[i].type == dsf::kSecSoundData) {
+            if (d) return LoadError::BadSectionTable;
+            d = &t[i];
+        }
+    }
+    if (!d) return LoadError::MissingSection;
+    if (uint64_t(d->offset) + d->size != h->meta_end) return LoadError::BadSectionTable;
+    for (uint32_t i = 0; i < h->section_count; i++)
+        if (&t[i] != d && uint64_t(t[i].offset) + t[i].size > d->offset) return LoadError::BadSectionTable;
+    *table = t;
+    *sdat = d;
+    return LoadError::None;
+}
+
+}  // namespace
+
+LoadError parseSoundBank(uint8_t* buf, uint32_t size, SoundBankData* out) {
+    uint32_t meta_end, nsec;
+    const dsf::SectionEntry* table;
+    DS_TRY(parseContainer(buf, size, size, dsf::kSoundMagic, dsf::kSoundVersion, &meta_end, &table, &nsec));
+    SoundBankData b;
+    b.data = buf;
+    b.size = size;
+    uint32_t info_n = 0;
+    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundInfo), &b.info, &info_n));
+    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundEvents), &b.events, &b.event_count));
+    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundVariants), &b.variants, &b.variant_count));
+    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecSoundSamples), &b.samples, &b.sample_count));
+    SectionView sdat = findSection(buf, table, nsec, dsf::kSecSoundData);
+    if (!sdat.present) return LoadError::MissingSection;
+    b.adpcm = sdat.data;
+    b.adpcm_size = sdat.size;
+    DS_TRY(validateSoundBank(b, info_n));
     *out = b;
     return LoadError::None;
+}
+
+uint32_t soundBankMetaBytes(const uint8_t* data, uint32_t size) {
+    dsf::FileHeader h;
+    const dsf::SectionEntry *table, *sdat;
+    return soundBankTable(data, size, &h, &table, &sdat) == LoadError::None ? sdat->offset : 0;
+}
+
+LoadError parseSoundBankMeta(const uint8_t* data, uint32_t size, SoundBankData* out, uint32_t* sdat_offset,
+                             uint32_t* sdat_bytes) {
+    dsf::FileHeader h;
+    const dsf::SectionEntry *table, *sdat;
+    DS_TRY(soundBankTable(data, size, &h, &table, &sdat));
+    if (size < sdat->offset) return LoadError::Truncated;
+    SoundBankData b;
+    uint32_t info_n = 0;
+    DS_TRY(bindArray(findSection(data, table, h.section_count, dsf::kSecSoundInfo), &b.info, &info_n));
+    DS_TRY(bindArray(findSection(data, table, h.section_count, dsf::kSecSoundEvents), &b.events, &b.event_count));
+    DS_TRY(bindArray(findSection(data, table, h.section_count, dsf::kSecSoundVariants), &b.variants, &b.variant_count));
+    DS_TRY(bindArray(findSection(data, table, h.section_count, dsf::kSecSoundSamples), &b.samples, &b.sample_count));
+    b.adpcm_size = sdat->size;  // adpcm stays null: the samples are not in `data`
+    DS_TRY(validateSoundBank(b, info_n));
+    *out = b;
+    *sdat_offset = sdat->offset;
+    *sdat_bytes = sdat->size;
+    return LoadError::None;
+}
+
+bool soundBankCrcMatches(const uint8_t* prefix, uint32_t prefix_size, const uint8_t* sdat, uint32_t sdat_bytes) {
+    dsf::FileHeader h;
+    const dsf::SectionEntry *table, *d;
+    if (!sdat || soundBankTable(prefix, prefix_size, &h, &table, &d) != LoadError::None || prefix_size < d->offset ||
+        sdat_bytes != d->size)
+        return false;
+    // SDAT ends at meta_end, so the prefix after the header and SDAT are all the CRC covers
+    const uint32_t crc = crc32(prefix + sizeof(dsf::FileHeader), d->offset - sizeof(dsf::FileHeader));
+    return crc32(sdat, sdat_bytes, crc) == h.meta_crc32;
 }
 
 LoadError loadSoundBank(const char* path, SoundBankData* out) {

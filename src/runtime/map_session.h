@@ -18,6 +18,7 @@
 #include "gameplay/progression/crow_nest.h"
 #include "lighting/lighting_system.h"
 #include "breakable_debris_cache.h"
+#include "gargoyle_sound_bank.h"
 namespace ds::runtime {
 class GameRuntime;
 class MapSession {
@@ -193,6 +194,9 @@ private:
     SoundBankData sound_bank{};
     Ndsp3dsBackend sound_backend{};
     AudioSystem audio{};
+    // Bell Gargoyle cues (Burg): an overlay of `audio` resident near the Parish roof. After `audio` and
+    // `sound_backend`, so it is destroyed first; closeSound closes it before their shutdown.
+    GargoyleSoundBank gargoyle_sounds{};
     AudioLoopHandle coating_audio{};
     uint32_t coating_sound=0;
     gameplay::CutsceneSoundPlayback opening_sound_cues{};
@@ -200,7 +204,14 @@ private:
     AmbienceData ambience{};
     Ndsp3dsStreamer streamer{};
     AmbienceSystem amb{};
+    // Burg roof wind (MSB sound 1013801): its `ambience` emitter, -1 when not found (nothing gated).
+    int32_t roof_wind_emitter=-1;
     AmbienceData boss_music_data{};
+    // Burg: the Bell Gargoyle track (gargoyle_music.dsb); `music_track` is the one the streamer holds
+    // (gameplay::burg_music; kNone off Burg or when music is unavailable).
+    AmbienceData gargoyle_music_data{};
+    uint8_t music_track=0;
+    bool music_switch_failed=false;  // a failed switch is not retried in this map session
     Ndsp3dsStreamer music_streamer{};
     gameplay::BossMusic boss_music{};
     Vec3 starting_treasure_pos{};

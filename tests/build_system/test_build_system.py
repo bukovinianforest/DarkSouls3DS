@@ -432,7 +432,12 @@ def test_sound_record_lists_production_order_and_ids_only() -> None:
         assert all(re.fullmatch(r"frpg_[a-z0-9]+", f) for f in entry["fevs"])
     names = [s.name for s in production_steps()]
     assert names.index("crow-transfer") < names.index("sound-banks") < names.index("crow-return") < names.index("sound-additions")
-    assert names[-2:] == ["sound-additions", "breakables"]   # breakables binds the final scene/collision CRCs: last
+    assert names[-3:] == ["sound-additions", "gargoyle-sounds", "breakables"]   # breakables binds the final scene/collision CRCs: last
+    # The gargoyle bank step is keyed on its module, so editing it reruns that step.
+    from build_system.recipe_steps import _file_digest
+    from build_system.asset_recipe import CONVERTER
+    step = next(s for s in production_steps() if s.name == "gargoyle-sounds")
+    assert step.params["port"] == _file_digest(CONVERTER / "dsconv" / "gameplay" / "gargoyle_sounds.py")
 
 
 def test_firelink_lift_step_runs_before_the_steps_that_extend_its_output() -> None:

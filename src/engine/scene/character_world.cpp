@@ -233,6 +233,11 @@ bool CharacterWorld::setDisplayMask(CharHandle h, uint32_t mask) {
     return true;
 }
 
+uint32_t CharacterWorld::displayMask(CharHandle h) const {
+    const Instance* in = get(h);
+    return in ? in->disp_mask : 0;
+}
+
 bool CharacterWorld::setExternalSkinMatrices(CharHandle h, const Mat34* skin, uint32_t bone_count) {
     Instance* in = get(h);
     if (!in) return false;

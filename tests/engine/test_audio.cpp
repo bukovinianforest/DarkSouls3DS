@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -34,13 +35,57 @@ struct RecordingBackend : AudioBackend {
         float l = 0, r = 0;
     } v[24];
     uint32_t starts = 0, stops = 0;
+    // Overlay: a heap block standing in for the linear one. A voice that played an overlay sample keeps
+    // being "reported playing" for `drain_polls` overlayRelease() calls after it was stopped (the DSP's lag).
+    uint32_t base_samples = 0;
+    uint8_t* overlay = nullptr;
+    uint32_t overlay_bytes = 0, overlay_frees = 0, drain_polls = 2, draining = 0;
+    const SoundBankData* overlay_meta = nullptr;
+    uint8_t last_overlay_byte = 0;
+    bool overlay_voice[24] = {};
     uint32_t voiceCount() const override { return voices; }
-    bool upload(const SoundBankData&) override { return uploaded = !refuse_upload; }
-    void release() override { uploaded = false; }
+    bool upload(const SoundBankData& b) override {
+        base_samples = b.sample_count;
+        return uploaded = !refuse_upload;
+    }
+    void release() override {
+        uploaded = false;
+        free(overlay);
+        overlay = nullptr;
+        overlay_meta = nullptr;
+    }
     bool start(uint32_t voice, uint32_t sample, float l, float r) override {
         if(refuse_start)return false;
+        overlay_voice[voice] = sample >= base_samples;
+        if (overlay_voice[voice]) {  // reads the block like the DSP would (ASan: no use after free)
+            if (!overlay || !overlay_meta || sample - base_samples >= overlay_meta->sample_count) return false;
+            last_overlay_byte = overlay[overlay_meta->samples[sample - base_samples].offset];
+        }
         v[voice] = V{true, sample, l, r};
         starts++;
+        return true;
+    }
+    bool overlayReserve(uint32_t bytes) override {
+        if (overlay || !bytes) return false;
+        overlay = static_cast<uint8_t*>(calloc(bytes, 1));
+        overlay_bytes = bytes;
+        return overlay != nullptr;
+    }
+    uint8_t* overlayData() override { return overlay; }
+    bool overlayCommit(const SoundBankData& meta) override {
+        if (!overlay) return false;
+        overlay_meta = &meta;
+        return true;
+    }
+    bool overlayRelease() override {
+        if (draining) {
+            --draining;
+            return false;
+        }
+        if (overlay) overlay_frees++;
+        free(overlay);
+        overlay = nullptr;
+        overlay_meta = nullptr;
         return true;
     }
     bool startLoop(uint32_t voice,uint32_t sample,float l,float r)override {
@@ -52,6 +97,7 @@ struct RecordingBackend : AudioBackend {
         v[voice].r = r;
     }
     void stop(uint32_t voice) override {
+        if (v[voice].on && overlay_voice[voice]) draining = drain_polls;
         v[voice].on = false;
         stops++;
     }
@@ -203,6 +249,207 @@ void test_owned_loops() {
     printf("audio loops: bounded shared voices, position update, steal/failure/rebind generations, stop and unavailable backend\n");
 }
 
+// Two type-1 events (ids a, b), one sample each; sample i's first frame header is first + i.
+struct TinyBank {
+    dsf::SoundInfo info{};
+    dsf::SoundEvent events[2]{};
+    dsf::SoundVariant variants[2]{};
+    dsf::SoundSample samples[2]{};
+    uint8_t adpcm[32]{};
+    SoundBankData bank;
+    TinyBank(uint32_t id_a, uint32_t id_b, uint8_t first) {
+        const uint32_t ids[2] = {id_a, id_b};
+        for (uint16_t i = 0; i < 2; i++) {
+            events[i].type = 1;
+            events[i].id = ids[i];
+            events[i].material = dsf::kSoundAnyMaterial;
+            events[i].first_variant = i;
+            events[i].variant_count = 1;
+            events[i].volume = 0.5f;
+            events[i].min_distance = 2.0f;
+            events[i].max_distance = 20.0f;
+            variants[i] = {i, 1};
+            samples[i].offset = i * 16u;
+            samples[i].samples = 14;
+            samples[i].bytes = 8;
+            samples[i].rate = 22050;
+            samples[i].ps = uint16_t(first + i);
+            adpcm[i * 16] = uint8_t(first + i);
+        }
+        info.event_count = info.variant_count = info.sample_count = 2;
+        bank.info = &info;
+        bank.events = events;
+        bank.event_count = 2;
+        bank.variants = variants;
+        bank.variant_count = 2;
+        bank.samples = samples;
+        bank.sample_count = 2;
+        bank.adpcm = adpcm;
+        bank.adpcm_size = sizeof(adpcm);
+    }
+    // The overlay's view: metadata only, the samples are in the backend's block.
+    SoundBankData meta() const {
+        SoundBankData m = bank;
+        m.adpcm = nullptr;
+        return m;
+    }
+};
+
+// The overlay as the runtime binds it: reserve, fill the block (stands in for the SDAT read), commit, attach.
+bool bindOverlay(RecordingBackend* be, AudioSystem* audio, const TinyBank& ov, const SoundBankData* meta) {
+    if (!be->overlayReserve(sizeof(ov.adpcm))) return false;
+    memcpy(be->overlayData(), ov.adpcm, sizeof(ov.adpcm));
+    return be->overlayCommit(*meta) && audio->attachOverlay(meta);
+}
+
+void test_overlay_lookup() {
+    TinyBank base(5, 7, 0x10), ov(5, 6, 0x40);
+    const SoundBankData meta = ov.meta();
+    RecordingBackend be;
+    AudioSystem audio;
+    UCHECK(!audio.attachOverlay(&meta));  // no backend yet
+    UCHECK(audio.init(&be, &base.bank));
+    audio.setListener(Vec3(0, 0, 0), 0.0f);
+    UCHECK(!audio.attachOverlay(nullptr) && audio.overlayBytes() == 0);
+    UCHECK(audio.findEvent(1, 6) == -1);
+    UCHECK(bindOverlay(&be, &audio, ov, &meta) && audio.overlayBytes() == sizeof(ov.adpcm));
+    UCHECK(!audio.attachOverlay(&meta));                        // one overlay at a time
+    UCHECK(audio.findEvent(1, 5) == 0 && audio.findEvent(1, 7) == 1);  // the base wins a shared id
+    UCHECK(audio.findEvent(1, 6) == 2 + 1);                    // overlay index offset by the base's events
+    UCHECK(audio.findEvent(1, 6, 3) == 3 && audio.findEvent(1, 8) == -1);
+    UCHECK(audio.play(1, 6, 3, Vec3(0, 0, -1)) && audio.lastPlay().event == 3);
+    UCHECK(audio.lastPlay().sample == 2 + 1 && be.last_overlay_byte == 0x41);  // overlay sample, own block
+    const int overlay_voice = audio.lastPlay().voice;
+    UCHECK(audio.play(1, 5, dsf::kSoundAnyMaterial, Vec3(0, 0, -1)) && audio.lastPlay().sample == 0);
+    const int base_voice = audio.lastPlay().voice;
+    UCHECK(!audio.playEvent(4, Vec3(0, 0, -1)) && !audio.playEvent(-1, Vec3(0, 0, -1)));
+    audio.setListener(Vec3(0, 0, -1), 0.0f);
+    audio.update();  // re-pans the overlay voice with the overlay event's distances
+    UCHECK(audio.stats().active == 2 && std::fabs(be.v[overlay_voice].l - 0.8f) < 1e-5f);
+    be.v[overlay_voice].on = false;  // finished on its own: nothing left reading the block
+    audio.update();
+    UCHECK(audio.detachOverlay() && be.overlay_frees == 1 && !be.overlay);
+    UCHECK(be.v[base_voice].on && audio.overlayBytes() == 0);  // base voices keep playing
+    UCHECK(audio.findEvent(1, 6) == -1 && audio.findEvent(1, 5) == 0);
+    const uint32_t missing = audio.stats().missing;
+    UCHECK(!audio.play(1, 6, dsf::kSoundAnyMaterial, Vec3(0, 0, -1)));
+    UCHECK(audio.lastPlay().result == AudioAdmission::Missing && audio.stats().missing == missing + 1);
+    UCHECK(audio.detachOverlay() && be.overlay_frees == 1);  // nothing attached: nothing more to free
+    // attach again after a detach
+    UCHECK(bindOverlay(&be, &audio, ov, &meta) && audio.findEvent(1, 6) == 3);
+    audio.shutdown();  // release() frees the overlay block too
+    UCHECK(!be.overlay && audio.overlayBytes() == 0 && audio.detachOverlay());  // nothing left to free
+    printf("audio overlay: base first, overlay events after the base's, own samples, detach makes them missing\n");
+}
+
+void test_overlay_release_waits() {
+    TinyBank base(5, 7, 0x10), ov(5, 6, 0x40);
+    const SoundBankData meta = ov.meta();
+    RecordingBackend be;
+    AudioSystem audio;
+    UCHECK(audio.init(&be, &base.bank));
+    audio.setListener(Vec3(0, 0, 0), 0.0f);
+    UCHECK(bindOverlay(&be, &audio, ov, &meta));
+    UCHECK(audio.play(1, 6, dsf::kSoundAnyMaterial, Vec3(0, 0, -1)));
+    const int overlay_voice = audio.lastPlay().voice;
+    UCHECK(audio.play(1, 7, dsf::kSoundAnyMaterial, Vec3(0, 0, -1)));
+    const int base_voice = audio.lastPlay().voice;
+    const uint8_t* block = be.overlay;
+    UCHECK(!audio.detachOverlay());  // the voice is stopped but still reported playing: not freed
+    UCHECK(!be.v[overlay_voice].on && be.overlay == block && be.overlay_frees == 0);
+    UCHECK(audio.findEvent(1, 6) == -1 && !audio.play(1, 6, dsf::kSoundAnyMaterial, Vec3(0, 0, -1)));
+    UCHECK(!audio.detachOverlay() && be.overlay == block && be.overlay_frees == 0);
+    UCHECK(audio.detachOverlay() && !be.overlay && be.overlay_frees == 1);
+    UCHECK(be.v[base_voice].on);
+    audio.update();
+    UCHECK(audio.stats().active == 1);
+    audio.shutdown();
+    printf("audio overlay release: freed only after the stopped overlay voice stops being reported playing\n");
+}
+
+// A DSS1 container of `b` as the converter writes it (tools/asset_converter/dsconv/sound.py write_bank).
+std::vector<uint8_t> bankFile(const SoundBankData& b) {
+    struct Sec {
+        uint32_t type;
+        const void* data;
+        uint32_t size, count;
+    } secs[5] = {
+        {dsf::kSecSoundInfo, b.info, sizeof(dsf::SoundInfo), 1},
+        {dsf::kSecSoundEvents, b.events, b.event_count * uint32_t(sizeof(dsf::SoundEvent)), b.event_count},
+        {dsf::kSecSoundVariants, b.variants, b.variant_count * uint32_t(sizeof(dsf::SoundVariant)), b.variant_count},
+        {dsf::kSecSoundSamples, b.samples, b.sample_count * uint32_t(sizeof(dsf::SoundSample)), b.sample_count},
+        {dsf::kSecSoundData, b.adpcm, b.adpcm_size, 1},
+    };
+    uint32_t off = uint32_t(sizeof(dsf::FileHeader) + 5 * sizeof(dsf::SectionEntry));
+    std::vector<uint8_t> out(off);
+    for (uint32_t i = 0; i < 5; i++) {
+        off = (off + 3) & ~3u;
+        dsf::SectionEntry e{};
+        e.type = secs[i].type;
+        e.offset = off;
+        e.size = secs[i].size;
+        e.count = secs[i].count;
+        memcpy(&out[sizeof(dsf::FileHeader) + i * sizeof(e)], &e, sizeof(e));
+        out.resize(off + secs[i].size);
+        memcpy(&out[off], secs[i].data, secs[i].size);
+        off += secs[i].size;
+    }
+    out.resize((off + 3) & ~3u);
+    dsf::FileHeader h{};
+    h.magic = dsf::kSoundMagic;
+    h.version = dsf::kSoundVersion;
+    h.header_size = sizeof(h);
+    h.file_size = uint32_t(out.size());
+    h.section_count = 5;
+    h.section_table_offset = sizeof(h);
+    h.meta_end = uint32_t(out.size());
+    h.meta_crc32 = crc32(out.data() + sizeof(h), out.size() - sizeof(h));
+    memcpy(out.data(), &h, sizeof(h));
+    return out;
+}
+
+void test_meta_parse() {
+    SyntheticBank sb;
+    const std::vector<uint8_t> file = bankFile(sb.bank);
+    std::vector<uint8_t> whole = file;
+    SoundBankData full;
+    UCHECK(parseSoundBank(whole.data(), uint32_t(whole.size()), &full) == LoadError::None);
+    const uint32_t prefix = soundBankMetaBytes(file.data(), uint32_t(file.size()));
+    UCHECK(prefix > sizeof(dsf::FileHeader) && prefix < file.size());
+    UCHECK(soundBankMetaBytes(file.data(), uint32_t(sizeof(dsf::FileHeader))) == 0);  // no section table yet
+    // only the prefix is in memory: the samples' data is not
+    std::vector<uint8_t> head(file.begin(), file.begin() + prefix);
+    SoundBankData meta;
+    uint32_t sdat_offset = 0, sdat_bytes = 0;
+    UCHECK(parseSoundBankMeta(head.data(), prefix, &meta, &sdat_offset, &sdat_bytes) == LoadError::None);
+    UCHECK(meta.event_count == full.event_count && meta.variant_count == full.variant_count &&
+           meta.sample_count == full.sample_count);
+    UCHECK(sdat_offset == uint32_t(full.adpcm - whole.data()) && sdat_bytes == full.adpcm_size);
+    UCHECK(sdat_offset == prefix && sdat_offset + sdat_bytes == file.size());
+    UCHECK(!meta.adpcm && meta.adpcm_size == sdat_bytes && !meta.data);
+    UCHECK(memcmp(meta.events, full.events, full.event_count * sizeof(dsf::SoundEvent)) == 0);
+    UCHECK(memcmp(meta.samples, full.samples, full.sample_count * sizeof(dsf::SoundSample)) == 0);
+    // the metadata CRC covers SDAT: checked once SDAT has been read
+    UCHECK(soundBankCrcMatches(head.data(), prefix, file.data() + sdat_offset, sdat_bytes));
+    std::vector<uint8_t> sdat(file.begin() + sdat_offset, file.end());
+    sdat[3] ^= 1;
+    UCHECK(!soundBankCrcMatches(head.data(), prefix, sdat.data(), sdat_bytes));
+    UCHECK(!soundBankCrcMatches(head.data(), prefix, file.data() + sdat_offset, sdat_bytes - 4));
+    // a prefix that ends before the sample table, a damaged count, garbage
+    UCHECK(parseSoundBankMeta(head.data(), prefix - 4, &meta, &sdat_offset, &sdat_bytes) != LoadError::None);
+    std::vector<uint8_t> bad = head;
+    dsf::SoundInfo in;
+    memcpy(&in, &bad[sizeof(dsf::FileHeader) + 5 * sizeof(dsf::SectionEntry)], sizeof(in));
+    in.sample_count++;
+    memcpy(&bad[sizeof(dsf::FileHeader) + 5 * sizeof(dsf::SectionEntry)], &in, sizeof(in));
+    UCHECK(parseSoundBankMeta(bad.data(), prefix, &meta, &sdat_offset, &sdat_bytes) == LoadError::BadReference);
+    bad = head;
+    bad[0] ^= 0xFF;
+    UCHECK(parseSoundBankMeta(bad.data(), prefix, &meta, &sdat_offset, &sdat_bytes) == LoadError::BadMagic);
+    printf("audio meta: SINF..SSMP parsed without SDAT (%u of %u bytes), SDAT located, CRC over prefix + SDAT\n",
+           prefix, uint32_t(file.size()));
+}
+
 // The converted gameplay set's sounds.dsb: loads, resolves the player's stone footsteps, the door, the
 // Hollow's footsteps, and the loader rejects damaged files.
 void test_real_bank(const std::string& map) {
@@ -227,6 +474,17 @@ void test_real_bank(const std::string& map) {
     audio.shutdown();
     // damaged copies
     std::vector<uint8_t> file(b.data, b.data + b.size);
+    {  // metadata-only parse of the same file: same tables, SDAT where parseSoundBank found it
+        const uint32_t prefix = soundBankMetaBytes(file.data(), uint32_t(file.size()));
+        std::vector<uint8_t> head(file.begin(), file.begin() + prefix);
+        SoundBankData meta;
+        uint32_t off = 0, bytes = 0;
+        UCHECK(prefix && parseSoundBankMeta(head.data(), prefix, &meta, &off, &bytes) == LoadError::None);
+        UCHECK(meta.event_count == b.event_count && meta.variant_count == b.variant_count &&
+               meta.sample_count == b.sample_count);
+        UCHECK(off == uint32_t(b.adpcm - b.data) && bytes == b.adpcm_size);
+        UCHECK(soundBankCrcMatches(head.data(), prefix, b.adpcm, b.adpcm_size));
+    }
     freeSoundBank(&b);
     dsf::FileHeader h;
     memcpy(&h, file.data(), sizeof(h));
@@ -388,6 +646,54 @@ void test_ambience_system() {
            "slots by loudness, nearest region per stream\n");
 }
 
+// A disabled emitter takes no part in the loudest-per-stream selection; findAmbientEmitter names one by
+// sound id + MSB name.
+void test_ambience_emitter_mask() {
+    SyntheticAmbience sa;
+    RecordingStreams be;
+    AmbienceSystem amb;
+    AmbienceConfig unity;
+    unity.master = 1.6f;
+    UCHECK(amb.init(&be, &sa.data, unity));
+    UCHECK(amb.emitterEnabled(0) && amb.emitterEnabled(3) && amb.emitterEnabled(100000));  // all start enabled
+    amb.setListener(Vec3(0, 1, 0), 0.0f);
+    amb.update();
+    auto streamPlaying = [&](int s) { return be.stream[0] == s || be.stream[1] == s; };
+    UCHECK(streamPlaying(0) && streamPlaying(2) && !streamPlaying(1));  // the bed (inside its room) and the point bed
+    // disable the room: its stream has no other emitter in range, so it stops and the flies take the slot
+    amb.setEmitterEnabled(0, false);
+    UCHECK(!amb.emitterEnabled(0) && amb.emitterEnabled(1));
+    amb.update();
+    UCHECK(!streamPlaying(0) && streamPlaying(2) && streamPlaying(1));
+    // re-enabling switches back
+    amb.setEmitterEnabled(0, true);
+    UCHECK(amb.emitterEnabled(0));
+    amb.update();
+    UCHECK(streamPlaying(0) && streamPlaying(2) && !streamPlaying(1));
+    // out-of-range indices are ignored and read as enabled
+    amb.setEmitterEnabled(kMaxAmbientEmitters, false);
+    amb.setEmitterEnabled(0xFFFFFFFFu, false);
+    UCHECK(amb.emitterEnabled(kMaxAmbientEmitters) && amb.emitterEnabled(0xFFFFFFFFu));
+    // init() resets the mask
+    amb.setEmitterEnabled(2, false);
+    UCHECK(amb.init(&be, &sa.data, unity) && amb.emitterEnabled(2));
+    // lookup by sound id and name
+    memcpy(sa.em[0].name, "wind_roof", 10);
+    memcpy(sa.em[1].name, "wind_roof", 10);
+    memcpy(sa.em[2].name, "wind_roof", 10);
+    memcpy(sa.em[3].name, "WIND_ROOFxxxxxxx", 16);  // full 16 bytes, no NUL
+    sa.em[0].sound_id = 7, sa.em[1].sound_id = 8, sa.em[2].sound_id = 8, sa.em[3].sound_id = 9;
+    UCHECK(findAmbientEmitter(sa.data, 7, "wind_roof") == 0);
+    UCHECK(findAmbientEmitter(sa.data, 8, "wind_roof") == -2);      // two matches
+    UCHECK(findAmbientEmitter(sa.data, 9, "wind_roof") == -1);      // name differs
+    UCHECK(findAmbientEmitter(sa.data, 9, "WIND_ROOFxxxxxxx") == 3);
+    UCHECK(findAmbientEmitter(sa.data, 10, "wind_roof") == -1);
+    UCHECK(findAmbientEmitter(sa.data, 7, nullptr) == -1);
+    amb.shutdown();
+    printf("ambience: emitter mask (disable drops the stream, re-enable restores, out of range ignored), "
+           "findAmbientEmitter\n");
+}
+
 // ambience.dsb of the gameplay set: the regions and streams load; at the player's start the flies
 // near the cell are heard; the loader rejects bad stream ranges.
 void test_real_ambience(const std::string& map) {
@@ -442,7 +748,11 @@ void test_real_ambience(const std::string& map) {
 void runAudioTests(const char* gameplay_map, int* checks, int* failures) {
     test_audio_system();
     test_owned_loops();
+    test_overlay_lookup();
+    test_overlay_release_waits();
+    test_meta_parse();
     test_ambience_system();
+    test_ambience_emitter_mask();
     if (gameplay_map) test_real_bank(gameplay_map);
     if (gameplay_map) test_real_ambience(gameplay_map);
     *checks += g_checks;

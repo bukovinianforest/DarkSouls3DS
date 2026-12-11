@@ -1,8 +1,31 @@
 #include "ambience_system.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace ds {
+
+int32_t findAmbientEmitter(const AmbienceData& data, uint32_t sound_id, const char* name) {
+    if (!name || !data.emitters) return -1;
+    int32_t found = -1;
+    for (uint32_t e = 0; e < data.emitter_count; e++) {
+        if (data.emitters[e].sound_id != sound_id || std::strncmp(data.emitters[e].name, name, 16) != 0) continue;
+        if (found >= 0) return -2;
+        found = int32_t(e);
+    }
+    return found;
+}
+
+void AmbienceSystem::setEmitterEnabled(uint32_t emitter, bool enabled) {
+    if (emitter >= kMaxAmbientEmitters) return;
+    const uint32_t bit = 1u << (emitter & 31);
+    if (enabled) disabled_[emitter >> 5] &= ~bit;
+    else disabled_[emitter >> 5] |= bit;
+}
+
+bool AmbienceSystem::emitterEnabled(uint32_t emitter) const {
+    return emitter >= kMaxAmbientEmitters || !(disabled_[emitter >> 5] & (1u << (emitter & 31)));
+}
 
 bool AmbienceSystem::init(StreamBackend* backend, const AmbienceData* data, const AmbienceConfig& cfg) {
     shutdown();
@@ -16,6 +39,7 @@ bool AmbienceSystem::init(StreamBackend* backend, const AmbienceData* data, cons
     for (int& s : slot_stream_) s = -1;
     rng_ = cfg.seed ? cfg.seed : 1;
     starts_ = 0;
+    for (uint32_t& w : disabled_) w = 0;
     return true;
 }
 
@@ -115,7 +139,7 @@ void AmbienceSystem::update() {
     for (uint32_t e = 0; e < data_->emitter_count; e++) {
         const uint32_t s = data_->emitters[e].stream;
         float g[4], l = 0.0f;
-        if (s >= ns || !gains(e, g, &l)) continue;
+        if (s >= ns || !emitterEnabled(e) || !gains(e, g, &l)) continue;
         if (l > level[s]) {
             level[s] = l;
             for (int k = 0; k < 4; k++) best_gain[s][k] = g[k];

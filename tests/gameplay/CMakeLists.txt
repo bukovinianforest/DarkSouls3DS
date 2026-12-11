@@ -199,3 +199,17 @@ target_include_directories(platform_carry_tests PRIVATE ${SRC})
 target_compile_options(platform_carry_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(platform_carry_tests PRIVATE -fsanitize=address,undefined)
+
+# Bell Gargoyle fire breath: ring of growing bullets, spawn cadence, hit record, flame points.
+add_executable(gargoyle_breath_tests test_gargoyle_breath.cpp ${SRC}/gameplay/boss/gargoyle_breath.cpp)
+target_include_directories(gargoyle_breath_tests PRIVATE ${SRC})
+target_compile_options(gargoyle_breath_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(gargoyle_breath_tests PRIVATE -fsanitize=address,undefined)
+
+# Bell Gargoyle tail part (EMEVD 11015397): 65 HP on the partsHitMaskNo 1 volumes, body correction.
+add_executable(gargoyle_tail_tests test_gargoyle_tail.cpp)
+target_include_directories(gargoyle_tail_tests PRIVATE ${SRC})
+target_compile_options(gargoyle_tail_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(gargoyle_tail_tests PRIVATE -fsanitize=address,undefined)

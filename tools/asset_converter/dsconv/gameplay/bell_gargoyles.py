@@ -11,9 +11,9 @@ import json
 import math
 from pathlib import Path
 
-from .. import coords
+from .. import ambience, coords
 from ..gameparam import scan_gameparam, npc_display_mask
-from . import event_data as E, npc_data as N
+from . import event_data as E, item_data as I, npc_data as N
 from .melee_equipment import defense
 from .sources import Sources, binder_entry_name
 
@@ -25,12 +25,32 @@ GAME_AREA = 1010800
 ENTRY_FOG, EXIT_FOG = (1011990, 'o1403', 1011991, 81003), (1011992, 'o1404', 1011993, 81004)
 REGIONS = (1012999, 1012990, 1012996, 1012998, 1012997, 1012650, 1012790, 1012791, 1012792, 1012793)
 # Source clips kept for the fight: locomotion, steps and jump-steps, falls, damage, deaths, every
-# TAE-reviewed 30xx attack, the statue standby 7000 and the second gargoyle's join 7001. The tail-cut
-# reaction 8000, the 4000/4100 families and 2430-2433/3500/3501 (role unknown) are not exported.
+# TAE-reviewed 30xx attack, the statue standby 7000, the second gargoyle's join 7001 and the tail-cut
+# reaction 8000 (EMEVD 11015397 ForceAnimation on 1010800). The 4000/4100 families and
+# 2430-2433/3500/3501 (role unknown) are not exported.
 CLIPS = (0, 200, 201, 202, 203, 500, 602, 603, 604, 605, 700, 701, 702, 703, 711, 712, 713, 1500, 1750,
          2004, 2005, 2006, 2007, 2200, 2202, 2207, 2209, 2250,
          3000, 3001, 3003, 3004, 3005, 3006, 3008, 3009, 3010, 3011, 3012, 3014, 3015, 3016, 3017, 3018,
-         3020, 3022, 3026, 3027, 3029, 7000, 7001)
+         3020, 3022, 3026, 3027, 3029, 7000, 7001, 8000)
+# Tail cut (EMEVD 11015397 slot 0: character 1010800, NPC part 5350, tail chr 1010810): CreateNPCPart, then on
+# part HP <= 0 (gargoyle alive) Move c5352 to the dummy of 1010800, ForceAnimation 8000 / 8100,
+# SetCollisionMask(bit 1, Off), AwardItemLot 53520000. EMEVD 11015398 (1010801) turns its bits 1 and 2 off on
+# backread and keeps its tail 1010811 disabled. Bits index the RagdollParam partsHitMaskNo of the HKXPWV bodies.
+TAIL_EVENT, SECOND_TAIL_EVENT, TAIL_MODEL, TAIL_NPC = 11015397, 11015398, 'c5352', 535200
+# TAE type 193 (SetOpacityKeyframe: opacity at start, at end) of c5352 clip 8100.
+OPACITY_EVENT = 193
+# Fire breath (TAE type 2 on dummy 20 -> BehaviorParam variation 53500 -> Bullet; research 2026-12-11 s1).
+BREATH_CLIPS, BREATH_DUMMY = (3011, 3026), 20
+# Item lots: EMEVD 11010750 (m10_01, per gargoyle death) rolls 53500000 / 53500100 and their consecutive rows
+# (INFERRED chain rule, item_data.lot_chain); common event 970 slot 3 awards 9020 five seconds after flag 3;
+# EMEVD 11015397 awards 53520000 on the tail cut. Roll flags are the slot flags of 11010750 (DERIVED rule).
+DEATH_LOTS, VICTORY_LOT, VICTORY_LOT_DELAY, TAIL_LOT = (53500000, 53500100), 9020, 5.0, 53520000
+LOT_CHAINS = ((53500000, 53500001, 53500002), (53500100, 53500101), (VICTORY_LOT,), (TAIL_LOT,))
+DEATH_EVENT = 11010750
+SOUND_REGION, SOUND_WAKE, SOUND_SLEEP = 1012990, 55.0, 70.0
+ROOF_WIND_ENTITY = 1013801
+# ItemCategory of asylum_source_tables.h (Weapon, Protector, Accessory, Goods) as uint8_t.
+LOT_CATEGORY_CODE = {'weapon': 0, 'protector': 1, 'accessory': 2, 'goods': 3}
 # SpEffect 5490 on NpcParam 535001 only: one-shot changeHpRate 52 (removes 52 % of max HP at spawn).
 SECOND_HP_EFFECT = 5490
 # First Bell of Awakening (KB gameplay semantics 24): lever o1202 1011110 (ObjAct 11010700, ObjActParam
@@ -67,6 +87,107 @@ def _groups(part):
     return [sum(1 << (b % 32) for b in bits if b // 32 == i) for i in range(4)]
 
 
+def _breath(src, tables, variation) -> list[dict]:
+    """The two breath windows: TAE type 2 (dummy 20) of clips 3011/3026 joined to Bullet and AtkParam_Npc."""
+    found = N.tae_bullet_windows(src, 'c5350', tables, variation)
+    out = []
+    for clip in BREATH_CLIPS:
+        events = [e for e in found.get(clip, ()) if e['dummy'] == BREATH_DUMMY]
+        if len(events) != 1 or events[0]['ref_type'] != 1:
+            raise ValueError(f'Bell Gargoyle breath binding changed: clip {clip}')
+        e = events[0]
+        b = tables['Bullet'].rows[e['ref_id']]
+        atk = tables['AtkParam_Npc'].rows[int(b['atkId_Bullet'])]
+        if int(b['numShoot']) != 1:
+            raise ValueError(f'Bullet {e["ref_id"]} numShoot changed')
+        out.append(dict(clip=clip, bullet=e['ref_id'], judge=e['behavior_judge'], behavior_param=e['behavior_param'],
+                        start=e['start_s'], end=e['end_s'], dummy=e['dummy'], interval=float(b['shootInterval']),
+                        life=float(b['life']), speed=float(b['initVellocity']), radius0=float(b['hitRadius']),
+                        radius1=float(b['hitRadiusMax']), spread=float(b['spreadTime']),
+                        angle_deg=float(b['shootAngleXZ']), hit_record=float(b['dmgHitRecordLifeTime']),
+                        attack_id=int(b['atkId_Bullet']),
+                        attack={f: v for f, v in atk.items() if not isinstance(v, bytes)}))
+    return out
+
+
+def _lots(tables) -> dict:
+    """ItemLotParam rows of the fight: weights of the nothing and item shares (lotItemBasePoint), the single
+    item, the receipt flag (getItemFlagId, 0 none) and the next row of the (INFERRED) chain. The cumulate
+    fields are data only: their native semantics are unknown."""
+    out = {}
+    for chain in LOT_CHAINS:
+        for i, lot_id in enumerate(chain):
+            lot = I.read_lot(tables, lot_id)
+            if lot is None:
+                raise ValueError(f'ItemLotParam {lot_id} missing')
+            items = lot.items()
+            if len(items) != 1:
+                raise ValueError(f'ItemLotParam {lot_id}: expected one item slot')
+            slot = items[0]
+            row = tables['ItemLotParam'].rows[lot_id]
+            none = sum(s.base_point for s in lot.slots if s.item_id == 0)
+            out[lot_id] = dict(weights=[none, slot.base_point], category=slot.category, item=slot.item_id,
+                               count=slot.count, flag=lot.flag if lot.flag > 0 else 0, get_item_flag=lot.flag,
+                               next=chain[i + 1] if i + 1 < len(chain) else 0,
+                               cumulate=dict(point=int(row[f'cumulateLotPoint0{slot.slot}']),
+                                             flag=int(row['cumulateNumFlagId']), maximum=int(row['cumulateNumMax']),
+                                             reset=int(row[f'cumulateReset0{slot.slot}'])))
+    return out
+
+
+def _mask_bits(calls, character) -> list[int]:
+    """SetCollisionMask(bit, Off) bits of one character, in source order."""
+    return [int(c.args['bit_index']) for c in calls if c.name == 'SetCollisionMask' and
+            c.args.get('character') == character and str(c.args.get('switch_type')).endswith('Off')]
+
+
+def _tail(src, script, msb, tables) -> dict:
+    """Tail-cut binding: EMEVD 11015397/11015398, the c5350 part volumes and the c5352 clip 8100 hide time."""
+    import struct
+    from soulstruct.containers import Binder
+    from ..character import parse_tae_ds1
+    from .part_volumes import part_volumes, volume_bits
+    instances = script.instances_of(TAIL_EVENT)
+    if len(instances) != 1 or instances[0].args.get('character') != FIRST:
+        raise ValueError('tail event 11015397 instance changed')
+    calls = script.resolved(instances[0])
+    parts = [c for c in calls if c.name == 'CreateNPCPart' and c.args.get('character') == FIRST]
+    moves = [c for c in calls if c.name == 'Move' and c.args.get('destination') == FIRST]
+    lots = [int(c.args['item_lot']) for c in calls if c.name == 'AwardItemLot']
+    if len(parts) != 1 or len(moves) != 1 or lots != [TAIL_LOT]:
+        raise ValueError('tail event 11015397 binding changed')
+    chr_id, dummy = int(moves[0].args['character']), int(moves[0].args['dummy_id'])
+    anims = {c.args['entity']: int(c.args['animation_id']) for c in calls if c.name == 'ForceAnimation'}
+    if set(anims) != {FIRST, chr_id}:
+        raise ValueError('tail event 11015397 animations changed')
+    cut_bits = _mask_bits(calls, FIRST)
+    second_calls = script.resolved(script.instance(SECOND_TAIL_EVENT, 0))
+    second_bits = _mask_bits(second_calls, SECOND)
+    if cut_bits != [1, 1] or sorted(second_bits) != [1, 2]:   # 11015397: re-apply branch + cut branch
+        raise ValueError('tail collision masks changed')
+    tail_part = next(p for p in msb.characters if p.entity_id == chr_id)
+    if (tail_part.model.name, tail_part.character_id) != (TAIL_MODEL, TAIL_NPC):
+        raise ValueError(f'tail character {chr_id} changed')
+    # soulstruct omits CreateNPCPart arguments left at their default (1.0); the raw EMEVD row shows them.
+    part = {k: parts[0].args.get(k, 1.0) for k in ('part_health', 'damage_correction', 'body_damage_correction')}
+    chrbnd = Binder.from_path(src.path('chr/c5350.chrbnd.dcx'))
+    volumes = part_volumes(chrbnd, 'c5350.hkx', tables['RagdollParam'])
+    masks = {v['index']: v['collision_mask'] for v in volumes}
+    binder = Binder.from_path(src.path(f'chr/{TAIL_MODEL}.anibnd.dcx'))
+    tae = parse_tae_ds1(next(e.data for e in binder.entries if binder_entry_name(e).endswith('.tae')))
+    fades = sorted((e.start, e.end, struct.unpack_from('<2f', e.params)) for e in tae[anims[chr_id]]
+                   if e.type == OPACITY_EVENT)
+    hidden = [end for _start, end, (_a, b) in fades if b == 0.0]
+    if not hidden:
+        raise ValueError(f'{TAIL_MODEL} clip {anims[chr_id]} no longer fades out')
+    return dict(event=TAIL_EVENT, chr=chr_id, npc=TAIL_NPC, dummy=dummy, cut_clip=anims[FIRST],
+                tail_clip=anims[chr_id], lot=TAIL_LOT, part=part, hide=float(hidden[0]),
+                fades=[dict(start=a, end=b, opacity=list(o)) for a, b, o in fades],
+                cut_bits=sorted(set(cut_bits)), second_bits=sorted(second_bits),
+                volumes=[v for v in volumes if v['collision_mask']],
+                tail_volumes=volume_bits(masks, *set(cut_bits)), second_masked=volume_bits(masks, *second_bits))
+
+
 def extract(game: Path) -> dict:
     from soulstruct.containers import Binder
     from soulstruct.darksouls1r.maps import MSB
@@ -81,6 +202,11 @@ def extract(game: Path) -> dict:
         src.path(f)
     msb = MSB.from_path(src.path(f'map/MapStudio/{MAP}.msb'))
     script = E.load_script(src, f'event/{MAP}.emevd.dcx', MAP)
+    # MSB sound 1013801, type 0: the roof wind (sound 100100001); EMEVD 11015395 enables it at flag 3.
+    wind = next(e for e in msb.sounds if int(e.entity_id) == ROOF_WIND_ENTITY)
+    if int(wind.sound_type) != 0 or int(wind.sound_id) != 100100001:
+        raise ValueError('roof wind sound event changed')
+    roof_wind = dict(sound=int(wind.sound_id), name=ambience.stored_name(wind.name))
 
     parts = {}
     for entity, (name, npc_id) in PARTS.items():
@@ -168,6 +294,13 @@ def extract(game: Path) -> dict:
             elif e['ref_type'] == 1:
                 bullets.setdefault(e['ref_id'], set()).add(anim)
 
+    breath = _breath(src, tables, npcs[535000]['behaviorVariationId'])
+    lots = _lots(tables)
+    tail = _tail(src, script, msb, tables)
+    if tail['cut_clip'] not in CLIPS:
+        raise ValueError('tail-cut clip not exported')
+    _require(script, DEATH_EVENT, 'AwardItemLot', host_only=True)
+
     # The join landing: ShortMove to 1012650 (its own MSB placement), then 7001's root track.
     binder = Binder.from_path(src.path('chr/c5350.anibnd.dcx'))
     hkx = next(e for e in binder.entries if binder_entry_name(e) == 'a00_7001.hkx').to_binary_file(AnimationHKX)
@@ -185,15 +318,28 @@ def extract(game: Path) -> dict:
                 join_ratio=ratio, second_hp_removed=int(npcs[535001]['hp'] * effect['changeHpRate'] // 100),
                 fog_prompt=fog.args['prompt_text'], fogs=fogs, regions=regions, landing=landing,
                 attacks={k: {f: v for f, v in r.items() if not isinstance(v, bytes)} for k, r in attacks.items()},
-                bullets={k: sorted(v) for k, v in bullets.items()}, clips=list(CLIPS), sources=src.manifest())
+                bullets={k: sorted(v) for k, v in bullets.items()}, breath=breath, lots=lots,
+                death_lots=list(DEATH_LOTS), death_rolled=[E.slot_flag(DEATH_EVENT, i) for i in range(2)],
+                victory_lot=VICTORY_LOT, victory_lot_delay=VICTORY_LOT_DELAY,
+                roof_wind=roof_wind,
+                sound=dict(centre=next(r['position'] for r in regions if r['entity'] == SOUND_REGION),
+                           wake=SOUND_WAKE, sleep=SOUND_SLEEP),
+                tail=tail, clips=list(CLIPS), sources=src.manifest())
+
+
+def attack_row(aid, r) -> str:
+    f = lambda x: f'{float(x):.9f}f'
+    return '{%d,%s,%s,%s,%s,%s,%s,%d,%s,%d}' % (aid, f(r['atkPhys']), f(r['atkStam']), str(bool(r['disableGuard'])).lower(),
+                                               f(r['atkMag']), f(r['atkFire']), f(r['atkThun']), r['atkAttribute'],
+                                               f(r['atkSuperArmor']), r['dmgLevel'])
 
 
 def header(d: dict) -> str:
     f = lambda x: f'{float(x):.9f}f'
     a, b = d['parts'][FIRST], d['parts'][SECOND]
-    n = d['npcs'][535000]
+    n, cut = d['npcs'][535000], d['tail']
     ls = ['// Generated from local DSR MSB, EMEVD and GameParam by dsconv.gameplay.bell_gargoyles.',
-          '#pragma once', '#include "gameplay/combat/equipment_source_tables.h"',
+          '#pragma once', '#include "gameplay/combat/equipment_source_tables.h"', '#include "gameplay/combat/part_damage.h"',
           'namespace ds::gameplay::bell_gargoyle_source {',
           f'constexpr uint32_t kFirst={FIRST},kSecond={SECOND},kStatue={STATUE},kGoal={GOAL};',
           '// EMEVD event flags: 3 victory, 11010000 statue swap (cutscene 100110), 11015390 fog walked,',
@@ -222,10 +368,62 @@ def header(d: dict) -> str:
     ls.append('constexpr combat_source::NpcVariant kProfiles[2]={' + ','.join(profiles) + '};')
     ls.append('constexpr combat_source::NpcAttack kAttacks[]={')
     for aid, r in sorted(d['attacks'].items()):
-        ls.append('{%d,%s,%s,%s,%s,%s,%s,%d,%s,%d},' % (aid, f(r['atkPhys']), f(r['atkStam']), str(bool(r['disableGuard'])).lower(),
-                                                       f(r['atkMag']), f(r['atkFire']), f(r['atkThun']), r['atkAttribute'],
-                                                       f(r['atkSuperArmor']), r['dmgLevel']))
-    ls += ['};', 'inline const combat_source::NpcVariant* profile(uint32_t entity) {',
+        ls.append(attack_row(aid, r) + ',')
+    ls += ['};',
+           '// Fire breath: TAE type 2 on dummy 20 (c5350 clips 3011/3026) -> BehaviorParam 253500400/253500330 ->',
+           '// Bullet 53501/53500; attack = AtkParam_Npc of atkId_Bullet, unscaled like kAttacks. Times in seconds,',
+           '// speed = initVellocity (m/s), radius0/radius1 = hitRadius/hitRadiusMax (m) over spread = spreadTime,',
+           '// interval = shootInterval, life, hit_record = dmgHitRecordLifeTime. angle = shootAngleXZ in radians,',
+           '// positive up (HYPOTHESIS on the sign: native bullet code not recovered).',
+           'struct BreathWindow{uint32_t clip; float start,end; uint32_t dummy,bullet; float interval,life,speed,radius0,radius1,spread,angle,hit_record; combat_source::NpcAttack attack;};',
+           'constexpr BreathWindow kBreath[2]={']
+    for b in d['breath']:
+        ls.append('{%d,%s,%s,%d,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s},' % (
+            b['clip'], f(b['start']), f(b['end']), b['dummy'], b['bullet'], f(b['interval']), f(b['life']), f(b['speed']),
+            f(b['radius0']), f(b['radius1']), f(b['spread']), f(math.radians(b['angle_deg'])), f(b['hit_record']),
+            attack_row(b['attack_id'], b['attack'])))
+    ls += ['};',
+           '// ItemLotParam rows (EMEVD 11010750 per death, common event 970 slot 3, EMEVD 11015397). category uses',
+           '// ItemCategory of asylum_source_tables.h: 0 Weapon, 1 Protector, 2 Accessory, 3 Goods. weight_none and',
+           '// weight_item are the lotItemBasePoint of the nothing and item slots; flag = getItemFlagId (0 none, -1/-2',
+           '// are no receipt flag); next = following row of the chain (INFERRED lot_chain rule). The cumulate',
+           '// fields (pity counters, semantics unknown) are not ported and appear only in the comments.',
+           'struct LotRow{uint32_t lot, flag, next; uint32_t weight_none, weight_item; uint8_t category; uint32_t item, count;};',
+           'constexpr LotRow kLots[]={']
+    for lot_id, r in d['lots'].items():
+        c = r['cumulate']
+        ls.append('{%d,%d,%d,%d,%d,%d,%d,%d}, // %s cumulate point %d flag %d max %d reset %d' % (
+            lot_id, r['flag'], r['next'], r['weights'][0], r['weights'][1], LOT_CATEGORY_CODE[r['category']], r['item'],
+            r['count'], r['category'], c['point'], c['flag'], c['maximum'], c['reset']))
+    ls += ['};',
+           '// Gargoyle death lots (EMEVD 11010750 slots 0/1 with the roll flags of the slot), the 5 s lot of common event',
+           '// 970 slot 3 after flag 3 (a reload inside the delay loses it).',
+           'constexpr uint32_t kDeathLot[2]={%d,%d}, kDeathRolled[2]={%d,%d}, kVictoryLot=%d;' % (
+               *d['death_lots'], *d['death_rolled'], d['victory_lot']),
+           f'constexpr float kVictoryLotDelay={f(d["victory_lot_delay"])};',
+           '// Sound bank wake/sleep ranges around the centre of region 1012990 (runtime coordinates).',
+           'constexpr float kSoundCentre[3]={' + ','.join(map(f, d['sound']['centre'])) + '};',
+           f'constexpr float kSoundWake={f(d["sound"]["wake"])},kSoundSleep={f(d["sound"]["sleep"])};',
+           '// Roof wind: MSB m10_01_00_00 sound 1013801 (type 0, sound 100100001); EMEVD 11015395 enables it at flag 3.',
+           '// The six other type-0 events with this sound id (entity -1) are never toggled. kRoofWindName is the event',
+           '// name as ambience.dsb stores it (AmbientEmitter.name, ASCII, 15 bytes); "?" is escaped against trigraphs.',
+           f'constexpr uint32_t kRoofWindSound={d["roof_wind"]["sound"]};',
+           'constexpr char kRoofWindName[]="%s";' % d['roof_wind']['name'].replace('?', '\\?'),
+           '// Tail cut, EMEVD 11015397 slot 0 (its own flag): CreateNPCPart(1010800) part_health, damage_correction,',
+           '// body_damage_correction; on part HP <= 0 with the gargoyle alive, Move c5352 1010810 to dummy 130 of',
+           '// 1010800, ForceAnimation 8000 (1010800) / 8100 (1010810), AwardItemLot 53520000. kTailHide = end of the',
+           '// c5352 clip 8100 TAE 193 opacity key that reaches 0 (the tail is not drawn after it).',
+           'constexpr uint32_t kTailCut=%d, kTailLot=%d, kTailChr=%d, kTailDummy=%d, kCutClip=%d, kTailClip=%d;' % (
+               cut['event'], cut['lot'], cut['chr'], cut['dummy'], cut['cut_clip'], cut['tail_clip']),
+           f'constexpr float kTailHide={f(cut["hide"])};',
+           'constexpr PartDamageProfile kTailPart{' + ','.join(
+               f(cut['part'][k]) for k in ('part_health', 'damage_correction', 'body_damage_correction')) + '};',
+           '// c5350 ragdoll bodies (chrbnd HKXPWV x RagdollParam partsHitMaskNo) as bits of the body index.',
+           '// kTailVolumes: mask 1 (Ragdoll_Tail01..05), off after the cut (SetCollisionMask bit 1).',
+           '// kSecondMasked: masks 1 and 2, off on 1010801 from backread (EMEVD 11015398).',
+           'constexpr uint64_t kTailVolumes=UINT64_C(%d),kSecondMasked=UINT64_C(%d);' % (
+               cut['tail_volumes'], cut['second_masked']),
+           'inline const combat_source::NpcVariant* profile(uint32_t entity) {',
            '    for(const auto& p:kProfiles)if(p.entity==entity)return &p;', '    return nullptr;', '}',
            'inline const combat_source::NpcAttack* attack(uint32_t id) {',
            '    for(const auto& a:kAttacks)if(a.id==id)return &a;', '    return nullptr;', '}',
@@ -443,17 +641,45 @@ def convert(game: Path, map_dir: Path, cache: Path, tex3ds: Path, d: dict) -> di
     from ..validate import validate_character_bytes
     tables, _ = scan_gameparam(game)
     npc = tables['NpcParam'].rows[535000]
+    # Dummy 130 anchors the cut tail c5352 (EMEVD 11015397 MoveAndCopyDrawParent dummy_id); no TAE event names
+    # it, so it is kept explicitly (as hellkite_battle keeps dummy 66 for c3431).
     combat = dict(npc_param_id=535000, npc_row=npc, behavior_rows=tables['BehaviorParam'].rows,
-                  atk_rows=tables['AtkParam_Npc'].rows)
+                  atk_rows=tables['AtkParam_Npc'].rows, extra_dummy_refs={int(d['tail']['dummy'])})
     instances = [(p['part'], p['position'], p['yaw'], tuple(p['draw_groups']), p['entity'], p['mask'])
                  for p in (d['parts'][FIRST], d['parts'][SECOND], d['parts'][STATUE])]
     dest = map_dir / 'chars/c5350'
-    r = C.convert_character(game / 'chr', 'c5350', instances, dest, T.Tex3dsConverter(tex3ds, cache / 'textures', 4),
+    textures = T.Tex3dsConverter(tex3ds, cache / 'textures', 4)
+    r = C.convert_character(game / 'chr', 'c5350', instances, dest, textures,
                             PROFILES['low'], tuple(sorted(d['clips'])), combat=combat)
     v = validate_character_bytes((dest / 'c5350.dsa').read_bytes(), dest)
     if v['errors']:
         raise ValueError(v)
-    return dict(stats=r.stats, validation=v, bytes=(dest / 'c5350.dsa').stat().st_size)
+    # The cut tail c5352 (EMEVD 11015397): its own skeleton and clip 8100 only. Its TPF is empty; the
+    # converter finds the c5350 textures it names by source name (as c3431 does with c3430's).
+    cut = d['tail']
+    tail_dest = map_dir / 'chars' / TAIL_MODEL
+    rt = C.convert_character(game / 'chr', TAIL_MODEL, [], tail_dest, textures, PROFILES['low'], [cut['tail_clip']])
+    vt = validate_character_bytes((tail_dest / f'{TAIL_MODEL}.dsa').read_bytes(), tail_dest)
+    if vt['errors']:
+        raise ValueError(vt)
+    return dict(stats=r.stats, validation=v, bytes=(dest / 'c5350.dsa').stat().st_size,
+                tail=dict(stats=rt.stats, validation=vt, files={p.name: p.stat().st_size for p in sorted(tail_dest.iterdir())}),
+                sizes=sizes(map_dir, cut['cut_clip']))
+
+
+def sizes(map_dir: Path, clip: int) -> dict:
+    """Linear-memory inputs of the tail cut: the c5352 files and clip `clip`'s share of c5350.dsa (keys =
+    frames x tracks x ANIM_KEY, TAE events, root-motion samples)."""
+    from .. import formats as F
+    c = F.read_character((map_dir / 'chars/c5350/c5350.dsa').read_bytes())
+    tracks = c.section('INFO', F.CHAR_INFO)[0][2]
+    anims = list(c.section('ANIM', F.CHAR_ANIM))
+    i, row = next((i, a) for i, a in enumerate(anims) if a[0] == clip)
+    roots = c.section('RMIX', F.CHAR_ROOT_MOTION) if 'RMIX' in c.sections else [(0, 0)] * len(anims)
+    keys, events, motion = row[1] * tracks * F.ANIM_KEY.size, row[8] * F.TAE_EVENT.size, roots[i][1] * F.ROOT_MOTION_SAMPLE.size
+    tail = {p.name: p.stat().st_size for p in sorted((map_dir / 'chars' / TAIL_MODEL).iterdir())}
+    return dict(clip=clip, frames=row[1], tracks=tracks, key_bytes=keys, event_bytes=events, root_motion_bytes=motion,
+                tail_files=tail, tail_bytes=sum(tail.values()), c5350_dsa_bytes=(map_dir / 'chars/c5350/c5350.dsa').stat().st_size)
 
 
 def main():
@@ -487,6 +713,8 @@ def main():
     if a.map_dir:
         r = convert(a.game, a.map_dir, a.cache, a.tex3ds, d)
         (a.out / 'conversion.json').write_text(json.dumps(r, indent=2, default=str) + '\n')
+        d['sizes'] = r['sizes']
+        (a.out / 'bell_gargoyles.json').write_text(json.dumps(d, indent=2, default=str) + '\n')
 
 
 if __name__ == '__main__':

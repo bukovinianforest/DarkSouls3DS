@@ -23,7 +23,25 @@ inline std::atomic<bool> fail_flush{false};
 struct Pending { int channel; ndspWaveBuf* wave; uint32_t progress=0; };
 inline std::vector<Pending> pending;
 inline bool clocked=false;
+inline u32 frames=0;  // ndspGetFrameCount(): advanced by advance() or by a test
+// timed_frames: ndspGetFrameCount() also advances with wall time, one sound frame per ~4.9 ms.
+inline bool timed_frames=false;
+inline std::chrono::steady_clock::time_point frame_epoch=std::chrono::steady_clock::now();
+inline u32 frameNow() {
+ if(!timed_frames)return frames;
+ const auto elapsed=std::chrono::steady_clock::now()-frame_epoch;
+ const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+ return frames+u32(ns/4888000);
+}
+// libctru's ndspChnWaveBufClear only queues the clear (and reports the channel idle at once); the DSP
+// keeps decoding the cleared buffer until it applies the clear in a later sound frame. Each cleared
+// queued buffer is "read" until frameNow() reaches `until`; linearFree of a block still being read
+// counts read_after_free.
+struct Reading { const u8* data=nullptr; u32 until=0; };
+inline Reading dsp_reading[24];
+inline u32 clear_latency_frames=2, read_after_free=0;
 inline void advance(uint32_t samples) {
+ ++frames;
  for(int ch=0;ch<24;++ch) {
   auto left=samples;
   while(left) {
@@ -54,7 +72,10 @@ inline void ndspChnWaveBufClear(int c) {
  fakeaudio::touch(c);
  auto& p=fakeaudio::pending;
  for(auto i=p.begin();i!=p.end();) {
-  if(i->channel==c) {i->wave->status=NDSP_WBUF_DONE;i=p.erase(i);} else ++i;
+  if(i->channel==c) {
+   fakeaudio::dsp_reading[c]={i->wave->data_adpcm,fakeaudio::frameNow()+fakeaudio::clear_latency_frames};
+   i->wave->status=NDSP_WBUF_DONE;i=p.erase(i);
+  } else ++i;
  }
 }
 inline void ndspChnWaveBufAdd(int c, ndspWaveBuf* b) {
@@ -63,10 +84,21 @@ inline void ndspChnWaveBufAdd(int c, ndspWaveBuf* b) {
  if(!fakeaudio::auto_complete)fakeaudio::pending.push_back({c,b});
 }
 inline u32 ndspChnGetSamplePos(int) { return 0; }
+inline u32 ndspGetFrameCount() { return fakeaudio::frameNow(); }
 inline bool ndspChnIsPlaying(int c) {
  if(fakeaudio::clocked){for(auto p:fakeaudio::pending)if(p.channel==c)return true;return false;}
  return fakeaudio::playing;
 }
 inline void* linearAlloc(size_t n) { auto p=static_cast<size_t*>(malloc(n+sizeof(size_t))); if(!p)return nullptr; *p=n; fakeaudio::bytes+=n; return p+1; }
-inline void linearFree(void* p) { if(p) { auto q=static_cast<size_t*>(p)-1;fakeaudio::bytes-=*q;free(q); } }
+inline void linearFree(void* p) {
+ if(!p)return;
+ auto q=static_cast<size_t*>(p)-1;
+ const u8* lo=static_cast<const u8*>(p);const u8* hi=lo+*q;
+ for(auto& r:fakeaudio::dsp_reading)
+  if(r.data && r.data>=lo && r.data<hi) {
+   if(fakeaudio::frameNow()<r.until)++fakeaudio::read_after_free;
+   r=fakeaudio::Reading();
+  }
+ fakeaudio::bytes-=*q;free(q);
+}
 inline Result DSP_FlushDataCache(const void*, size_t) { return fakeaudio::fail_flush.exchange(false)?-1:0; }

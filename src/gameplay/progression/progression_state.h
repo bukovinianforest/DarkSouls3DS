@@ -133,6 +133,13 @@ public:
     // ItemLotParam row and its chain (asylum_source::kLotRows): every row whose getItemFlagId is
     // off is awarded and its flag set, all or nothing. AlreadyAwarded when no row was due.
     LotResult awardLot(uint32_t lot_id);
+    // Weighted ItemLotParam chain of bell_gargoyle_source::kLots (the Bell Gargoyle death lots, 97 nothing /
+    // 3 item per row). Every row whose getItemFlagId is off draws once from the saved loot_rng (the
+    // xorshift32 step of rollEnemyLoot) and wins when (x*total)>>32 >= weight_none. Awarded with the
+    // inventory key of the first won item in *awarded_item (0 otherwise); AlreadyAwarded when no row won
+    // (the draws stay spent). All or nothing: Capacity and UnknownLot add nothing and keep loot_rng, so a
+    // retry draws the same values and gives the same outcome unless another roll used the RNG meanwhile.
+    LotResult awardWeightedLot(uint32_t lot_id, uint32_t* awarded_item);
     bool flag(uint32_t flag_id) const;
     bool setFlag(uint32_t flag_id, bool enabled = true);
     TreasureResult collectStartingKey(bool object_disabled);

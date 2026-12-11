@@ -339,6 +339,9 @@ target_sources(runtime_input_tests PRIVATE
     ../../src/engine/assets/breakable_file.cpp
     ../../src/runtime/breakable_debris_cache.cpp
     breakable_debris_port_host.cpp
+    # MapSession::gargoyle_sounds (Bell Gargoyle overlay bank) with the host port.
+    ../../src/runtime/gargoyle_sound_bank.cpp
+    gargoyle_sound_port_host.cpp
 )
 
 # M7.5 focused diagnosis: reuse the actual polling/player translation units and
@@ -726,3 +729,12 @@ target_include_directories(firelink_lift_machine_tests PRIVATE ../../src)
 target_compile_options(firelink_lift_machine_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(firelink_lift_machine_tests PRIVATE -fsanitize=address,undefined)
+
+# Bell Gargoyle sound bank residency (overlay near the Parish roof) against the host port stand-in.
+add_executable(gargoyle_sound_bank_tests test_gargoyle_sound_bank.cpp gargoyle_sound_port_host.cpp
+    ../../src/runtime/gargoyle_sound_bank.cpp
+    ../../src/engine/audio/audio_system.cpp ../../src/engine/assets/scene_file.cpp)
+target_include_directories(gargoyle_sound_bank_tests PRIVATE fake_3ds ../../src)
+target_compile_options(gargoyle_sound_bank_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(gargoyle_sound_bank_tests PRIVATE -fsanitize=address,undefined)

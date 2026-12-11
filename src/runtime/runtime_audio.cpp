@@ -13,6 +13,8 @@ void GameRuntime::updateAudio(Frame& frame_state) {
     if (map_.audio.initialized()) {
         const uint64_t subsystem_start = ticks();
         map_.audio.setListener(frame_state.eye, frame_state.view_yaw);
+        // Wakes/sleeps the Bell Gargoyle overlay by the player's distance (disabled off Burg).
+        map_.gargoyle_sounds.update(player.position(), frame_state.dt);
         const auto coating=playerCoatingFrame();
         const auto* item=coating.count?coating_source::item(coating.goods):nullptr;
         const uint32_t sound=item?item->sound:0;
@@ -89,6 +91,7 @@ void GameRuntime::updateAudio(Frame& frame_state) {
     if (map_.amb.initialized()) {  // also refills one stream block when one is due
         const uint64_t subsystem_start = ticks();
         map_.amb.setListener(frame_state.eye, frame_state.view_yaw);
+        gateRoofWind();  // Burg: MSB sound 1013801 only at flag 3 (no-op elsewhere)
         map_.amb.update();
         if (cfg.ambience_log && frame % 60 == 0) {
             for (uint32_t k = 0; k < map_.streamer.slotCount(); k++) {
@@ -103,6 +106,8 @@ void GameRuntime::updateAudio(Frame& frame_state) {
         }
         frame_state.ambience_ms = msSince(subsystem_start);
     }
+    const bool burg=world_maps::is(cfg.map,world_maps::Burg);
+    if (burg) selectBurgMusic();  // Taurus or Bell Gargoyle track; switches only while silent
     if (map_.boss_music.initialized()) {
         const uint64_t subsystem_start = ticks();
         const bool was_playing = map_.boss_music.playing();
@@ -111,7 +116,7 @@ void GameRuntime::updateAudio(Frame& frame_state) {
         if (map_.boss_music.setDialogueActive(voiced_line, frame_state.dt))
             logf("source music mix map=%s: voiced_dialogue=%u target_scale=%.2f", cfg.map,
                  unsigned(voiced_line), voiced_line ? 0.35 : 1.0);
-        map_.boss_music.update(!map_.crow_transfer.active() && (world_maps::is(cfg.map,world_maps::Firelink) ? persistent_.progression.flag(11810000) : world_maps::is(cfg.map,world_maps::Burg)?map_.actors.taurus_hud:map_.asylum_events.bossHudVisible()), player.health() > 0 && player.state() != CharacterState::Dead);
+        map_.boss_music.update(!map_.crow_transfer.active() && (world_maps::is(cfg.map,world_maps::Firelink) ? persistent_.progression.flag(11810000) : burg?burgMusicEncounter():map_.asylum_events.bossHudVisible()), player.health() > 0 && player.state() != CharacterState::Dead);
         if (was_playing != map_.boss_music.playing() || failures != map_.boss_music.failures())
             logf("source music map=%s: %s starts=%lu stops=%lu failures=%lu", cfg.map,map_.boss_music.playing() ? "start" : "stop",
                  (unsigned long)map_.boss_music.starts(), (unsigned long)map_.boss_music.stops(), (unsigned long)map_.boss_music.failures());

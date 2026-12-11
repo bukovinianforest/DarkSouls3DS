@@ -163,9 +163,13 @@ LoadError loadStreamedBridgeCharacter(const char* path,CharacterData* out,bool c
 }
 // Hellkite's tail (c3431) ships a byte-identical copy of the dragon's texture: whichever of the two
 // loads second uses the first one's GPU texture. Both stay loaded together and are freed together.
-const Model* hellkiteTextureDonor(const Actors* A,const char* name) {
+// The Bell Gargoyle's severed tail (c5352) ships a copy of c5350's texture too (Task 3: 43,669 B,
+// byte-identical); it loads at the roof wake, always after c5350, and is freed before it, so it only
+// borrows (c5350 never borrows from it).
+const Model* characterTextureDonor(const Actors* A,const char* name) {
     if(!strcmp(name,"c3430"))return loadedModel(A,"c3431");
     if(!strcmp(name,"c3431"))return loadedModel(A,"c3430");
+    if(!strcmp(name,"c5352"))return loadedModel(A,"c5350");
     return nullptr;
 }
 }
@@ -251,7 +255,7 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
         logf("character %s: required source kick receiving clip=%lu missing",name,(unsigned long)(2050+10000*v));
         freeCharacter(&m.data);return -1;
     }
-    const Model* texture_donor=hellkiteTextureDonor(A,name);
+    const Model* texture_donor=characterTextureDonor(A,name);
     char donor_dir[256]="";
     if(texture_donor)snprintf(donor_dir,sizeof(donor_dir),"%s/%s",dir,texture_donor->name);
     if (!r->loadCharacter(m.data, mdir, &m.gpu, texture_donor?&texture_donor->gpu:nullptr, donor_dir)) {
@@ -303,6 +307,51 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
     }
     *max_bones = m.data.bone_count > *max_bones ? m.data.bone_count : *max_bones;
     return A->model_count++;
+}
+
+int loadGargoyleTail(Actors* A,Renderer* r,const char* map_dir) {
+    if(A->gargoyle_tail_model>=0)return A->gargoyle_tail_model;
+    if(A->gargoyle_model<0)return -1;
+    char dir[192];snprintf(dir,sizeof(dir),"%s/chars",map_dir);
+    if(A->model_count>=kMaxModels) {
+        logf("Bell Gargoyle tail c5352 refused: model registry full (%d)",kMaxModels);return -1;
+    }
+    if(A->world.count()>=A->world.capacity())return -1; // no read without a free instance (the caller logs)
+    uint32_t bones=0;
+    const uint64_t started=ticks();
+    ++A->gargoyle_tail_reads;
+    const int mi=loadModel(A,r,dir,"c5352",&bones);
+    if(mi<0){logf("Bell Gargoyle tail c5352 load failed (file or memory)");return -1;}
+    Model& m=A->models[mi];
+    // The skinning scratch was sized at the map load for the largest skeleton then.
+    const bool fits=m.data.bone_count<=A->models[A->gargoyle_model].data.bone_count;
+    CharTransform t;
+    const CharHandle h=fits?A->world.create(m.world_model,t):CharHandle();
+    if(!h) {
+        logf("Bell Gargoyle tail c5352 rejected: bones=%lu (c5350 %lu) instance=%u",(unsigned long)m.data.bone_count,
+             (unsigned long)A->models[A->gargoyle_model].data.bone_count,unsigned(fits));
+        A->gargoyle_tail_model=mi;freeGargoyleTail(A,r);return -1;
+    }
+    A->world.setName(h,"c5352_0000");A->world.setVisible(h,false);
+    A->anim.setForcedLod(A->world.animation(h),0);
+    A->gargoyle_tail=h;A->gargoyle_tail_model=mi;
+    logf("Bell Gargoyle tail c5352 loaded model=%d bones=%lu clips=%lu core=%lu gpu=%lu ms=%.1f heap=%lu linear=%lu",mi,
+         (unsigned long)m.data.bone_count,(unsigned long)m.data.anim_count,(unsigned long)m.data.size,(unsigned long)m.gpu.gpu_bytes,
+         msSince(started),(unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree());
+    return mi;
+}
+
+void freeGargoyleTail(Actors* A,Renderer* r) {
+    const int mi=A->gargoyle_tail_model;
+    if(mi<0 || mi>=A->model_count)return;
+    Model& m=A->models[mi];
+    A->world.removeModel(m.world_model); // destroys the c5352 instance
+    r->freeCharacter(&m.gpu);            // the shared texture stays c5350's (tex_ok 2 is not deleted)
+    freeCharacter(&m.data);
+    m=Model();m.world_model=-1;m.name[0]=0;
+    if(mi==A->model_count-1)--A->model_count; // nothing else loads a model during play
+    A->gargoyle_tail=CharHandle();A->gargoyle_tail_model=-1;
+    logf("Bell Gargoyle tail c5352 freed heap=%lu linear=%lu",(unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree());
 }
 
 void boundResidentModel(const Actors* A,int model,ResidencyUnitState* unit) {
@@ -611,6 +660,8 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
         if(burg && !strcmp(name,"c5350") && progression && progression->flag(bell_gargoyle_source::kDefeated))continue;
         if(burg && !strcmp(name,"n6001") && progression && progression->flag(1005))continue;
         if(burg && (!strcmp(name,"c3430") || !strcmp(name,"c3431")) && progression && progression->flag(hellkite_source::kDead))continue;
+        // The severed tail loads at the roof wake under the roof claim (loadGargoyleTail), never with the map.
+        if(burg && !strcmp(name,"c5352"))continue;
         if(burg && !strcmp(name,"c2792") && (cfg.dev_burg_no_npcs || cfg.dev_burg_encounter))continue;
         if(burg && !strcmp(name,"c2792") && progression && progression->enemyDefeated(optional_encounter::kBlackKnight))continue;
         // A Parish special's model is needed while one of its one-time placements lives.
@@ -1118,6 +1169,7 @@ void freeActors(Actors* A, Renderer* r) {
         g.boss.release();g.bound=g.dead=false;
     }
     A->gargoyle_statue.release();A->gargoyle_model=-1;
+    A->gargoyle_tail=CharHandle();A->gargoyle_tail_model=-1; // its model and instance go with the others below
     A->asylum_boss.release();
     A->asylum_boss_spawned = false;
     A->doors.shutdown();

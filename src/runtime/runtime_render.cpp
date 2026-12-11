@@ -1,4 +1,5 @@
 #include "game_runtime.h"
+#include "encounter_flames.h"
 #include "gameplay/props/breakable_treasures.h"
 namespace ds::runtime {
 using namespace ds::app;
@@ -269,27 +270,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         // Compose map and encounter emitters into the existing single bounded
         // pass. One GPU-buffer upload avoids reusing its storage twice in a frame.
         dsl::FlameRecord flames[dsl::kMaxFlames];
-        unsigned count=std::min(map_.light_data.flame_count,dsl::kMaxFlames);
-        for(unsigned i=0;i<count;++i)flames[i]=map_.light_data.flames[i];
-        if(count && map_.actors.hellkite_fire.active())for(unsigned i=0;i<map_.actors.hellkite_flame_count && count<dsl::kMaxFlames;++i) {
-            auto& f=flames[count];f=map_.light_data.flames[0];
-            const auto& p=map_.actors.hellkite_flames[i];f.pos[0]=p.x;f.pos[1]=p.y;f.pos[2]=p.z;
-            // Presentation policy: upright fire rises from the source path
-            // height. Subtracting the damage radius buried half the atlas in
-            // the bridge. A two-diameter billboard makes this reused bonfire
-            // atlas readable as a breath wave; the damage sphere is unchanged.
-            const float diameter=2*map_.actors.hellkite_fire.profile().radius;
-            f.width=f.height=2*diameter;f.entity=1011060;lit|=1u<<count++;
-        }
-        // Burg burning corpses: the source draws entity-less MSB VFX 100101/100102, multi-texture
-        // FFX the port does not interpret. Presentation policy: the bonfire atlas rises from each
-        // VFX region point, one hazard-sphere diameter wide and tall, always lit.
-        if(count && map_.actors.burg_fire_owner>=0)for(const auto& h:gameplay::burg_fire::kHazards) {
-            if(count>=dsl::kMaxFlames)break;
-            auto& f=flames[count];f=map_.light_data.flames[0];
-            f.pos[0]=h.flame.x;f.pos[1]=h.flame.y;f.pos[2]=h.flame.z;
-            f.width=f.height=2*h.radius;f.entity=h.object;lit|=1u<<count++;
-        }
+        const unsigned count=composeFlames(map_.actors,map_.light_data.flames,map_.light_data.flame_count,flames,&lit);
         map_.surfaces.drawBonfires(flames,count,lit,render_view,frame_state.vp,
                                   renderer.settings(),surface_fog,map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
     }

@@ -78,4 +78,23 @@ private:
     bool requested_ = false, playing_ = false, dialogue_active_ = false;
     uint32_t starts_ = 0, stops_ = 0, failures_ = 0;
 };
+
+// Burg (m10_01) boss music: one source track resident at a time on the music streamer (channels 22/23);
+// BossMusic::init checks the track's source sound id on every (re)initialisation.
+//   Taurus Demon: boss_music.dsb, sound_id 100100001, while the Taurus boss bar shows.
+//   Bell Gargoyles: gargoyle_music.dsb = MSB m10_01_00_00 sound 1013800 (sound_id 100100000). EMEVD 11015394
+//   enables 1013800 once flag 3 is off, 11010000 and 11015392 (first AI) are on and the player is in 1012990;
+//   11015395 disables it at flag 3; event 0 disables it at every load (death reloads the map).
+// A switch waits until the resident track is silent; with neither demand the resident track stays.
+namespace burg_music {
+constexpr uint8_t kNone = 0, kTaurus = 1, kGargoyles = 2;
+constexpr uint32_t kTaurusSound = 100100001, kGargoyleSound = 100100000;
+inline uint8_t wantedTrack(uint8_t current, bool taurus_hud, bool gargoyle_battle) {
+    return taurus_hud ? kTaurus : gargoyle_battle ? kGargoyles : current;
+}
+// The encounter demand BossMusic::update gets for the resident track.
+inline bool encounter(uint8_t track, bool taurus_hud, bool gargoyle_battle) {
+    return track == kTaurus ? taurus_hud : track == kGargoyles && gargoyle_battle;
+}
+} // namespace burg_music
 } // namespace ds::gameplay

@@ -122,6 +122,24 @@ def build_ambience(msb, sound_dir: Path, fev_names: list[str], out_path: Path, c
     return report
 
 
+def emitters_with_sound(path: Path, sound_id: int) -> list[int]:
+    """Indices of the emitters of an ambience.dsb whose MSB sound id is sound_id."""
+    c = F.read_container(Path(path).read_bytes(), F.AMBIENCE_MAGIC, F.AMBIENCE_VERSION)
+    return [i for i, e in enumerate(c.section("AEMT", F.AMBIENT_EMITTER)) if int(e[0]) == int(sound_id)]
+
+
+def stored_name(name: str) -> str:
+    """An MSB event name as AmbientEmitter.name stores it (ASCII with '?', 15 bytes plus NUL)."""
+    return F.fixed_str(name, 16).rstrip(b"\0").decode("ascii")
+
+
+def emitters_named(path: Path, sound_id: int, name: str) -> list[int]:
+    """Indices of the emitters of an ambience.dsb with this sound id and this stored name."""
+    c = F.read_container(Path(path).read_bytes(), F.AMBIENCE_MAGIC, F.AMBIENCE_VERSION)
+    return [i for i, e in enumerate(c.section("AEMT", F.AMBIENT_EMITTER))
+            if int(e[0]) == int(sound_id) and bytes(e[-1]).rstrip(b"\0").decode("ascii") == name]
+
+
 def write_streams(out_path: Path, emitters, encoded) -> dict:
     """Shared DSE1 packer; encoded entries are (name, PCM sample count, DSP channel data)."""
     recs, blobs, contexts = [], [], []

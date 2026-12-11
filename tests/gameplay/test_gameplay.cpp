@@ -30,6 +30,7 @@
 #include "gameplay/progression/oscar_dialogue.h"
 #include "gameplay/progression/asylum_door_action.h"
 #include "gameplay/progression/parish_passage_ambush.h"
+#include "gameplay/boss/bell_gargoyle_source_tables.h"
 
 using namespace ds;
 using namespace ds::gameplay;
@@ -2469,6 +2470,81 @@ static void max_size_fits() {
     std::printf("save sizes: all-bits base %u, worst case %u of %u\n",base,worst,AsylumSaveCodec::kMaxEncodedBytes);
 }
 
+// Bell Gargoyle death lots (bell_gargoyle_source::kLots 53500000/01/02: 97 nothing / 3 item per row). The
+// rows draw from the saved loot_rng with rollEnemyLoot's xorshift32 step; the seeds are found by search.
+static uint32_t xorshiftStep(uint32_t x) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
+static void bell_gargoyle_weighted_lots() {
+    namespace gls = bell_gargoyle_source;
+    using LR = ProgressionState::LotResult;
+    const uint32_t keys[3] = {inventoryKey(ItemKind::Weapon, 1103000), inventoryKey(ItemKind::Weapon, 1478000),
+                              inventoryKey(ItemKind::Protector, 630000)};
+    // Expected outcome of one seed by the rule: each row draws once and wins when (x*100)>>32 >= 97.
+    auto expected = [](uint32_t seed, bool won[3]) {
+        uint32_t x = seed;
+        for (unsigned i = 0; i < 3; ++i) { x = xorshiftStep(x); won[i] = uint32_t((uint64_t(x) * 100u) >> 32) >= 97u; }
+        return x;
+    };
+    uint32_t award_seed = 0, none_seed = 0;
+    for (uint32_t seed = 1; seed < 100000 && (!award_seed || !none_seed); ++seed) {
+        bool won[3]; expected(seed, won);
+        if (!award_seed && (won[0] || won[1] || won[2])) award_seed = seed;
+        if (!none_seed && !won[0] && !won[1] && !won[2]) none_seed = seed;
+    }
+    CHECK(award_seed && none_seed);
+    for (const uint32_t seed : {award_seed, none_seed}) {
+        bool won[3]; const uint32_t after = expected(seed, won);
+        ProgressionState p; p.newGame(seed);
+        uint32_t item = 12345;
+        const LR result = p.awardWeightedLot(gls::kDeathLot[0], &item);
+        const bool any = won[0] || won[1] || won[2];
+        uint32_t first = 0;
+        for (unsigned i = 0; i < 3 && !first; ++i) if (won[i]) first = keys[i];
+        std::printf("weighted lot seed=%lu won=%u%u%u result=%u item=%lu rng=%08lx\n", (unsigned long)seed, unsigned(won[0]),
+                    unsigned(won[1]), unsigned(won[2]), unsigned(result), (unsigned long)item, (unsigned long)p.snapshot().loot_rng);
+        CHECK(result == (any ? LR::Awarded : LR::AlreadyAwarded));
+        CHECK(item == (any ? first : 0u));
+        for (unsigned i = 0; i < 3; ++i) CHECK(p.quantity(keys[i]) == (won[i] ? 1u : 0u));
+        // The RNG advances exactly once per row (three rows), whatever the outcome.
+        CHECK(p.snapshot().loot_rng == after);
+    }
+    // Gargoyle 1's chain has two rows: two draws.
+    {
+        ProgressionState p; p.newGame(none_seed);
+        uint32_t item = 0; p.awardWeightedLot(gls::kDeathLot[1], &item);
+        CHECK(p.snapshot().loot_rng == xorshiftStep(xorshiftStep(none_seed)));
+        CHECK(p.awardWeightedLot(12345678u, &item) == LR::UnknownLot && item == 0);
+        CHECK(p.snapshot().loot_rng == xorshiftStep(xorshiftStep(none_seed)));
+    }
+    // Capacity: a full inventory with a winning seed adds nothing and keeps the RNG; a retry after space
+    // redraws the same values and gives the same award.
+    {
+        ProgressionState p; p.newGame(award_seed);
+        uint32_t filler = 0;
+        for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) filler = id;
+        CHECK(filler && !p.add(9100500, 1));
+        const auto before = p.snapshot();
+        uint32_t item = 777;
+        CHECK(p.awardWeightedLot(gls::kDeathLot[0], &item) == LR::Capacity);
+        const auto after = p.snapshot();
+        CHECK(item == 0 && after.loot_rng == before.loot_rng && after.goods_count == before.goods_count);
+        CHECK(!std::memcmp(after.goods, before.goods, sizeof(before.goods)) &&
+              !std::memcmp(after.quantities, before.quantities, sizeof(before.quantities)));
+        for (unsigned i = 0; i < 3; ++i) CHECK(p.quantity(keys[i]) == 0);
+        // Space for every win: the retry gives the seed's outcome.
+        bool won[3]; const uint32_t rng_after = expected(award_seed, won);
+        for (unsigned i = 0; i < 3; ++i) if (won[i]) CHECK(p.consume(filler--, 1));
+        CHECK(p.awardWeightedLot(gls::kDeathLot[0], &item) == LR::Awarded);
+        for (unsigned i = 0; i < 3; ++i) CHECK(p.quantity(keys[i]) == (won[i] ? 1u : 0u));
+        CHECK(p.snapshot().loot_rng == rng_after);
+    }
+    // The certain rows stay on awardLot: 9020 awards goods 501 and keeps no receipt; 53520000 is untouched.
+    {
+        ProgressionState p; p.newGame(none_seed);
+        CHECK(p.awardLot(gls::kVictoryLot) == LR::Awarded && p.quantity(501) == 1);
+        CHECK(p.snapshot().loot_rng == none_seed);
+    }
+}
+
 #include "test_player_resources.inc"
 
 #include "test_recovery_input.inc"
@@ -2539,6 +2615,7 @@ int main(int argc,char** argv) {
     asylum_save_codec();
     round_trip_v17();v16_save_loads_unbroken();stale_table_hash_drops_bitset();max_size_fits();
     asylum_route_end_to_end();
+    bell_gargoyle_weighted_lots();
     printf("gameplay: %d checks, %d failures\n",checks,failures);
     return failures ? 1 : 0;
 }

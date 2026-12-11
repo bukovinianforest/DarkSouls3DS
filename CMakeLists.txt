@@ -51,6 +51,8 @@ set(DS_RUNTIME_SOURCES
     src/runtime/cinematic_video_player_3ds.cpp
     src/runtime/breakable_debris_cache.cpp
     src/runtime/breakable_debris_port_3ds.cpp
+    src/runtime/gargoyle_sound_bank.cpp
+    src/runtime/gargoyle_sound_port_3ds.cpp
     src/runtime/runtime_combat.cpp
     src/runtime/runtime_breakables.cpp
     src/runtime/runtime_development_input.cpp
@@ -122,6 +124,7 @@ add_executable(DarkSouls3DS
     src/gameplay/progression/firelink_lift.cpp
     src/gameplay/boss/asylum_demon_controller.cpp
     src/gameplay/boss/asylum_demon_runtime.cpp
+    src/gameplay/boss/gargoyle_breath.cpp
     src/engine/collision/collision_query.cpp
     src/engine/combat/boss_actor.cpp
     src/engine/combat/character_volumes.cpp

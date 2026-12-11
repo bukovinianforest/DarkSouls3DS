@@ -51,6 +51,12 @@ void GameRuntime::initializeAudio() {
                  loadErrorString(finite.loadError()),unsigned(finite.streamer.initError()),
                  (unsigned long)finite.streamer.serviceError(),path);
     }
+    // Bell Gargoyle cues (Burg): an overlay bank loaded near the Parish roof (GargoyleSoundBank), after the
+    // main bank. Only its metadata prefix is read here; a missing file leaves it disabled.
+    if (cfg.sound && world_maps::is(cfg.map,world_maps::Burg)) {
+        char path[256];snprintf(path,sizeof(path),"%s/gargoyle_sounds.dsb",map_.map_dir);
+        map_.gargoyle_sounds.open(path,&map_.audio,&map_.sound_backend);
+    }
     // Ambience: the MSB's ambient regions, streamed from the SD card while playing.
 
     if (cfg.sound) {
@@ -64,25 +70,41 @@ void GameRuntime::initializeAudio() {
             acfg.master *= cfg.ambience_gain > 0.0f ? cfg.ambience_gain : 1.0f;
             if (!map_.streamer.init(&map_.ambience,16,persistent_.finite_audio.initialized()?2:3) || !map_.amb.init(&map_.streamer, &map_.ambience, acfg))
                 logf("ambience unavailable: backend=%u service=%08lx",unsigned(map_.streamer.initError()),(unsigned long)map_.streamer.serviceError());
-            else
+            else {
                 logf("ambience: %lu regions, %lu streams, %lu slots, master %.2f", (unsigned long)map_.ambience.emitter_count,
                      (unsigned long)map_.ambience.stream_count, (unsigned long)map_.streamer.slotCount(), acfg.master);
+                // After amb.init (which enables every emitter): the roof wind stays off until flag 3.
+                if (world_maps::is(cfg.map,world_maps::Burg)) bindRoofWind();
+            }
         }
     }
     // Music retains its dedicated DSP channels in both maps.
 
-    if (cfg.sound && (world_maps::is(cfg.map,world_maps::Asylum) || world_maps::is(cfg.map,world_maps::Firelink) || world_maps::is(cfg.map,world_maps::Burg))) {
+    if (cfg.sound && world_maps::is(cfg.map,world_maps::Burg)) loadBurgMusic();
+    else if (cfg.sound && (world_maps::is(cfg.map,world_maps::Asylum) || world_maps::is(cfg.map,world_maps::Firelink))) {
         const bool firelink=world_maps::is(cfg.map,world_maps::Firelink);
         char path[256];
         snprintf(path, sizeof(path), "%s/%s", map_.map_dir,firelink?"map_music.dsb":"boss_music.dsb");
         const LoadError error = loadAmbience(path, &map_.boss_music_data);
         if (error != LoadError::None)
             logf("source music %s: %s (%s)", cfg.map, loadErrorString(error), path);
-        else if (!map_.music_streamer.init(&map_.boss_music_data, 22, 1) || !map_.boss_music.init(&map_.music_streamer, map_.boss_music_data,firelink?firelink_source::kMusicSound:world_maps::is(cfg.map,world_maps::Burg)?100100001:180100001)) {
+        else if (!map_.music_streamer.init(&map_.boss_music_data, 22, 1) || !map_.boss_music.init(&map_.music_streamer, map_.boss_music_data,firelink?firelink_source::kMusicSound:180100001)) {
             map_.music_streamer.shutdown();
             logf("source music %s: invalid source streams or DSP unavailable",cfg.map);
         } else logf("source music %s intro+loop ready, channels 22/23, source gain %.3f",cfg.map,
                     map_.boss_music_data.emitters[0].volume);
     }
+}
+// Burg track switch (selectBurgMusic) and first open (loadBurgMusic). The caller keeps BossMusic silent: its
+// shutdown stops nothing, then the streamer's worker is joined and its buffers freed before it re-opens on
+// the other file (one linear allocation per buffer, at a switch only).
+bool GameRuntime::openMusicTrack(const AmbienceData& data, uint32_t sound) {
+    map_.boss_music.shutdown();
+    map_.music_streamer.shutdown();
+    if (!map_.music_streamer.workerJoined()) return false;  // still owns the old file and buffers
+    if (!map_.music_streamer.init(&data, 22, 1)) return false;
+    if (map_.boss_music.init(&map_.music_streamer, data, sound)) return true;
+    map_.music_streamer.shutdown();
+    return false;
 }
 }

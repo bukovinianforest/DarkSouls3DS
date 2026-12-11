@@ -28,6 +28,7 @@ INIT_EQUIP = ("equip_Wep_Right", "equip_Subwep_Right", "equip_Wep_Left", "equip_
               "equip_SubBolt", "equip_Accessory01", "equip_Accessory02", "equip_Accessory03", "equip_Accessory04")
 INIT_STATS = ("soulLv", "baseVit", "baseWil", "baseEnd", "baseStr", "baseDex", "baseMag", "baseFai", "baseLuc",
               "baseDurability", "npcPlayerType", "npcPlayerDrawType")
+TAE_BULLET = 2                       # TAE event type BulletBehavior: i32 dummy poly, i32, i32 behaviorJudgeId (verified c5350)
 TAE_ATTACK = 1                       # TAE event type of an attack behaviour (behaviorJudgeId at i32[2])
 LUA_50_MAGIC = b"\x1bLuaP"           # compiled Lua 5.0 chunk
 
@@ -121,3 +122,26 @@ def tae_attack_windows(src: Sources, model: str, tables: dict, behavior_variatio
                 "ref_id": int(row["refId"]) if row else None})
     return {"file": rel, "tae_entry": binder_entry_name(tae_entry), "tae_animations": sorted(tae),
             "clips": clips, "attack_windows": windows}
+
+
+def tae_bullet_windows(src: Sources, model: str, tables: dict, behavior_variation: int) -> dict:
+    """{animation id: [{start_s, end_s, dummy, behavior_judge, behavior_param, ref_type, ref_id}]} of TAE
+    type-2 (BulletBehavior) events; the judge names a BehaviorParam row of the variation like type 1."""
+    from soulstruct.containers import Binder
+    anibnd = Binder.from_path(src.path(f"chr/{model}.anibnd.dcx"))
+    tae_entry = next(e for e in anibnd.entries if binder_entry_name(e).lower().endswith(".tae"))
+    tae = parse_tae_ds1(bytes(tae_entry.data))
+    behaviours = {int(r["behaviorJudgeId"]): (rid, r) for rid, r in tables["BehaviorParam"].rows.items()
+                  if int(r["variationId"]) == behavior_variation}
+    windows = {}
+    for anim, events in sorted(tae.items()):
+        for ev in events:
+            if ev.type != TAE_BULLET or len(ev.params) < 12:
+                continue
+            dummy, _, judge = struct.unpack_from("<3i", ev.params)
+            rid, row = behaviours.get(judge, (None, None))
+            windows.setdefault(anim, []).append({
+                "start_s": _r(ev.start, 4), "end_s": _r(ev.end, 4), "dummy": dummy, "behavior_judge": judge,
+                "behavior_param": rid, "ref_type": int(row["refType"]) if row else None,
+                "ref_id": int(row["refId"]) if row else None})
+    return windows

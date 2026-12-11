@@ -43,6 +43,9 @@ bool Ndsp3dsBackend::startLoop(uint32_t,uint32_t,float,float){unexpected("DSP lo
 void Ndsp3dsBackend::setGains(uint32_t,float,float){unexpected("DSP gains");}
 void Ndsp3dsBackend::stop(uint32_t){unexpected("DSP stop");}
 bool Ndsp3dsBackend::playing(uint32_t)const{unexpected("DSP playing");}
+bool Ndsp3dsBackend::overlayReserve(uint32_t){unexpected("DSP overlay reserve");}
+bool Ndsp3dsBackend::overlayCommit(const SoundBankData&){unexpected("DSP overlay commit");}
+bool Ndsp3dsBackend::overlayRelease(){unexpected("DSP overlay release");}
 void Ndsp3dsStreamer::shutdown(){if(ready_)unexpected("streamer acquired");}
 bool Ndsp3dsStreamer::start(uint32_t,uint32_t,uint32_t){unexpected("stream start");}
 bool Ndsp3dsStreamer::startIntroLoop(uint32_t,uint32_t,uint32_t){unexpected("stream intro");}
@@ -74,8 +77,33 @@ bool Renderer::setWorldLighting(const LightingSystem*){return true;}
 void Renderer::setFogOverride(const FogOverride*,const FogOverride*){}
 bool ThreadedBlobReader::start(const char*){unexpected("background geometry reads");}
 }
+namespace runtime_host {
+// Burg music: a CPU model of the music streamer's one intro+loop slot in place of the DSP (no samples).
+struct MusicStream final : ds::StreamBackend {
+    bool on = false;
+    uint32_t slotCount() const override { return 1; }
+    bool start(uint32_t, uint32_t, uint32_t) override { return false; }
+    bool startIntroLoop(uint32_t slot, uint32_t, uint32_t) override { on = slot == 0; return on; }
+    bool active(uint32_t slot) const override { return slot == 0 && on; }
+    void stop(uint32_t) override { on = false; }
+    void setGains(uint32_t, const float[4]) override {}
+    void pump() override {}
+};
+MusicStream music;
+uint32_t music_sound = 0, music_opens = 0;  // the source sound BossMusic was last opened on, opens so far
+}
 namespace ds::runtime {
 #ifndef DS_GAMEAPP_STARTUP_HOST
+// Burg music track open (production: runtime_map_audio.cpp re-opens the DSP streamer): BossMusic on the CPU
+// model, with the production source-data checks of BossMusic::init.
+bool GameRuntime::openMusicTrack(const AmbienceData& data, uint32_t sound) {
+    map_.boss_music.shutdown();
+    runtime_host::music.on = false;
+    ++runtime_host::music_opens;
+    const bool ok = map_.boss_music.init(&runtime_host::music, data, sound);
+    runtime_host::music_sound = ok ? sound : 0;
+    return ok;
+}
 // Map modules reference the crow transfer through virtual hooks (Firelink
 // activation, first Asylum departure). These CPU fixtures never call activate()
 // or run(), so its GPU fade and streaming preload are not modeled.

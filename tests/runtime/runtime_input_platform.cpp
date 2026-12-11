@@ -33,6 +33,9 @@ bool Ndsp3dsBackend::startLoop(uint32_t,uint32_t,float,float){unexpected("DSP lo
 void Ndsp3dsBackend::setGains(uint32_t,float,float){unexpected("DSP gains");}
 void Ndsp3dsBackend::stop(uint32_t){unexpected("DSP stop");}
 bool Ndsp3dsBackend::playing(uint32_t)const{unexpected("DSP playing");}
+bool Ndsp3dsBackend::overlayReserve(uint32_t){unexpected("DSP overlay reserve");}
+bool Ndsp3dsBackend::overlayCommit(const SoundBankData&){unexpected("DSP overlay commit");}
+bool Ndsp3dsBackend::overlayRelease(){unexpected("DSP overlay release");}
 void Ndsp3dsStreamer::shutdown(){if(ready_)unexpected("streamer acquired");}
 bool Ndsp3dsStreamer::start(uint32_t,uint32_t,uint32_t){unexpected("stream start");}
 bool Ndsp3dsStreamer::startIntroLoop(uint32_t,uint32_t,uint32_t){unexpected("stream intro");}

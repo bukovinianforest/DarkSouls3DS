@@ -20,7 +20,10 @@ void GameRuntime::preloadMap() {
     map_.scfg.load_background = !map_.rset.fog_wall;  // the fog wall's clear colour replaces sky and far scenery
     map_.scfg.lod0_radius = cfg.lod1_distance + 16.0f;
     gameplay_geometry_budget= uint32_t(cfg.budget_mb) << 20;
+    gameplay_budget_cap_= gameplay_geometry_budget;  // a seal's credit raises the budget up to this cap
     residency_claim_= 0;
+    residency_credit_= 0;  // a load ends the sealed arena (ActorResidency::reset)
+    arena_sealed_= arena_seal_report_= false;
     gameplay_linear_budget_= UINT32_MAX;  // only Burg's resident-source budget is linear-bound here
     map_.scfg.geometry_budget = gameplay_geometry_budget;
     const bool burg_resident_ambush=map_.burg_ambush_ready;
@@ -55,14 +58,16 @@ void GameRuntime::preloadMap() {
         // Awake object residency units (the Parish lift copy) count as available: the claim takes their
         // bytes out of the linear budget only while they are awake or waking (afterActorResidency), so
         // the budget while they sleep is the same whichever state the load left them in.
-        const uint64_t objects = burg_resident_ambush ? residencyObjectHeld(&map_.actors) : 0;
+        // The Bell Gargoyle sound bank's overlay block is claimed the same way (GargoyleSoundBank::claimBytes).
+        const uint64_t objects = burg_resident_ambush ?
+            uint64_t(residencyObjectHeld(&map_.actors)) + map_.gargoyle_sounds.heldBytes() : 0;
         const uint64_t available = uint64_t(linearSpaceFree()) + map_.scene.geometryBytes() + objects;
         const uint32_t budget = available > reserve ? uint32_t(available - reserve) : 0;
         map_.scfg.geometry_budget = std::min(map_.scfg.geometry_budget, budget);
         if(burg_resident_ambush) {
             gameplay_geometry_budget=map_.scfg.geometry_budget;  // min(budget_mb cap, linear)
             gameplay_linear_budget_=budget;
-            residency_claim_=residencyGeometryClaim(&map_.actors);
+            residency_claim_=residencyGeometryClaim(&map_.actors)+map_.gargoyle_sounds.claimBytes();
             map_.scfg.geometry_budget=gameplayGeometryBudget();
         }
         logf("%s memory: geometry budget %lu KiB (gameplay %lu), all textures %lu KiB, linear free %lu KiB, residency reserve %lu KiB, debris reserve %lu KiB, object claim %lu KiB",

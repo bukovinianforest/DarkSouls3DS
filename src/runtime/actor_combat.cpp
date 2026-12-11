@@ -1,5 +1,6 @@
 #include "actor_integration.h"
 #include "hellkite_integration.h"
+#include "gargoyle_integration.h"
 #include "gameplay/combat/player_bombs.h"
 #include "gameplay/combat/weapon_coating.h"
 #include "gameplay/combat/context_source_tables.h"
@@ -474,6 +475,12 @@ int gargoyleOfCombatant(const Actors* A, int combatant) {
         if (combatant >= 0 && A->gargoyles[g].boss.active() && A->gargoyles[g].boss.combatant() == combatant) return g;
     return -1;
 }
+// The Bell Gargoyle whose fire-breath owner made the contact, or -1.
+static int gargoyleOfBreathOwner(const Actors* A, int combatant) {
+    for (int g = 0; g < 2; ++g)
+        if (combatant >= 0 && A->gargoyles[g].breath_owner == combatant) return g;
+    return -1;
+}
 
 void playIdle(Actors* A, Actor& a, float fade) {
     const int ai=enemyAiForActor(A,int(&a-A->actors));
@@ -512,24 +519,37 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
             const HitEvent& h = hits[k];
             const bool gate_crush=A->parish_hazard_owner>=0 && h.attacker==A->parish_hazard_owner;
             const bool burg_fire=A->burg_fire_owner>=0 && h.attacker==A->burg_fire_owner;
-            if(gate_crush || burg_fire || (h.attacker==A->hellkite_fire_owner && A->hellkite_fire_owner>=0) ||
+            const int breath=gargoyleOfBreathOwner(A,h.attacker);
+            if(gate_crush || burg_fire || breath>=0 || (h.attacker==A->hellkite_fire_owner && A->hellkite_fire_owner>=0) ||
                (A->hellkite_boss.active() && h.attacker==A->hellkite_boss.combatant())) {
-                if(!gate_crush && !burg_fire && (A->hellkite_suspended || player->health()<=0))continue;
-                if(burg_fire && h.target==A->player_combat && player->health()<=0)continue;
+                if(!gate_crush && !burg_fire && breath<0 && (A->hellkite_suspended || player->health()<=0))continue;
+                if((burg_fire || breath>=0) && h.target==A->player_combat && player->health()<=0)continue;
+                // Bell Gargoyle breath: the swing of the live bullets and their window's AtkParam_Npc row
+                // (53500/53501), one player hit per hit record (GargoyleBreath::hitAllowed on breath_clock).
+                auto* gargoyle=breath>=0?&A->gargoyles[breath]:nullptr;
+                if(gargoyle && h.target==A->player_combat && !gargoyle->breath.hitAllowed(gargoyle->breath_clock))continue;
                 // Direct breath and propagation use distinct source attack IDs
                 // through the existing player/NPC receiving kernel.
-                const auto* direct=A->hellkite_boss.attackOfSwing(h.swing);
-                const auto* profile=gate_crush ? (h.swing==A->parish_hazard_swing ? &parish_gate::kCrush : nullptr) :
+                const auto* direct=gargoyle?nullptr:A->hellkite_boss.attackOfSwing(h.swing);
+                const auto* profile=gargoyle ? (h.swing==gargoyle->breath_swing && A->combat.swingActive(h.swing) && gargoyle->breath_window ?
+                        &gargoyle->breath_window->attack : nullptr) :
+                    gate_crush ? (h.swing==A->parish_hazard_swing ? &parish_gate::kCrush : nullptr) :
                     burg_fire ? (A->combat.swingActive(h.swing) ? &burg_fire::kBurn : nullptr) : direct?hellkite_source::groundAttack(direct->ref_id):
                     h.swing==A->hellkite_fire_swing && A->combat.swingActive(h.swing)?&A->hellkite_fire.profile().attack:nullptr;
                 if(!profile)continue; // cancelled or previous action contact
                 const auto& fire=*profile;
-                const char* hazard=gate_crush?"Parish gate":burg_fire?"Burg fire":"Hellkite fire";
+                const char* hazard=gargoyle?"Bell Gargoyle breath":gate_crush?"Parish gate":burg_fire?"Burg fire":"Hellkite fire";
                 if(h.target==A->player_combat) {
                     const float before=player->health();
-                    const auto result=player->hit(sourceNpcHit(fire.id,h.point,kNpcPhysicalScale,&player->combatSettings()));
+                    // The breath rows are not indexed by sourceNpcAttack: the row itself, same kernel.
+                    const auto result=player->hit(gargoyle ? sourceNpcHit(fire,h.point,kNpcPhysicalScale,&player->combatSettings()) :
+                                                             sourceNpcHit(fire.id,h.point,kNpcPhysicalScale,&player->combatSettings()));
                     A->last_hit=A->last_hit_shown=int(result);
                     if(result==HitResult::Ignored)++A->dodged;else if(result==HitResult::Blocked)++A->blocked;else ++A->hits_taken;
+                    // A dodged contact (i-frames) starts no hit record; the swing still admits it once.
+                    if(gargoyle && result!=HitResult::Ignored) {
+                        gargoyle->breath.noteHit(gargoyle->breath_clock);++gargoyle->breath_hits;gargoyle->breath_attack=fire.id;
+                    }
                     log->add("%s source=%lu player result=%s applied=%.5f HP=%.5f SP=%.3f frame=%lu",
                         hazard,(unsigned long)fire.id,hitResultName(result),before-player->health(),player->health(),player->stamina(),(unsigned long)frame);
                 } else {
@@ -829,10 +849,13 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 const float before=b.controller.hp();
                 const float damage=(shot && shot->spec.source_fire>0 ? playerBombDamage(shot->spec.source_fire,entity) : sourcePlayerDamage(physical,attribute,entity,legacy))+
                     sourceCoatingDamage(coating,entity).total();
-                const bool killed=applyPlayerDamageToAsylumDemon(b.controller,b.boss,damage);
+                // 1010800's tail volumes route through its NPC part (EMEVD 11015397, GargoyleTail).
+                const int volume=b.boss.bodyPartSource(h.part);
+                const bool killed=receiveGargoyleHit(*A,unsigned(g),damage,volume);
                 b.health.hit(before,b.controller.hp());++A->hits;
-                log->add("player hit Bell Gargoyle %lu body=%d bone=%s source=%.3f applied=%.3f hp=%.3f dead=%u frame=%lu swing=%d",
-                    (unsigned long)entity,h.part,b.boss.bodyPartName(h.part),physical,std::fmin(before,damage),b.controller.hp(),unsigned(killed),(unsigned long)frame,h.swing);
+                log->add("player hit Bell Gargoyle %lu body=%d source_body=%d bone=%s source=%.3f applied=%.3f hp=%.3f tailHP=%.3f dead=%u frame=%lu swing=%d",
+                    (unsigned long)entity,h.part,volume,b.boss.bodyPartName(h.part),physical,before-b.controller.hp(),b.controller.hp(),
+                    g?0.f:b.tail.health(),unsigned(killed),(unsigned long)frame,h.swing);
                 continue;
             }
             if(A->taurus_boss.active() && h.target==A->taurus_boss.combatant()) {

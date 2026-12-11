@@ -782,13 +782,25 @@ static void adapter() {
         goods(401),goods(371),goods(292),{ItemSpace::Weapon,1410000},
         {ItemSpace::Weapon,350000},{ItemSpace::Weapon,1001000},{ItemSpace::Ring,126},{ItemSpace::Ring,100},{ItemSpace::Ring,111},
         // Parish corpse ItemLots 1010000, 1010140, 1010500, 1010050, 1010520 and 1010300.
-        goods(2017),goods(2001),goods(403),goods(396),{ItemSpace::Weapon,1100000},{ItemSpace::Weapon,1451000}};
+        goods(2017),goods(2001),goods(403),goods(396),{ItemSpace::Weapon,1100000},{ItemSpace::Weapon,1451000},
+        // Bell Gargoyle tail ItemLot 53520000 (EMEVD 11015397): ownership only.
+        {ItemSpace::Weapon,705000},
+        // Bell Gargoyle death ItemLots 53500000/01/02 and 53500100/01 (EMEVD 11010750): ownership only.
+        {ItemSpace::Weapon,1103000},{ItemSpace::Weapon,1478000},{ItemSpace::Armor,630000}};
     CHECK(gameItemCatalog().size()==sizeof(source_items)/sizeof(source_items[0]));
     for(const auto item:source_items) {
         const auto* found=gameItemCatalog().find(item);CHECK(found && found->name && found->name[0]);
         unsigned count=0;for(uint32_t i=0;i<gameItemCatalog().size();++i)count+=gameItemCatalog().at(i).item==item;
         CHECK(count==1);
     }
+    const auto* tail_axe=gameItemCatalog().find({ItemSpace::Weapon,705000});
+    CHECK(tail_axe && !std::strcmp(tail_axe->name,"Gargoyle Tail Axe") && tail_axe->category==ItemCategory::Weapon && tail_axe->caps==0);
+    const auto* halberd=gameItemCatalog().find({ItemSpace::Weapon,1103000});
+    CHECK(halberd && !std::strcmp(halberd->name,"Gargoyle Halberd") && halberd->category==ItemCategory::Weapon && halberd->caps==0);
+    const auto* gshield=gameItemCatalog().find({ItemSpace::Weapon,1478000});
+    CHECK(gshield && !std::strcmp(gshield->name,"Gargoyle's Shield") && gshield->category==ItemCategory::Shield && gshield->caps==0);
+    const auto* helm=gameItemCatalog().find({ItemSpace::Armor,630000});
+    CHECK(helm && !std::strcmp(helm->name,"Gargoyle Helm") && helm->category==ItemCategory::Armor && helm->caps==0);
     const auto* wooden=gameItemCatalog().find({ItemSpace::Weapon,1401000});
     CHECK(wooden && !std::strcmp(wooden->name,"Wooden Shield") && wooden->category==ItemCategory::Shield && wooden->caps==0);
     const auto* crest=gameItemCatalog().find({ItemSpace::Weapon,1456000});

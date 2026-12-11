@@ -32,6 +32,8 @@
 #include "engine/combat/boss_actor.h"
 #include "taurus_diagnostics.h"
 #include "gameplay/boss/bell_gargoyle_encounter.h"
+#include "gameplay/boss/gargoyle_breath.h"
+#include "gameplay/boss/gargoyle_tail.h"
 #include "engine/profiling/spatial_benchmark.h"
 #include "examples/integration_demo.h"
 #include "engine/nav/ladders.h"
@@ -122,13 +124,15 @@ using ds::app::Config;
 // Burg's required roster is 31: 16 source objects (Parish lever o1200, gate o1201 and the Firelink
 // lift's posed copy o1460 included) and 15 characters (Parish knight c2793, boar c3460, Balder c2560,
 // Berenike c2570, the Bell Gargoyles c5350 and the Hellkite c3430/c3431 included); no spare slot.
-// Registry slots only: a sleeping unit (actor_residency.h) keeps its slot and metadata.
-constexpr int kMaxModels = 31;
+// Slot 32 is the Bell Gargoyle's severed tail c5352, loaded at the roof wake and freed at the sleep
+// (loadGargoyleTail). Registry slots only: a sleeping unit (actor_residency.h) keeps its slot and metadata.
+constexpr int kMaxModels = 32;
 // The Burg loads 88 map actors (75 encounters, 10 Parish specials, ambush, BK and Solaire); keep the
 // former five spare slots.
 constexpr int kMaxActors = 93;
-// 24 object instances +88 map actors +2 source dragon appearances, plus spare slots.
-constexpr int kMaxWorldInstances = 117;
+// 24 object instances +88 map actors +2 source dragon appearances, plus spare slots; +1 for the Bell
+// Gargoyle's severed tail c5352 (the whole Burg roster awake used all 117, Task 13 Azahar).
+constexpr int kMaxWorldInstances = 118;
 // One controller per reviewed Burg placement and Parish special, plus the existing ambush,
 // BK and Solaire. Never silently truncate the source roster at the former 13-controller limit.
 constexpr int kMaxEnemyAi = int(sizeof(burg_encounter::kNpcs)/sizeof(burg_encounter::kNpcs[0]))+
@@ -390,10 +394,58 @@ struct Actors {
         bool bound=false,hit=false,blocked=false,error=false,dead=false;
         Vec3 wall_normal;
         float dt=0;
+        // Fire breath (Bullet 53500/53501, bell_gargoyle_source::kBreath): the bullet ring, a team-2
+        // CombatWorld owner and its swing (as hellkite_fire_owner), the window of the live bullets,
+        // and the breath clock of the 1.5 s hit record (advanced in updateGargoylesAfter, read in
+        // applyHits). breath_hits / breath_attack: player hits since the reset and the last row.
+        GargoyleBreath breath;
+        int breath_owner=-1,breath_swing=-1;
+        float breath_swing_age=0,breath_clock=0;
+        const bell_gargoyle_source::BreathWindow* breath_window=nullptr;
+        bool breath_open=false; // the last frame was inside the window's [start,end)
+        uint32_t breath_hits=0,breath_attack=0;
+        // Tail cut (EMEVD 11015397, gargoyles[0] only): the NPC part, clip 8000 holding the FSM until it
+        // ends, and c5352 waiting to be placed at dummy 130 after this frame's pose.
+        GargoyleTail tail;
+        bool cut_reaction=false,tail_place=false;
     };
     BellGargoyle gargoyles[2];
     BossActor gargoyle_statue;
     int gargoyle_model=-1;
+    // The severed tail c5352 (MSB 1010810): loaded at the roof wake under the roof claim (Task 10 size
+    // gate, ruling R3), freed at the sleep; never loaded once 11015397 or flag 3 is set. tail_bytes: its
+    // resident bytes (the file: core and keys on the normal heap, mesh linear, texture shared with c5350).
+    CharHandle gargoyle_tail;
+    int gargoyle_tail_model=-1;
+    uint32_t gargoyle_tail_bytes=0;
+    // failed: refused this wake (no retry until the next wake); wait_instance: refused for a full instance pool,
+    // so a freed instance also ends the refusal.
+    bool gargoyle_tail_awake=false,gargoyle_tail_failed=false,gargoyle_tail_wait_instance=false;
+    // While the tail can still be cut and c5352 is not loaded, one world instance stays free of the
+    // residency roster (memberSlotFree): the +1 in kMaxWorldInstances is the tail's.
+    bool gargoyle_tail_reserve=false;
+    // Diagnostics: c5352 file reads (loadModel calls) and refusal log lines since the map load.
+    uint32_t gargoyle_tail_reads=0,gargoyle_tail_refusals=0;
+    uint32_t gargoyle_tail_reward_revision=UINT32_MAX;
+    // Bell Gargoyle lots (settleGargoyleLots). gargoyle_lot_timer: seconds since flag 3 while lot 9020 (common
+    // event 970 slot 3, ContinueOnRest) waits, -1 when idle; it keeps running across death and rest and only a
+    // map load drops it (ruling R14: reset in initializeGargoyles, not in actorsReset), as event 970 ends on
+    // flag 3 at a load. gargoyle_pending_lot: a death lot (EMEVD 11010750 slot i) that met a full inventory,
+    // retried each second (gargoyle_lot_retry) without a new roll; runtime state only, a reload or actorsReset
+    // drops it (ruling R8). gargoyle_lot_notice: inventory key of the last item notice of these lots (also read
+    // by host tests). gargoyle_lot_logged: bit i, the pending death lot i's capacity line is logged; bit 2, the
+    // 9020 capacity line (one line per pending entry, not one per retry).
+    float gargoyle_lot_timer=-1, gargoyle_lot_retry=0;
+    uint32_t gargoyle_pending_lot[2]{};
+    uint32_t gargoyle_lot_notice=0;
+    uint8_t gargoyle_lot_logged=0;
+    // The tail cut waits on flag 11015397's capacity: logged once until the cut lands or the gargoyles reset.
+    bool gargoyle_tail_cut_deferred=false;
+    // Ruling R12: the player walked through the entry fog 1011990 (clip 7410 passage ended on the arena side)
+    // in this life. Runtime only, never saved: cleared by resetGargoyles at map load, death and rest. The
+    // arena seal requires it, since 11015390/11015393/11010000 persist and region 1012990 also covers the
+    // fog anchor in front of the wall, where the first AI re-fires after a death.
+    bool gargoyle_walked_this_life=false;
     BellGargoyleEncounter gargoyle_encounter;
     CombatPressure boss_pressure;
     float pressure_slot_seconds[4]{};

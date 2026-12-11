@@ -203,6 +203,15 @@ def _marker_model(name: str, pos_runtime: np.ndarray, size, color, key: Material
     return ModelData(name, [mesh], [], len(t))
 
 
+def main_bank_cues(map_id: str, tae: set, fevs: list) -> tuple[set, list]:
+    """Cues and FEV list of the map's main sound bank. The Burg bank leaves out the Bell Gargoyles' own cues
+    (535000000..535099999 of c5350/c5352 and the bell 130300002): they are in gargoyle_sounds.dsb."""
+    if map_id != "m10_01_00_00":
+        return tae, fevs
+    cues = {(t, i) for t, i in tae if not 535000000 <= i <= 535099999 and i not in (130300002, 888888888)}
+    return cues, [f for f in fevs if f not in ("frpg_c5350", "frpg_c5352")]
+
+
 def convert_map(opts: Options) -> dict:
     report = Report()
     t_all = time.perf_counter()
@@ -726,10 +735,8 @@ def convert_map(opts: Options) -> dict:
             fevs = [f"frpg_{map_id[:3]}"] + [f"frpg_{m}" for m in sorted(char_models)]
             if cutscene_audio_data is not None:
                 fevs.append("frpg_p180101")
-            if map_id == "m10_01_00_00":
-                # EMEVD 11015170 PlaySoundEffect: the Parish bell (runtime parish_bell.cpp).
-                from .gameplay.bell_gargoyles import SOUNDS as BELL_SOUNDS
-                tae |= BELL_SOUNDS
+            # The Parish roof cues (c5350/c5352 and the bell, EMEVD 11015170) live in gargoyle_sounds.dsb.
+            tae, fevs = main_bank_cues(map_id, tae, fevs)
             # Source bomb FXR sound is not a TAE cue; the hand swing is TAE128.
             if (chars_root/'c0000/c0000.dsa').exists():tae |= {(5,6900),(1,5300)}
             fevs.append("frpg_main")
@@ -739,6 +746,10 @@ def convert_map(opts: Options) -> dict:
                                                        max_seconds=12.0 if cutscene_audio_data is not None else SD.MAX_SECONDS)
             report.data["sound"]["max_sample_seconds"] = 12.0 if cutscene_audio_data is not None else SD.MAX_SECONDS
             report.data["sound"]["tae_sounds"] = len(tae)
+            if map_id == "m10_01_00_00" and (chars_root / "c5350" / "c5350.dsa").exists():
+                from .gameplay import gargoyle_sounds
+                report.data["gargoyle_sounds"] = gargoyle_sounds.build(
+                    game.root, out_dir, out_dir / "gargoyle_sounds.dsb", opts.cache_root / "sound" / "gargoyle_sounds.json")
             from .validate import validate_sound_bytes
             errs = validate_sound_bytes((out_dir / "sounds.dsb").read_bytes())["errors"]
             report.data["sound"]["validation"] = errs

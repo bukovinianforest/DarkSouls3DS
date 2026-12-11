@@ -1,7 +1,7 @@
 """Private source binding for Hellkite's ground/tail/death continuation.
 
 No source scripts or converted game assets are emitted into tracked directories.
-HKXPWV DS1 layout: Smithbox d57405b2e7beb74c5f08c430747eae3ad88275a4.
+HKXPWV/ragdoll part volumes: part_volumes.py (DS1 layout, Smithbox d57405b2e7beb74c5f08c430747eae3ad88275a4).
 """
 from pathlib import Path
 import argparse, hashlib, json, math, struct
@@ -11,6 +11,7 @@ from . import event_data as E
 from ..gameparam import scan_gameparam
 from .melee_equipment import defense
 from .native_damage import read_supported
+from .part_volumes import part_volumes
 
 CLIPS=(0,200,2200,2250,*range(3000,3011),7007,7010,7016,8000,8010)
 # Native dispatch3b7c80: clip -> setup, front/back constant RVAs, propagation row.
@@ -20,7 +21,6 @@ SETUPS={3000:(0x3ba0c0,0x132d6ac,None,5130),3001:(0x3ba100,0x12ada08,None,5140),
 
 def extract(game):
     from soulstruct.containers import Binder
-    from soulstruct.havok.core import HKX
     from ..character import parse_tae_ds1,tae_hkx_imports_ds1
     from .sources import fmg_tables
     src=Sources.open(game);tables,_=scan_gameparam(game)
@@ -29,18 +29,7 @@ def extract(game):
     cb=Binder.from_path(src.path('chr/c3430.chrbnd.dcx'))
     ab=Binder.from_path(src.path('chr/c3430.anibnd.dcx'))
     tb=next(e.data for e in ab.entries if binder_entry_name(e).endswith('.tae'));tae=parse_tae_ds1(tb)
-    pwv=next(e.data for e in cb.entries if binder_entry_name(e).endswith('.hkxpwv'))
-    version,zero,maps,anims,bodies=struct.unpack_from('<I4H',pwv)
-    if version!=1 or zero or len(pwv)!=32+maps*4+anims*8+bodies*8:raise ValueError('unreviewed DS1 HKXPWV layout')
-    hk=HKX.from_bytes(next(e.data for e in cb.entries if binder_entry_name(e)=='c3430.hkx'))
-    rag=next(v.variant for v in hk.root.namedVariants if type(v.variant).__name__=='hkaRagdollInstance')
-    if bodies!=len(rag.skeleton.bones):raise ValueError('ragdoll/PWV identities disagree')
-    parts=[]
-    for i,bone in enumerate(rag.skeleton.bones):
-        param,reaction,group,unknown,pad=struct.unpack_from('<hhBBH',pwv,32+maps*4+anims*8+8*i)
-        if unknown or pad:raise ValueError('unreviewed part flags')
-        mask=tables['RagdollParam'].rows[param]['partsHitMaskNo'] if param>=0 else 0
-        parts.append(dict(index=i,bone=bone.name,ragdoll_param=param,group=group,collision_mask=mask))
+    parts=part_volumes(cb,'c3430.hkx',tables['RagdollParam'])
     npc=tables['NpcParam'].rows[343000];effects=[tables['SpEffectParam'].rows[v]for k,v in npc.items()if k.startswith('spEffectID')and v>0]
     hp=int(npc['hp']*math.prod(e['maxHpRate']for e in effects))
     defs=defense(npc,True)

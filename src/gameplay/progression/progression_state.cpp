@@ -5,6 +5,7 @@
 #include "neutral_npc_source_tables.h"
 #include "gameplay/boss/taurus_source_tables.h"
 #include "gameplay/boss/hellkite_battle_source.h"
+#include "gameplay/boss/bell_gargoyle_source_tables.h"
 #include "bonfire_source_tables.h"
 #include "world_maps.h"
 static_assert(ds::gameplay::ProgressionState::kBonfireCount==sizeof(ds::gameplay::world_maps::bonfires)/sizeof(ds::gameplay::world_maps::bonfires[0]),"save bonfire bindings must be reviewed when adding a map");
@@ -29,6 +30,34 @@ static_assert(ds::gameplay::world_maps::bonfires[0].object==1811960 && ds::gamep
 #include <unistd.h>
 
 namespace ds::gameplay {
+namespace {
+// bell_gargoyle_source::kLots rows whose item slot is certain (weight_none 0: the tail lot 53520000 and
+// lot 9020) as asylum_source rows for awardLot's generic lookup. The weighted death rows (97 nothing /
+// 3 item) are not awarded here.
+namespace gls = bell_gargoyle_source;
+constexpr unsigned gargoyleSureLots() {
+    unsigned n = 0;
+    for (const auto& row : gls::kLots) n += row.weight_none == 0 && row.weight_item > 0;
+    return n;
+}
+struct GargoyleLotTable {
+    asylum_source::LotRow rows[gargoyleSureLots()];
+    asylum_source::LotItem items[gargoyleSureLots()];
+};
+constexpr GargoyleLotTable makeGargoyleLots() {
+    GargoyleLotTable t{};
+    unsigned n = 0;
+    for (const auto& row : gls::kLots) {
+        if (row.weight_none != 0 || row.weight_item == 0) continue;
+        t.rows[n] = asylum_source::LotRow{row.lot, row.flag, row.next, uint8_t(n), 1};
+        t.items[n] = asylum_source::LotItem{asylum_source::ItemCategory(row.category), row.item, uint16_t(row.count)};
+        ++n;
+    }
+    return t;
+}
+constexpr GargoyleLotTable kGargoyleLots = makeGargoyleLots();
+static_assert(gargoyleSureLots() == 2, "bell_gargoyle_source::kLots: the tail lot and 9020 are certain");
+}  // namespace
 
 Vec3 msbPointToRuntime(float x, float y, float z) { return Vec3(x, y, -z); }
 float msbYawToRuntime(float degrees) { return -degrees * 0.01745329251994329577f; }
@@ -569,6 +598,8 @@ ProgressionState::LotResult ProgressionState::awardLot(uint32_t lot_id) {
         for (const LotRow& row : kLotRows) if (row.lot == lot) return {&row,kLotItems};
         for (const LotRow& row : world_source::kChestLotRows)
             if (row.lot == lot) return {&row,world_source::kChestLotItems};
+        for (const LotRow& row : kGargoyleLots.rows)
+            if (row.lot == lot) return {&row,kGargoyleLots.items};
         return {nullptr,nullptr};
     };
     LotView view = find(lot_id);
@@ -605,6 +636,49 @@ ProgressionState::LotResult ProgressionState::awardLot(uint32_t lot_id) {
             return LotResult::Capacity;
         }
     }
+    return LotResult::Awarded;
+}
+
+ProgressionState::LotResult ProgressionState::awardWeightedLot(uint32_t lot_id, uint32_t* awarded_item) {
+    if (awarded_item) *awarded_item = 0;
+    auto find = [](uint32_t lot) -> const gls::LotRow* {
+        for (const auto& row : gls::kLots) if (row.lot == lot) return &row;
+        return nullptr;
+    };
+    // The chain is resolved before any draw: an unknown link or an over-long chain spends nothing.
+    const gls::LotRow* chain[8];
+    unsigned count = 0;
+    for (const gls::LotRow* row = find(lot_id); row; row = row->next ? find(row->next) : nullptr) {
+        if (count == 8) return LotResult::UnknownLot;
+        chain[count++] = row;
+        if (row->next && !find(row->next)) return LotResult::UnknownLot;
+    }
+    if (!count) return LotResult::UnknownLot;
+    const Snapshot before = state_;
+    const uint32_t serial_before = mutation_serial_;
+    uint32_t first = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const gls::LotRow& row = *chain[i];
+        if (row.flag && flag(row.flag)) continue;
+        const uint32_t total = row.weight_none + row.weight_item;
+        if (!total) continue;
+        // ItemLotParam lotItemBasePoint: the nothing slot first, then the item slot. The RNG is the engineering
+        // policy of rollEnemyLoot (xorshift32 on the saved loot_rng), not DSR's generator.
+        uint32_t x = state_.loot_rng;
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        state_.loot_rng = x;
+        if (uint32_t((uint64_t(x) * total) >> 32) < row.weight_none || !row.item) continue;
+        const uint32_t key = inventoryKey(ItemKind(row.category), row.item);
+        if (!add(key, row.count) || (row.flag && !setFlag(row.flag))) {
+            state_ = before;  // the draws too: a retry rolls the same values
+            mutation_serial_ = serial_before;
+            return LotResult::Capacity;
+        }
+        if (!first) first = key;
+    }
+    if (state_.loot_rng != before.loot_rng) ++mutation_serial_;  // the spent draws are saved state
+    if (!first) return LotResult::AlreadyAwarded;
+    if (awarded_item) *awarded_item = first;
     return LotResult::Awarded;
 }
 

@@ -190,15 +190,20 @@ void BurgModule::actorsReset(GameRuntime& rt) {
     initializeHellkite(rt);
 }
 void BurgModule::beforeNpcUpdate(GameRuntime& rt, RuntimeFrame& frame) {
+    session(rt).actors.residency.sealed=false; // updateGargoylesBefore sets it while the gargoyle arena is sealed
     // Also observes a restored completion when the defeated actor is absent. The owner
     // has reserved both backups at load, so steady state and completion do not allocate.
     if(!synchronizeFogBarriers(rt))return;
     if(session(rt).actors.taurus_boss.active()) {
         const uint64_t started=ticks();updateTaurusBefore(rt,frame.combat_dt);frame.boss_ms+=msSince(started);
     }
+    // Before the gargoyle update: the frame that sets flag 3 starts the 9020 timer and is not counted.
+    settleGargoyleLots(rt,frame.combat_dt);
     if(session(rt).actors.gargoyle_model>=0) {
-        const uint64_t started=ticks();updateGargoylesBefore(rt,frame.combat_dt);frame.boss_ms+=msSince(started);
+        const uint64_t started=ticks();updateGargoylesBefore(rt,frame.combat_dt);
+        updateGargoyleTail(rt);frame.boss_ms+=msSince(started);
     }
+    settleGargoyleTailLot(rt);
     updateParishGate(rt,frame.combat_dt);
     updateBell(rt,frame.combat_dt);
     updateBurgFire(rt,frame.combat_dt);
@@ -213,11 +218,12 @@ void BurgModule::afterBossUpdate(GameRuntime& rt, RuntimeFrame& frame) {
         const uint64_t started=ticks();updateTaurusAfter(rt);frame.boss_ms+=msSince(started);
     }
     if(session(rt).actors.gargoyle_model>=0) {
-        const uint64_t started=ticks();updateGargoylesAfter(rt);frame.boss_ms+=msSince(started);
+        const uint64_t started=ticks();updateGargoylesAfter(rt,frame.combat_dt);frame.boss_ms+=msSince(started);
     }
 }
 void BurgModule::shutdown(GameRuntime& rt) {
     stopHellkite(rt);
+    stopGargoyleBreath(rt);
     stopBurgFire(rt);
     solaire_dialogue_.cancel();persistentSession(rt).finite_audio.stop();
     if(uiReady(rt))dualScreen(rt).clearDialogue();

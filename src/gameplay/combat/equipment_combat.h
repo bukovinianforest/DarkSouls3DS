@@ -306,4 +306,23 @@ inline HitInfo sourceNpcHit(uint32_t attack,Vec3 from,float scale=kNpcPhysicalSc
     if(defense && defense->native_stamina)h.guard_action=int8_t(sourceGuardAction(a->damage_level,defense->source_guard_level));
     return h;
 }
+// The same receiving kernel for an AtkParam_Npc row that sourceNpcAttack does not index (the Bell
+// Gargoyle breath rows of bell_gargoyle_source::kBreath). Same arithmetic as the id overload above,
+// which stays untouched so its callers keep their code.
+inline HitInfo sourceNpcHit(const combat_source::NpcAttack& a,Vec3 from,float scale=kNpcPhysicalScale,const CombatSettings* defense=nullptr) {
+    HitInfo h;h.from=from;
+    const float raw[4]={a.physical,a.magic,a.fire,a.lightning};
+    h.blocked_damage=0;
+    for(unsigned i=0;i<4;++i) {
+        const unsigned index=i==0 ? physicalDefenseIndex(a.attribute) : i+3;
+        const float damage=(defense ? damageAfterDefense(raw[i],defense->source_defense[index]) : raw[i])*scale;
+        h.damage+=damage;
+        h.blocked_damage+=damage*(1-(defense ? defense->source_guard[i] : 0));
+    }
+    h.unblockable=a.unblockable;
+    h.source_damage_level=int8_t(a.damage_level);
+    h.stamina_damage=a.stamina;h.poise_damage=a.poise;
+    if(defense && defense->native_stamina)h.guard_action=int8_t(sourceGuardAction(a.damage_level,defense->source_guard_level));
+    return h;
+}
 } // namespace ds::gameplay

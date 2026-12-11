@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <new>
 #include "engine/math3d.h"
+namespace ds { class Renderer; }
 namespace ds::app { struct Config; }
 namespace ds::ui { class DualScreenUI; struct UIAction; }
 namespace ds::gameplay {
@@ -78,6 +79,7 @@ protected:
     static bool playerUsingItem(const GameRuntime&);
     static uint32_t frameNumber(const GameRuntime&);
     static MapManager* mapManager(GameRuntime&);
+    static Renderer& renderer(GameRuntime&);  // a model loaded during play (the Bell Gargoyle's tail)
     static uint32_t respawnEntity(const GameRuntime&);
     static void saveProgression(GameRuntime&, bool force);
     static bool beginCrowTransfer(GameRuntime&, bool arrival);

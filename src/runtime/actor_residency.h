@@ -28,6 +28,19 @@
 // map module pose it before anything samples or draws it. While one is awake, waking, or asleep with
 // its upload not yet released, Burg's geometry budget leaves its bytes out (claim); otherwise they
 // belong to the streamed world.
+//
+// Sealed arena (owner decision 2026-12-11): while ActorResidency::sealed is set (the Bell Gargoyle
+// fight behind its entry fog, by fight state and the walk through that fog in this life, rulings R10 and
+// R12: BurgModule::updateGargoylesBefore), every unit, object units included,
+// counts as not needed wherever the player is, the whole roster too: awake units sleep through the
+// usual path (an engaged member still pins its unit, and a unit pinned when the seal starts or while it
+// holds stays awake until the seal ends: seal_held, ruling R13), a wake still reading keys is cancelled
+// and none starts. Their state stays as with any sleep. The linear bytes Burg's budget keeps for character
+// units' wakes (residencyLinearReserve's largest units) that no unit holds go to the geometry budget
+// meanwhile (residencySealedCredit); object units leave the claim as usual. Groups keep their placed
+// members and sleep by their own rules, but place none meanwhile: the instances and memory the units
+// freed stay theirs (the whole roster's waiting group members would take them).
+// Once the seal ends the distance rules (or the whole roster) apply again at the next update.
 #pragma once
 #include "engine/anim/character.h"
 #include "engine/renderer/renderer.h"
@@ -105,6 +118,15 @@ struct ActorResidency {
     // player is, wakes at placement and never sleeps; distances and the awake limit no longer
     // apply. A wake that lacks memory still waits and retries like any other.
     bool whole_map=false;
+    // The sealed arena (see the top of this file): set by the map module before each update.
+    bool sealed=false;
+    // Units the seal in force put to sleep and their bytes (keys and mesh linear, keys normal);
+    // GameRuntime::afterActorResidency logs them and clears them when the seal ends.
+    uint16_t seal_sleeps=0;
+    uint32_t seal_linear=0,seal_normal=0;
+    // Ruling R13: bit u, unit u was pinned (an engaged member) when the seal started or while it held;
+    // it stays awake until the seal ends, even once its members are quiet. Cleared when not sealed.
+    uint8_t seal_held=0;
     ResidencyUnitState units[kMaxUnits];
     int count=0;
     static constexpr int kMaxGroups=4;
@@ -182,6 +204,10 @@ uint32_t residencyGeometryClaim(const Actors* A);
 // Linear bytes the awake object units hold (preloadMap counts them as the budget's own: the claim
 // takes them out again while it lasts).
 uint32_t residencyObjectHeld(const Actors* A);
+// While the arena is sealed: the linear bytes of residencyLinearReserve's largest character units that
+// no unit holds now (awake, waking, or asleep with its upload pending), which Burg's geometry budget
+// may use; 0 otherwise. Applied by afterActorResidency.
+uint32_t residencySealedCredit(const Actors* A);
 // At Renderer::beginFrame's deferred release point: free the GPU uploads of units that slept.
 void releaseResidencyGpu(Actors* A, Renderer* r);
 // Map unload: free the pending uploads too (the renderer is idle by then).

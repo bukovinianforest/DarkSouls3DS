@@ -8,15 +8,39 @@ void GameRuntime::afterActorResidency(bool budget) {
     if(R.objects_placed){R.objects_placed=false;map_module_.get().residencyObjectsPlaced(*this);}
     // Only Burg's resident-source budget (preloadMap) leaves object units out.
     if(!budget || !map_.burg_ambush_ready)return;
-    const uint32_t claim=residencyGeometryClaim(&map_.actors);
-    if(claim==residency_claim_)return;
-    // A cinematic's own budget stays until it restores the gameplay one (gameplayGeometryBudget).
-    const bool gameplay=map_.scfg.geometry_budget==gameplayGeometryBudget();
-    residency_claim_=claim;
-    if(gameplay)map_.scfg.geometry_budget=gameplayGeometryBudget();
-    logf("Burg residency geometry claim=%lu KiB: budget %lu KiB (gameplay %lu KiB without objects)%s",
-         (unsigned long)(claim/1024),(unsigned long)(map_.scfg.geometry_budget/1024),(unsigned long)(gameplay_geometry_budget/1024),
-         gameplay?"":"; applied when the gameplay budget returns");
+    // The Bell Gargoyle sound bank's overlay block is claimed like an object unit while it is awake.
+    const uint32_t claim=residencyGeometryClaim(&map_.actors)+map_.gargoyle_sounds.claimBytes();
+    // The sealed arena returns the sleeping units' reserved linear bytes to the budget (residencySealedCredit).
+    const uint32_t credit=residencySealedCredit(&map_.actors);
+    if(R.sealed && !arena_sealed_)arena_budget_before_=gameplayGeometryBudget();
+    if(claim!=residency_claim_ || credit!=residency_credit_) {
+        // A cinematic's own budget stays until it restores the gameplay one (gameplayGeometryBudget).
+        const bool gameplay=map_.scfg.geometry_budget==gameplayGeometryBudget();
+        residency_claim_=claim;residency_credit_=credit;
+        if(gameplay)map_.scfg.geometry_budget=gameplayGeometryBudget();
+        logf("Burg residency geometry claim=%lu KiB credit=%lu KiB: budget %lu KiB (gameplay %lu KiB without objects)%s",
+             (unsigned long)(claim/1024),(unsigned long)(credit/1024),(unsigned long)(map_.scfg.geometry_budget/1024),
+             (unsigned long)(gameplay_geometry_budget/1024),gameplay?"":"; applied when the gameplay budget returns");
+    }
+    // One line when the seal begins, once the uploads of the units it put to sleep are freed (the credit then
+    // holds them), and one when it ends.
+    if(R.sealed!=arena_sealed_) {
+        arena_sealed_=R.sealed;arena_seal_report_=R.sealed;
+        if(!R.sealed) {
+            logf("Burg residency arena unsealed: %u units slept during the seal (linear %lu, normal %lu B); budget %lu KiB, "
+                 "credit 0; the distance rules apply again",unsigned(R.seal_sleeps),(unsigned long)R.seal_linear,
+                 (unsigned long)R.seal_normal,(unsigned long)(gameplayGeometryBudget()/1024));
+            R.seal_sleeps=0;R.seal_linear=R.seal_normal=0;
+        }
+    }
+    if(arena_seal_report_ && R.pending_count==0) {
+        arena_seal_report_=false;
+        logf("Burg residency arena sealed: %u units put to sleep (linear %lu, normal %lu B), credit %lu B; budget %lu -> %lu KiB",
+             unsigned(R.seal_sleeps),(unsigned long)R.seal_linear,(unsigned long)R.seal_normal,(unsigned long)credit,
+             (unsigned long)(arena_budget_before_/1024),(unsigned long)(gameplayGeometryBudget()/1024));
+    }
+    // The bank reserves its block only once the gameplay budget in force has its bytes out.
+    map_.gargoyle_sounds.setClaimApplied(map_.scfg.geometry_budget==gameplayGeometryBudget());
 }
 void GameRuntime::updateCombat(Frame& frame_state) {
     // Player, NPC animations/AI and projectiles share the bounded accepted simulation

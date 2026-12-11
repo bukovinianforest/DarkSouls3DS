@@ -1,6 +1,14 @@
 // AudioBackend on the 3DS DSP (libctru ndsp): mono DSP-ADPCM voices on ndsp channels, sample data in
 // linear memory. ndspInit needs the DSP firmware (sdmc:/3ds/dspfirm.cdc); without it init() fails
-// and the game runs silent.
+// and the game runs silent. A second linear block holds an optional overlay bank (AudioBackend).
+//
+// Freeing a block the DSP reads: ndspChnWaveBufClear only queues the clear (libctru reports the
+// channel idle and its buffers DONE at once); the DSP applies it in a later sound frame. So a block
+// is freed only after kDrainFrames sound frames (ndspGetFrameCount) have passed since the last clear
+// of a buffer that was queued or playing: release() waits for that (one bound, kReleaseWaitNs, for
+// all channels; a timeout is counted and logged, then the samples are freed anyway), and
+// overlayRelease() does not block: it declines while an overlay buffer is still queued or playing,
+// or until kDrainFrames have passed since an overlay buffer was cleared (stopped, or replaced).
 #pragma once
 
 #include <3ds.h>
@@ -16,12 +24,16 @@ namespace ds {
 class Ndsp3dsBackend : public AudioBackend {
 public:
     static constexpr uint32_t kVoices = 16;  // ndsp channels 0..15 (24 exist)
+    static constexpr uint32_t kDrainFrames = 3;            // ndsp sound frames (~4.9 ms each) after a clear
+    static constexpr uint64_t kReleaseWaitNs = 25000000;   // release()'s bound for those frames (5 frames)
 
     bool init();            // ndspInit + output mode; false without DSP firmware
     void shutdown();        // stops every voice, frees the samples, ndspExit
     ~Ndsp3dsBackend() override { shutdown(); }
     bool ready() const { return ready_; }
     uint32_t uploadedBytes() const { return bytes_; }
+    uint32_t overlayBytes() const { return overlay_bytes_; }  // the reserved overlay block
+    uint32_t releaseTimeouts() const { return release_timeouts_; }  // release() waits that timed out
 
     uint32_t voiceCount() const override { return ready_ ? kVoices : 0; }
     bool upload(const SoundBankData& bank) override;
@@ -31,13 +43,26 @@ public:
     void setGains(uint32_t voice, float left, float right) override;
     void stop(uint32_t voice) override;
     bool playing(uint32_t voice) const override;
+    bool overlayReserve(uint32_t bytes) override;
+    uint8_t* overlayData() override { return overlay_; }
+    bool overlayCommit(const SoundBankData& meta) override;
+    bool overlayRelease() override;
 
 private:
     bool startVoice(uint32_t voice,uint32_t sample,float left,float right,bool loop);
+    void clearVoice(uint32_t voice);  // ndspChnWaveBufClear + the bookkeeping of what may still be read
     bool ready_ = false;
     const SoundBankData* bank_ = nullptr;
     u8* adpcm_ = nullptr;   // linear memory copy of SDAT
     uint32_t bytes_ = 0;
+    u8* overlay_ = nullptr;  // the overlay's SDAT, filled by the caller
+    uint32_t overlay_bytes_ = 0;
+    const SoundBankData* overlay_bank_ = nullptr;  // committed metadata (caller-owned)
+    uint32_t overlay_voices_ = 0;  // channels whose current buffer is an overlay sample
+    uint32_t overlay_draining_ = 0;  // channels whose overlay buffer was cleared while queued/playing
+    u32 overlay_clear_frame_ = 0;    // ndspGetFrameCount() at the last such clear
+    uint32_t busy_ = 0;              // channels whose buffer the DSP may still read (release())
+    uint32_t release_timeouts_ = 0;
     ndspWaveBuf wave_[kVoices] = {};
     ndspAdpcmData state_[kVoices] = {};
 };

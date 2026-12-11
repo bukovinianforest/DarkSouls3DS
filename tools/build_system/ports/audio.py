@@ -1,6 +1,6 @@
 """Production audio that untracked scripts made with tracked converter modules.
 
-    burg-music  --game G --out DIR                         Undead Burg ambience.dsb and boss_music.dsb
+    burg-music  --game G --out DIR                         Undead Burg ambience.dsb, boss_music.dsb and gargoyle_music.dsb
     base-banks  --game G --record JSON --out DIR           Burg and Firelink sounds.dsb rebuilds
     additions   --game G --record JSON --bundle B --out DIR  bomb, resin and Homeward Bone events added
                                                            to every map bank of bundle B; an entry with
@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 
 BURG = "m10_01_00_00"
+ROOF_WIND_SOUND = 100100001
 MAPS = ("m18_01_00_00", "m10_02_00_00", BURG)
 
 
@@ -47,7 +48,20 @@ def burg_music(game: Path, out: Path) -> dict:
                             out / "cache" / "ambience")
     music.build_music(msb, game / "sound", ["frpg_sm10", "frpg_m10", "frpg_main"], folder / "boss_music.dsb",
                       out / "cache" / "music", entity=1013802)
-    return {"ambience": (folder / "ambience.dsb").stat().st_size, "boss_music": (folder / "boss_music.dsb").stat().st_size}
+    # Bell Gargoyles BGM: MSB sound event 1013800 (type 6, sound 100100000, "m100100000" in frpg_sm10).
+    music.build_music(msb, game / "sound", ["frpg_sm10", "frpg_m10", "frpg_main"], folder / "gargoyle_music.dsb",
+                      out / "cache" / "music", entity=1013800)
+    # Roof wind: sound 100100001 ("a100100001") is played by seven type-0 events of the Burg MSB; only 1013801
+    # (EMEVD 11015395 at flag 3) is toggled, the six others (entity -1) stay on. The Taurus music (type 6)
+    # shares the id but is not in ambience.dsb. 1013801 is identified by its stored event name.
+    from dsconv.gameplay import bell_gargoyles
+
+    msb_wind = next(e for e in msb.sounds if int(e.entity_id) == bell_gargoyles.ROOF_WIND_ENTITY)
+    wind = ambience.emitters_named(folder / "ambience.dsb", ROOF_WIND_SOUND, ambience.stored_name(msb_wind.name))
+    if len(wind) != 1:
+        raise RuntimeError(f"expected one roof-wind emitter (sound {ROOF_WIND_SOUND}, event 1013801) in the Burg ambience, found {len(wind)}")
+    return {"ambience": (folder / "ambience.dsb").stat().st_size, "boss_music": (folder / "boss_music.dsb").stat().st_size,
+            "gargoyle_music": (folder / "gargoyle_music.dsb").stat().st_size}
 
 
 def base_banks(game: Path, record: dict, out: Path) -> dict:

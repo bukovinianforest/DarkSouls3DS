@@ -73,7 +73,7 @@ recorded transition. A step is **verified** when all of them are byte-identical.
 | 16-20 | `original-ai`, `oscar-dialogue`, `original-ui`, `title`, `merchant-camera` | `ai_scripts`+`ai_profiles`, `oscar_dialogue`, `ui_convert`, `title_convert`, `merchant_camera --collision-version 1` | shared resources | runs; camera files and `merchant_camera_source.h` identical |
 | 21 | `treasure` | `treasure_visuals` with the scope read back from the tracked header (port `ports/treasure_scope.py`) | gameplay effects, 2026-12-03 | from scratch: `treasure_1036.t3x` identical in all three maps |
 | 22 | `crow-transfer` | `tools/export_crow_transfer.py` | crow transfer step | runs |
-| 23 | `burg-music` | port `ports/audio.py burg-music` (`ambience.build_ambience`, `music.build_music` entity 1013802) | milestone 71/74 Burg audio | from scratch: `ambience.dsb`, `boss_music.dsb` identical |
+| 23 | `burg-music` | port `ports/audio.py burg-music` (`ambience.build_ambience`, `music.build_music` entity 1013802, and `gargoyle_music.dsb` entity 1013800; checks that exactly one ambience emitter is the roof wind 1013801, by its stored name and sound 100100001) | milestone 71/74 Burg audio, Bell Gargoyles gaps | from scratch: `ambience.dsb`, `boss_music.dsb` identical; `gargoyle_music.dsb` new |
 | 24 | `sound-banks` | port `ports/audio.py base-banks` (`build_sound_bank` with the recorded cues, floors and FEV lists of `ports/sound_banks.json`) | milestone 74 Burg bank, firelink-encounters Firelink bank | see `sound-additions` |
 | 25 | `crow-return` | port `ports/crow_return.py` (`crow_transfer.export(RETURN_SCENES)`, `o8550`, `crow_return.source_header`) | milestone 74-c3 return crow | from scratch: the 26 cutscene/nest files identical; adds the return rows to `crow_transfer_source.h` |
 | 26-27 | `burg-encounters`, `taurus` | `gameplay.*` | Burg steps | runs |
@@ -98,7 +98,8 @@ recorded transition. A step is **verified** when all of them are byte-identical.
 | 49 | `firelink-characters` | port `ports/firelink_characters.py` (`firelink_encounters` + `burg_encounters.convert_assets`, merchant `c2510`, humans `n6070`/`n6270` + `neutral_npc`) | firelink-encounters 2026-11-15, milestone 6 humans, rc-phase27 Crestfallen | standalone: 40 of 40 files identical, with the two pins below |
 | 50 | `burg-ladder` | port `ports/burg_ladder.py` (the object half of `gameplay.world_resources`) | kick-down ladder `o1208` | standalone: 2 of 2 identical |
 | 51 | `sound-additions` | port `ports/audio.py additions` (`build_sound_bank` + `add_missing_bank_events`: bomb, resin, Homeward Bone) | consumables 2026-11-27, gameplay-complete 2026-12-04 | Burg and Firelink `sounds.dsb` identical to production after `sound-banks`, `crow-return` and this step (research replay) |
-| 52 | `breakables` | `dsconv.breakable_pack` (once per map: `breakable_table` + `breakable_mask.find_runs` + `breakable_collision.append_breakable_parts` + `breakable_debris.export_models`) | breakable objects, 2026-12-10 | new production data, no earlier bundle to compare: writes `breakables.dbk`, `breakables/debris.dpk` and replaces `collision.dsc`/`.bvh` of the three maps |
+| 52 | `gargoyle-sounds` | `gameplay.gargoyle_sounds` (`build_sound_bank` over the c5350/c5352 TAE cues of the bundle plus the `gargoyle` entry of `ports/sound_banks.json`, encoded at its `sample_rate` 16000 Hz) | Bell Gargoyles gaps, 2026-12-11 | new production data, no earlier bundle to compare: writes `maps/m10_01_00_00/gargoyle_sounds.dsb` (overlay bank for the Parish roof); the Burg main bank no longer carries the c5350/c5352 cues or the bell 130300002 in the dev pipeline |
+| 53 | `breakables` | `dsconv.breakable_pack` (once per map: `breakable_table` + `breakable_mask.find_runs` + `breakable_collision.append_breakable_parts` + `breakable_debris.export_models`) | breakable objects, 2026-12-10 | new production data, no earlier bundle to compare: writes `breakables.dbk`, `breakables/debris.dpk` and replaces `collision.dsc`/`.bvh` of the three maps |
 
 `breakables`: the last step of phase 7 and a post-pass over the finished bundle. It reads `scene.dsm` and
 `collision.dsc` of `m18_01_00_00`, `m10_01_00_00` and `m10_02_00_00` and writes into the overlay, per map,
@@ -111,6 +112,11 @@ bundle it reads). The CLI checks the `.dbk` with `validate_breakables_bytes` bef
 `validate_map_dir` checks `breakables.dbk` whenever the file exists and ignores maps without it. Run it by
 hand with `python -m dsconv.breakable_pack --game-dir <game> --map-dir <map> --out-map-dir <out>
 --tex3ds <tex3ds> --cache <dir> --report <report.json>`; `--out-map-dir` must differ from `--map-dir`.
+The pack appends its parts to the `collision.dsc` it reads, so it needs a collision file without breakable
+parts: on a finished bundle that already has them (an incremental build on top of an earlier bundle) a re-run
+would add them a second time. When the later steps of such a build leave every `scene.dsm` and
+`collision.dsc` unchanged, keep the existing `breakables.dbk` and check it with `validate_breakables_bytes`
+instead (done for the Bell Gargoyles gaps bundle, 2026-12-11).
 
 `warrior`: the current assembler is newer than the one that made the recorded transition. Its output
 matches the **final** production bundle in 109 of 115 files (every wearable texture and model, and the

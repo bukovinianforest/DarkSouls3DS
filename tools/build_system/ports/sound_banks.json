@@ -531,5 +531,10 @@
    "floors": [],
    "player_armor": false
   }
- ]
+ ],
+ "gargoyle": {
+  "fevs": ["frpg_c5350", "frpg_c5352", "frpg_m10", "frpg_main"],
+  "cues": [[5, 535099999], [1, 888888888], [3, 130300002]],
+  "sample_rate": 16000
+ }
 }
