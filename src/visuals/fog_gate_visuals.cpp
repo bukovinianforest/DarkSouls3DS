@@ -22,10 +22,9 @@ bool FogGateVisuals::init(const char* dir) {
 }
 void FogGateVisuals::shutdown(){if(vertices_)linearFree(vertices_);vertices_=nullptr;
     for(unsigned i=0;i<textures_ready_;++i)C3D_TexDelete(&textures_[i]);textures_ready_=0;data_={};loaded_=false;
-    for(unsigned i=0;i<kMaxFogGates;++i){age_[i]=0;visible_[i]=false;}}
+    for(unsigned i=0;i<kMaxFogGates;++i){age_[i]=0;visible_[i]=false;}forget();}
 void FogGateVisuals::advance(float dt){if(isFinite(dt)&&dt>0 && dt<=60)for(unsigned i=0;i<data_.count;++i)if(visible_[i])age_[i]+=dt;}
-void FogGateVisuals::draw(const FogGateFrame& frame,const Mat4& view,RenderStats* stats,int flow,int uv_scale) {
-    if(!ready() || !data_.count)return;
+void FogGateVisuals::build(const FogGateFrame& frame,const Mat4& view) {
     bool valid=frame.count<=kMaxFogGates;
     for(unsigned i=0;valid && i<frame.count;++i) {
         if(!frame.instances[i].entity)valid=false;
@@ -42,17 +41,22 @@ void FogGateVisuals::draw(const FogGateFrame& frame,const Mat4& view,RenderStats
     const Vec3 right(view.m[0][0],view.m[0][1],view.m[0][2]),up(view.m[1][0],view.m[1][1],view.m[1][2]);
     unsigned used=0;
     for(unsigned i=0;i<data_.count;++i)if(visible_[i])used+=fogGateVertices(data_.gates[i],age_[i],false,right,{0,1,0},vertices_+used,cap-used);
-    const unsigned backing=used;
-    struct VeilDraw { unsigned first; float flow[4]; } veils[kMaxFogGates*5]{};unsigned veil_count=0;
+    backing_=used;veil_count_=0;
     for(unsigned i=0;i<data_.count;++i)if(visible_[i])for(unsigned layer=0;layer<5;++layer){
-        auto& draw=veils[veil_count];draw.first=used;
+        auto& draw=veils_[veil_count_];draw.first=used;
         const unsigned n=fogVeilVertices(data_.gates[i],*data_.profile(data_.gates[i].profile),age_[i],layer,vertices_+used,cap-used,draw.flow);
-        if(n){used+=n;++veil_count;}
+        if(n){used+=n;++veil_count_;}
     }
-    const unsigned smoke=used;
+    smoke_=used;
     for(unsigned i=0;i<data_.count;++i)if(visible_[i])used+=fogGateVertices(data_.gates[i],age_[i],true,right,up,vertices_+used,cap-used);
+    used_=used;
+    if(used)GSPGPU_FlushDataCache(vertices_,used*sizeof(SurfaceVertex));
+}
+void FogGateVisuals::draw(const FogGateFrame& frame,const Mat4& view,RenderStats* stats,int flow,int uv_scale,bool replay) {
+    if(!ready() || !data_.count)return;
+    if(!replay)build(frame,view);
+    const unsigned used=used_,backing=backing_,smoke=smoke_,veil_count=veil_count_;const VeilDraw* veils=veils_;
     if(!used)return;
-    GSPGPU_FlushDataCache(vertices_,used*sizeof(SurfaceVertex));
     auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,vertices_,sizeof(SurfaceVertex),3,0x210);
     auto draw=[&](unsigned first,unsigned count){if(!count)return;C3D_DrawArrays(GPU_TRIANGLES,first,count);
         if(stats){++stats->draw_calls;stats->vertices+=count;stats->triangles+=count/3;}};

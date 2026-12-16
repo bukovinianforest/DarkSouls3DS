@@ -79,6 +79,10 @@ public:
     // throw event submits one contact through the same queue/dedup identity.
     bool reservePair(int swing, int target);
     bool pairContact(int swing, int target, const Vec3& point);
+    // A reviewed two-hit paired action (TAE304 judges j then j+1) submits its second contact through
+    // the same reservation: clears the victim from the swing's hit set so pairContact accepts it once
+    // more. False (nothing changed) unless the swing is active and both sides still hold this pair.
+    bool rearmPairContact(int swing, int target);
     void releasePair(int swing, int target, bool attacker=true, bool victim=true);
     bool reserved(int id) const;
     // Body parts replace the upright capsule as what swings hit (a large character: one capsule per

@@ -56,5 +56,10 @@ inline u32 osGetMemRegionSize(int){return 0;}
 inline u64 osGetTime(){return runtime_hid_host::tick*1000/SYSCLOCK_ARM11;}
 
 // Host ownership model only: not the 3DS linear pool or a memory budget measurement.
-inline void* linearAlloc(size_t bytes){void* p=nullptr;return posix_memalign(&p,128,bytes)?nullptr:p;}
+// Out-of-memory injection (off by default): while fail_linear_from is non-zero, a linearAlloc of at
+// least that many bytes returns null and counts in linear_refusals.
+namespace runtime_host { inline size_t fail_linear_from=0; inline unsigned linear_refusals=0; }
+inline void* linearAlloc(size_t bytes){
+    if(runtime_host::fail_linear_from && bytes>=runtime_host::fail_linear_from){++runtime_host::linear_refusals;return nullptr;}
+    void* p=nullptr;return posix_memalign(&p,128,bytes)?nullptr:p;}
 inline void linearFree(void* pointer){std::free(pointer);}

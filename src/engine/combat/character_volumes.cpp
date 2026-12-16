@@ -171,8 +171,9 @@ uint32_t TaeAttackDriver::update(CombatWorld& cw, int attacker, const CharacterD
     BodyPart cur[kMaxClipEvents][4];
     uint32_t cur_n[kMaxClipEvents] = {};
     uint32_t tracked = 0, added = 0;
-    for (uint32_t k = 0; k < a.event_count; k++) {
-        const dsf::TaeEvent& e = c.events[a.first_event + k];
+    const dsf::TaeEvent* evs = characterClipEvents(c, uint32_t(clip));
+    for (uint32_t k = 0; evs && k < a.event_count; k++) {
+        const dsf::TaeEvent& e = evs[k];
         if (e.type != 1) continue;
         if (tracked == kMaxClipEvents) {
             if (!same) stats_.untracked_events++;  // once per clip start

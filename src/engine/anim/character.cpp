@@ -250,8 +250,10 @@ const dsf::CharAttack* findAttack(const CharacterData& c, uint32_t behavior_judg
 }
 
 bool rootMotionDelta(const CharacterData& c, uint32_t anim, float t0, float t1, Vec3* delta, float* yaw) {
-    if (!c.root_motion || anim >= c.anim_count || c.root_motion[anim].count < 2) return false;
-    const dsf::CharRootMotion& r = c.root_motion[anim];
+    uint32_t sample_count = 0;
+    const dsf::RootMotionSample* samples = characterClipRootSamples(c, anim, &sample_count);
+    if (!samples || sample_count < 2) return false;
+    const dsf::CharRootMotion r{0, sample_count};
     const float duration = c.anims[anim].duration;
     auto at = [&](float t, float out[4]) {
         float u = duration > 0 ? t / duration : 0.0f;
@@ -259,8 +261,8 @@ bool rootMotionDelta(const CharacterData& c, uint32_t anim, float t0, float t1, 
         uint32_t i = uint32_t(u);
         if (i > r.count - 2) i = r.count - 2;
         const float f = u - float(i);
-        const dsf::RootMotionSample& a = c.root_samples[r.first + i];
-        const dsf::RootMotionSample& b = c.root_samples[r.first + i + 1];
+        const dsf::RootMotionSample& a = samples[i];
+        const dsf::RootMotionSample& b = samples[i + 1];
         for (int k = 0; k < 3; k++) out[k] = a.t[k] + (b.t[k] - a.t[k]) * f;
         out[3] = a.yaw + (b.yaw - a.yaw) * f;
     };
@@ -528,7 +530,7 @@ LoadError SegmentedCharacterStream::begin(const char* path,void* (*allocate_keys
                                           const CharacterData* key_donor,bool compact_keys) {
     abort();
     allocate_keys_=allocate_keys;context_=context;donor_=key_donor;compact_keys_=compact_keys;release_scratch_=release_scratch;
-    borrowed_=saved_=scratch_size_=read_=next_=0;checked_=0;
+    borrowed_=saved_=scratch_size_=read_=next_=0;checked_=0;key_section_=scratch_request_=0;
     if(!path || !allocate_keys || !release_keys || !allocate_scratch || !release_scratch)return LoadError::BadReference;
     FILE* f=fopen(path,"rb");
     if(!f)return LoadError::FileNotFound;
@@ -548,19 +550,24 @@ LoadError SegmentedCharacterStream::begin(const char* path,void* (*allocate_keys
     KeyGap gap;bool keys=false;
     for(uint32_t i=0;i<h.section_count;++i)if(table[i].type==dsf::kSecCharKeys){gap.offset=table[i].offset;gap.size=table[i].size;keys=true;}
     const uint64_t table_end=sizeof(h)+uint64_t(h.section_count)*sizeof(dsf::SectionEntry);
-    if(!keys || !gap.size || gap.offset<table_end || uint64_t(gap.offset)+gap.size>h.meta_end || h.meta_end>size)
+    // An empty KEYS section only for a character without clips (a mesh-only weapon pack); checked below.
+    if(!keys || gap.offset<table_end || uint64_t(gap.offset)+gap.size>h.meta_end || h.meta_end>size)
         {abort();return LoadError::BadSectionTable;}
+    key_section_=gap.size;
     CharacterData c;
     c.data=static_cast<uint8_t*>(malloc(size-gap.size));
     if(!c.data){abort();return LoadError::OutOfMemory;}
     if((e=readAt(f,0,c.data,gap.offset))!=LoadError::None ||
        (e=readAt(f,gap.offset+gap.size,c.data+gap.offset,size-gap.offset-gap.size))!=LoadError::None ||
        (e=parseCharacterIn(c.data,size-gap.size,&c,&gap))!=LoadError::None){free(c.data);abort();return e;}
-    if(!c.anim_count || !c.info->track_count){free(c.data);abort();return LoadError::BadReference;}
+    if(!c.info->track_count || !c.anim_count!=!gap.size){free(c.data);abort();return LoadError::BadReference;}
     read_=size-gap.size;
     // As cloneSegmentedCharacter leaves it: the size of the file, keys included.
     c.size=size;c.release_clip_keys=release_keys;
     c_=c;
+    // No clips: no clip tables, no scratch; the first step checks meta_crc32 and completes.
+    if(!c_.anim_count){gap_offset_=gap.offset;gap_size_=0;meta_end_=h.meta_end;meta_crc32_=h.meta_crc32;
+        crc_=crc32(c_.data+sizeof(h),gap.offset-sizeof(h));return LoadError::None;}
     if(!allocateClipArrays(c_,key_donor,compact_keys,&compact_)){abort();return LoadError::OutOfMemory;}
     const uint32_t tracks=c_.info->track_count;
     uint64_t largest=0;
@@ -569,6 +576,7 @@ LoadError SegmentedCharacterStream::begin(const char* path,void* (*allocate_keys
         if(a.key_offset>gap.size || bytes>gap.size-a.key_offset){abort();return LoadError::BadReference;}
         largest=bytes>largest?bytes:largest;
     }
+    scratch_request_=uint32_t(largest);
     scratch_=static_cast<uint8_t*>(allocate_scratch(size_t(largest)));
     if(!scratch_){abort();return LoadError::OutOfMemory;}
     largest_=scratch_size_=uint32_t(largest);
@@ -616,7 +624,7 @@ LoadError SegmentedCharacterStream::step(uint32_t byte_budget,CharacterData* out
     if(!checkTo(gap_size_)){abort();return e;}
     crc_=crc32(c_.data+gap_offset_,meta_end_-gap_offset_-gap_size_,crc_);
     if(crc_!=meta_crc32_){abort();return LoadError::CrcMismatch;}
-    c_.keys=c_.clip_keys[0];*out=c_;c_=CharacterData();compact_=nullptr;
+    c_.keys=c_.anim_count?c_.clip_keys[0]:nullptr;*out=c_;c_=CharacterData();compact_=nullptr;
     abort(); // releases the scratch block and closes the file; the character is out's now
     *done=true;return LoadError::None;
 }
@@ -802,8 +810,9 @@ uint32_t activeEvents(const CharacterData& c, int anim, float time, const dsf::T
     const dsf::CharAnim& a = c.anims[anim];
     float t = (a.flags & dsf::kAnimLooping) && a.duration > 0 ? std::fmod(time, a.duration) : time;
     uint32_t n = 0;
-    for (uint32_t i = a.first_event; i < a.first_event + a.event_count && n < max; i++)
-        if (c.events[i].start <= t && t < c.events[i].end) out[n++] = &c.events[i];
+    const dsf::TaeEvent* evs = characterClipEvents(c, uint32_t(anim));
+    for (uint32_t i = 0; evs && i < a.event_count && n < max; i++)
+        if (evs[i].start <= t && t < evs[i].end) out[n++] = &evs[i];
     return n;
 }
 

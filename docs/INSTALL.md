@@ -59,5 +59,5 @@ A program from one build with resources from another may fail to load maps or cr
 
 `3ds/DarkSouls3DS/config.ini` on the SD card is read at start and replaces the settings built into
 the CIA completely (the CIA falls back to its built-in copy when the file is missing; the 3DSX needs
-the file). The shipped values are the production Old 3DS profile: 30 FPS target, 45 m draw
+the file). The shipped values are the production Old 3DS profile: 30 FPS target, 32 m draw
 distance, full enemy roster, diagnostic logs off.

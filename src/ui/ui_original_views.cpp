@@ -624,6 +624,47 @@ void quickSlots(const Ctx& c, int x0, int y, int step) {
     }
 }
 
+// The other slot of a hand, small, in a w x h box: its item, else the original empty-slot plate.
+// Drawn on the hand's swap button (HitKind::SwapHand), which a tap swaps in.
+void otherHandSlot(const Ctx& c, bool left, int x, int y, int w, int h) {
+    const EquipmentSnapshot& e = c.m.equipment;
+    const int first = left ? int(EquipSlot::LeftHand1) : int(EquipSlot::RightHand1);
+    const EquipSlotState& s = e.slots[first + ((left ? e.active_left : e.active_right) ? 0 : 1)];
+    if (!s.supported) return;
+    const int icon = slotIcon(c.skin, s, IconSize::List);
+    if (s.item.valid()) itemPicture(c, s.item, x, y, w, h, IconSize::List);
+    else if (icon >= 0) c.out.sprite(x, y, w, h, icon, kWhite);
+    else c.sprite(SkinSprite::SlotEmptyT, x, y, w, h);
+}
+
+// Classic keeps the hand frames on the upper screen, so its dashboard gets one swap button per hand
+// (left hand on the left, as in the original cluster): the hand's frame with the active item, the
+// slot ("Right 1"), the item's name, and the other slot small at the right.
+void handButtons(const Ctx& c, int y) {
+    const EquipmentSnapshot& e = c.m.equipment;
+    constexpr int kW = 148, kH = 36;
+    for (int hand = 0; hand < 2; ++hand) {
+        const bool left = hand == 0;
+        const int x = 8 + hand * 156;
+        const unsigned active = (left ? e.active_left : e.active_right) ? 1 : 0;
+        const EquipSlotState& s = e.slots[(left ? int(EquipSlot::LeftHand1) : int(EquipSlot::RightHand1)) + int(active)];
+        c.sprite(left ? SkinSprite::SlotFrameLT : SkinSprite::SlotFrameRT, x, y, 28, 35);
+        const int icon = slotIcon(c.skin, s, IconSize::Top);
+        if (s.item.valid()) itemPicture(c, s.item, x + 1, y + 2, 26, 29, IconSize::Top);
+        else if (icon >= 0) c.out.sprite(x + 1, y + 2, 26, 29, icon, kWhite);
+        else c.sprite(SkinSprite::SlotEmptyT, x + 2, y + 4, 24, 25);
+        Line slot;
+        slot.add(left ? "Left " : "Right ").num(active + 1);
+        c.out.skinText(c.skin, SkinFont::Small, x + 32, y + 3, slot.c_str(), c.dim, kW - 58);
+        Line name;
+        if (s.item.valid()) name.item(c.m.catalog, s.item);
+        else name.add(s.label[0] ? s.label : "Empty");
+        c.out.skinText(c.skin, SkinFont::Small, x + 32, y + 19, name.c_str(), c.text, kW - 58);
+        otherHandSlot(c, left, x + kW - 22, y + 7, 20, 22);
+        c.out.hit(x, y, kW, kH, HitKind::SwapHand, left ? 1 : 0);
+    }
+}
+
 void dashboard(const Ctx& c) {
     const UiModel& m = c.m;
     const PlayerStatusSnapshot& s = m.status;
@@ -639,6 +680,9 @@ void dashboard(const Ctx& c) {
             const int hx=12+int(hand)*66;
             c.sprite(hand?SkinSprite::SlotFrameRC:SkinSprite::SlotFrameLC,hx,34,54,66);
             if(m.equipment.slots[slot].item.valid())itemPicture(c,m.equipment.slots[slot].item,hx+4,40,46,52,IconSize::Cluster);
+            // The frame is the hand's swap button; the other slot sits small in its corner.
+            otherHandSlot(c,!hand,hx+34,78,18,20);
+            c.out.hit(hx,34,54,66,HitKind::SwapHand,uint16_t(hand?0:1));
         }
         const ItemRef active=m.equipment.quick[m.equipment.active_quick];
         const int x = 164;
@@ -667,6 +711,7 @@ void dashboard(const Ctx& c) {
                                    c.dim);
         }
         c.sprite(SkinSprite::MenuListLine, kListX, 112, kListW, 6);
+        handButtons(c, 119);
     }
     if(m.hud_layout==HudLayout::Adapted) {
         const HudState::EnemyHealth* target=nullptr;

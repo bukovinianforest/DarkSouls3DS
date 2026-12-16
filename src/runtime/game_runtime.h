@@ -12,7 +12,6 @@
 #include "map_module.h"
 namespace ds::gameplay {class CinematicVideo;}
 namespace ds::runtime {
-struct RenderLabState;
 struct CinematicVideoPlayer;  // cinematic_video_player.h
 // Per-frame working record shared by the runtime stages and map module hooks.
 struct RuntimeFrame {
@@ -80,17 +79,6 @@ private:
     friend class MapModule; // its protected accessors are the map module services
     using Frame = RuntimeFrame;
     bool pollInput(Frame& frame_state);
-    bool initializeRenderLab();
-    void warnRenderMaterials();
-    void pollRenderLab(Frame& frame_state);
-    void prepareRenderLabCamera(Frame& frame_state);
-    void captureRenderLab();
-    void drawRenderLab(Frame& frame_state);
-    void finishRenderLabFrame();
-    void shutdownRenderLab();
-    bool renderLabOpen()const;
-    bool renderLabFrozen()const;
-    RenderLabState* renderlab_=nullptr;
     // dev_prerender (Azahar only): the cutscene clock steps 1/30 s once the shown frame has
     // settled, and render() writes that frame (the previously presented buffer) to the SD card.
     struct Prerender {
@@ -130,6 +118,12 @@ private:
     void filterIsland(DrawList* list) const;
     bool islandHolds(const Vec3& point) const;
     void updateCombat(Frame& frame_state);
+    // After gameplay: the active hands' pack requests and one step of a pending pack load
+    // (kWeaponPackStepBytes of keys). commitWeaponPacks: at the frame boundary of the deferred
+    // texture import (render, before beginFrame), the view rebuild and the release of dropped packs.
+    static constexpr uint32_t kWeaponPackStepBytes=ActorResidency::kWakeReadBudget;
+    void streamWeaponPacks();
+    void commitWeaponPacks();
     // After updateActorResidency: the map module poses object units placed in it; with `budget`
     // (gameplay updates, after preloadMap) the geometry budget follows the object units' claim.
     void afterActorResidency(bool budget);
@@ -141,6 +135,8 @@ private:
     void render(Frame& frame_state);
     void renderEye(Frame& frame_state,bool draw_local_player,bool primary);
     void finishFrame(Frame& frame_state);
+    // PicaScale: feeds the finished frame to dynamic resolution, fills the CSV columns, logs periodically.
+    void observePicaScale(FrameSample& fs);
     bool prepareSession();
     bool loadScene();
     void initializeActors();
@@ -280,12 +276,16 @@ private:
     BombUse bomb_use{};
     BowUse bow_use{};
     bool player_equipment_masks{};
+    // The weaponPackRefusalMessage ("Weapon not ready", "Not enough memory") posted for the current pack
+    // refusal, null when none: posted again only when the refusal's message changes.
+    const char* weapon_refusal_message{};
     Vec3 last_safe_soul_position{};
     bool recovery_hint{};
     ThirdPersonCamera follow{};
     ds::visuals::LocalPlayerVisibility local_player_visibility;
     AnimationState player_animation{};
     CombatChords combat_chords{};
+    LeftHandChord left_chord{};  // L's left attack waiting for Y (parry) with a parry-capable left weapon
     bool configurePlayerHands();
     bool startPlayerHandSwitch();
     void advancePlayerHands(float dt,uint32_t previous_clip,float previous_time,bool source_cancel);
@@ -303,6 +303,9 @@ private:
     // Burg: the bytes of object residency units the gameplay budget leaves out at the moment
     // (residencyGeometryClaim, applied by afterActorResidency); 0 far from them and on other maps.
     uint32_t residency_claim_{};
+    // The parts of the claim and the credit afterActorResidency logged last (the weapon pack part is logged
+    // in 64 KiB steps while a pack streams).
+    uint32_t claim_logged_others_{UINT32_MAX}, claim_logged_weapons_{}, claim_logged_credit_{UINT32_MAX};
     // The linear-memory part of Burg's gameplay budget (preloadMap); UINT32_MAX elsewhere.
     uint32_t gameplay_linear_budget_{UINT32_MAX};
     // Burg, while the Bell Gargoyle arena is sealed: the linear bytes of sleeping residency units the

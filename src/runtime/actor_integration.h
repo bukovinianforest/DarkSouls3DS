@@ -1,6 +1,7 @@
 #pragma once
 #include "actor_state.h"
 #include "runtime_diagnostics.h"
+#include <cstring>
 namespace ds::runtime {
 using ds::app::DeferredLog;
 const char* collisionPartName(const void* ctx, uint32_t i);
@@ -85,10 +86,113 @@ LockTargetState lockState(const Actors* A, int i);
 uint32_t lockIdentity(const Actors* A, int i);
 bool syncNpcVariant(Actors*,EnemyAiRuntime&);
 int playerWeaponBlade(const CharacterData& c,uint32_t weapon);
+// The player character as its clips, TAE windows and hit volumes are read: the weapon pack view over
+// the c0000 player model once it is built, else the model itself (another avatar, or before the first
+// commit). The view's tables change at commitPlayerWeaponPacks: never keep a reference, a clip index
+// or a hit volume index across it. Requires player_model >= 0.
+inline const CharacterData& playerView(const Actors* A) {
+    const CharacterData& base=A->models[A->player_model].data;
+    const CharacterData& view=A->weapon_packs.view();
+    return A->weapon_packs_active && view.anim_count && view.info==base.info ? view : base;
+}
+// The class pack of an item (maps/<map>/chars/c0000/wp_aNN.dsa): a weapon's motion group, which holds
+// its clips (and its mesh when it is not baked into c0000); 48 for a shield not baked into c0000, whose
+// mesh-only pack holds no clips (shield clips stay in c0000); 0 for no item, a baked shield, the bow
+// (a44) or an unsupported item.
+uint8_t weaponPackGroup(uint32_t item);
+// Requests the packs of the active right and left hand from weapon_packs (unchanged hands: no-op).
+void requestPlayerWeaponPacks(Actors* A,const ProgressionState& progression);
+// Null when a player attack with `weapon` may start as far as its class pack goes; else the refusal
+// reason: "weapon-pack-memory" (the pack's load failed out of memory and waits for, or runs, its
+// retry: WeaponPackResidency::outOfMemory), "weapon-pack-loading" (the pack is not in the view yet, or
+// failed otherwise), "weapon-pack-clips" (the committed pack lacks a required class clip) or
+// "weapon-pack-item" (the committed pack does not declare the weapon's mesh bit or blade,
+// packWeaponPresent).
+const char* playerWeaponRefusal(const Actors* A,uint32_t weapon);
+// True for every playerWeaponRefusal reason: the input paths (attack, left attack, parry, critical)
+// post weaponPackRefusalMessage once per refusal and log it once.
+inline bool weaponPackRefusal(const char* reason) {
+    return reason && (!std::strcmp(reason,"weapon-pack-loading") || !std::strcmp(reason,"weapon-pack-clips") ||
+                      !std::strcmp(reason,"weapon-pack-item") || !std::strcmp(reason,"weapon-pack-memory"));
+}
+// The UI message of a weaponPackRefusal reason: "Not enough memory" for "weapon-pack-memory", else
+// "Weapon not ready".
+inline const char* weaponPackRefusalMessage(const char* reason) {
+    return reason && !std::strcmp(reason,"weapon-pack-memory")?"Not enough memory":"Weapon not ready";
+}
+// Burg's geometry budget and the player's weapon packs (preloadMap, afterActorResidency). The linear key
+// bytes the packs hold at the map load count as the budget's own (weaponPackLinearHeld); the claim takes
+// them out again, with what out-of-memory loads still need (WeaponPackResidency::outOfMemoryNeed). While
+// the residency changes (WeaponPackResidency::busy: a class swap releases the old pack, then streams the
+// new one or waits for its retry) the claim never drops below its value before the change, so the bytes
+// the old pack frees stay out of the geometry budget for the new one, and the claim moves only when the
+// new pack needs more. Once nothing changes the claim is what the packs hold (it may then drop, and the
+// streamer gets the difference). Updates weapon_pack_settled_claim. Both 0 without packs.
+inline uint32_t weaponPackLinearHeld(const Actors* A) {
+    const size_t held=A->weapon_packs_active?A->weapon_pack_key_budget.linear_bytes:0;
+    return held<UINT32_MAX?uint32_t(held):UINT32_MAX;
+}
+inline uint32_t weaponPackGeometryClaim(Actors* A) {
+    if(!A->weapon_packs_active){A->weapon_pack_settled_claim=0;return 0;}
+    const uint64_t live=uint64_t(weaponPackLinearHeld(A))+A->weapon_packs.outOfMemoryNeed();
+    const uint32_t now=live<UINT32_MAX?uint32_t(live):UINT32_MAX;
+    if(!A->weapon_packs.busy()){A->weapon_pack_settled_claim=now;return now;}
+    return now>A->weapon_pack_settled_claim?now:A->weapon_pack_settled_claim;
+}
+// Frame boundary: commits weapon_packs over the player model. When the view changed it re-resolves
+// every cached player clip and hit volume index by clip id (pose, sound scan, guard layer, swing,
+// critical pair), ends an action whose clip left the view (the player returns to idle; a released
+// clip is never sampled), checks the required clips of each newly ready class and logs the memory.
+// True when the view changed.
+bool commitPlayerWeaponPacks(Actors* A,CharacterController* player);
+// One line: requests, readiness and memory of the packs and of the composite view.
+void logPlayerWeaponPacks(const Actors* A,const char* stage);
+// The required clips of the ready classes of the active hands (player_loadout) in the view: a class
+// whose pack lacks one is refused (playerWeaponRefusal "weapon-pack-clips") and logged.
+void checkPlayerWeaponClasses(Actors* A);
+// Baked items (Equipment.pack_bit == kNoPackBit): c's materials hold the item's c0000 display bit and,
+// for a melee weapon, c (the player view) holds its blade hit volume. False for a pack item.
 bool playerEquipmentPresent(const CharacterData& c,uint32_t item,bool left);
+// Any item in `left` or the right hand. Baked items: the rule above on playerView. Pack items: the pack
+// of Equipment.pack_group is not failed (a load that failed out of memory counts as loading: it is
+// retried) and, once it is in the view, declares the item (packWeaponPresent); while it is still
+// loading the item may be equipped and its attacks are refused ("weapon-pack-loading", or
+// "weapon-pack-memory") until it is ready.
+bool playerEquipmentPresent(const Actors* A,uint32_t item,bool left);
+// The pack item `item` is drawable and usable: `pack` has a material with its pack bit and, for a
+// melee weapon, both the pack and the view (whose hit volumes the attack sweeps read) hold its blade.
+bool packWeaponPresent(const CharacterData& pack,const CharacterData& view,uint32_t item);
+// Frame boundary, after commitPlayerWeaponPacks: detaches the GPU copy of every pack that left the view
+// or no longer holds the mesh of an equipped item (packDisplayMask 0) or whose wanted parts changed,
+// and uploads the equipped parts of each pack item (`right` weapon, `left` shield) once it is in the
+// view (once, not per frame; logged with a reason). The vertices are read from the pack file the pack
+// was loaded from (same header and size, else the upload fails and is not retried for those parts;
+// the weapon stays usable). A baked weapon of a pack group uploads nothing.
+void syncPlayerWeaponPackGpu(Actors* A,Renderer* r,uint32_t right,uint32_t left);
+// The material parts of one pack that the equipped items draw (characterPartVisible mask).
+struct PackMeshWant {uint8_t group;CharacterDisplayMask parts;};
+// The same for explicit wants (count <= kMaxPacks; tests, and the item overload above).
+void syncPlayerWeaponPackGpu(Actors* A,Renderer* r,const PackMeshWant* wants,uint32_t count);
+// After beginFrame: frees the copies detached before it. all (map unload, after the GPU is idle): also
+// the copies in use.
+void releasePlayerWeaponPackGpu(Actors* A,Renderer* r,bool all);
+// The pack draws of the player for the right weapon and left item (0 when the left hand is hidden):
+// one per resident pack copy with a non-zero packDisplayMask, none for baked items, plus one
+// left_hand draw (leftWeaponPackMask; A->player_left_skin) for a pack weapon held in the left hand.
+struct PlayerPackDraw {const CharacterGpu* gpu;uint8_t group;CharacterDisplayMask mask;bool left_hand=false;};
+uint32_t playerWeaponPackDraws(const Actors* A,uint32_t right,uint32_t left,PlayerPackDraw* out,uint32_t capacity);
+// player_left_skin = player_skin with R_Weapon on L_Weapon (leftHandFrame); false without the frame.
+bool updatePlayerLeftSkin(Actors* A);
+// The mask of a second c0000 draw (player_left_skin) showing a baked right-hand weapon held in the
+// left hand; 0 when `left` is not one or the model has always-drawn (part 0) materials.
+// Logs once per item when it refuses an equipped baked left weapon.
+CharacterDisplayMask playerLeftWeaponMask(Actors* A,uint32_t left);
 int bindPlayerEvades(Actors* A,CharacterController& player,const SourceActionInputs& inputs,unsigned weight_class);
 void bindPlayerReactionWindows(Actors* A,CharacterController& player,const SourceActionInputs& inputs,uint32_t shield);
 bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, bool heavy, float yaw,uint32_t shield=0,const CharacterStats& stats={},uint32_t context=0);
+// The left weapon's attack (Command::LeftLight). Refusals in A->player_admission: a weapon pack
+// reason (weaponPackRefusal), "left-hand-unsupported" (no source row; logged once per equip), others.
+bool startPlayerLeftAttack(Actors* A,CharacterController* player,uint32_t left,uint32_t right,float yaw,const CharacterStats& stats={});
 bool updatePlayerAttack(Actors* A, const CharacterController& player);
 // Launches the TAE2 bullet that updatePlayerAttack captured this frame (Drake Sword R2).
 void emitPlayerBullet(Actors* A,const CharacterController& player,const CollisionQuery& collision);

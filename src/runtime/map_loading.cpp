@@ -78,6 +78,8 @@ bool GameRuntime::loadScene() {
     }
     logf("render fast submit: requested=%d active=%d (0 off, 1 on, 2 on with citro3d comparison)%s", cfg.fast_submit,
          renderer.setFastSubmit(cfg.fast_submit), cfg.submit_split > 0 ? ", split opaque passes not compared" : "");
+    renderer.setStereoOverlap(cfg.stereo_overlap);
+    logf("render stereo overlap: %u (right eye submitted while the GPU draws the left eye)",unsigned(cfg.stereo_overlap));
     render_diagnostics=renderer.setDiagnostics(cfg.render_debug);
     logf("renderer diagnostics: compiled=%u mode=%u no_cull=%u no_fog=%u no_lightmap=%u",
          unsigned(render_diagnostics),unsigned(cfg.render_debug.mode),unsigned(cfg.render_debug.no_cull),

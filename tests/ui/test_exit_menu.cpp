@@ -39,11 +39,64 @@ static void checkMenu(const UiSkin* skin,HudLayout layout){
     ui.shutdown();CHECK(ui.initialize(config));CHECK(tap(ui,HitKind::OpenMenu,3));CHECK(tap(ui,HitKind::QuitGame));
     CHECK(tap(ui,HitKind::QuitChoice,1));CHECK(ui.consumeAction().type==UIActionType::QuitGame);CHECK(ui.consumeAction().type==UIActionType::None);
 }
+static UIAction next(DualScreenUI& ui){return ui.consumeAction();}
+// System page graphics options: rows, left/right, A, touch, greyed resolution, unchanged quit flow.
+static void checkGraphics(const UiSkin* skin,HudLayout layout){
+    DualScreenUI ui;UiConfig config;config.skin=skin;config.hud_layout=layout;CHECK(ui.initialize(config));
+    const auto allocated=ui.stats().allocated_bytes;
+    GraphicsSnapshot g;g.supported=true;g.upscaler=kUpscalerOff;g.resolution=kResolution80;ui.setGraphics(g);
+    CHECK(tap(ui,HitKind::OpenMenu,3));CHECK(ui.screen()==UiScreen::System&&ui.model().system_cursor==kSystemUpscaler);
+    const auto& list=ui.lowerScreen();
+    unsigned rows=0;
+    for(unsigned i=0;i<list.hitCount();++i){const auto& a=list.hitAt(i);CHECK(a.x>=0&&a.y>=0&&a.x+a.w<=320&&a.y+a.h<=240);
+        if(a.kind!=HitKind::SystemRow&&a.kind!=HitKind::OptionPrev&&a.kind!=HitKind::OptionNext&&a.kind!=HitKind::QuitGame)continue;
+        ++rows;CHECK(a.y>=34);  // below the header and its tabs
+        for(unsigned j=i+1;j<list.hitCount();++j){const auto& b=list.hitAt(j);
+            if(b.kind!=HitKind::SystemRow&&b.kind!=HitKind::OptionPrev&&b.kind!=HitKind::OptionNext&&b.kind!=HitKind::QuitGame)continue;
+            CHECK(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}
+    }
+    CHECK(rows==7);  // 2 option rows x (label, prev, next) + Quit Game
+    key(ui,kUiRight);auto a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerNearest);
+    key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerSharpen);  // wraps
+    key(ui,kUiConfirm);a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerNearest);
+    CHECK(!ui.model().quit_confirm&&ui.model().graphics.upscaler==kUpscalerOff);  // the UI waits for the runtime
+    key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemResolution);
+    key(ui,kUiRight);CHECK(next(ui).type==UIActionType::None);  // greyed while the upscaler is off
+    const uint32_t rev=ui.lowerRevision();ui.setGraphics(g);CHECK(ui.lowerRevision()==rev);  // no change, no rebuild
+    g.upscaler=kUpscalerBilinear;g.world_width=320;g.world_height=192;ui.setGraphics(g);CHECK(ui.lowerRevision()!=rev);
+    key(ui,kUiRight);a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution70);
+    key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution90);
+    g.resolution=kResolutionDynamic;ui.setGraphics(g);
+    key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution50);  // wraps
+    key(ui,kUiDown);key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemQuit);
+    key(ui,kUiRight);CHECK(next(ui).type==UIActionType::None);
+    key(ui,kUiConfirm);CHECK(ui.model().quit_confirm&&!ui.model().quit_yes);
+    key(ui,kUiBack);CHECK(!ui.model().quit_confirm&&ui.menuOpen());
+    key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);CHECK(ui.model().system_cursor==kSystemUpscaler);
+    // Touch: a value half changes it and selects the row; the label only selects; Quit keeps its modal.
+    CHECK(tap(ui,HitKind::OptionNext,kSystemResolution));CHECK(ui.model().system_cursor==kSystemResolution);
+    a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution90);
+    CHECK(tap(ui,HitKind::OptionPrev,kSystemUpscaler));a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerNearest);
+    CHECK(tap(ui,HitKind::SystemRow,kSystemResolution));CHECK(ui.model().system_cursor==kSystemResolution&&next(ui).type==UIActionType::None);
+    CHECK(tap(ui,HitKind::QuitGame));CHECK(ui.model().quit_confirm&&ui.model().system_cursor==kSystemQuit);
+    CHECK(!tap(ui,HitKind::OptionNext,kSystemUpscaler));  // the modal hides the rows
+    CHECK(tap(ui,HitKind::QuitChoice,0));CHECK(!ui.model().quit_confirm&&next(ui).type==UIActionType::None);
+    // Unavailable (no VRAM): the resolution row is greyed and the help line says why.
+    g.unavailable=true;ui.setGraphics(g);ui.openMenu(UiScreen::Status);ui.openMenu(UiScreen::System);
+    key(ui,kUiDown);key(ui,kUiRight);CHECK(next(ui).type==UIActionType::SetResolution);  // runtime decides; UI still asks
+    // Unsupported graphics: back to the single Quit Game button and its old A flow.
+    g=GraphicsSnapshot();ui.setGraphics(g);CHECK(ui.model().system_cursor==kSystemQuit);
+    key(ui,kUiConfirm);CHECK(ui.model().quit_confirm);key(ui,kUiBack);
+    CHECK(ui.stats().allocated_bytes==allocated);CHECK(!ui.lowerScreen().overflowed());
+    ui.closeMenu();
+}
 int main(int argc,char** argv){
     checkMenu(nullptr,HudLayout::Adapted);
+    checkGraphics(nullptr,HudLayout::Adapted);
     if(argc!=2){std::fprintf(stderr,"usage: exit_menu_tests <ui_original.dsu>\n");return 2;}
     UiSkin skin;CHECK(skin.loadFile(argv[1])==SkinError::None);
-    if(skin.valid()){checkMenu(&skin,HudLayout::Adapted);checkMenu(&skin,HudLayout::Classic);}
-    std::printf("Exit submenu: generic + original adapted/classic, cancel/confirm/modal/one-shot: %d failures\n",failures);
+    if(skin.valid()){checkMenu(&skin,HudLayout::Adapted);checkMenu(&skin,HudLayout::Classic);
+        checkGraphics(&skin,HudLayout::Adapted);checkGraphics(&skin,HudLayout::Classic);}
+    std::printf("System submenu: exit + graphics options, generic + original adapted/classic: %d failures\n",failures);
     return failures?1:0;
 }

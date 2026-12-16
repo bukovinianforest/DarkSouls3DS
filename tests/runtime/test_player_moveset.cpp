@@ -82,5 +82,68 @@ int main(){
         CHECK(contact_on_second?driver.complete() && !driver.failed():driver.failed() && !driver.complete());
         CHECK(requests==(contact_on_second?2u:3u));
     }
+    // Task 9: left-hand weapon bindings (KB gameplay_semantics 66). Port buttons: L = guard button
+    // (L1), L+Y = parry button (L2). The left item's enableGuard/enableParry decide guard, parry or
+    // left attack; a shield changes nothing; two-handing never attacks with the left hand.
+    {
+        const LeftHandRules dagger=leftHandRules(100000),shield=leftHandRules(1452000),sword=leftHandRules(202000);
+        const LeftHandRules knife=leftHandRules(103000),scimitar=leftHandRules(400000);
+        CHECK(dagger.weapon && !dagger.guard && dagger.parry);                // leftDaggerAttacks
+        CHECK(knife.weapon && knife.parry && scimitar.weapon && scimitar.parry);
+        CHECK(sword.weapon && sword.guard && !sword.parry);
+        CHECK(!shield.weapon);
+        CHECK(!leftHandRules(0).weapon && !leftHandRules(1200000).weapon);    // empty hand, bow
+        // leftDaggerAttacks: L press attacks, L+Y parries.
+        CHECK(leftHandCommand(C::None,true,dagger,false)==C::LeftLight);
+        CHECK(leftHandCommand(C::Parry,true,dagger,false)==C::Parry);         // L and Y in one frame: parry only
+        CHECK(leftHandCommand(C::None,false,dagger,false)==C::None);
+        // leftShieldStillGuards: L guards (no command), L+Y parries, exactly as before.
+        CHECK(leftHandCommand(C::None,true,shield,false)==C::None);
+        CHECK(leftHandCommand(C::Parry,true,shield,false)==C::Parry);
+        CHECK(leftHandCommand(C::WeaponSwitch,false,shield,false)==C::WeaponSwitch);
+        // A left sword guards with L and attacks with the parry button.
+        CHECK(leftHandCommand(C::None,true,sword,false)==C::None);
+        CHECK(leftHandCommand(C::Parry,true,sword,false)==C::LeftLight);
+        // twoHandIgnoresLeftAttack: no left attack while two-handing (the parry is refused downstream).
+        CHECK(leftHandCommand(C::None,true,dagger,true)==C::None);
+        CHECK(leftHandCommand(C::Parry,true,sword,true)==C::Parry);
+        // Left clip: 5000 + the RIGHT weapon's wepmotionOneHandId (KB gameplay_semantics 65).
+        CHECK(leftAttackClip(100000,202000)==205000 && leftAttackClip(202000,400000)==235000);
+        CHECK(leftAttackClip(400000,103000)==285000 && leftAttackClip(100000,0)==205000);
+        CHECK(leftAttackClip(1452000,202000)==0 && leftAttackClip(0,202000)==0);
+        // The left row: the left weapon's own BehaviorParam/AtkParam, one-handed only, never a right clip.
+        const auto left=equippedKnightAttack(100000,205000,stats);
+        CHECK(left.supported && left.stamina==14 && left.behavior==102000400);
+        CHECK(!equippedKnightAttack(100000,205000,stats,true).supported);
+        CHECK(equippedKnightAttackClip(100000,false,205000,true)==203000);   // a left swing never chains R1
+        CHECK(equippedKnightAttack(202000,233000,stats).supported && equippedKnightAttack(202000,233000,stats).stamina==20);
+    }
+    // Fix round 1: L+Y is the port's L2. A parry-capable left weapon's L attack waits for Y.
+    {
+        const LeftHandRules dagger=leftHandRules(100000),shield=leftHandRules(1452000),sword=leftHandRules(202000);
+        const float dt=1.f/30;
+        // leftParryWithLThenY: L, then Y two frames later: one Parry, never a LeftLight.
+        LeftHandChord w;unsigned lights=0,parries=0;
+        auto run=[&](C decoded,bool down,bool held){const C c=w.update(decoded,down,held,dt,dagger,false);lights+=c==C::LeftLight;parries+=c==C::Parry;};
+        run(C::None,true,true);run(C::None,false,true);run(C::Parry,false,true);run(C::None,false,true);run(C::None,false,false);
+        CHECK(lights==0 && parries==1 && !w.pending());
+        // leftAttackAfterChordWindow: L held alone: exactly one LeftLight once the window ends.
+        w.reset();lights=parries=0;unsigned first=0;
+        for(unsigned f=0;f<12;++f){run(C::None,f==0,true);if(lights && !first)first=f;}
+        CHECK(lights==1 && parries==0 && first>=3 && first*dt>=LeftHandChord::kWindow-1e-6f);
+        // L released inside the window: the attack at once.
+        w.reset();lights=0;run(C::None,true,true);run(C::None,false,false);CHECK(lights==1);
+        // Same frame L+Y: Parry.
+        w.reset();CHECK(w.update(C::Parry,true,true,dt,dagger,false)==C::Parry && !w.pending());
+        // leftShieldGuardImmediate: a shield never waits (L guards at once), L+Y parries.
+        w.reset();CHECK(w.update(C::None,true,true,dt,shield,false)==C::None && !w.pending());
+        CHECK(w.update(C::Parry,false,true,dt,shield,false)==C::Parry);
+        // A guard-capable left sword: L guards, L+Y attacks at once; two-handing never waits.
+        w.reset();CHECK(w.update(C::None,true,true,dt,sword,false)==C::None && !w.pending());
+        CHECK(w.update(C::Parry,false,true,dt,sword,false)==C::LeftLight);
+        w.reset();CHECK(w.update(C::None,true,true,dt,dagger,true)==C::None && !w.pending());
+        // Y first (no L): Heavy stays Heavy.
+        w.reset();CHECK(w.update(C::None,false,false,dt,dagger,false)==C::None);
+    }
     std::printf("player moveset: %d checks, %d failures\n",checks,failed);return failed?1:0;
 }

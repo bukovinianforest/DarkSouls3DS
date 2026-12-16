@@ -93,7 +93,6 @@ bool GameRuntime::initialize() {
     }
     if (!initializeSessionDiagnostics()) return false;
     if(!initializeLighting())return false;
-    if(!initializeRenderLab())return false;
     logLinearPhase(LinearPhase::Admission,cfg.map,true);
     initialized_ = true;
     return true;
@@ -140,6 +139,7 @@ void GameRuntime::run(MapManager& maps) {
         if(maps.pending())break; // committed transport owns the remainder of this frame
         prepareView(f);
         if(!crow_frame)updateCombat(f);
+        streamWeaponPacks();
         updateAudio(f);
         if(!crow_frame)updateUi(f);
         render(f);

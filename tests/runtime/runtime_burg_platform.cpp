@@ -3,12 +3,22 @@
 #include "runtime/game_runtime.h"
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <unordered_map>
+#include <vector>
 namespace host_graphics {static std::unordered_map<void*,uint32_t> blobs;static size_t live=0,peak=0;size_t liveBytes(){return live;}size_t peakBytes(){return peak;}}
 namespace { [[noreturn]] void unexpected(const char* name){std::fprintf(stderr,"unexpected host service: %s\n",name);std::abort();} }
 // A fixture that drives a source cinematic opts in: its fade frames and streaming preloads become no-ops
 // (CPU only: no geometry is reloaded). Every other fixture keeps them as unexpected services.
 namespace runtime_host { bool allow_cinematic_frames = false; }
+// Character uploads that hold a CharacterData (live: not yet freed), for the GPU lifetime tests.
+namespace runtime_host { int character_gpu_live = 0; int character_gpu_uploads = 0; }
+// The CPU vertex bytes of the last character upload (copied at the call: the caller may free them after).
+namespace runtime_host { std::vector<uint8_t> last_character_vdat; }
+// Vertex blocks from allocCharacterVertices: live ones, and the last one an upload adopted.
+namespace runtime_host { int character_vertices_live = 0; const uint8_t* last_adopted_vertices = nullptr; }
+// A model name whose character upload fails as out of GPU memory (null: none fails).
+namespace runtime_host { const char* fail_character_upload = nullptr; }
 namespace ds::app {
 // Normalized HOST HID edges; no emulated physical input-device service.
 DeviceInput InputDevices::scan(){return {hidKeysHeld(),hidKeysDown(),hidKeysUp(),{},false};}
@@ -70,8 +80,25 @@ void Renderer::unbindScene(){}
 bool Renderer::setDiagnostics(const RenderDebugSettings&){return false;}
 bool Renderer::setSubmitSplit(uint32_t draws){return !draws;} // no GX queue on the host
 int Renderer::setFastSubmit(int){return 0;} // no citro3d command buffer on the host
-bool Renderer::loadCharacter(const CharacterData& data,const char*,CharacterGpu* gpu,const CharacterGpu*,const char*){*gpu={};gpu->data=&data;return true;}
-void Renderer::freeCharacter(CharacterGpu* gpu){*gpu={};}
+// As beginCharacterUpload: no upload without CPU vertices (released upload data).
+bool Renderer::loadCharacter(const CharacterData& data,const char* dir,CharacterGpu* gpu,const CharacterGpu*,const char*){*gpu={};
+    if(!data.vdat || !data.vdat_size)return false;
+    if(const char* fail=::runtime_host::fail_character_upload) {
+        const size_t n=std::strlen(dir),f=std::strlen(fail);
+        if(n>=f+1 && dir[n-f-1]=='/' && !std::strcmp(dir+n-f,fail))return false;
+    }
+    gpu->data=&data;
+    ::runtime_host::last_character_vdat.assign(data.vdat,data.vdat+data.vdat_size);++::runtime_host::character_gpu_live;++::runtime_host::character_gpu_uploads;return true;}
+uint8_t* Renderer::allocCharacterVertices(uint32_t bytes){
+    auto* p=static_cast<uint8_t*>(std::aligned_alloc(16,(size_t(bytes)+15)&~size_t(15)));
+    if(p)++::runtime_host::character_vertices_live;
+    return p;}
+void Renderer::freeCharacterVertices(uint8_t* vertices){if(vertices)--::runtime_host::character_vertices_live;std::free(vertices);}
+bool Renderer::loadCharacterAdopting(const CharacterData& data,const char* dir,CharacterGpu* gpu){
+    uint8_t* vertices=const_cast<uint8_t*>(data.vdat);
+    if(!loadCharacter(data,dir,gpu)){freeCharacterVertices(vertices);return false;}
+    gpu->vdat=vertices;::runtime_host::last_adopted_vertices=vertices;return true;}
+void Renderer::freeCharacter(CharacterGpu* gpu){if(gpu->data)--::runtime_host::character_gpu_live;freeCharacterVertices(gpu->vdat);*gpu={};}
 void Renderer::waitIdle(){}
 bool Renderer::setWorldLighting(const LightingSystem*){return true;}
 void Renderer::setFogOverride(const FogOverride*,const FogOverride*){}

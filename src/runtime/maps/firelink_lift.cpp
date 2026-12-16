@@ -346,8 +346,9 @@ void FirelinkModule::flushLiftSounds(GameRuntime& rt) {
     if (clip < 0 || !a.world.getTransform(L.object, &t)) return;
     const Mat34 world = transformMatrix(t);
     const auto& anim = data->anims[clip];
-    for (uint32_t k = 0; k < anim.event_count; ++k) {
-        const auto& e = data->events[anim.first_event + k];
+    const dsf::TaeEvent* events = characterClipEvents(*data, uint32_t(clip));
+    for (uint32_t k = 0; events && k < anim.event_count; ++k) {
+        const auto& e = events[k];
         if (e.type != 129) continue;
         const bool inside = L.sound_from_start ? e.start >= L.sound_from && e.start <= L.sound_to
                                                : e.start > L.sound_from && e.start <= L.sound_to;

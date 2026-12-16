@@ -254,6 +254,14 @@ def test_shipped_contract_is_well_formed() -> None:
     assert all(not p.startswith("/") and ".." not in p for p in contract["required"])
 
 
+def test_contract_requires_weapon_packs_in_every_map() -> None:
+    # Stage 1 of the weapon classes: the class clips live only in wp_aNN.dsa next to c0000.
+    contract = json.loads(asset_pipeline.CONTRACT.read_text(encoding="utf-8"))
+    for map_id in contract["maps"]:
+        for group in (20, 23, 28):
+            assert f"maps/{map_id}/chars/c0000/wp_a{group}.dsa" in contract["required"]
+
+
 # ------------------------------------------------------------------------------- game folder
 def test_game_dir_checks_explain_common_mistakes(tmp_path: Path) -> None:
     assert "not a folder" in asset_pipeline.check_game_dir(tmp_path / "missing")[0]

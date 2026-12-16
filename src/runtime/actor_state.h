@@ -31,6 +31,8 @@
 #include "engine/combat/character_volumes.h"
 #include "engine/combat/boss_actor.h"
 #include "taurus_diagnostics.h"
+#include "weapon_pack_residency.h"
+#include "segmented_key_owner.h"
 #include "gameplay/boss/bell_gargoyle_encounter.h"
 #include "gameplay/boss/gargoyle_breath.h"
 #include "gameplay/boss/gargoyle_tail.h"
@@ -139,6 +141,11 @@ constexpr int kMaxEnemyAi = int(sizeof(burg_encounter::kNpcs)/sizeof(burg_encoun
                             int(sizeof(parish_special::kNpcs)/sizeof(parish_special::kNpcs[0]))+3;
 static_assert(kMaxEnemyAi>=13 && kMaxEnemyAi<=kMaxActors,"source NPC roster exceeds actor capacity");
 constexpr int kMaxDoors = 32; // Retain Burg source door instances without starving the player model.
+// Normal-heap bytes the player's weapon pack keys may take before the rest goes to linear memory
+// (PackKeyBudget, block prefixes included). Task 11a: Longsword + left Dagger was 16,672 B short of
+// main's linear free at the last Burg point with the same resident actors, while normal had
+// +146,624 B there, so 24 KiB of the keys stay in normal memory.
+constexpr size_t kWeaponPackNormalKeyBytes = 24u << 10;
 constexpr int kMaxPendingSounds = 32;
 
 struct PendingSound {       // a TAE PlaySound event of this frame
@@ -306,6 +313,7 @@ struct PlayerAttack {
     bool critical=false;
     bool parry=false;
     bool two_hand=false,kick=false;int body_dummy=-1;
+    bool left_hand=false;   // the left weapon's attack (5000 + right wepmotionOneHandId), blade on L_Weapon
     bool falling=false;uint32_t weapon=0;CharacterStats stats{};       // the attack the player is in
     uint32_t clip = 0;
     float window0 = 0, window1 = 0;  // seconds: the blade is live (TAE event type 1)
@@ -319,6 +327,16 @@ struct PlayerAttack {
     uint8_t atk_obj = 0;    // AtkParam_Pc atkObj of the attack against breakable props (0: breaks none)
     AttackWindowFeedback feedback;
     PlayerMeleeFrame previous;
+    // A two-behaviour clip (task 10b): the TAE1 judge swept now, hit 1's judge and start, hit 0's swing
+    // once hit 1 began. The damage fields above stay hit 0's; `second` holds hit 1's source values.
+    PlayerHitSequence hits;
+    EquippedAttack second;
+    uint8_t second_atk_obj=0;
+    // Hit (0/1) of a player contact of this attack's swings, -1: another swing.
+    int hitOf(int contact_swing) const {return hits.hitOf(contact_swing,swing);}
+    bool ownsSwing(int contact_swing) const {return contact_swing==swing || (hits.hit==1 && contact_swing==hits.first_swing);}
+    // One serial per attack action for the AI (the swing hit 0 began with), not one per hit.
+    int serial() const {return swing<0?-1:hits.hit==1?hits.first_swing:swing;}
     // Source TAE2 bullet of this clip (Drake Sword two-handed R2); the source-time dummy
     // pose is captured during contact sampling and launched once with world collision.
     const combat_source::PlayerBullet* bullet=nullptr;
@@ -332,6 +350,8 @@ struct PlayerCritical {
     CharHandle victim;
     const critical_source::Throw* source=nullptr;
     const critical_source::Motion* motion=nullptr;
+    const critical_source::Motion* second=nullptr;   // hit 1 of a two-hit critical (TAE304 judge+1)
+    float second_damage=0;
     CriticalTimeline clock;
     Vec3 victim_origin;
     float yaw=0;
@@ -349,6 +369,20 @@ struct AiFrameProbe {
     long lua_slowest_entity = -1;
     uint32_t collecting_calls = 0, freed_kb = 0, live_kb = 0;
     uint32_t logged = 0;  // lines written this session
+};
+
+// The GPU copy of the equipped parts of one pack (weapon_packs.pack(group) == data when it was
+// made): only the batches whose material part is in `parts`, their vertices and indices (read again
+// from the pack file straight into the linear block gpu.vdat owns) and the textures their materials
+// name. gpu.data is the copy's CharacterData, at the start of `tables` (one malloc block with its
+// batches, materials and textures; info and bones are the pack's; its vdat is null after the upload).
+struct WeaponPackGpuSlot {
+    uint8_t group = 0;                    // 0: free
+    const CharacterData* data = nullptr;  // the pack it was made from (may be freed once detached)
+    CharacterDisplayMask parts = 0;       // the wanted parts it was made for
+    uint32_t vertex_bytes = 0;            // vertex and index bytes uploaded
+    void* tables = nullptr;               // owned (malloc): gpu.data and its tables, freed with the upload
+    CharacterGpu gpu;                     // gpu.data null: the upload failed (not retried for these parts)
 };
 
 struct Actors {
@@ -562,8 +596,37 @@ struct Actors {
     uint8_t* guard_mask = nullptr;   // player bones under kGuardLayerBone (the guard layer)
     Mat34* scratch_model = nullptr;  // per-bone model matrices (largest skeleton)
     Mat34* player_skin = nullptr;
+    // A right-hand weapon held in the left hand (task 9): player_skin with R_Weapon replaced by
+    // skin[L_Weapon]*left_hand_frame (leftHandFrame), for its draw; the attack sweeps compose the same.
+    Mat34* player_left_skin = nullptr;
+    Mat34 left_hand_frame{};
+    int left_hand_bone = -1, right_hand_bone = -1;
+    uint32_t left_unsupported_item = 0;  // the left item last logged as left-hand-unsupported
+    uint32_t left_draw_refused_item = 0; // the left item last logged as not drawable (playerLeftWeaponMask)
     int player_model = -1;
     int player_anim = -1;
+    // The player's weapon class packs (maps/<map>/chars/c0000/wp_aNN.dsa) and their composite view,
+    // through which every player clip, TAE window and hit volume is read (playerView). Pack keys
+    // take kWeaponPackNormalKeyBytes of normal heap, then linear memory (allocatePackKeys, reset at
+    // each map load; declared before weapon_packs, which frees its blocks into it). Only a c0000
+    // player has packs (weapon_packs_active).
+    PackKeyBudget weapon_pack_key_budget;
+    // Burg's geometry claim for the packs while none is changing (weaponPackGeometryClaim; reset at each
+    // map load by loadPlayerWeaponPacks).
+    uint32_t weapon_pack_settled_claim = 0;
+    WeaponPackResidency weapon_packs;
+    bool weapon_packs_active = false;
+    bool solaire_pack_pin = false;          // Solaire (n6001) borrows a23 keys: pin(23) for his lifetime
+    uint8_t weapon_class_missing[32] = {};  // bit per pack group whose required class clips are absent
+    const char* player_admission = nullptr; // why the last player attack was refused (null: admitted)
+    // GPU copies of the equipped parts of packs (weapon_pack_gpu.cpp): made at the frame boundary when
+    // such a pack enters the view or the equipped parts change, detached when it leaves it, no equipped
+    // item draws from it or the parts change, and freed after the next beginFrame (released, like
+    // ActorResidency::pending_gpu).
+    static constexpr uint32_t kWeaponPackGpuPending = 2 * WeaponPackResidency::kMaxPacks;
+    WeaponPackGpuSlot weapon_pack_gpu[WeaponPackResidency::kMaxPacks];
+    WeaponPackGpuSlot weapon_pack_gpu_released[kWeaponPackGpuPending];
+    int weapon_pack_gpu_pending = 0;
     float player_time = 0;
     int focus = -1;                  // nearest visible actor (overlay)
     uint32_t visible = 0;

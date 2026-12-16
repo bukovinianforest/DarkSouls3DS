@@ -4,8 +4,10 @@ Runs in the converter environment:
     python -m build_system.asset_checks <asset root (3ds/DarkSouls3DS)> <report.json> [--jobs N]
 
 Checks every map (scene + textures + collision + BVH), every character/object model (sections,
-skinning, animations, texture references), every sound bank and ambience stream, and the container
-magic of every other runtime file. Prints a summary and exits 1 when any error is found.
+skinning, animations, texture references), every sound bank and ambience stream, the weapon class
+packs next to every in-map c0000 variant (present, same skeleton, no class clip left in c0000, clips
+shared between packs stored identically), and
+the container magic of every other runtime file. Prints a summary and exits 1 when any error is found.
 """
 from __future__ import annotations
 
@@ -43,6 +45,39 @@ def _check_model(path: str) -> tuple[str, list[str], dict]:
     return path, result["errors"], {k: result.get("stats", {}).get(k) for k in ("bones", "anims", "keys")}
 
 
+def _check_weapon_packs(folder: str) -> tuple[str, list[str], dict]:
+    """An in-map chars/c0000 folder: the pack of every enabled weapon class (wp_aNN.dsa) next to the
+    c0000*.dsa variants, each on their skeleton, no variant holding a pack clip (the runtime takes
+    class clips only from the packs), and every clip id stored in more than one pack stored identically."""
+    from dsconv import formats as F
+    from dsconv.gameplay.weapon_class_source import ENABLED_GROUPS
+    from dsconv.player import is_pack_clip
+    from dsconv.weapon_packs import check_pack_skeleton, shared_clip_conflicts
+
+    root = Path(folder)
+    errors: list[str] = []
+    variants = sorted(root.glob("c0000*.dsa"))
+    packs = {group: root / f"wp_a{group:02d}.dsa" for group in ENABLED_GROUPS}
+    for group, pack in packs.items():
+        if not pack.is_file():
+            errors.append(f"weapon pack wp_a{group:02d}.dsa missing next to the c0000 variants")
+    blobs = {group: pack.read_bytes() for group, pack in packs.items() if pack.is_file()}
+    for variant in variants:
+        data = variant.read_bytes()
+        clips = [a[0] for a in F.read_character(data).section("ANIM", F.CHAR_ANIM) if is_pack_clip(a[0])]
+        if clips:
+            errors.append(f"{variant.name}: {len(clips)} weapon pack clips (first {clips[0]}) still in c0000")
+        for group, blob in blobs.items():
+            try:
+                check_pack_skeleton(blob, data)
+            except ValueError as error:
+                errors.append(f"wp_a{group:02d}.dsa on {variant.name}: {error}")
+    # A clip id in more than one pack must be stored identically (the composite view refuses otherwise).
+    shared, conflicts = shared_clip_conflicts(blobs)
+    errors += conflicts
+    return folder + "/weapon-packs", errors, {"variants": len(variants), "packs": len(blobs), "shared_clips": shared}
+
+
 def _check_bank(path: str) -> tuple[str, list[str], dict]:
     from dsconv.validate import validate_ambience_bytes, validate_sound_bytes
 
@@ -63,6 +98,8 @@ def run(asset_root: Path, jobs: int) -> dict:
     tasks += [(_check_model, str(p)) for p in models]
     banks = sorted(asset_root.glob("maps/*/*.dsb"))
     tasks += [(_check_bank, str(p)) for p in banks]
+    player_folders = sorted({p.parent for p in asset_root.glob("maps/*/chars/c0000/c0000*.dsa")})
+    tasks += [(_check_weapon_packs, str(p)) for p in player_folders]
     deep = {str(p) for p in models} | {str(p) for p in banks} | {str(m / "scene.dsm") for m in maps}
 
     errors: dict[str, list[str]] = {}
@@ -98,7 +135,7 @@ def run(asset_root: Path, jobs: int) -> dict:
             if head not in expected:
                 errors.setdefault(path.relative_to(asset_root).as_posix(), []).append(
                     f"container magic {head!r}, expected one of {expected}")
-    return {"maps": [m.name for m in maps], "models": len(models), "banks": len(banks),
+    return {"maps": [m.name for m in maps], "models": len(models), "banks": len(banks), "weapon_pack_folders": len(player_folders),
             "magic_checked": magic_checked, "errors": errors, "warnings": warnings, "error_count": sum(len(v) for v in errors.values()),
             "stats": stats}
 

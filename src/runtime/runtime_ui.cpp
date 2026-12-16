@@ -28,6 +28,9 @@ void GameRuntime::updateUi(Frame& frame_state) {
         if(map_.crow_nest_hint)vitals.context_hint=map_.crow_nest.busy()?"A: Get up":"A: Curl up like a ball";
         vitals.location = map_.scene.data().info->map_id;
         ds::ui::PlayerStatusSnapshot player_status = ds::ui::playerStatus(vitals);
+        // The same scripted-camera rule as the input barrier (handleInput): the dashboard's hand
+        // swap buttons are refused while one owns the view.
+        player_status.cutscene=map_.cameras.active() && map_.cameras.active()!=map_.bow_camera;
         const auto& effects=persistent_.player_.effects();
         player_status.poison_buildup={int32_t(effects.poisonBuildup()),int32_t(effects.snapshot().poison_capacity),true};
         player_status.poisoned=effects.poisoned();

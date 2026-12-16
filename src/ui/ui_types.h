@@ -36,6 +36,9 @@ constexpr int kQuickSlotCount = 5;
 enum EquipKindBits : uint8_t {
     kEquipWeapon = 1 << 0, kEquipShield = 1 << 1, kEquipHead = 1 << 2, kEquipChest = 1 << 3,
     kEquipHands = 1 << 4, kEquipLegs = 1 << 5, kEquipRing = 1 << 6,
+    // A right-hand weapon the left hand may also hold (EquipParamWeapon leftHandEquipable, melee):
+    // the left slots accept kEquipShield | kEquipLeftWeapon, so a bow is never offered there.
+    kEquipLeftWeapon = 1 << 7,
 };
 uint8_t equipKindOfSlot(EquipSlot slot);
 
@@ -60,6 +63,7 @@ struct PlayerStatusSnapshot {
     PlayerAction action = PlayerAction::None; // read-only phase of the active gameplay action
     bool guarding = false;
     bool locked_on = false;
+    bool cutscene = false;           // a scripted camera owns the view (dashboard hand swaps refused)
     Meter level, souls;              // not tracked by the current game
     char context_hint[48] = {};      // e.g. "A: Take Dungeon Cell Key" (empty: none)
     char location[24] = {};          // e.g. "m18_01_00_00"
@@ -141,7 +145,29 @@ struct HudState {
 
 enum class UIActionType : uint8_t {
     None, SelectItem, UseItem, EquipItem, UnequipItem, AssignQuickSlot,
-    DialogueAdvance, DialogueChoice, DialogueCancel, DialogueLess, DialogueMore, SelectAmmo, LevelIncrease, LevelDecrease, LevelConfirm, LevelCancel, ActivateHandSlot, QuitGame
+    DialogueAdvance, DialogueChoice, DialogueCancel, DialogueLess, DialogueMore, SelectAmmo, LevelIncrease, LevelDecrease, LevelConfirm, LevelCancel, ActivateHandSlot, QuitGame,
+    SetUpscaler,    // slot = GraphicsUpscaler value
+    SetResolution,  // slot = GraphicsResolution value
+};
+
+// Graphics options of the System page (the runtime maps them onto the renderer's upscaler).
+enum GraphicsUpscaler : uint8_t { kUpscalerOff, kUpscalerNearest, kUpscalerBilinear, kUpscalerSharpen, kUpscalerCount };
+// Dynamic, then the fixed world resolutions 90 % .. 50 % of 400x240.
+enum GraphicsResolution : uint8_t { kResolutionDynamic, kResolution90, kResolution80, kResolution70, kResolution60,
+                                    kResolution50, kResolutionCount };
+const char* upscalerLabel(uint8_t upscaler);
+const char* resolutionLabel(uint8_t resolution);
+
+struct GraphicsSnapshot {
+    bool supported = false;   // false: the System page shows only Quit Game
+    uint8_t upscaler = kUpscalerOff;
+    uint8_t resolution = kResolution80;  // kept while the upscaler is off
+    bool unavailable = false; // the last change could not be applied (e.g. not enough VRAM)
+    uint16_t world_width = 400, world_height = 240;  // what the world renders at this frame
+    bool operator==(const GraphicsSnapshot& o) const {
+        return supported == o.supported && upscaler == o.upscaler && resolution == o.resolution &&
+               unavailable == o.unavailable && world_width == o.world_width && world_height == o.world_height;
+    }
 };
 
 struct DialogueSnapshot {

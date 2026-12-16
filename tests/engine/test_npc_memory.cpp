@@ -3,6 +3,7 @@
 #include "engine/scene/character_world.h"
 #include "engine/renderer/geometry_allocation_trace.h"
 #include "engine/anim/pose.h"
+#include "engine/anim/composite_character.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -416,6 +417,19 @@ static void streamed(const char* path,const CharacterData& source) {
         CHECK(stream.step(1,&none,&done)==LoadError::None && !done && stream.active() && !none.data);
         stream.abort();CHECK(!stream.active() && !none.data);
     }
+    {   // What the load asks for, kept after a refusal: the KEYS section and the scratch block requested
+        // (the weapon pack residency's geometry claim estimates a refused pack's whole load from them).
+        const uint32_t section=source.key_count*uint32_t(sizeof(dsf::AnimKey));
+        SegmentedCharacterStream stream;
+        CHECK(stream.keySectionBytes()==0 && stream.scratchRequested()==0);
+        CHECK(stream.begin(path,mallocKeys,std::free,nullptr,mallocScratch,std::free,nullptr,true)==LoadError::None);
+        CHECK(stream.keySectionBytes()==section && stream.scratchRequested()==largest && stream.scratchBytes()==largest);
+        stream.abort();
+        CHECK(stream.begin(path,mallocKeys,std::free,nullptr,[](size_t)->void*{return nullptr;},std::free,nullptr,true)==
+              LoadError::OutOfMemory);
+        CHECK(!stream.active() && stream.scratchBytes()==0);
+        CHECK(stream.keySectionBytes()==section && stream.scratchRequested()==largest);
+    }
     // Every allocation boundary: core, tables, scratch, each owned clip.
     for(uint32_t failure=0;failure<distinct+6;++failure) {
         CharacterData partial;fail_after=int(failure);
@@ -537,11 +551,52 @@ static void uploadLifetime(const CharacterData& source,bool split,int mode) {
     freeCharacter(&data);freeCharacter(&data);
     std::printf("Character upload lifetime segmented=%u shrink_mode=%d released=%u\n",unsigned(split),mode,released);
 }
+// CompositeCharacter: an allocation failure keeps the previous view; on a real character, a compact
+// segmented copy as a part repeats every clip identically (all skipped, the view samples the base).
+static void compositeCharacter(const CharacterData& base) {
+    CharacterData copy;
+    CHECK(cloneSegmentedCharacter(base,&copy,mallocKeys,std::free,nullptr,nullptr,nullptr,true)==LoadError::None);
+    if(!copy.data)return;
+    for(int order=0;order<2;++order) {
+        const CharacterData& b=order?copy:base;const CharacterData* part[1]={order?&base:&copy};
+        CompositeCharacter comp;CHECK(comp.build(b,part,1)==LoadError::None);
+        const CharacterData& v=comp.view();uint64_t clip_events=0,view_events=0;
+        for(uint32_t i=0;i<b.anim_count;++i)clip_events+=b.anims[i].event_count;
+        for(uint32_t i=0;i<v.anim_count;++i)view_events+=v.anims[i].event_count;
+        CHECK(v.anim_count==b.anim_count && view_events==clip_events); // the skipped duplicates add no events
+        bool owners=true;for(uint32_t i=0;i<v.anim_count;++i)owners=owners && comp.partOfClip(i)==0 && v.anims[i].id==b.anims[i].id &&
+            characterClipEvents(v,i)==characterClipEvents(b,i);  // the base's events, not a copy
+        CHECK(owners);
+        std::vector<Mat34> a(b.bone_count),sa(b.bone_count),m(b.bone_count),sm(b.bone_count);
+        for(uint32_t i=0;i<v.anim_count;i+=1+v.anim_count/16)for(float t:{0.f,.37f,1.1f}) {
+            evaluatePose(v,int(i),t,a.data(),sa.data());evaluatePose(*part[0],int(i),t,m.data(),sm.data());
+            CHECK(!std::memcmp(sa.data(),sm.data(),sa.size()*sizeof(Mat34)));
+            Vec3 dv,dp;float yv=0,yp=0;
+            const bool hv=rootMotionDelta(v,i,0,t,&dv,&yv),hp=rootMotionDelta(*part[0],i,0,t,&dp,&yp);
+            CHECK(hv==hp);if(hv)CHECK(dv.x==dp.x && dv.y==dp.y && dv.z==dp.z && yv==yp);
+        }
+        CompositeCharacter alone;CHECK(alone.build(b,nullptr,0)==LoadError::None);
+        // The part adds only hit volumes (HITV: the base's, then the parts'; the base's alone are not copied).
+        const size_t hit_bytes=part[0]->hit_volume_count?(b.hit_volume_count+part[0]->hit_volume_count)*sizeof(dsf::CharHitVolume):0;
+        CHECK(alone.memoryBytes()+hit_bytes==comp.memoryBytes() && alone.view().hit_volumes==b.hit_volumes);
+        CHECK(v.hit_volume_count==b.hit_volume_count+part[0]->hit_volume_count);
+        CHECK(alone.view().anim_count==v.anim_count && !v.events && !v.root_samples);
+        const CharacterData before=v;const uint32_t bytes=comp.memoryBytes();
+        fail_after=0;const LoadError oom=comp.build(b,part,1);fail_after=-1;
+        CHECK(oom==LoadError::OutOfMemory && !std::memcmp(&before,&comp.view(),sizeof(before)) && comp.memoryBytes()==bytes);
+        std::printf("Composite %s base: %u clips, %u events, %u root samples, view block %u B (base alone %u B)\n",
+                    order?"compact":"contiguous",unsigned(v.anim_count),unsigned(view_events),unsigned(b.root_sample_count),
+                    unsigned(bytes),unsigned(alone.memoryBytes()));
+    }
+    freeCharacter(&copy);
+}
 int main(int argc,char**argv) {
     animtest::SyntheticCharacter synthetic;exercise(synthetic.data,9);allocationFailures(synthetic.data);
+    {CompositeCharacter empty;fail_after=0;CHECK(empty.build(synthetic.data,nullptr,0)==LoadError::OutOfMemory);fail_after=-1;
+     CHECK(empty.view().anim_count==0 && empty.memoryBytes()==0);CHECK(empty.build(synthetic.data,nullptr,0)==LoadError::None);}
     for(int i=1;i<argc;++i){CharacterData data;CHECK(loadCharacter(argv[i],&data)==LoadError::None);if(data.data){
         const bool animated=data.anim_count && data.key_count && data.info->track_count;
-        if(animated){exercise(data,9);allocationFailures(data);segmented(data);borrowedKeys(data);compactKeys(data);streamed(argv[i],data);}
+        if(animated){exercise(data,9);allocationFailures(data);segmented(data);borrowedKeys(data);compactKeys(data);compositeCharacter(data);streamed(argv[i],data);}
         for(bool split:{false,true})if(!split || animated)for(int mode=0;mode<3;++mode)uploadLifetime(data,split,mode);
         CharacterData invalid=data;invalid.vdat=reinterpret_cast<const uint8_t*>(data.anims);invalid.vdat_size=16;
         CHECK(releaseCharacterUploadData(&invalid)==0 && invalid.vdat_size==16);

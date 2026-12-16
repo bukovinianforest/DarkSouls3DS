@@ -19,15 +19,19 @@ void GameRuntime::render(Frame& frame_state) {
         import_wait = renderer.waitGpu();
         map_.scene.finishTextureImport(&map_.sstats, ticks, kTicksPerMs);
     }
+    // The same boundary for the weapon pack view: the pose of this frame is already evaluated and the
+    // next update reads the rebuilt view; a dropped pack's keys are released here.
+    commitWeaponPacks();
     frame_state.wait_ms= import_wait + renderer.beginFrame();
     // As beginFrame's deferred geometry: the previous frame, the last to draw a unit that
     // slept in this frame's update, has completed here.
     releaseResidencyGpu(&map_.actors, &renderer);
+    // Same boundary for weapon pack meshes that left the view at this frame's commit.
+    releasePlayerWeaponPackGpu(&map_.actors, &renderer, false);
     // Same boundary for breakable props: debris models evicted since the last frame, and the meshes of
     // props broken in this frame's update (the previous frame no longer reads their blobs).
     map_.breakables.cache.releasePending(&renderer);
     flushBreakableHides();
-    captureRenderLab();
     capturePrerender();
     // These explicitly isolated movie scenarios capture an already presented
     // source pose. Wall time includes SD preparation and can otherwise capture
@@ -41,7 +45,7 @@ void GameRuntime::render(Frame& frame_state) {
     const bool moveset_capture=BurgInputTest::movesetFixture(cfg.dev_burg_input);
     bool moveset_pose=false;
     if(moveset_capture && map_.actors.player_model>=0){
-        const auto& data=map_.actors.models[map_.actors.player_model].data;const uint32_t id=player.actionClipId();const int index=animationIndex(data,id);
+        const auto& data=playerView(&map_.actors);const uint32_t id=player.actionClipId();const int index=animationIndex(data,id);
         const float time=index>=0?player.actionClipTime()*data.anims[index].duration:0;
         const auto* kick=moveset_source::kick(id);
         float hit_start=0,hit_end=0;const bool hit_bound=index>=0 && attackWindow(data,index,&hit_start,&hit_end);
@@ -103,7 +107,7 @@ void GameRuntime::render(Frame& frame_state) {
     for(unsigned eye=0;eye<renderer.eyeCount();++eye) {
         if(eye)frame_state.wait_ms+=renderer.beginRightEye();
         renderEye(frame_state,draw_local_player,eye==0);
-        frame_state.cmdbuf=std::max(frame_state.cmdbuf,C3D_GetCmdBufUsage());
+        frame_state.cmdbuf=std::max(frame_state.cmdbuf,renderer.cmdBufUsage());
         total.draw_calls+=rstats.draw_calls;
         total.triangles+=rstats.triangles;
         total.vertices+=rstats.vertices;
@@ -115,10 +119,11 @@ void GameRuntime::render(Frame& frame_state) {
         total.char_triangles+=rstats.char_triangles;
         total.invalid_draws+=rstats.invalid_draws;
     }
+    map_.surfaces.setReplay(false);
     rstats=total;
     if (ui_active && !map_.crow_transfer.active()) {
         uint64_t ui_t0 = ticks();
-        if(!renderLabOpen())frame_state.ui_lower_drawn = ui_renderer.renderLowerScreen(ui) ? 1u : 0u;
+        frame_state.ui_lower_drawn = ui_renderer.renderLowerScreen(ui) ? 1u : 0u;
         frame_state.ui_lower_ms = msSince(ui_t0);
     }
     if(ui_active && map_.crow_transfer.active()) {
@@ -127,10 +132,8 @@ void GameRuntime::render(Frame& frame_state) {
         black.attach({&command,1,nullptr,0,nullptr,0});black.rect(0,0,320,240,0xff000000u);
         ui_renderer.renderLowerOverlay(black);
     }
-    frame_state.cmdbuf=std::max(frame_state.cmdbuf,C3D_GetCmdBufUsage());
-    drawRenderLab(frame_state);
+    frame_state.cmdbuf=std::max(frame_state.cmdbuf,renderer.cmdBufUsage());
     renderer.endFrame();
-    finishRenderLabFrame();
     frame_state.submit_ms= msSince(frame_state.t0);
 
 }
@@ -160,6 +163,8 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         renderer.finishWorld(&rstats);
         return;
     }
+    // The second eye redraws the first eye's effect vertices: the GPU may still be reading them.
+    map_.surfaces.setReplay(!primary);
     // Per character: the zone's source lighting + torches + key light, or the scene SH as before.
     lighting::CharacterLight char_light;
     auto charSh = [&](const Vec3& feet, bool boss) -> const float(*)[4] {
@@ -171,7 +176,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         renderer.clearCharacterKeyLight();
         return map_.scene.data().envs[frame_state.env].sh;
     };
-    const Mat4 render_view=(frame_state.active_camera || renderLabFrozen()) ? frame_state.camera_view : viewMatrix(frame_state.eye,frame_state.view_yaw,frame_state.view_pitch);
+    const Mat4 render_view=frame_state.active_camera ? frame_state.camera_view : viewMatrix(frame_state.eye,frame_state.view_yaw,frame_state.view_pitch);
     const FogOverride* surface_fog=renderer.worldFogOverride();
     // A cinematic island cut films only its map cells: world dressing elsewhere would float in the fog.
     const bool island=island_.count!=0;
@@ -240,7 +245,8 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
     if(map_.crow_transfer.active())drawCrowTransfer(frame_state);
     if (game_mode && !map_.crow_transfer.active() && draw_local_player) {
         const Model& m = map_.actors.models[map_.actors.player_model];
-        CharacterDisplayMask equipment_mask=equipmentDisplayMask(persistent_.progression,persistent_.progression.weapon()==bow_source::kWeapon || persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
+        const bool hide_left=persistent_.progression.weapon()==bow_source::kWeapon || persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
+        CharacterDisplayMask equipment_mask=equipmentDisplayMask(persistent_.progression,hide_left);
         if (!strcmp(m.name, "c0000")) {
             equipment_mask = playerAppearanceMask(equipment_mask, persistent_.progression.human());
             if (!player_appearance_logged || rendered_player_human != persistent_.progression.human()) {
@@ -259,6 +265,35 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         else
             renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
                                    frame_state.view_yaw, frame_state.view_pitch, sh, equipment_mask, &rstats);
+        // Weapons whose mesh lives in a class pack: one draw per resident pack holding an equipped item,
+        // with the player's skin, pose and transform and the pack's own mask (none for baked items).
+        // A right-hand weapon held in the left hand (task 9) draws on player_left_skin: R_Weapon placed
+        // on L_Weapon. Baked: a second c0000 draw with only its bit; pack: a left_hand pack draw.
+        const uint32_t left_item=hide_left?0:persistent_.progression.shield();
+        const CharacterDisplayMask left_baked=playerLeftWeaponMask(&map_.actors,left_item);
+        const bool left_skin=(left_baked || leftWeaponPackMask(weaponPackGroup(left_item),left_item)) &&
+                             updatePlayerLeftSkin(&map_.actors);
+        if (left_skin && left_baked) {
+            if (frame_state.active_camera)
+                renderer.drawCharacter(m.gpu, map_.actors.player_left_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                       frame_state.camera_view, sh, left_baked, &rstats);
+            else
+                renderer.drawCharacter(m.gpu, map_.actors.player_left_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                       frame_state.view_yaw, frame_state.view_pitch, sh, left_baked, &rstats);
+        }
+        PlayerPackDraw pack_draws[WeaponPackResidency::kMaxPacks+1];
+        const uint32_t pack_count=playerWeaponPackDraws(&map_.actors,persistent_.progression.weapon(),
+            left_item,pack_draws,WeaponPackResidency::kMaxPacks+1);
+        for (uint32_t i = 0; i < pack_count; ++i) {
+            if (pack_draws[i].left_hand && !left_skin) continue;
+            const Mat34* skin = pack_draws[i].left_hand ? map_.actors.player_left_skin : map_.actors.player_skin;
+            if (frame_state.active_camera)
+                renderer.drawCharacter(*pack_draws[i].gpu, skin, player.position(), player.yaw() + float(M_PI),
+                                       frame_state.eye, frame_state.camera_view, sh, pack_draws[i].mask, &rstats);
+            else
+                renderer.drawCharacter(*pack_draws[i].gpu, skin, player.position(), player.yaw() + float(M_PI),
+                                       frame_state.eye, frame_state.view_yaw, frame_state.view_pitch, sh, pack_draws[i].mask, &rstats);
+        }
     }
     if(map_.surfaces_ready && cfg.water && !island)
         map_.surfaces.drawWater(render_view,frame_state.vp,renderer.settings(),surface_fog,map_.scene.data().info->fog_color,
@@ -290,7 +325,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
     if(map_.surfaces_ready && game_mode) {
         Mat34 hand{};const Mat34* held=nullptr;auto& a=map_.actors;
         if(bomb_use.active() && bomb_use.style()==0 && a.player_model>=0 && a.scratch_model) { // Lob items only: no skull model
-            const auto& cd=a.models[a.player_model].data;
+            const auto& cd=playerView(&a);
             CharTransform t;t.position=player.position();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
             const Mat34 world=transformMatrix(t);const PoseSource pose{nullptr,{},a.scratch_model};
             for(unsigned i=0;i<cd.dummy_count;++i)if(cd.dummies[i].ref_id==17) {

@@ -91,6 +91,7 @@ void SurfaceEffects::shutdown() {
     delete shadow_scratch_;shadow_scratch_=nullptr;
     water_gpu_=nullptr;indices_=nullptr;shadows_=nullptr;freeWater(&water_);
     if(dvlb_){shaderProgramFree(&program_);DVLB_Free(dvlb_);dvlb_=nullptr;}
+    replay_=false;shadow_used_=projectile_used_=flame_used_=0;
 }
 uint32_t SurfaceEffects::gpuBytes() const {
     return treasures_.gpuBytes()+gates_.gpuBytes()+bombs_.gpuBytes()+(shadows_ ? kShadowVertices*sizeof(SurfaceVertex) : 0)+
@@ -101,6 +102,7 @@ uint32_t SurfaceEffects::gpuBytes() const {
 }
 void SurfaceEffects::advance(float dt) {
     frame_=SurfaceFrameInfo();
+    shadow_used_=projectile_used_=flame_used_=0;bombs_.forget();gates_.forget();treasures_.forget();
     gates_.advance(dt);
     if(std::isfinite(dt) && dt>=0)clock_=std::fmod(clock_+dt,1000.0f);
 }
@@ -111,13 +113,13 @@ void SurfaceEffects::drawGates(const FogGateFrame& frame,const Mat4& view,const 
     setup(view,settings,fog,fog_color,dummy);
     // These original emitters carry their own colour. Scene distance fog still
     // attenuates them, while the emissive layer tends to black at the far plane.
-    C3D_FogColor(0);gates_.draw(frame,view,stats,flow_,uv_scale_);
+    C3D_FogColor(0);gates_.draw(frame,view,stats,flow_,uv_scale_,replay_);
 }
 void SurfaceEffects::drawTreasures(const TreasureFrame& frame,const Mat4& view,const RenderSettings& settings,
                                   const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats,const CoatingFrame& coating) {
     if(!ready() || !treasures_.ready())return;
     setup(view,settings,fog,fog_color,dummy);
-    C3D_FogColor(0);treasures_.draw(frame,clock_,view,stats,coating);
+    C3D_FogColor(0);treasures_.draw(frame,clock_,view,stats,coating,replay_);
 }
 void SurfaceEffects::setup(const Mat4& view,const RenderSettings& settings,const FogOverride* fog,
                             const float fog_color[3],C3D_Tex* dummy) {
@@ -155,21 +157,25 @@ void SurfaceEffects::drawShadows(const ShadowCaster* casters,uint32_t count,cons
                                   const Mat4& view,const VisParams& vis,const RenderSettings& settings,
                                   const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats) {
     if(!ready() || !collision.valid())return;
-    frame_.shadow_candidates=std::min(count,kMaxShadows);
-    uint32_t used=0;
-    for(uint32_t i=0;i<std::min(count,kMaxShadows);++i) {
-        const auto shadow=buildContactShadow(casters[i],vis.eye,collision,terrain,*shadow_scratch_,shadows_+used,kShadowVertices-used);
-        frame_.shadow_queries+=shadow.queries;frame_.shadow_clipped_rays+=shadow.clipped_rays;
-        frame_.shadow_receiver_overflows+=shadow.receiver_overflow;
-        frame_.shadow_rejected_sectors+=shadow.rejected_sectors;
-        if(!shadow.grounded){if(shadow.queries)++frame_.shadow_ground_misses;continue;}
-        if(!frame_.shadow_casters){frame_.first_shadow_ground=shadow.ground;frame_.first_shadow_alpha=shadow.alpha;}
-        ++frame_.shadow_casters;
-        used+=shadow.vertices;
+    if(!replay_) {
+        frame_.shadow_candidates=std::min(count,kMaxShadows);
+        uint32_t used=0;
+        for(uint32_t i=0;i<std::min(count,kMaxShadows);++i) {
+            const auto shadow=buildContactShadow(casters[i],vis.eye,collision,terrain,*shadow_scratch_,shadows_+used,kShadowVertices-used);
+            frame_.shadow_queries+=shadow.queries;frame_.shadow_clipped_rays+=shadow.clipped_rays;
+            frame_.shadow_receiver_overflows+=shadow.receiver_overflow;
+            frame_.shadow_rejected_sectors+=shadow.rejected_sectors;
+            if(!shadow.grounded){if(shadow.queries)++frame_.shadow_ground_misses;continue;}
+            if(!frame_.shadow_casters){frame_.first_shadow_ground=shadow.ground;frame_.first_shadow_alpha=shadow.alpha;}
+            ++frame_.shadow_casters;
+            used+=shadow.vertices;
+        }
+        frame_.shadow_vertices=shadow_used_=used;
+        if(used)GSPGPU_FlushDataCache(shadows_,used*sizeof(SurfaceVertex));
     }
-    frame_.shadow_vertices=used;
+    const uint32_t used=shadow_used_;
     if(!used)return;
-    GSPGPU_FlushDataCache(shadows_,used*sizeof(SurfaceVertex));setup(view,settings,fog,fog_color,dummy);
+    setup(view,settings,fog,fog_color,dummy);
     auto* env=C3D_GetTexEnv(0);C3D_TexEnvSrc(env,C3D_Both,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);C3D_TexEnvFunc(env,C3D_Both,GPU_REPLACE);
     auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,shadows_,sizeof(SurfaceVertex),3,0x210);
     C3D_DrawArrays(GPU_TRIANGLES,0,used);
@@ -180,12 +186,17 @@ void SurfaceEffects::drawProjectiles(const gameplay::ProjectilePool& pool,const 
                                      const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats) {
     if(!ready() || !projectiles_)return;
     constexpr uint32_t capacity=gameplay::ProjectilePool::kCapacity*kProjectileProxyVertices;
-    uint32_t count=0;
-    for(unsigned i=0;i<gameplay::ProjectilePool::kCapacity;++i)
-        if(BombPresentation::bombVariant(pool.shots()[i].spec.source_bullet)<0)
-            count+=projectileProxy(pool.shots()[i],projectiles_+count,capacity-count);
+    if(!replay_) {
+        uint32_t count=0;
+        for(unsigned i=0;i<gameplay::ProjectilePool::kCapacity;++i)
+            if(BombPresentation::bombVariant(pool.shots()[i].spec.source_bullet)<0)
+                count+=projectileProxy(pool.shots()[i],projectiles_+count,capacity-count);
+        projectile_used_=count;
+        if(count)GSPGPU_FlushDataCache(projectiles_,count*sizeof(SurfaceVertex));
+    }
+    const uint32_t count=projectile_used_;
     if(!count)return;
-    GSPGPU_FlushDataCache(projectiles_,count*sizeof(SurfaceVertex));setup(view,settings,fog,fog_color,dummy);
+    setup(view,settings,fog,fog_color,dummy);
     auto* env=C3D_GetTexEnv(0);C3D_TexEnvSrc(env,C3D_Both,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);
     C3D_TexEnvFunc(env,C3D_Both,GPU_REPLACE);
     auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,projectiles_,sizeof(SurfaceVertex),3,0x210);
@@ -198,22 +209,26 @@ void SurfaceEffects::drawBombs(const gameplay::ProjectilePool& pool,const Mat4& 
     if(!ready() || !bombs_.ready())return;
     setup(view,settings,fog,fog_color,dummy);
     const float* c=fog?fog->color:fog_color;
-    bombs_.draw(pool,view,hand,variant,time,color(c[0],c[1],c[2])&0xFFFFFF,stats);
+    bombs_.draw(pool,view,hand,variant,time,color(c[0],c[1],c[2])&0xFFFFFF,stats,replay_);
 }
 
 void SurfaceEffects::drawBonfires(const dsl::FlameRecord* records,uint32_t count,uint32_t lit_mask,
                                   const Mat4& view,const VisParams& vis,const RenderSettings& settings,
                                   const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats) {
     if(!flameReady() || !records)return;
-    uint32_t used=0;
-    for(uint32_t i=0;i<std::min(count,dsl::kMaxFlames);++i) {
-        const auto& f=records[i];
-        if(!(lit_mask&(1u<<i)) || length(Vec3(f.pos[0],f.pos[1],f.pos[2])-vis.eye)>vis.draw_distance+f.height)continue;
-        if(bonfireQuad(f,clock_,Vec3(view.m[0][0],0,view.m[0][2]),flames_+used))used+=6;
+    if(!replay_) {
+        uint32_t used=0;
+        for(uint32_t i=0;i<std::min(count,dsl::kMaxFlames);++i) {
+            const auto& f=records[i];
+            if(!(lit_mask&(1u<<i)) || length(Vec3(f.pos[0],f.pos[1],f.pos[2])-vis.eye)>vis.draw_distance+f.height)continue;
+            if(bonfireQuad(f,clock_,Vec3(view.m[0][0],0,view.m[0][2]),flames_+used))used+=6;
+        }
+        flame_used_=used;
+        if(used){frame_.bonfire_quads=used/6;GSPGPU_FlushDataCache(flames_,used*sizeof(SurfaceVertex));}
     }
+    const uint32_t used=flame_used_;
     if(!used)return;
-    frame_.bonfire_quads=used/6;
-    GSPGPU_FlushDataCache(flames_,used*sizeof(SurfaceVertex));setup(view,settings,fog,fog_color,dummy);
+    setup(view,settings,fog,fog_color,dummy);
     // Additive emission fades towards zero in fog. Fogging towards the scene
     // colour would illuminate the otherwise black rectangular atlas background.
     C3D_FogColor(0);
@@ -239,17 +254,21 @@ void SurfaceEffects::drawWater(const Mat4& view,const VisParams& vis,const Rende
     frame_.water_patches=count;
     // Small stable back-to-front list; no heap allocation or generic per-frame scene sort.
     for(uint32_t i=1;i<count;++i)for(uint32_t j=i;j>0 && distances[j]>distances[j-1];--j){std::swap(order[j],order[j-1]);std::swap(distances[j],distances[j-1]);}
-    for(uint32_t i=0;i<water_.header->vertices;++i) {
-        const auto& v=water_.vertices[i];auto& out=water_gpu_[i];
-        memcpy(out.position,v.position,12);memcpy(out.uv,v.uv,8);
-        const Vec3 n(v.normal[0],v.normal[1],v.normal[2]),eye=unit(vis.eye-Vec3(v.position[0],v.position[1],v.position[2]));
-        const float facing=std::fabs(dot(n,eye)),f=1-clamp(facing,0,1),fresnel=f*f*f*f*f;
-        const Vec3 reflected=n*(2*dot(n,eye))-eye;
-        for(int c=0;c<3;++c){const float light=clamp(2*(sh[c][0]*reflected.x+sh[c][1]*reflected.y+sh[c][2]*reflected.z+sh[c][3]),0,1.5f);
-            out.color[c]=byte((0.025f+0.24f*light)*(float(v.color[c])/255));}
-        out.color[3]=byte((0.20f+0.40f*fresnel)*(float(v.color[3])/255));
+    // Replay keeps the first eye's vertices; the order and per-patch colours below follow the shared view.
+    if(!replay_) {
+        for(uint32_t i=0;i<water_.header->vertices;++i) {
+            const auto& v=water_.vertices[i];auto& out=water_gpu_[i];
+            memcpy(out.position,v.position,12);memcpy(out.uv,v.uv,8);
+            const Vec3 n(v.normal[0],v.normal[1],v.normal[2]),eye=unit(vis.eye-Vec3(v.position[0],v.position[1],v.position[2]));
+            const float facing=std::fabs(dot(n,eye)),f=1-clamp(facing,0,1),fresnel=f*f*f*f*f;
+            const Vec3 reflected=n*(2*dot(n,eye))-eye;
+            for(int c=0;c<3;++c){const float light=clamp(2*(sh[c][0]*reflected.x+sh[c][1]*reflected.y+sh[c][2]*reflected.z+sh[c][3]),0,1.5f);
+                out.color[c]=byte((0.025f+0.24f*light)*(float(v.color[c])/255));}
+            out.color[3]=byte((0.20f+0.40f*fresnel)*(float(v.color[3])/255));
+        }
+        GSPGPU_FlushDataCache(water_gpu_,water_.header->vertices*sizeof(SurfaceVertex));
     }
-    GSPGPU_FlushDataCache(water_gpu_,water_.header->vertices*sizeof(SurfaceVertex));setup(view,settings,fog,fog_color,dummy);
+    setup(view,settings,fog,fog_color,dummy);
     C3D_TexBind(0,&normal_);C3D_TexBind(1,&normal_);
     C3D_FVUnifSet(GPU_VERTEX_SHADER,flow_,clock_*0.013f,clock_*0.008f,-clock_*0.009f,clock_*0.011f);
     auto* env=C3D_GetTexEnv(0);

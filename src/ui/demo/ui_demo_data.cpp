@@ -62,7 +62,7 @@ const ItemCatalog& demoCatalog() {
     for (uint32_t p = 0; p < kPebbles; ++p)
         table[n++] = info(goods(kPebble0 + p), kPebbleNames[p], nullptr, ItemCategory::Material, kIconNone, 0);
     table[n++] = info(weapon(kSword), "Demo Sword", "Mock weapon with mock stats.", ItemCategory::Weapon, kIconSword,
-                      kCapEquip, kEquipWeapon, 2, kSwordStats);
+                      kCapEquip, uint8_t(kEquipWeapon | kEquipLeftWeapon), 2, kSwordStats);
     table[n++] = info(weapon(kShield), "Demo Shield", "Mock shield.", ItemCategory::Shield, kIconShield, kCapEquip,
                       kEquipShield, 1, kShieldStats);
     table[n++] = info(weapon(kClub), "Demo Club", "Mock weapon with no icon and no stats.", ItemCategory::Weapon,

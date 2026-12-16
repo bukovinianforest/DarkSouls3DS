@@ -8,8 +8,6 @@ constexpr TitleConfigurationPaths titleConfigurationPaths(uint64_t id,bool ident
     constexpr const char* bundled="romfs:/config.ini";
     constexpr const char* shared="sdmc:/3ds/DarkSouls3DS/config.ini";
     if(!identified)return {bundled,shared};
-    if(id==0x000400000D53E100ULL)
-        return {"sdmc:/3ds/n64to3ds-agent/DarkSouls3DS/renderlab/config.ini",bundled};
     if(id==0x000400000D53D500ULL)
         return {"sdmc:/3ds/DarkSouls3DS/titles/000400000D53D500/config.ini",bundled};
     return {shared,bundled};

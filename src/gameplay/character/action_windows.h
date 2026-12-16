@@ -60,14 +60,15 @@ inline bool sourceGradientWindow(const dsf::TaeEvent& e,const SourceActionInputs
 }
 inline bool sourceActionWindows(const CharacterData& data,unsigned animation,
                                 CharacterController::ActionClip* clip,const SourceActionInputs& inputs={},bool allow_empty=false) {
-    if(!clip || !data.anims || !data.events || animation>=data.anim_count || !std::isfinite(clip->duration) || clip->duration<=0)return false;
+    if(!clip || !data.anims || !characterHasEvents(data) || animation>=data.anim_count || !std::isfinite(clip->duration) || clip->duration<=0)return false;
     const auto& a=data.anims[animation];
-    if(a.first_event>data.event_count || a.event_count>data.event_count-a.first_event)return false;
+    const dsf::TaeEvent* events=characterClipEvents(data,animation);
+    if(a.event_count && !events)return false;
     auto result=*clip;result.source_windows=true;result.window_count=0;
     result.stamina={};result.stamina.bound=true;
     result.cancel_time=result.chain_time=-1;
     for(unsigned i=0;i<a.event_count;++i) {
-        const auto& e=data.events[a.first_event+i];
+        const auto& e=events[i];
         if(e.type==225) {
             if(e.param_size<1 || !std::isfinite(e.start)||!std::isfinite(e.end)||e.start<0||e.end<=e.start)return false;
             if(e.start>=clip->duration)continue;
@@ -99,11 +100,12 @@ inline bool sourceActionWindows(const CharacterData& data,unsigned animation,
     *clip=result;return true;
 }
 inline bool sourceActionFlag(const CharacterData& data,unsigned animation,float time,int32_t flag) {
-    if(!data.anims||!data.events||animation>=data.anim_count||!std::isfinite(time)||time<0)return false;
+    if(!data.anims||!characterHasEvents(data)||animation>=data.anim_count||!std::isfinite(time)||time<0)return false;
     const auto& a=data.anims[animation];
-    if(a.first_event>data.event_count||a.event_count>data.event_count-a.first_event)return false;
+    const dsf::TaeEvent* events=characterClipEvents(data,animation);
+    if(a.event_count && !events)return false;
     for(unsigned i=0;i<a.event_count;++i) {
-        const auto& e=data.events[a.first_event+i];int32_t value;
+        const auto& e=events[i];int32_t value;
         if(e.type!=0||e.param_size<4||time<e.start||time>=e.end)continue;
         std::memcpy(&value,e.params,4);if(value==flag)return true;
     }

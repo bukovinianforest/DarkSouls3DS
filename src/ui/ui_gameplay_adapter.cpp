@@ -189,7 +189,8 @@ EquipmentSnapshot equipmentFromProgression(const gameplay::ProgressionState& sta
     e.active_right=uint8_t(state.activeHand(false));e.active_left=uint8_t(state.activeHand(true));
     for(unsigned i=0;i<10;++i) {
         auto& slot=e.slots[i];slot.supported=true;
-        slot.allowed_kind=i<2?kEquipWeapon:i<4?kEquipShield:equipKindOfSlot(EquipSlot(i));
+        // Left hands: shields and the weapons the left hand may hold (ProgressionState::equip agrees).
+        slot.allowed_kind=i<2?uint8_t(kEquipWeapon):i<4?uint8_t(kEquipShield|kEquipLeftWeapon):equipKindOfSlot(EquipSlot(i));
         const uint32_t id=state.equipped(gameplay::EquipmentSlot(i));
         if(id)slot.item={i<4?ItemSpace::Weapon:i<8?ItemSpace::Armor:ItemSpace::Ring,id};
     }

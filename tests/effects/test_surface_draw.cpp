@@ -3,6 +3,8 @@
 #include <cassert>
 #include <cstdio>
 #include <cmath>
+#include <map>
+#include <vector>
 extern "C" {u32 __ctru_linear_heap=0,__ctru_linear_heap_size=0;}
 using namespace ds;using namespace ds::visuals;namespace fs=std::filesystem;
 static void texture(const fs::path& dir,const char* name,unsigned size,int fmt=GPU_ETC1A4) {
@@ -73,13 +75,49 @@ int main(int argc,char** argv) {
     gameplay::ProjectilePool pool;Mat34 hand{};hand.m[0][0]=hand.m[1][1]=hand.m[2][2]=1;
     BombFxData source;assert(loadBombFx((dir/"bombs.bfx").c_str(),&source)==LoadError::None);
     const auto bomb_start=spy::array_draws.size();
-    fx.drawBombs(pool,view,settings,nullptr,color,&dummy,&hand,0,(source.header->held_start+source.header->held_end)*.5f,&stats);
+    const float held=(source.header->held_start+source.header->held_end)*.5f;
+    fx.drawBombs(pool,view,settings,nullptr,color,&dummy,&hand,0,held,&stats);
     freeBombFx(&source);assert(spy::array_draws.size()>bomb_start);
     depth(spy::array_draws.back().state);assert(spy::array_draws.back().state.blend[3]==GPU_ONE_MINUS_SRC_ALPHA);
     fx.drawWater(view,vis,settings,nullptr,color,sh,&dummy,&stats);assert(!spy::draws.empty());
     depth(spy::draws.back());assert(spy::draws.back().blend[3]==GPU_ONE_MINUS_SRC_ALPHA);
     fx.drawGates(FogGateFrame{1,{{1811991,true}}},view,settings,nullptr,color,&dummy,&stats);s=spy::array_draws.back().state;
     depth(s);assert(s.blend[3]==GPU_ONE_MINUS_SRC_ALPHA);for(unsigned i=1;i<6;++i)assert(s.env[i].func[0]==GPU_REPLACE);
+    // Stereo's second eye (setReplay): the first eye's draws again, from the vertices it built, with
+    // other inputs ignored and no linear memory written or flushed while the GPU may still read it.
+    // Shadows and projectile proxies (empty pool here) are not covered. Calls/memory only.
+    struct EyeDraws {std::vector<spy::ArrayDraw> arrays;std::vector<spy::State> elements;};
+    auto draw_eye=[&](bool replay){
+        const size_t a=spy::array_draws.size(),e=spy::draws.size();
+        const TreasureFrame none;fx.setReplay(replay);
+        fx.drawGates(replay ? FogGateFrame{} : FogGateFrame{2,{{1811991,true},{1811701,true}}},view,settings,nullptr,color,&dummy,&stats);
+        fx.drawTreasures(replay ? none : frame,view,settings,nullptr,color,&dummy,&stats,replay ? CoatingFrame{} : coating);
+        fx.drawBonfires(&flame,1,replay ? 0 : 1,view,vis,settings,nullptr,color,&dummy,&stats);
+        fx.drawBombs(pool,view,settings,nullptr,color,&dummy,replay ? nullptr : &hand,0,held,&stats);
+        fx.drawWater(view,vis,settings,nullptr,color,sh,&dummy,&stats);
+        fx.setReplay(false);
+        return EyeDraws{{spy::array_draws.begin()+a,spy::array_draws.end()},{spy::draws.begin()+e,spy::draws.end()}};
+    };
+    auto same_state=[](const spy::State& a,const spy::State& b){
+        return !std::memcmp(a.env,b.env,sizeof(a.env)) && !std::memcmp(a.uniform,b.uniform,sizeof(a.uniform)) &&
+               !std::memcmp(a.blend,b.blend,sizeof(a.blend)) && a.depth==b.depth && a.depth_write==b.depth_write &&
+               a.alpha==b.alpha && a.cull==b.cull && a.fog_mode==b.fog_mode && a.fog_color==b.fog_color;};
+    fx.advance(.25f);const unsigned eye_flushes=spy::range_flushes;
+    const auto left=draw_eye(false);assert(spy::range_flushes>eye_flushes && left.arrays.size()>=4 && !left.elements.empty());
+    std::map<void*,std::vector<uint8_t>> linear;
+    for(const auto& [p,n]:spy::linear)linear[p].assign(static_cast<uint8_t*>(p),static_cast<uint8_t*>(p)+n);
+    const unsigned left_flushes=spy::range_flushes;
+    const auto right=draw_eye(true);
+    assert(spy::range_flushes==left_flushes);
+    for(const auto& [p,n]:spy::linear)assert(!std::memcmp(p,linear.at(p).data(),n));
+    assert(right.arrays.size()==left.arrays.size() && right.elements.size()==left.elements.size());
+    for(size_t i=0;i<left.arrays.size();++i)
+        assert(right.arrays[i].first==left.arrays[i].first && right.arrays[i].count==left.arrays[i].count &&
+               same_state(right.arrays[i].state,left.arrays[i].state));
+    for(size_t i=0;i<left.elements.size();++i)assert(same_state(right.elements[i],left.elements[i]));
+    // The next frame builds from its own inputs again; a replay right after advance has nothing to repeat.
+    fx.advance(.25f);const auto next=draw_eye(false);assert(spy::range_flushes>left_flushes && next.arrays.size()==left.arrays.size());
+    fx.advance(.25f);const auto stale=draw_eye(true);assert(stale.arrays.empty());
     fx.shutdown();clean();
     TreasureVisuals t;for(unsigned i=0;i<3;++i){assert(t.init(dir.c_str())&&t.gpuBytes()==16384+(TreasureFrame::kCapacity+CoatingFrame::kCapacity)*6*sizeof(SurfaceVertex));t.shutdown();clean();}
     texture_mock::fail_at=texture_mock::calls+1;assert(!t.init(dir.c_str()));t.shutdown();clean();texture_mock::fail_at=0;
@@ -89,5 +127,5 @@ int main(int argc,char** argv) {
     texture(dir,"treasure_1036.t3x",128);
     assert(fx.init(dir.c_str(),false,false,false)&&fx.treasuresReady());fx.shutdown();clean();
     fs::remove(dir/"fog_20035.t3x");assert(!fx.init(dir.c_str(),false,true,true)&&!fx.ready());fx.shutdown();clean();
-    puts("PASS production surface owners: original core vertices, additive vs source-over, depth/no-depth-write, six-stage TEV reset across fog/treasure/bonfire/bombs/water, repeated lifecycle and missing/corrupt texture fallback; GPU spy only");
+    puts("PASS production surface owners: original core vertices, additive vs source-over, depth/no-depth-write, six-stage TEV reset across fog/treasure/bonfire/bombs/water, stereo second-eye replay without linear writes, repeated lifecycle and missing/corrupt texture fallback; GPU spy only");
 }

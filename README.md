@@ -115,7 +115,7 @@ textures, VRAM), camera position/heading, current collision and environment.
 
 ```ini
 map=m18_01_00_00
-draw_distance=45     # metres; also the far-LOD streaming radius. With the fog wall the fog is complete at about 0.7 of it in view depth (31.6 m), where the screen corners reach it
+draw_distance=32     # metres; also the far-LOD streaming radius. With the fog wall the fog is complete at about 0.7 of it in view depth (22.5 m), where the screen corners reach it
 lod1_distance=24     # default: the converter profile's value
 fov=55
 fps=30               # frame cap

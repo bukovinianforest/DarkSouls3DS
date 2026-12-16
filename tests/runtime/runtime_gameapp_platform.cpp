@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <cstdlib>
 namespace ds {
-bool Renderer::init(bool,bool){return true;}
+bool Renderer::init(bool,bool,const picascale::UpscaleConfig*){return true;}
 void Renderer::shutdown(){}
 float Renderer::beginFrame(){std::abort();}
 void Renderer::drawFade(float){std::abort();}

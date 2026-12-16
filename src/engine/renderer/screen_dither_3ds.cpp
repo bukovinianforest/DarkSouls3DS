@@ -3,63 +3,7 @@
 #include <cstring>
 
 namespace ds {
-bool ScreenDither::init() {
-    if(!C3D_TexInitVRAM(&color_,256,512,GPU_RGBA8))return false;
-    C3D_TexSetFilter(&color_,GPU_NEAREST,GPU_NEAREST);
-    C3D_TexSetWrap(&color_,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
-    scene_=C3D_RenderTargetCreateFromTex(&color_,GPU_TEXFACE_2D,0,GPU_RB_DEPTH24_STENCIL8);
-    if(!scene_ || !C3D_TexInit(&dummy_,8,8,GPU_L8))return false;
-    std::memset(dummy_.data,0,8*8);  // GPU_L8: one byte per texel
-    C3D_TexSetFilter(&dummy_,GPU_NEAREST,GPU_NEAREST);
-    C3D_TexSetWrap(&dummy_,GPU_REPEAT,GPU_REPEAT);
-    C3D_TexFlush(&dummy_);
-    dvlb_=DVLB_ParseFile((u32*)screen_dither_shader_shbin,screen_dither_shader_shbin_size);
-    if(!dvlb_)return false;
-    shaderProgramInit(&program_);
-    shaderProgramSetVsh(&program_,&dvlb_->DVLE[0]);
-    corners_=static_cast<float*>(linearAlloc(8*sizeof(float)));
-    if(!corners_)return false;
-    const float corners[8]={-1,-1,1,-1,-1,1,1,1};
-    std::memcpy(corners_,corners,sizeof(corners));
-    GSPGPU_FlushDataCache(corners_,sizeof(corners));
-    return true;
-}
-void ScreenDither::shutdown() {
-    // Caller waits for GPU idle before freeing resources.
-    if(scene_)C3D_RenderTargetDelete(scene_);
-    scene_=nullptr;
-    if(dvlb_){shaderProgramFree(&program_);DVLB_Free(dvlb_);dvlb_=nullptr;}
-    if(corners_)linearFree(corners_);
-    corners_=nullptr;
-    if(dummy_.data)C3D_TexDelete(&dummy_);
-    if(color_.data)C3D_TexDelete(&color_);
-    dummy_={};color_={};frame_.pending=false;
-}
-void ScreenDither::begin(uint32_t clear) {
-    C3D_RenderTargetClear(scene_,C3D_CLEAR_ALL,clear,0);
-    C3D_FrameDrawOn(scene_);
-    // Keep the established tilted 240x400 projection; the texture is power-of-two padded.
-    C3D_SetViewport(0,0,240,400);
-    frame_.begin();
-}
-bool ScreenDither::present(C3D_RenderTarget* display,const SourceTone* source) {
-    if(!active() || !frame_.finish())return false;
-    // Split flushes/invalidate the framebuffer before it becomes a sampled texture.
-    // Commands stay on the GPU queue; no CPU wait or display-buffer readback.
-    C3D_FrameSplit(0);
-    C3D_FrameDrawOn(display);
-    C3D_BindProgram(&program_);
-    auto* attr=C3D_GetAttrInfo();AttrInfo_Init(attr);AttrInfo_AddLoader(attr,0,GPU_FLOAT,2);
-    auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,corners_,2*sizeof(float),1,0);
-    C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);
-    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
-    C3D_AlphaTest(false,GPU_ALWAYS,0);
-    C3D_CullFace(GPU_CULL_NONE);
-    C3D_FogGasMode(GPU_NO_FOG,GPU_PLAIN_DENSITY,false);
-    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
-    // citro3d 1.7.1 dereferences textures on units 1/2 even if the TEV does not
-    // sample them. A small valid texture is the unused units' dummy.
-    C3D_TexBind(0,&color_);C3D_TexBind(1,&dummy_);C3D_TexBind(2,&dummy_);
+void configureToneTev(const SourceTone* source) {
     for(int i=0;i<6;++i)C3D_TexEnvInit(C3D_GetTexEnv(i));
     auto* env=C3D_GetTexEnv(0);
     {
@@ -129,6 +73,71 @@ bool ScreenDither::present(C3D_RenderTarget* display,const SourceTone* source) {
     }
     C3D_TexEnvSrc(env,C3D_Alpha,GPU_CONSTANT);
     C3D_TexEnvFunc(env,C3D_Alpha,GPU_REPLACE);
+}
+bool ScreenDither::init() {
+    if(!C3D_TexInitVRAM(&color_,256,512,GPU_RGBA8))return false;
+    C3D_TexSetFilter(&color_,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexSetWrap(&color_,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
+    scene_=C3D_RenderTargetCreateFromTex(&color_,GPU_TEXFACE_2D,0,GPU_RB_DEPTH24_STENCIL8);
+    if(!scene_ || !C3D_TexInit(&dummy_,8,8,GPU_L8))return false;
+    std::memset(dummy_.data,0,8*8);  // GPU_L8: one byte per texel
+    C3D_TexSetFilter(&dummy_,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexSetWrap(&dummy_,GPU_REPEAT,GPU_REPEAT);
+    C3D_TexFlush(&dummy_);
+    dvlb_=DVLB_ParseFile((u32*)screen_dither_shader_shbin,screen_dither_shader_shbin_size);
+    if(!dvlb_)return false;
+    shaderProgramInit(&program_);
+    shaderProgramSetVsh(&program_,&dvlb_->DVLE[0]);
+    corners_=static_cast<float*>(linearAlloc(8*sizeof(float)));
+    if(!corners_)return false;
+    const float corners[8]={-1,-1,1,-1,-1,1,1,1};
+    std::memcpy(corners_,corners,sizeof(corners));
+    GSPGPU_FlushDataCache(corners_,sizeof(corners));
+    return true;
+}
+void ScreenDither::shutdown() {
+    // Caller waits for GPU idle before freeing resources.
+    if(scene_)C3D_RenderTargetDelete(scene_);
+    scene_=nullptr;
+    if(dvlb_){shaderProgramFree(&program_);DVLB_Free(dvlb_);dvlb_=nullptr;}
+    if(corners_)linearFree(corners_);
+    corners_=nullptr;
+    if(dummy_.data)C3D_TexDelete(&dummy_);
+    if(color_.data)C3D_TexDelete(&color_);
+    dummy_={};color_={};frame_.pending=false;
+}
+void ScreenDither::begin(uint32_t clear,unsigned width,unsigned height) {
+    C3D_RenderTargetClear(scene_,C3D_CLEAR_ALL,clear,0);
+    C3D_FrameDrawOn(scene_);
+    // Keep the established tilted 240x400 projection; the texture is power-of-two padded.
+    // PicaScale passes a smaller viewport at the same origin: the projection is unchanged, the scene
+    // covers texels [0,width) x [0,height).
+    C3D_SetViewport(0,0,width,height);
+    frame_.begin();
+}
+bool ScreenDither::beginResolve(C3D_RenderTarget* display,uint8_t split_flags) {
+    if(!active() || !frame_.finish())return false;
+    // Split flushes/invalidate the framebuffer before it becomes a sampled texture.
+    // Commands stay on the GPU queue; no CPU wait or display-buffer readback.
+    C3D_FrameSplit(split_flags);
+    C3D_FrameDrawOn(display);
+    return true;
+}
+bool ScreenDither::present(C3D_RenderTarget* display,const SourceTone* source,uint8_t split_flags) {
+    if(!beginResolve(display,split_flags))return false;
+    C3D_BindProgram(&program_);
+    auto* attr=C3D_GetAttrInfo();AttrInfo_Init(attr);AttrInfo_AddLoader(attr,0,GPU_FLOAT,2);
+    auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,corners_,2*sizeof(float),1,0);
+    C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);
+    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+    C3D_AlphaTest(false,GPU_ALWAYS,0);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_FogGasMode(GPU_NO_FOG,GPU_PLAIN_DENSITY,false);
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
+    // citro3d 1.7.1 dereferences textures on units 1/2 even if the TEV does not
+    // sample them. A small valid texture is the unused units' dummy.
+    C3D_TexBind(0,&color_);C3D_TexBind(1,&dummy_);C3D_TexBind(2,&dummy_);
+    configureToneTev(source);
     C3D_DrawArrays(GPU_TRIANGLE_STRIP,0,4);
     return true;
 }

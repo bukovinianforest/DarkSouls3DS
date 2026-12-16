@@ -2,12 +2,18 @@
 
 Only c0000 and ui/creator are replaced. Original world, NPC and streaming assets
 are copied unchanged. Reuses the standard assembler and append-only motion patch.
+
+Weapon-class packs (stage 1): every in-map c0000*.dsa variant is written without the enabled classes'
+clips (player.is_pack_clip, also when the base bundle still holds them), and the same wp_aNN.dsa set
+(weapon_packs.convert_enabled_packs, with its weapons' textures) is installed next to it. The creator
+previews (ui/creator) hold only the preview clip and get no packs.
 """
 from pathlib import Path
 import argparse,hashlib,json,shutil
 from .. import formats as F
 from ..animation_patch import append_animations
-from ..player import convert_player,DEFAULT_PLAYER
+from ..player import convert_player,DEFAULT_PLAYER,is_pack_clip
+from ..weapon_packs import convert_enabled_packs,strip_pack_clips
 from ..player_body import header as body_header
 from ..profiles import get_profile
 from ..textures import Tex3dsConverter
@@ -30,16 +36,30 @@ def motion_header(clips):
 
 
 def extend_player(base, assembly, motion):
-    result=replace_geometry(base,assembly)
+    # Class clips live in the packs: drop them from the base and never take them from the donor.
+    result=strip_pack_clips(replace_geometry(base,assembly))
     current=F.read_character(result);donor=F.read_character(motion)
     have={a[0] for a in current.section('ANIM',F.CHAR_ANIM)}
-    added=tuple(a[0] for a in donor.section('ANIM',F.CHAR_ANIM) if a[0] not in have)
+    added=tuple(a[0] for a in donor.section('ANIM',F.CHAR_ANIM) if a[0] not in have and not is_pack_clip(a[0]))
     # Geometry quantization belongs to the selected appearance; all donors use
     # the same c0000 animation skeleton/tracks. INFO's quantization is not used
     # by KEYS, but append_animations conservatively requires identical INFO.
     writer=F.ContainerWriter(F.CHAR_MAGIC,donor.version)
     for tag in donor.sections:writer.add_section(tag,*(current.section(tag) if tag=='INFO' else donor.section(tag)))
     return append_animations(result,writer.build(),added) if added else result
+
+
+def install_packs(folder, packs):
+    """Copy every wp_a*.dsa of `packs` and its textures into an in-map chars/c0000 folder. A pack
+    texture never replaces a different existing texture."""
+    for source in sorted(packs.iterdir()):
+        if not source.is_file():continue
+        dest=folder/source.name
+        if source.suffix=='.t3x':
+            if dest.exists() and dest.read_bytes()!=source.read_bytes():raise ValueError(f'pack texture would change: {dest}')
+            if not dest.exists():shutil.copy2(source,dest)
+        elif source.name.startswith('wp_a') and source.suffix=='.dsa':
+            dest.write_bytes(source.read_bytes())
 
 
 def build(game,base,out,tex3ds,prepared=None,body_out=None,motion_out=None):
@@ -53,13 +73,15 @@ def build(game,base,out,tex3ds,prepared=None,body_out=None,motion_out=None):
     from .melee_equipment import extract
     motions=extract(game)['player_motions']
     clips=tuple(sorted({m['clip'] for m in motions if m['weapon'] in (103000,400000)} | {203201,203400,915100}))
+    # The admission header keeps its runtime contract; the donor converts only clips that stay in c0000.
     if motion_out:motion_out.write_text(motion_header(clips))
+    donor_clips=tuple(c for c in clips if not is_pack_clip(c))
     legacy={}
     for hair,preview in ((0,False),(1,False),(0,True),(1,True)):
         dest=(prepared or out)/f'conversion-{hair}-{int(preview)}'
         if not prepared:
             dest.mkdir()
-            result=convert_player(game,tables,DEFAULT_PLAYER,dest,tex,get_profile('low'),anim_ids=clips if not hair and not preview else (0,),hair=hair,preview_only=preview)
+            result=convert_player(game,tables,DEFAULT_PLAYER,dest,tex,get_profile('low'),anim_ids=donor_clips if not hair and not preview else (0,),hair=hair,preview_only=preview)
             (dest/'stats.json').write_text(json.dumps(result.stats,indent=2,default=str))
         stats=json.loads((dest/'stats.json').read_text())
         if stats['missing_animations']:raise ValueError('missing source class animation')
@@ -67,6 +89,8 @@ def build(game,base,out,tex3ds,prepared=None,body_out=None,motion_out=None):
     groups=json.loads((legacy[0,False]/'c0000-visibility.json').read_text())['groups']
     if body_out:body_out.write_text(body_header(groups))
     motion=(legacy[0,False]/'c0000.dsa').read_bytes()
+    packs=out/'packs'
+    convert_enabled_packs(game,tables,packs,tex,get_profile('low'),base_dsa=legacy[0,False]/'c0000.dsa')
     stage=out/'assets';shutil.copytree(base,stage)
     maps=list(stage.glob('maps/*/chars/c0000'))
     baselines={folder:(folder/'c0000.dsa').read_bytes() for folder in maps}
@@ -82,6 +106,7 @@ def build(game,base,out,tex3ds,prepared=None,body_out=None,motion_out=None):
             # Preview directories already select hair, retaining the legacy filename.
             name=f'c0000_f{face}_h0' if preview and face else 'c0000' if preview else filename
             (folder/(name+'.dsa')).write_bytes(data)
+            if not preview:install_packs(folder,packs)
             for texture in src.glob('*.t3x'):
                 dest=folder/texture.name
                 if dest.exists() and dest.read_bytes()!=texture.read_bytes():raise ValueError(f'unrelated texture changed: {dest}')

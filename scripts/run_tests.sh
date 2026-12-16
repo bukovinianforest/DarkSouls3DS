@@ -66,3 +66,9 @@ echo "== treasure shine presentation (host, ASan/UBSan; every enemy drop lot nee
 cmake -S "$ROOT/tests/effects" -B "$ROOT/build/effects-tests" -DCMAKE_BUILD_TYPE=Debug >/dev/null
 cmake --build "$ROOT/build/effects-tests" -j"$(nproc)" --target treasure_state_tests >/dev/null
 "$ROOT/build/effects-tests/treasure_state_tests" "$ROOT/build/effects-tests/treasure_state.sav"
+
+echo "== PicaScale and the screen resolve (host, ASan/UBSan; mock citro3d, TEV reference model)"
+cmake -S "$ROOT/tests/render_style" -B "$ROOT/build/render-style-tests" -DCMAKE_BUILD_TYPE=Debug >/dev/null
+cmake --build "$ROOT/build/render-style-tests" -j"$(nproc)" --target picascale_tests screen_dither_call_tests >/dev/null
+"$ROOT/build/render-style-tests/picascale_tests"
+"$ROOT/build/render-style-tests/screen_dither_call_tests"

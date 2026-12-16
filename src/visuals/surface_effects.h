@@ -29,6 +29,10 @@ public:
     bool init(const char* map_dir,bool water=true,bool required_bombs=false,bool required_gates=false);
     void shutdown(); // after Renderer::waitIdle, before C3D_Fini
     void advance(float dt);
+    // Stereo's second eye: the draws reuse the vertices the first eye built since advance (same
+    // view; only the projection uniform differs) instead of rewriting buffers the GPU may still be
+    // reading for the first eye (Renderer::beginRightEye). Inputs passed while replaying are ignored.
+    void setReplay(bool replay){replay_=replay;}
     void drawShadows(const ShadowCaster* casters,uint32_t count,const CollisionQuery& collision,const CollisionData& terrain,
                      const Mat4& view,const VisParams& visibility,const RenderSettings& settings,
                      const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats);
@@ -80,5 +84,7 @@ private:
     C3D_FogLut fog_lut_;
     float clock_=0;
     SurfaceFrameInfo frame_{};
+    bool replay_=false;
+    uint32_t shadow_used_=0,projectile_used_=0,flame_used_=0;  // built since advance, for replay
 };
 } // namespace ds::visuals

@@ -36,6 +36,7 @@ void runAgentMotionTests(const char* gameplay_map, int* checks, int* failures); 
 void runAsyncWriterTests(int* checks, int* failures);                                // test_async_writer.cpp
 void runProfilerTests(int* checks, int* failures);                                   // test_profiler.cpp
 void runCoreTests(int* checks, int* failures);                                       // test_core.cpp
+void runCompositeCharacterTests(int* checks, int* failures);                         // test_composite_character.cpp
 
 static int g_failures = 0, g_checks = 0;
 #define CHECK(cond)                                                              \
@@ -631,6 +632,7 @@ int main(int argc, char** argv) {
     test_real_map();
     test_character();
     runAnimationTests(g_real, &g_checks, &g_failures);
+    runCompositeCharacterTests(&g_checks, &g_failures);
     runCollisionQueryTests(g_fixture, g_real, &g_checks, &g_failures);
     runNavigationTests(g_real, &g_checks, &g_failures);
     runAgentMotionTests(g_gameplay, &g_checks, &g_failures);

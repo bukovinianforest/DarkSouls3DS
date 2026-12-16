@@ -42,13 +42,16 @@ void cancelPlayerBackstab(Actors* A,CharacterController* player,const char* reas
 
 static bool startCritical(Actors* A,CharacterController& player,uint32_t weapon,uint32_t shield,
         const CharacterStats& stats,const CollisionQuery& query,const WorldCollision& collision,bool riposte) {
+    // The weapon's own class pack decides, as for R/Y: a clip shared with another resident pack
+    // (233400/233201 in a23, a27 and a28; Solaire's a23 pin) never starts a critical early.
+    if(const char* refusal=playerWeaponRefusal(A,weapon)){A->player_admission=refusal;return false;}
     if(A->critical.active() || A->player_model<0 || !player.grounded() || player.guarding() ||
        player.health()<=0 || (player.state()!=CharacterState::Idle && !player.moving() &&
        !(riposte && player.canTransition(CharacterController::ActionClip::Attack))))return false;
     const auto* motion=riposte?riposteMotion(weapon):backstabMotion(weapon);const auto* equipment=supportedEquipment(weapon);
     if(!motion || !equipment || stats.get(Attribute::Strength)<equipment->required_strength ||
        stats.get(Attribute::Dexterity)<equipment->required_dexterity)return false;
-    const auto& attacker=A->models[A->player_model].data;
+    const auto& attacker=playerView(A);
     const int attacker_anim=animationIndex(attacker,motion->clip);
     if(attacker_anim<0 || !A->scratch_model || !A->player_skin)return false;
     const float original_yaw=player.yaw()+pi;
@@ -102,7 +105,9 @@ static bool startCritical(Actors* A,CharacterController& player,uint32_t weapon,
         if(!source->skip_cast && !clearMotion(query,transform.position,origin,radius*source->cast_low/100,height)) {
             logf("critical rejected entity=%ld reason=source-alignment-cast throw=%lu",long(a.progression_key),(unsigned long)source->id);continue;
         }
-        action.stamina_cost=motion->stamina;action.source_stamina=true;
+        // A two-hit critical (TAE304 judges j, j+1; task 10b) pays both behaviours once, at admission.
+        const auto* second=criticalSecondHit(motion);
+        action.stamina_cost=second?motion->stamina+second->stamina:motion->stamina;action.source_stamina=true;
         A->combat.endSwing(A->attack.swing);
         const int swing=A->combat.beginSwing(A->player_combat);
         if(swing<0 || !A->combat.reservePair(swing,a.combat)){A->combat.endSwing(swing);continue;}
@@ -125,7 +130,7 @@ static bool startCritical(Actors* A,CharacterController& player,uint32_t weapon,
         const float receiving_yaw=yaw+(riposte?pi:0);
         A->world.setPosition(a.ch,origin);A->world.setYaw(a.ch,receiving_yaw);A->combat.setPosition(a.combat,origin);
         auto& pair=A->critical;pair.actor=index;pair.swing=swing;pair.victim_combat=a.combat;pair.victim=a.ch;
-        pair.source=source;pair.motion=motion;pair.attacker_anim=attacker_anim;pair.victim_anim=victim_anim;
+        pair.source=source;pair.motion=motion;pair.second=second;pair.attacker_anim=attacker_anim;pair.victim_anim=victim_anim;
         pair.clock.attacker_end=attacker.anims[attacker_anim].duration;pair.clock.victim_end=victim.anims[victim_anim].duration;
         pair.victim_origin=origin;pair.yaw=receiving_yaw;pair.riposte=riposte;
         auto& attack=A->attack;attack=PlayerAttack{};attack.critical=true;attack.weapon=weapon;attack.stats=stats;
@@ -134,6 +139,12 @@ static bool startCritical(Actors* A,CharacterController& player,uint32_t weapon,
                                                 equipment->dexterity_scaling*stats.dexterityScaling()/100);
         attack.source_physical=attack.damage=(rating*motion->physical_correction/100+motion->physical_add)*motion->rate;
         attack.legacy_damage=attack.damage*kPlayerPhysicalScale;
+        if(second) {
+            pair.second_damage=(rating*second->physical_correction/100+second->physical_add)*second->rate;
+            logf("critical second hit bound behavior=%lu attack=%lu start=%.4f source_rating=%.4f stamina=%.1f",
+                (unsigned long)second->behavior,(unsigned long)second->attack,second->hit_start,pair.second_damage,
+                motion->stamina+second->stamina);
+        }
         logf("critical admitted type=%s entity=%ld throw=%lu attacker=%lu victim=%lu swing=%d behavior=%lu attack=%lu source_rating=%.4f aligned=%.4f %.4f %.4f yaw=%.4f",
             riposte?"riposte":"backstab",long(a.progression_key),(unsigned long)source->id,(unsigned long)motion->clip,(unsigned long)victim_id,swing,
             (unsigned long)motion->behavior,(unsigned long)motion->attack,attack.damage,origin.x,origin.y,origin.z,yaw);
@@ -169,7 +180,7 @@ void updatePlayerBackstab(Actors* A,CharacterController& player,float dt,const C
     if(pair.first) {advance=player.actionClipId()==pair.motion->clip?player.actionClipTime()*pair.clock.attacker_end:0;pair.first=false;}
     if(!pair.clock.advance(advance)){cancelPlayerBackstab(A,&player,"invalid-simulation-time");return;}
     const bool riposte_invulnerability_ended=pair.riposte && !sourceActionFlag(
-        A->models[A->player_model].data,unsigned(pair.attacker_anim),pair.clock.time,94);
+        playerView(A),unsigned(pair.attacker_anim),pair.clock.time,94);
     if(!pair.attacker_released && (pair.clock.time>=pair.clock.attacker_end || player.actionClipId()!=pair.motion->clip || riposte_invulnerability_ended)) {
         A->combat.releasePair(pair.swing,pair.victim_combat,true,false);pair.attacker_released=true;
         if(riposte_invulnerability_ended)logf("critical attacker release type=riposte source_flag=94 time=%.6f",pair.clock.time);
@@ -221,6 +232,22 @@ void updatePlayerBackstab(Actors* A,CharacterController& player,float dt,const C
         logf("critical TAE304 frame=%lu entity=%ld animation=%lu time=%.4f judge=%u swing=%d contact=%u",
             (unsigned long)frame,long(a.progression_key),(unsigned long)pair.motion->clip,pair.clock.time,pair.riposte?510u:500u,pair.swing,unsigned(contact));
     }
+    // Only while the attacker still owns this pair and its attack: a new attack admitted from a source
+    // cancel window released the attacker side and replaced A->attack, whose values must stay its own.
+    if(pair.second && !pair.attacker_released && A->attack.swing==pair.swing && pair.clock.secondContactDue(*pair.second)) {
+        // Hit 1 at its own TAE304 event with its own BehaviorParam/AtkParam row. Hit 0's contact was
+        // applied in an earlier frame (the events are >1 s apart), so the attack values switch here.
+        pair.clock.second_hit=true;
+        auto& attack=A->attack;
+        attack.attribute=pair.second->attribute;
+        attack.source_physical=attack.damage=pair.second_damage;
+        attack.legacy_damage=attack.damage*kPlayerPhysicalScale;
+        const bool contact=A->combat.rearmPairContact(pair.swing,pair.victim_combat) &&
+            A->combat.pairContact(pair.swing,pair.victim_combat,actorFeet(A,pair.actor)+Vec3(0,1,0));
+        logf("critical TAE304 frame=%lu entity=%ld animation=%lu time=%.4f judge=%u swing=%d contact=%u hit=1 attack=%lu",
+            (unsigned long)frame,long(a.progression_key),(unsigned long)pair.motion->clip,pair.clock.time,pair.riposte?511u:501u,
+            pair.swing,unsigned(contact),(unsigned long)pair.second->attack);
+    }
     if(pair.clock.complete())cancelPlayerBackstab(A,nullptr,"source-recovery-complete");
 }
 } // namespace ds::runtime
@@ -229,13 +256,16 @@ void updatePlayerBackstab(Actors* A,CharacterController& player,float dt,const C
 namespace ds::runtime {
 using namespace ds::app;
 bool startPlayerParry(Actors* A,CharacterController& player,uint32_t weapon,uint32_t shield,const CharacterStats& stats) {
+    A->player_admission=nullptr;  // never a stale refusal reason for the caller's weapon pack message
     if(A->player_hands && (A->player_hands->running() || A->player_hands->mode()==HumanoidWeaponMode::RightTwoHand))return false;
     const auto* source=context_source::parryShield(shield);
     const auto* equipment=supportedEquipment(shield);
+    // A left weapon parries from its class pack (a20_5100, a28_5100): refused until it is in the view.
+    if(source)if(const char* refusal=playerWeaponRefusal(A,shield)){A->player_admission=refusal;return false;}
     if(!source || !equipment || stats.get(Attribute::Strength)<equipment->required_strength ||
        A->critical.active() || A->player_model<0 || !A->scratch_model || !A->player_skin ||
        !A->combat.enabled(A->player_combat) || !player.grounded() || player.health()<=0)return false;
-    const auto& c=A->models[A->player_model].data;const auto id=source->clip;
+    const auto& c=playerView(A);const auto id=source->clip;
     const int index=animationIndex(c,id);bool dummy=false;
     for(unsigned k=0;k<c.dummy_count;++k)dummy|=c.dummies[k].ref_id==context_source::kParryDummy;
     CharacterController::ActionClip clip;
@@ -258,7 +288,7 @@ bool updatePlayerParry(Actors* A,const CharacterController& player,const WorldCo
     if(player.actionClipId()!=at.clip || player.health()<=0) {
         A->combat.endSwing(at.swing);at.swing=-1;at.parry=false;return false;
     }
-    const auto& c=A->models[A->player_model].data;
+    const auto& c=playerView(A);
     const PlayerMeleeFrame now{A->player_time,player.position(),player.yaw()};
     const float dt=now.time-at.previous.time;
     if(dt<0 || dt>.10001f){at.previous=now;return false;}
@@ -318,7 +348,7 @@ bool startPlayerBackstep(Actors* A,CharacterController& player,uint32_t weapon,u
     if(A->player_model<0 || player.stamina()<=10)return false;
     const unsigned cls=(A->player_loadout?equippedWeightClass(*A->player_loadout):equippedWeightClass(weapon,shield,stats));if(!cls || cls>4)return false;
     // MoveParam0/5/10/15. The naked special row16 is retained in the source table.
-    const uint32_t id=context_source::kBacksteps[cls-1];const auto& c=A->models[A->player_model].data;
+    const uint32_t id=context_source::kBacksteps[cls-1];const auto& c=playerView(A);
     const int index=animationIndex(c,id);CharacterController::ActionClip clip;
     if(index<0 || !actionClip(c,id,&clip) || !sourceActionWindows(c,unsigned(index),&clip,(A->player_loadout?equippedActionInputs(*A->player_loadout):equippedActionInputs(weapon,shield,stats))))return false;
     clip.stamina_cost=20;clip.source_stamina=true;

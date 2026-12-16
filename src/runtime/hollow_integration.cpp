@@ -226,7 +226,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                  (unsigned long)input.combat_events,(unsigned long)frame);
         input.player_guarding=player.guardUp();
         input.player_attacking=A->attack.swing>=0 && player.actionClipId()==A->attack.clip;
-        input.player_attack_serial=A->attack.swing;input.player_using_item=player_using_item;
+        input.player_attack_serial=A->attack.serial();input.player_using_item=player_using_item;
         input.player_yaw=player.yaw();
         input.player_health_ratio=player.health()/player.maxHealth();
         input.player_radius=player.settings().radius;
@@ -489,9 +489,9 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             }
             unsigned percent=100;
             if(stamina_clip>=0 && unsigned(stamina_clip)<cd.anim_count) {
-                const auto& clip=cd.anims[stamina_clip];
-                for(unsigned e=0;e<clip.event_count;++e) {
-                    const auto& event=cd.events[clip.first_event+e];
+                const auto& clip=cd.anims[stamina_clip];const dsf::TaeEvent* events=characterClipEvents(cd,unsigned(stamina_clip));
+                for(unsigned e=0;events && e<clip.event_count;++e) {
+                    const auto& event=events[e];
                     if(event.type==225 && event.param_size && stamina_time>=event.start && stamina_time<event.end)percent=event.params[0];
                 }
             }

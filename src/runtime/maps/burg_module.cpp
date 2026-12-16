@@ -449,8 +449,9 @@ void BurgModule::updateHellkiteAfter(GameRuntime& rt,float dt) {
         A.hellkite_blocked=result.move.blocked;
         A.hellkite_boss.setHittable(A.hellkite_battle.alive() && state==HellkiteEncounter::State::Perched);
         bool return_signal=false;
-        if(clip.clip>=0)for(unsigned i=0;i<cd.anims[clip.clip].event_count;++i) {
-            const auto& e=cd.events[cd.anims[clip.clip].first_event+i];
+        const dsf::TaeEvent* clip_events=clip.clip>=0?characterClipEvents(cd,uint32_t(clip.clip)):nullptr;
+        if(clip_events)for(unsigned i=0;i<cd.anims[clip.clip].event_count;++i) {
+            const auto& e=clip_events[i];
             if(e.type==0 && e.param_size>=4 && e.start<=clip.time && phase==Phase::Dying) {
                 int32_t flag;std::memcpy(&flag,e.params,4);
                 if(flag==12 && A.hellkite_battle.deathAtSignal(p)) {
@@ -904,8 +905,9 @@ void BurgModule::updateTaurusBefore(GameRuntime& rt,float dt) {
     if(clip.clip>=0 && a.taurus_boss.data()) {
         const auto& data=*a.taurus_boss.data();const auto& animation=data.anims[clip.clip];
         const float previous=a.taurus_event_clip==clip.anim_id?a.taurus_event_time:-1;
-        for(unsigned i=0;i<animation.event_count;++i) {
-            const auto& e=data.events[animation.first_event+i];if(e.type!=231 || e.param_size<4 || !(e.start>previous && e.start<=clip.time))continue;
+        const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(clip.clip));
+        for(unsigned i=0;events && i<animation.event_count;++i) {
+            const auto& e=events[i];if(e.type!=231 || e.param_size<4 || !(e.start>previous && e.start<=clip.time))continue;
             int32_t marker;std::memcpy(&marker,e.params,4);const uint32_t region=marker==700?1012741:marker==710?1012740:0;
             Vec3 point;if(region && a.original_ai.data()->point(region,point)) {
                 a.taurus_boss.setPlacement(point,a.taurus_boss.yaw());
@@ -936,7 +938,7 @@ void BurgModule::updateTaurusBefore(GameRuntime& rt,float dt) {
     in.source_combo=clip.clip>=0 && sourceActionFlag(*a.taurus_boss.data(),unsigned(clip.clip),clip.time,23);
     in.attack_hit=a.taurus_hit;a.taurus_hit=false;in.movement_blocked=a.taurus_blocked;
     in.backstep_available=a.taurus_boss.hasClip(701);in.run_available=a.taurus_boss.hasClip(500);
-    in.player_attacking=a.attack.swing>=0;in.player_attack_serial=a.attack.swing;in.player_using_item=playerUsingItem(rt);
+    in.player_attacking=a.attack.swing>=0;in.player_attack_serial=a.attack.serial();in.player_using_item=playerUsingItem(rt);
     a.taurus_nav_retry=std::fmax(0.f,a.taurus_nav_retry-dt);
     Vec3 destination;
     const bool navigating=a.taurus_controller.sourceMovementTarget(in.player_feet,&destination) && a.taurus_nav_query.maxNodes();

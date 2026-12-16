@@ -30,6 +30,8 @@ bool contextMotion(uint32_t id,bool player) {
     if(player && ds::gameplay::locomotion_source::additionalClip(id))return true;
     // New class keys join the same established owner as earlier added moves.
     // Without admission they crowd normal-heap REMO actors/draw-list startup.
+    // Of this generated list only 915100 (Target Shield, a91) is still in c0000: the class clips
+    // live in the weapon packs (wp_aNN.dsa), whose keys the pack owner allocates.
     if(player && ds::gameplay::creation_motion_source::additionalClip(id))return true;
     if(player)switch(id){case 7000:case 7001:case 7002:case 7005:case 7521:return true;}
     // Keep all newly converted2H keys on the established segmented linear
@@ -37,13 +39,10 @@ bool contextMotion(uint32_t id,bool player) {
     // Burg lighting allocation; optional geometry admission handles linear
     // pressure before the SDK allocator without discarding source keys.
     switch(id){case 100000:case 100200:case 100201:case 100202:case 100203:case 100500:return true;}
+    // The Knight's a23 context clips (233100..234900) left c0000 for the a23 weapon pack, whose
+    // keys the pack owner allocates in linear memory (loadPlayerWeaponPacks).
     switch(id) {
-        case 233201:case 485100:case 680:case 690:case 695:case 696:case 697:
-        case 233500:case 233600:case 233900:
-        // Newly source-bound Knight context keys retain the accepted linear
-        // owner; adding1.24MiB to the already tight normal heap is not safe.
-        case 233100:case 234000:case 234001:case 234002:case 234300:case 234301:case 234310:
-        case 234100:case 234500:case 234600:case 234800:case 234801:case 234810:case 234900:
+        case 485100:case 680:case 690:case 695:case 696:case 697:
         case 30:case 40:case 86:case 91:case 5:case 104:case 150:case 151:case 152:
         case 2050:case 12050:case 22050:
         case 9930:case 19930:case 2510:case 12510:return true;
@@ -161,11 +160,61 @@ LoadError loadStreamedBridgeCharacter(const char* path,CharacterData* out,bool c
          (unsigned long)mallinfo().uordblks,(unsigned long)mallinfo().fordblks,(unsigned long)linearSpaceFree());
     return result;
 }
+// WeaponPackAllocator::free_bytes over the pack key budget: what the key blocks (the normal budget
+// while the normal heap has room, then linear memory) and the linear scratch block can still get. It
+// gates the retry of a pack load that failed out of memory. No allocation, no file read (mallinfo
+// walks the heap's free lists). UINT32_MAX (unknown) on the HOST, which has no heap figures, as the
+// actor residency's admission check.
+uint32_t weaponPackFreeBytes(void* context) {
+    const auto* budget=static_cast<const PackKeyBudget*>(context);
+    const uint64_t capacity=envGetHeapSize();
+    if(!budget || !capacity)return UINT32_MAX;
+    const uint64_t used=uint64_t(mallinfo().uordblks),heap=capacity>used?capacity-used:0;
+    const uint64_t normal=budget->remaining<heap?budget->remaining:heap,total=normal+linearSpaceFree();
+    return total<UINT32_MAX?uint32_t(total):UINT32_MAX-1;
+}
 // Hellkite's tail (c3431) ships a byte-identical copy of the dragon's texture: whichever of the two
 // loads second uses the first one's GPU texture. Both stay loaded together and are freed together.
 // The Bell Gargoyle's severed tail (c5352) ships a copy of c5350's texture too (Task 3: 43,669 B,
 // byte-identical); it loads at the roof wake, always after c5350, and is freed before it, so it only
 // borrows (c5350 never borrows from it).
+// The player's weapon class packs (chars/c0000/wp_aNN.dsa) at map load: the requests of the active
+// hands, then a synchronous load and the first view. Keys take kWeaponPackNormalKeyBytes of normal
+// heap, then linear memory (allocatePackKeys; c0000's and Solaire's keys use other owners), each clip
+// read through a linear scratch block like the streamed bridge loads. A failed class is not fatal:
+// its weapon is refused ("Weapon not ready"; "Not enough memory" while a load that failed out of
+// memory waits for its retry, gated by weaponPackFreeBytes) and the game goes on. The equipped parts' meshes upload
+// here too, before the map's geometry budget reads linear memory (Burg: runtime_preload.cpp), so the
+// budget accounts for them and the first frame reads nothing from SD.
+void loadPlayerWeaponPacks(Actors* A,Renderer* r,const char* chars_dir,const CharacterData& base,const ProgressionState* progression) {
+    char dir[192];
+    if(std::snprintf(dir,sizeof(dir),"%s/c0000",chars_dir)>=int(sizeof(dir))){logf("weapon packs: directory too long");return;}
+    WeaponPackAllocator allocator;
+    allocator.allocate_keys=allocatePackKeys;allocator.release_keys=releasePackKeys;
+    allocator.context=&A->weapon_pack_key_budget;
+    allocator.allocate_scratch=linearAlloc;allocator.release_scratch=linearFree;
+    allocator.free_bytes=weaponPackFreeBytes;
+    A->weapon_packs.configure(dir,allocator);  // frees the last map's packs into the old budget first
+    A->weapon_pack_key_budget=PackKeyBudget();
+    A->weapon_pack_key_budget.limit=A->weapon_pack_key_budget.remaining=kWeaponPackNormalKeyBytes;
+    A->weapon_pack_settled_claim=0;  // preloadMap's claim settles it on this map's packs
+    A->weapon_packs_active=true;
+    std::memset(A->weapon_class_missing,0,sizeof(A->weapon_class_missing));
+    const uint8_t right=progression?weaponPackGroup(progression->weapon()):0,left=progression?weaponPackGroup(progression->shield()):0;
+    A->weapon_packs.want(right,left);
+    const uint64_t started=ticks();
+    A->weapon_packs.loadNow(base);
+    if(progression)syncPlayerWeaponPackGpu(A,r,progression->weapon(),progression->shield());
+    const auto memory=A->weapon_packs.memory();const auto heap=mallinfo();
+    const PackKeyBudget& keys=A->weapon_pack_key_budget;
+    logf("player weapon packs stage=map-load right=%u ready=%u failed=%u left=%u ready=%u failed=%u packs=%lu key_bytes=%lu normal_key_budget=%lu normal_key_bytes=%lu linear_key_bytes=%lu core_bytes=%lu view_bytes=%lu view_clips=%lu ms=%.1f heap=%lu arena_free=%lu linear_free=%lu",
+         unsigned(right),unsigned(right && A->weapon_packs.ready(right)),unsigned(right && A->weapon_packs.failed(right)),
+         unsigned(left),unsigned(left && A->weapon_packs.ready(left)),unsigned(left && A->weapon_packs.failed(left)),
+         (unsigned long)memory.packs,(unsigned long)memory.key_bytes,(unsigned long)keys.limit,(unsigned long)keys.normal_bytes,
+         (unsigned long)keys.linear_bytes,(unsigned long)memory.core_bytes,(unsigned long)memory.view_bytes,
+         (unsigned long)A->weapon_packs.view().anim_count,msSince(started),(unsigned long)heap.uordblks,(unsigned long)heap.fordblks,
+         (unsigned long)linearSpaceFree());
+}
 const Model* characterTextureDonor(const Actors* A,const char* name) {
     if(!strcmp(name,"c3430"))return loadedModel(A,"c3431");
     if(!strcmp(name,"c3431"))return loadedModel(A,"c3430");
@@ -216,7 +265,24 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
     // normal heap. 52 of its clips are byte-identical to the Knight's and borrow them;
     // the rest use the linear key owner. No source key or clip changes.
     const bool solaire_keys=A->fragmented_character_loads && !strcmp(name,"n6001");
-    const Model* key_donor=solaire_keys?loadedModel(A,"c0000"):nullptr;
+    const Model* knight=solaire_keys?loadedModel(A,"c0000"):nullptr;
+    // 40 of the 52 clips Solaire shares with the Knight stay in c0000 and 12 moved to the a23 pack
+    // (233000..234600). When the a23 pack is in the view he borrows from c0000 and that pack through a
+    // view of just the two, held only for this load, and pins a23 for his lifetime (unpinned in
+    // freeActors). Otherwise he borrows the c0000 clips and keeps his own copy of the other 12.
+    CompositeCharacter solaire_donor;
+    const CharacterData* key_donor=knight?&knight->data:nullptr;
+    // The pin taken by this load: every failure of this load releases it (a pin of an earlier, live
+    // Solaire stays with him until freeActors).
+    bool pinned_here=false;
+    auto releasePin=[&]{if(pinned_here){A->weapon_packs.unpin(23);A->solaire_pack_pin=false;pinned_here=false;}};
+    if(knight && A->weapon_packs_active && A->weapon_packs.pack(23)) {
+        const CharacterData* a23=A->weapon_packs.pack(23);
+        const LoadError donor=solaire_donor.build(knight->data,&a23,1);
+        if(donor==LoadError::None){A->weapon_packs.pin(23);A->solaire_pack_pin=pinned_here=true;key_donor=&solaire_donor.view();}
+        logf("Solaire key donor: c0000 + a23 pack result=%s view_bytes=%lu pinned=%u",loadErrorString(donor),
+             (unsigned long)solaire_donor.memoryBytes(),unsigned(A->solaire_pack_pin));
+    } else if(knight)logf("Solaire key donor: c0000 only (a23 pack not in the view); his a23 clips use own keys");
     const size_t normal_key_budget=bridge_keys||solaire_keys?0:512u<<10;
     const bool ambush_keys=bridge_keys || solaire_keys || (A->fragmented_character_loads &&
                            (!strcmp(name,"c2550") || !strcmp(name,"c2250") || !strcmp(name,"c5350")));
@@ -234,7 +300,9 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
     // loads through the whole-file path below.
     LoadError err=bridge_keys?loadStreamedBridgeCharacter(path,&m.data,compact_keys):LoadError::None;
     if(!bridge_keys || (err!=LoadError::None && err!=LoadError::OutOfMemory))
-        err = context_keys || ambush_keys || neutral_keys?loadFragmentedBurgCharacter(path,&m.data,context_keys,ambush_keys,player_keys,normal_key_budget,key_donor?&key_donor->data:nullptr,compact_keys,m.loaded_bytes,extra_linear_keys,key_record):loadCharacter(path, &m.data);
+        err = context_keys || ambush_keys || neutral_keys?loadFragmentedBurgCharacter(path,&m.data,context_keys,ambush_keys,player_keys,normal_key_budget,key_donor,compact_keys,m.loaded_bytes,extra_linear_keys,key_record):loadCharacter(path, &m.data);
+    solaire_donor.reset(); // the borrowed blocks are c0000's and the pinned pack's, not the view's
+    if(err!=LoadError::None)releasePin();
     if(err==LoadError::OutOfMemory && A->fragmented_character_loads && name[0]=='c')
         err=loadFragmentedBurgCharacter(path,&m.data,context_keys,ambush_keys,player_keys,normal_key_budget,nullptr,compact_keys,m.loaded_bytes,extra_linear_keys,key_record);
     if (err != LoadError::None) {
@@ -253,7 +321,7 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
     const unsigned kick_variants=!strcmp(name,"c2500")?2:(!strcmp(name,"c2550")||!strcmp(name,"c2540"))?1:0;
     for(unsigned v=0;v<kick_variants;++v)if(animationIndex(m.data,2050+10000*v)<0){
         logf("character %s: required source kick receiving clip=%lu missing",name,(unsigned long)(2050+10000*v));
-        freeCharacter(&m.data);return -1;
+        freeCharacter(&m.data);releasePin();return -1;
     }
     const Model* texture_donor=characterTextureDonor(A,name);
     char donor_dir[256]="";
@@ -261,6 +329,7 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
     if (!r->loadCharacter(m.data, mdir, &m.gpu, texture_donor?&texture_donor->gpu:nullptr, donor_dir)) {
         logf("character %s: out of GPU memory", m.name);
         freeCharacter(&m.data);
+        releasePin();  // as a data failure: never held until map unload
         return -1;
     }
     memory_stage("after-gpu");
@@ -292,6 +361,7 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
         logf("character %s: animation model registration failed", m.name);
         r->freeCharacter(&m.gpu);
         freeCharacter(&m.data);
+        releasePin();
         return -1;
     }
     memory_stage("after-animation-register");
@@ -684,6 +754,9 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
         int model_index = loadModel(A, r, dir, name, &max_bones);
         if (model_index < 0) continue;
         Model& m = A->models[model_index];
+        // The equipped classes' packs load with the player, before the first gameplay frame and
+        // before Solaire, who borrows a23 keys.
+        if(!strcmp(name,"c0000") && !strcmp(cfg.player,"c0000"))loadPlayerWeaponPacks(A,r,dir,m.data,progression);
         if(burg && !strcmp(name,"c3431")) {A->hellkite_tail_model=model_index;continue;}
         if(burg && !strcmp(name,"c3430")) {
             A->hellkite_model=model_index;
@@ -764,9 +837,13 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
         const bool configured = !strcmp(m.name, cfg.player);
         if ((configured || (!strcmp(m.name, "c2500") && A->player_model < 0)) &&
             (A->player_model < 0 || strcmp(A->models[A->player_model].name, cfg.player) != 0)) {
-            free(A->player_skin);
+            free(A->player_skin);free(A->player_left_skin);
             A->player_skin = static_cast<Mat34*>(malloc(sizeof(Mat34) * m.data.bone_count));
+            A->player_left_skin = static_cast<Mat34*>(malloc(sizeof(Mat34) * m.data.bone_count));
             A->player_model = A->player_skin ? model_index : -1;
+            A->left_hand_bone = A->right_hand_bone = -1;
+            if (A->player_left_skin && !leftHandFrame(m.data, &A->left_hand_frame, &A->left_hand_bone, &A->right_hand_bone))
+                A->left_hand_bone = A->right_hand_bone = -1;
         }
         for (uint32_t i = 0; i < m.data.instance_count && A->actor_count < kMaxActors; i++) {
             if (cfg.char_limit > 0 && A->actor_count >= cfg.char_limit) break;
@@ -1009,9 +1086,9 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
                 if(clip<0){valid_action=false;continue;}
                 durations[phase]=cd.anims[clip].duration;
                 unsigned effects=0;
-                const auto& anim=cd.anims[clip];
-                for(uint32_t e=0;e<anim.event_count;++e) {
-                    const auto& event=cd.events[anim.first_event+e];
+                const auto& anim=cd.anims[clip];const dsf::TaeEvent* events=characterClipEvents(cd,uint32_t(clip));
+                for(uint32_t e=0;events && e<anim.event_count;++e) {
+                    const auto& event=events[e];
                     if(event.type!=302)continue;
                     ++effects;uint32_t effect=0;
                     if(event.param_size>=4)memcpy(&effect,event.params,4);
@@ -1156,6 +1233,8 @@ void freeActors(Actors* A, Renderer* r) {
     logCombatPressure(A->combat_pressure,1810800,A->boss_pressure,A->original_boss.goalCounters(),A->original_boss.decisions(),
         A->original_boss.interruptCalls(),A->original_boss.interruptResponses());
     free(A->player_skin);
+    free(A->player_left_skin);
+    A->player_left_skin = nullptr;
     free(A->guard_mask);
     A->guard_mask = nullptr;
     A->demo.stop();
@@ -1182,6 +1261,11 @@ void freeActors(Actors* A, Renderer* r) {
     for(auto& ai:A->enemy_ai)releaseEnemyAiAwake(ai); // the slot past the count: a rejected candidate's
     A->enemy_ai_count=0;
     A->anim.shutdown();
+    // Solaire's borrowed a23 keys go with his model below; the packs and their view go first, while
+    // the c0000 model they are built over still exists. The requests stay for the next map's load.
+    if(A->solaire_pack_pin){A->weapon_packs.unpin(23);A->solaire_pack_pin=false;}
+    releasePlayerWeaponPackGpu(A,r,true);  // map teardown waited for the GPU; the packs still exist
+    A->weapon_packs.releaseAll();A->weapon_packs_active=false;
     for (int i = 0; i < A->model_count; i++) {
         r->freeCharacter(&A->models[i].gpu);
         freeCharacter(&A->models[i].data);

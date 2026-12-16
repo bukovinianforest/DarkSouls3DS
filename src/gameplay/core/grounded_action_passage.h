@@ -49,11 +49,12 @@ public:
     // forward-root, full-span source action fits this intentionally narrow path.
     static bool supports(const LineActionSource& s,const CharacterData& data,unsigned animation,
                          const CharacterController::ActionClip& clip) {
-        if(animation>=data.anim_count || !data.anims || !data.events || !data.root_motion || !data.root_samples ||
+        if(animation>=data.anim_count || !data.anims || !characterHasEvents(data) || !data.root_motion ||
            data.anims[animation].id!=s.clip || clip.clip_id!=s.clip || !(clip.duration>0) ||
            !isFinite(clip.duration) || clip.count<2 || clip.count>clip.kMaxSamples || !clip.source_windows)return false;
         const auto& a=data.anims[animation];
-        if(a.first_event>data.event_count || a.event_count>data.event_count-a.first_event)return false;
+        const dsf::TaeEvent* events=characterClipEvents(data,animation);
+        if(a.event_count && !events)return false;
         const int flags[3]={19,27,39};
         const float starts[3]={s.collision_start,s.gravity_start,s.body_start};
         const float ends[3]={s.collision_end,s.gravity_end,s.body_end};
@@ -61,7 +62,7 @@ public:
             unsigned count=0;
             if(starts[k]!=0 || ends[k]<clip.duration)return false;
             for(unsigned i=0;i<a.event_count;++i) {
-                const auto& e=data.events[a.first_event+i];int32_t flag=-1;
+                const auto& e=events[i];int32_t flag=-1;
                 if(e.type!=0 || e.param_size<4)continue;
                 std::memcpy(&flag,e.params,4);
                 if(flag!=flags[k])continue;
@@ -70,10 +71,11 @@ public:
             }
             if(count!=1)return false;
         }
-        const auto& root=data.root_motion[animation];
-        if(root.count<2 || root.first>data.root_sample_count || root.count>data.root_sample_count-root.first)return false;
-        for(unsigned i=0;i<root.count;++i) {
-            const auto& r=data.root_samples[root.first+i];
+        uint32_t root_count=0;
+        const dsf::RootMotionSample* root=characterClipRootSamples(data,animation,&root_count);
+        if(!root || root_count<2)return false;
+        for(unsigned i=0;i<root_count;++i) {
+            const auto& r=root[i];
             if(r.t[0]!=0 || r.t[1]!=0 || r.yaw!=0 || !isFinite(r.t[2]))return false;
         }
         return true;

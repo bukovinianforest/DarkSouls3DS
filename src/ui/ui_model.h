@@ -16,6 +16,10 @@ class UiSkin;
 enum class HudLayout : uint8_t { Classic, Adapted };
 constexpr int kMenuTabCount = 4;  // Inventory, Equipment, Status, System
 
+// Rows of the System page: the two graphics options (when supported), then Quit Game.
+enum SystemRow : uint8_t { kSystemUpscaler, kSystemResolution, kSystemQuit, kSystemRowCount };
+inline uint8_t firstSystemRow(bool graphics) { return graphics ? kSystemUpscaler : kSystemQuit; }
+
 enum class InvFilter : uint8_t { All, Consumable, Key, Material, Weapon, Armor, Ring, Count };
 constexpr int kInvFilterCount = int(InvFilter::Count);
 bool filterAccepts(InvFilter f, ItemCategory c);
@@ -50,6 +54,8 @@ struct UiModel {
     uint8_t level_cursor=0;
     bool level_confirm=false,level_yes=false;
     bool quit_confirm=false,quit_yes=false,quit_requested=false;
+    GraphicsSnapshot graphics;   // System page options (supported=false: Quit Game only)
+    uint8_t system_cursor = 0;   // SystemRow
 
     InvFilter filter = InvFilter::All;
     uint16_t filtered[InventorySnapshot::kMaxEntries] = {};

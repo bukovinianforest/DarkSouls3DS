@@ -250,18 +250,25 @@ def hellkite(ctx: StepContext) -> None:
                           skip=lambda p: p.suffix in (".h", ".json"))
 
 
+BURG_CHUNK_CAP = 1 << 20
+
+
 def burg_cells(ctx: StepContext) -> None:
     # docs/gameplay/BRIDGE_STREAMING_STABILITY.md: oversized non-background cells split at existing chunk
     # boundaries (bundle 0ed960687c84ec74 -> 6917875011c452dc, 749 -> 2151 cells in production).
+    # Per chunk the cap only rejects; it never merges. Production used 920672 (its largest chunk); the
+    # current conversion's largest (cell 629, chunk 1890) is 933136 bytes, which blocked the step and left
+    # Burg with 819 cells up to 1.7 MB (out/geometry-holes-20261215). The output is the same for any cap
+    # at or above the largest chunk.
     out = ctx.scratch("cells")
     try:
         ctx.module("dsconv.streaming_cells", ctx.map_dataset(BURG) / "scene.dsm", out / "scene.dsm",
-                   "--max-blob-bytes", 920672, "--per-chunk", "--report", out / "report.json")
+                   "--max-blob-bytes", BURG_CHUNK_CAP, "--per-chunk", "--report", out / "report.json")
     except BuildError as error:
         # The repacker splits only at chunk boundaries and refuses a chunk larger than the cap.
         if "exceeds cap" not in str(error):
             raise
-        raise StepBlocked("the Burg conversion has a chunk larger than the production cap of 920672 bytes "
+        raise StepBlocked(f"the Burg conversion has a chunk larger than the cap of {BURG_CHUNK_CAP} bytes "
                           "(" + str(error).rsplit("ValueError: ", 1)[-1].splitlines()[0] + ")") from None
     ctx.take(out / "scene.dsm", f"maps/{BURG}/scene.dsm")
 

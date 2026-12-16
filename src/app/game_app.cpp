@@ -1,5 +1,4 @@
 #include "game_app.h"
-#include "engine/renderer/render_preset.h"
 #include "engine/platform/writer_stop_report.h"
 #include "engine/platform/writer_exit_3ds.h"
 #include "runtime/game_runtime.h"
@@ -34,12 +33,6 @@ bool GameApp::initialize() {
     printf("DarkSouls3DS\n\nstarting...\n");
 
     loadConfig(&cfg);
-    if(cfg.renderlab){
-        u64 title=0;
-        if(R_FAILED(APT_GetProgramID(&title))||title!=0x000400000D53E100ULL){
-            printf("RenderLab requires isolated E100 Standard Full title\n");shutdown();return false;
-        }
-    }
     const bool focused_taurus=TaurusTowerInput::enabled(cfg.dev_burg_input) || cfg.dev_burg_input==BurgInputTest::kTaurusVictory;
     const bool tower_requested_crow=focused_taurus && cfg.dev_crow_input;
     const bool world_requested_crow=(cfg.dev_burg_input==BurgInputTest::kWorldToTaurus || BurgInputTest::worldVictory(cfg.dev_burg_input)) && cfg.dev_crow_input;
@@ -162,19 +155,19 @@ bool GameApp::initialize() {
     // The early boot message precedes logger creation. Persist an explicit
     // rejection too, so an unarmed/manual run cannot masquerade as its driver.
     if(burg_input_rejected)logf("dev_burg_input rejected: requested=%d requires a registered mode and isolation/source-world guards; effective=0",requested_burg_input);
-    if (!renderer.init(cfg.color565,cfg.source_tone)) {
+    if (!renderer.init(cfg.color565,cfg.source_tone,&cfg.upscale)) {
         fatalScreen(&renderer, false, cfg, "GPU initialisation failed.", "citro3d could not create the render target.");
         shutdown();
         return false;
     }
     lifecycle_.acquiredRenderer();
-    const bool tuning_ready=(cfg.renderlab||cfg.render_preset[0])&&renderer.tuning().configure(cfg.render_asset_id);
-    if(cfg.renderlab&&!tuning_ready){logf("RenderLab: missing valid asset identity");shutdown();return false;}
-    if(cfg.render_preset[0]){
-        renderlab::Preset preset;
-        const auto result=renderlab::loadPreset(cfg.render_preset,cfg.render_asset_id,&preset);
-        const bool applied=result.ok()&&renderer.tuning().replace(preset);
-        logf("render preset: %s applied=%u unknown_parameters=%u line=%u",renderlab::presetError(result.error),unsigned(applied),result.unknown,result.line);
+    {
+        const auto& ps=renderer.picaScale();const auto& pc=renderer.picaScaleConfig();
+        if(ps.configured)
+            logf("[PicaScale] init: active=%u mode=%s resolution_mode=%s render_scale=%.2f range=%.2f-%.2f sharpness=%.2f axis=%s cycle_frames=%lu vram_bytes=%lu fallback=%s",
+                 unsigned(ps.active),ds::picascale::modeName(pc.mode),ds::picascale::resolutionModeName(pc.resolutionMode),
+                 pc.renderScale,pc.minScale,pc.maxScale,pc.sharpness,ds::picascale::axisName(pc.sharpenAxis),
+                 (unsigned long)pc.cycleFrames,(unsigned long)ps.vram_bytes,ps.init_error[0]?ps.init_error:"none");
     }
     C3D_FrameRate(cfg.fps);
     if (cfg.return_title) aptSetChainloader(cfg.return_title, MEDIATYPE_SD);
@@ -206,7 +199,7 @@ bool GameApp::initialize() {
 }
 void GameApp::initializeUi(const ds::gameplay::ProgressionState& progression) {
     if(ui_ready)return;
-    const bool ui_requested = cfg.ui && (cfg.game || cfg.dev_opening || cfg.renderlab) &&
+    const bool ui_requested = cfg.ui && (cfg.game || cfg.dev_opening) &&
                               (cfg.dev_cutscene == 0 || cfg.dev_opening);
     if (ui_requested) {
         const bool renderer_ok = ui_renderer.initialize(1024);

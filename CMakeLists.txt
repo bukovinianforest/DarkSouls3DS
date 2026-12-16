@@ -36,6 +36,8 @@ set(DS_RUNTIME_SOURCES
     src/runtime/actor_helpers.cpp
     src/runtime/actor_lifecycle.cpp
     src/runtime/actor_residency.cpp
+    src/runtime/weapon_pack_residency.cpp
+    src/runtime/weapon_pack_gpu.cpp
     src/runtime/asylum_integration.cpp
     src/runtime/game_runtime.cpp
     src/runtime/hollow_integration.cpp
@@ -69,7 +71,6 @@ set(DS_RUNTIME_SOURCES
     src/runtime/runtime_preload.cpp
     src/runtime/runtime_progression.cpp
     src/runtime/runtime_render.cpp
-    src/runtime/runtime_renderlab.cpp
     src/runtime/runtime_session_setup.cpp
     src/runtime/runtime_shutdown.cpp
     src/runtime/runtime_startup.cpp
@@ -96,6 +97,7 @@ add_executable(DarkSouls3DS
     ${DS_RUNTIME_SOURCES}
     src/engine/anim/animation.cpp
     src/engine/anim/character.cpp
+    src/engine/anim/composite_character.cpp
     src/engine/anim/pose.cpp
     src/engine/assets/breakable_file.cpp
     src/engine/assets/scene_file.cpp
@@ -157,9 +159,10 @@ add_executable(DarkSouls3DS
     src/engine/profiling/spatial_benchmark.cpp
     src/engine/profiling/sd_write_benchmark_3ds.cpp
     src/engine/renderer/renderer.cpp
-    src/engine/renderer/render_settings.cpp
-    src/engine/renderer/render_preset.cpp
     src/engine/renderer/screen_dither_3ds.cpp
+    src/engine/renderer/picascale/picascale_3ds.cpp
+    src/engine/renderer/picascale/picascale_config.cpp
+    src/engine/renderer/picascale/dynamic_resolution.cpp
     src/visuals/water_file.cpp
     src/visuals/surface_effects.cpp
     src/visuals/bomb_visuals.cpp
@@ -180,7 +183,6 @@ add_executable(DarkSouls3DS
 )
 set(DS_UI_SOURCES
     src/ui/title_screen.cpp
-    src/ui/renderlab_view.cpp
     src/ui/title_screen_3ds.cpp
     src/ui/donation_exit_3ds.cpp
     src/ui/character_creator.cpp
@@ -224,6 +226,8 @@ ctr_add_shader_library(skinned_shader shaders/skinned.v.pica)
 ctr_add_shader_library(surface_shader shaders/surface.v.pica)
 ctr_add_shader_library(screen_dither_shader shaders/screen_dither.v.pica)
 dkp_add_embedded_binary_library(screen_dither_shader_lib screen_dither_shader)
+ctr_add_shader_library(picascale_shader shaders/picascale.v.pica)
+dkp_add_embedded_binary_library(picascale_shader_lib picascale_shader)
 
 dkp_add_embedded_binary_library(world_shader_lib world_shader)
 dkp_add_embedded_binary_library(skinned_shader_lib skinned_shader)
@@ -236,7 +240,7 @@ if(NOT DS_CITRO3D_LIBRARY OR NOT DS_CITRO3D_UNIFORM_HEADER)
 endif()
 include(cmake/VerifyCitro3DUniformABI.cmake)
 ds_verify_citro3d_uniform_abi("${DS_CITRO3D_LIBRARY}" "${DS_CITRO3D_UNIFORM_HEADER}")
-target_link_libraries(DarkSouls3DS PRIVATE world_shader_lib skinned_shader_lib surface_shader_lib screen_dither_shader_lib citro2d "${DS_CITRO3D_LIBRARY}" ds_lua50)
+target_link_libraries(DarkSouls3DS PRIVATE world_shader_lib skinned_shader_lib surface_shader_lib screen_dither_shader_lib picascale_shader_lib citro2d "${DS_CITRO3D_LIBRARY}" ds_lua50)
 target_compile_definitions(DarkSouls3DS PRIVATE DS_RENDER_DIAGNOSTICS=$<BOOL:${DS_RENDER_DIAGNOSTICS}>)
 if(DS_LINEAR_HEAP_MB)
     target_compile_definitions(DarkSouls3DS PRIVATE DS_LINEAR_HEAP_MB=${DS_LINEAR_HEAP_MB})
@@ -244,7 +248,6 @@ endif()
 target_compile_definitions(DarkSouls3DS PRIVATE DS_LINEAR_OBSERVER=1)
 target_link_options(DarkSouls3DS PRIVATE -Wl,--wrap=linearAlloc,--wrap=linearMemAlign,--wrap=linearFree,--wrap=malloc,--wrap=GX_BindQueue,--wrap=C3D_UpdateUniforms)
 set_source_files_properties(${DS_UI_SOURCES} PROPERTIES COMPILE_OPTIONS "-fno-fast-math")
-set_source_files_properties(src/engine/renderer/render_settings.cpp src/engine/renderer/render_preset.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math")
 
 ctr_generate_smdh(DarkSouls3DS.smdh
     NAME "${APP_TITLE}"
@@ -272,8 +275,10 @@ if(DS_UI_DEMO)
         src/engine/assets/scene_file.cpp
         src/engine/renderer/renderer.cpp
         src/engine/renderer/citro3d_fast_draw_3ds.cpp
-        src/engine/renderer/render_settings.cpp
         src/engine/renderer/screen_dither_3ds.cpp
+        src/engine/renderer/picascale/picascale_3ds.cpp
+        src/engine/renderer/picascale/picascale_config.cpp
+        src/engine/renderer/picascale/dynamic_resolution.cpp
         src/engine/renderer/fog_curve.cpp
         src/engine/renderer/texture_cache.cpp
         src/engine/scene/scene.cpp
@@ -281,7 +286,7 @@ if(DS_UI_DEMO)
     target_compile_options(DualScreenUIDemo PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -fno-rtti -fno-exceptions
                            -ffast-math)
     target_include_directories(DualScreenUIDemo PRIVATE src)
-    target_link_libraries(DualScreenUIDemo PRIVATE world_shader_lib skinned_shader_lib screen_dither_shader_lib citro2d citro3d)
+    target_link_libraries(DualScreenUIDemo PRIVATE world_shader_lib skinned_shader_lib screen_dither_shader_lib picascale_shader_lib citro2d citro3d)
     set_source_files_properties(${DS_UI_SOURCES} src/ui/demo/ui_demo_3ds.cpp src/ui/demo/ui_demo_data.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-fast-math")
     ctr_generate_smdh(DualScreenUIDemo.smdh
@@ -313,8 +318,10 @@ if(DS_LIGHTING_PREVIEW)
         src/engine/collision/collision_world.cpp
         src/engine/renderer/renderer.cpp
         src/engine/renderer/citro3d_fast_draw_3ds.cpp
-        src/engine/renderer/render_settings.cpp
         src/engine/renderer/screen_dither_3ds.cpp
+        src/engine/renderer/picascale/picascale_3ds.cpp
+        src/engine/renderer/picascale/picascale_config.cpp
+        src/engine/renderer/picascale/dynamic_resolution.cpp
         src/engine/renderer/fog_curve.cpp
         src/engine/renderer/texture_cache.cpp
         src/engine/scene/character_world.cpp
@@ -324,7 +331,7 @@ if(DS_LIGHTING_PREVIEW)
                            -ffast-math)
     target_include_directories(LightingPreview PRIVATE src)
     target_compile_definitions(LightingPreview PRIVATE DS_RENDER_DIAGNOSTICS=1)
-    target_link_libraries(LightingPreview PRIVATE world_shader_lib skinned_shader_lib surface_shader_lib screen_dither_shader_lib citro3d)
+    target_link_libraries(LightingPreview PRIVATE world_shader_lib skinned_shader_lib surface_shader_lib screen_dither_shader_lib picascale_shader_lib citro3d)
     ctr_generate_smdh(LightingPreview.smdh
         NAME "Lighting preview"
         DESCRIPTION "DarkSouls3DS source lighting before/after"

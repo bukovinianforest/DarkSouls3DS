@@ -126,7 +126,7 @@ void printOverlayLine(int line, const Profiler& prof, const SceneData& s, const 
             break;
         case 19: {
             if (player && actors.player_anim >= 0) {
-                const auto& c = actors.models[actors.player_model].data;
+                const auto& c = playerView(&actors);
                 printf("player a%05lu anim %.2fms ticks %d   ", (unsigned long)c.anims[actors.player_anim].id,
                        anim_ms, game_frame.steps);
                 break;

@@ -216,6 +216,17 @@ int main(int argc,char** argv) {
         if(!std::strcmp(argv[1],"parish-boar"))return parishReceiving(argv[2],argv[3],1010310,false);
         if(!std::strcmp(argv[1],"parish-boar-r1"))return parishReceiving(argv[2],argv[3],1010310,true);
         if(!std::strcmp(argv[1],"parish-knight-r1"))return parishReceiving(argv[2],argv[3],1010351,true);
+        // Task 10b, 30 FPS (owner rule): the legacy single-hit R1 and backstab (singleHitPathUnchanged,
+        // compared against the base build), then the two-hit cases (multiHitSwingAppliesEachHitOnce,
+        // twoHitBackstabAppliesBothHits).
+        if(!std::strcmp(argv[1],"parish-knight-r1-30"))return parishReceiving(argv[2],argv[3],1010351,true,1.f/30);
+        if(!std::strcmp(argv[1],"parish-boar-30"))return parishReceiving(argv[2],argv[3],1010310,false,1.f/30);
+        if(!std::strcmp(argv[1],"parish-knight-two-hit-30"))
+            return parishReceiving(argv[2],argv[3],1010351,true,1.f/30,ParishCase::TwoHitR1);
+        if(!std::strcmp(argv[1],"parish-boar-two-hit-30"))
+            return parishReceiving(argv[2],argv[3],1010310,false,1.f/30,ParishCase::TwoHitBackstab);
+        if(!std::strcmp(argv[1],"parish-boar-loading-30"))
+            return parishReceiving(argv[2],argv[3],1010310,false,1.f/30,ParishCase::LoadingRefused);
     }
     if(argc!=8)return 2;
     setvbuf(stdout,nullptr,_IOLBF,0);

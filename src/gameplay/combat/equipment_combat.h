@@ -9,6 +9,7 @@
 #include "../character/bow_source_tables.h"
 #include "../character/character_controller.h"
 #include "../character/action_windows.h"
+#include "../character/combat_chords.h"
 #include "../progression/progression_state.h"
 
 namespace ds::gameplay {
@@ -19,8 +20,38 @@ constexpr float kNpcPhysicalScale=100.0f/combat_source::kKnightSourceHp;
 inline const combat_source::Equipment* supportedEquipment(uint32_t id) {
     return combat_source::equipment(id);
 }
+// Every right-hand melee motion group of the stage-1 weapon classes; kEquipment (generated from
+// weapon_class_source.ENABLED_GROUPS) decides which weapons exist.
 inline bool supportedMelee(const combat_source::Equipment* w) {
-    return w && !w->left && (w->motion==20 || w->motion==23 || w->motion==28);
+    if(!w || w->left)return false;
+    switch(w->motion) {
+        case 20: case 23: case 25: case 26: case 27: case 28: case 30: case 32: case 33: case 35: case 36: case 38:
+            return true;
+        default: return false;
+    }
+}
+// A right-hand melee weapon the original lets the left hand hold (EquipParamWeapon
+// leftHandEquipable, kHandRules). Shields are left items by their own row (Equipment.left).
+inline bool leftHandWeapon(const combat_source::Equipment* w) {
+    const auto* rule=w?combat_source::handRule(w->id):nullptr;
+    return supportedMelee(w) && rule && rule->left_hand;
+}
+inline bool leftHandItem(const combat_source::Equipment* e) {return e && (e->left || leftHandWeapon(e));}
+inline LeftHandRules leftHandRules(uint32_t item) {
+    const auto* e=supportedEquipment(item);
+    if(!leftHandWeapon(e))return {};
+    return {true,e->can_guard,combat_source::handRule(item)->parry};
+}
+// ESD chr/c0000 1:55 plays 5000 + GetEquipWeaponCategory(2): one-handed, the RIGHT active weapon's
+// wepmotionOneHandId (DSR 0x3571B0, KB gameplay_semantics 65; Fists for an empty right hand). The
+// source clip of that offset from the left weapon's rows, 0 without one (left-hand-unsupported).
+inline uint32_t leftAttackClip(uint32_t left,uint32_t right) {
+    if(!leftHandWeapon(supportedEquipment(left)))return 0;
+    const auto* rule=right?combat_source::handRule(right):nullptr;
+    if(right && !rule)return 0;
+    const uint32_t logical=5000u+(rule?rule->one_hand_motion:combat_source::kUnarmedOneHandMotion);
+    for(const auto& m:combat_source::kPlayerMotions)if(m.weapon==left && m.logical_clip==logical)return m.clip;
+    return 0;
 }
 inline SourceActionInputs equippedActionInputs(uint32_t weapon) {
     SourceActionInputs inputs;
@@ -140,8 +171,9 @@ inline uint8_t sourceGuardAction(unsigned damage_level,unsigned guard_level) {
 inline uint64_t equipmentDisplayMask(uint32_t weapon,uint32_t shield) {
     uint64_t mask=0x80000000u;
     const auto* w=supportedEquipment(weapon);const auto* s=supportedEquipment(shield);
-    if(w && !w->left)mask|=1ull<<w->display_bit;
-    if(s && s->left)mask|=1ull<<s->display_bit;
+    // A class-pack weapon has no c0000 mesh bit (kNoDisplayBit); it is drawn from its pack.
+    if(w && !w->left && w->display_bit<64)mask|=1ull<<w->display_bit;
+    if(s && s->left && s->display_bit<64)mask|=1ull<<s->display_bit;
     return mask;
 }
 inline uint64_t equipmentDisplayMask(const ProgressionState& state,bool hide_left=false) {
@@ -149,8 +181,37 @@ inline uint64_t equipmentDisplayMask(const ProgressionState& state,bool hide_lef
     for(unsigned i=0;i<4;++i) {const int bit=creation_source::armorBit(state.equipped(EquipmentSlot(i+4)));if(bit>=0)mask|=1ull<<bit;}
     return mask;
 }
+// The mesh-only shield pack (wp_a48): the shields whose mesh is not baked into c0000. Their clips
+// stay in c0000, so the pack adds no clip to the player's view.
+constexpr uint8_t kShieldPackGroup=48;
+// Display mask of the class pack of `group` (wp_aNN.dsa, its own material bits, Equipment.pack_bit)
+// for the equipped right weapon and left item: the bits of the items whose mesh that pack holds, with
+// the enable bit; 0 when it holds neither (draw nothing from it). Items baked into c0000
+// (kNoPackBit) never set a pack bit; pack items never set a c0000 bit (equipmentDisplayMask).
+inline uint64_t packDisplayMask(uint8_t group,uint32_t right,uint32_t left) {
+    if(!group)return 0;
+    uint64_t mask=0;
+    const auto* w=supportedEquipment(right);const auto* s=supportedEquipment(left);
+    if(w && !w->left && w->pack_group==group && w->pack_bit<64)mask|=1ull<<w->pack_bit;
+    if(s && s->left && s->pack_group==group && s->pack_bit<64)mask|=1ull<<s->pack_bit;
+    return mask?mask|kCharacterMaskEnabled:0;
+}
+// The pack bit of a right-hand weapon held in the left hand (task 9): drawn by its own pack draw with
+// the left-hand skin, never by packDisplayMask's right-hand draw.
+inline uint64_t leftWeaponPackMask(uint8_t group,uint32_t left) {
+    const auto* s=supportedEquipment(left);
+    if(!group || !leftHandWeapon(s) || s->pack_group!=group || s->pack_bit>=64)return 0;
+    return (1ull<<s->pack_bit)|kCharacterMaskEnabled;
+}
+// The c0000 display mask of a baked right-hand weapon held in the left hand: only its bit, drawn by a
+// second c0000 draw with the left-hand skin (0 for a pack item, a shield or no item).
+inline uint64_t leftWeaponDisplayMask(uint32_t left) {
+    const auto* s=supportedEquipment(left);
+    if(!leftHandWeapon(s) || s->pack_bit!=combat_source::kNoPackBit || s->display_bit>=64)return 0;
+    return (1ull<<s->display_bit)|kCharacterMaskEnabled;
+}
 constexpr uint64_t equipmentAttachmentBits() {
-    uint64_t bits=0;for(const auto& item:combat_source::kEquipment)bits|=1ull<<item.display_bit;
+    uint64_t bits=0;for(const auto& item:combat_source::kEquipment)if(item.display_bit<64)bits|=1ull<<item.display_bit;
     return bits;
 }
 // Existing NPC/cinematic instances borrowing the shared Knight assembly keep
@@ -169,7 +230,7 @@ struct EquippedAttack {
 inline uint32_t equippedKnightAttackClip(uint32_t weapon,bool heavy,uint32_t current,bool chain,bool two_hand=false) {
     uint32_t previous=0;
     for(const auto& m:combat_source::kPlayerMotions)
-        if(m.weapon==weapon && m.clip==current && (m.logical_clip>=4000)==two_hand){previous=m.logical_clip;break;}
+        if(m.weapon==weapon && m.clip==current && m.logical_clip<5000 && (m.logical_clip>=4000)==two_hand){previous=m.logical_clip;break;}
     uint32_t logical=heavy ? (two_hand?4300u:3300u) : (two_hand?4000u:3000u);
     if(chain) {
         if(two_hand) {
@@ -186,7 +247,10 @@ inline uint32_t equippedKnightAttackClip(uint32_t weapon,bool heavy,uint32_t cur
         if(motion.weapon==weapon && motion.logical_clip==logical)return motion.clip;
     return 0;
 }
-inline EquippedAttack equippedKnightAttack(uint32_t weapon,uint32_t clip,const CharacterStats& stats={},bool two_hand=false) {
+// hit: which attack behaviour of the clip (kPlayerMotions hit; 0 = the first or only one, 1 = the second
+// of a two-behaviour heavy, task 10b). Every caller that passes no hit gets the row it always got.
+inline EquippedAttack equippedKnightAttack(uint32_t weapon,uint32_t clip,const CharacterStats& stats={},bool two_hand=false,
+                                           uint8_t hit=0) {
     const auto* w=supportedEquipment(weapon);
     // Lights share family 23; Broadsword heavies resolve family 53 and its full import.
     // Each weapon retains its own BehaviorParam/AtkParam. No sword attack for a bow.
@@ -199,14 +263,20 @@ inline EquippedAttack equippedKnightAttack(uint32_t weapon,uint32_t clip,const C
         1+w->dexterity_scaling*stats.dexterityScaling()/100,
         moveset_source::kRequirementLimit,moveset_source::kRequirementTarget);
     const float rating=w->physical*combineRequirementFactors(str,dex);
-    for(const auto& m:combat_source::kPlayerMotions)if(m.weapon==weapon && m.clip==clip) {
-        if((m.logical_clip>=4000)!=two_hand)return {};
+    for(const auto& m:combat_source::kPlayerMotions)if(m.weapon==weapon && m.clip==clip && m.hit==hit) {
+        // Left-hand rows (logical 5000+, task 9): one-handed only, never a right-hand clip.
+        if(m.logical_clip>=5000 ? two_hand : (m.logical_clip>=4000)!=two_hand)return {};
         const float raw=rating*m.physical_correction/100+m.physical_add;
         return {true,raw,m.stamina,m.behavior,m.attack,raw,m.attribute,
                 w->base_stamina*m.stamina_correction/100,m.unblockable,
                 w->base_poise*m.poise_correction/100,m.damage_level};
     }
     return {};
+}
+// The kPlayerMotions row of one hit of a weapon's clip (hit 1 exists only on a two-behaviour clip).
+inline const combat_source::PlayerMotion* playerMotionRow(uint32_t weapon,uint32_t clip,uint8_t hit) {
+    for(const auto& m:combat_source::kPlayerMotions)if(m.weapon==weapon && m.clip==clip && m.hit==hit)return &m;
+    return nullptr;
 }
 // TAE2 InvokeBulletBehavior of a player clip: Drake Sword a58_4300 (and its full imports
 // 4301/4310) launches Bullet 1000 from c0000 dummy 1 at 1.233 s.
@@ -250,7 +320,8 @@ inline EquippedAttack equippedKnightArrow(uint32_t weapon,uint32_t ammo,const Ch
 inline void applyKnightGuard(uint32_t shield,CombatSettings* settings,const CharacterStats& stats={},bool two_hand=false) {
     if(!settings)return;
     const auto* s=supportedEquipment(shield);
-    if(s && (two_hand ? !supportedMelee(s) : !s->left))s=nullptr;
+    // One-handed, a left weapon guards like a shield with its own enableGuard and guard rows.
+    if(s && (two_hand ? !supportedMelee(s) : !leftHandItem(s)))s=nullptr;
     settings->physical_guard_fraction=s && s->can_guard ? s->block/100 : 0;
     settings->block_stamina_per_damage=s && s->can_guard ? 1-s->stability/100 : 1;
     settings->source_guard_level=s && s->can_guard ? s->guard_level : 0;

@@ -87,7 +87,8 @@ int main() {
     command = ["g++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
                "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-fno-sanitize-recover=undefined",
                "-I" + str(fake), "-I" + str(root / "src"), str(unit),
-               str(root / "src/app/app_config.cpp"), "-pthread", "-o", str(binary)]
+               str(root / "src/app/app_config.cpp"),
+               str(root / "src/engine/renderer/picascale/picascale_config.cpp"), "-pthread", "-o", str(binary)]
     subprocess.run(command, check=True)
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=1:halt_on_error=1", UBSAN_OPTIONS="halt_on_error=1")
     subprocess.run([str(binary)], cwd=out, env=env, check=True)

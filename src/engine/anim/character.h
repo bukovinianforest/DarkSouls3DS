@@ -72,7 +72,42 @@ struct CharacterData {
     uint8_t* borrowed_clip_keys = nullptr;
     // One entry per clip when a clone stored keys compactly (compact_keys below), or null.
     const CompactClipKeys* compact_clips = nullptr;
+    // Optional per-clip tables of a view that borrows its clips' events and root-motion samples from
+    // other characters (CompositeCharacter): clip i's anims[i].event_count TAE events start at
+    // clip_events[i] and its root_motion[i].count samples at clip_root_samples[i]. Such a view has no
+    // flat events / root_samples arrays (null, count 0): read every clip through characterClipEvents
+    // and characterClipRootSamples.
+    const dsf::TaeEvent* const* clip_events = nullptr;
+    const dsf::RootMotionSample* const* clip_root_samples = nullptr;
 };
+
+// The TAE events of clip `anim` (c.anims[anim].event_count of them), wherever they are stored: the
+// clip's range of c.events or a view's clip_events. Null for no such clip or a range outside c.events.
+// Not inlined (one shared copy): it is called from some forty sites and inlining each cost code size,
+// which on the console comes out of the normal heap.
+[[gnu::noinline]] inline const dsf::TaeEvent* characterClipEvents(const CharacterData& c, uint32_t anim) {
+    if (anim >= c.anim_count || !c.anims) return nullptr;
+    if (c.clip_events) return c.clip_events[anim];
+    const dsf::CharAnim& a = c.anims[anim];
+    if (!c.events || a.first_event > c.event_count || a.event_count > c.event_count - a.first_event) return nullptr;
+    return c.events + a.first_event;
+}
+// True when c has TAE event storage (a flat events array or a view's per-clip table).
+inline bool characterHasEvents(const CharacterData& c) { return c.events || c.clip_events; }
+// The root-motion samples of clip `anim` (*count of them, 0 = none): its root_motion range of
+// c.root_samples or a view's clip_root_samples. Null with *count 0 when the clip has none or its
+// range lies outside c.root_samples.
+[[gnu::noinline]] inline const dsf::RootMotionSample* characterClipRootSamples(const CharacterData& c, uint32_t anim, uint32_t* count) {
+    *count = 0;
+    if (!c.root_motion || anim >= c.anim_count) return nullptr;
+    const dsf::CharRootMotion& r = c.root_motion[anim];
+    const dsf::RootMotionSample* s = nullptr;
+    if (c.clip_root_samples) s = c.clip_root_samples[anim];
+    else if (c.root_samples && r.first <= c.root_sample_count && r.count <= c.root_sample_count - r.first)
+        s = c.root_samples + r.first;
+    if (s) *count = r.count;
+    return s;
+}
 
 // Full key rows of a clip; null for a compact clip, which has no such rows (use characterClipRows).
 inline const dsf::AnimKey* characterClipKeys(const CharacterData& c,uint32_t anim) {
@@ -162,7 +197,9 @@ LoadError cloneSegmentedCharacter(const CharacterData& source,CharacterData* out
 // byte but the KEYS section goes into the core block (malloc) and each distinct clip's keys are read
 // once into a scratch block (allocate_scratch, the largest clip's size, released before returning),
 // then stored exactly as cloneSegmentedCharacter stores them. Checks what parseCharacter checks,
-// meta_crc32 included. On failure nothing stays allocated and out is untouched.
+// meta_crc32 included. On failure nothing stays allocated and out is untouched. A character without
+// clips (a mesh-only weapon pack) needs an empty KEYS section and loads as the core block alone
+// (keys and clip_keys null); an animated one needs a non-empty KEYS section.
 LoadError loadSegmentedCharacter(const char* path,CharacterData* out,
                                  void* (*allocate_keys)(size_t,void*),void (*release_keys)(void*),void* context,
                                  void* (*allocate_scratch)(size_t),void (*release_scratch)(void*),
@@ -188,6 +225,11 @@ public:
     bool active() const { return file_ != nullptr; }
     uint32_t bytesRead() const { return read_; }          // file bytes read so far
     uint32_t scratchBytes() const { return scratch_size_; }  // the largest clip: the scratch block
+    // What the load asks for, known once begin has read the core block (0 before that) and kept after a
+    // failure until the next begin: the KEYS section's bytes (the keys before compaction and block
+    // headers) and the scratch block requested, whether or not allocate_scratch gave it.
+    uint32_t keySectionBytes() const { return key_section_; }
+    uint32_t scratchRequested() const { return scratch_request_; }
     uint32_t borrowedBytes() const { return borrowed_; }
     uint32_t compactSaved() const { return saved_; }
 private:
@@ -201,6 +243,7 @@ private:
     const CharacterData* donor_ = nullptr;
     bool compact_keys_ = false;
     uint32_t borrowed_ = 0, saved_ = 0, scratch_size_ = 0, largest_ = 0, read_ = 0, next_ = 0, crc_ = 0;
+    uint32_t key_section_ = 0, scratch_request_ = 0;
     uint32_t gap_offset_ = 0, gap_size_ = 0, meta_end_ = 0, meta_crc32_ = 0;
     uint64_t checked_ = 0;
 };

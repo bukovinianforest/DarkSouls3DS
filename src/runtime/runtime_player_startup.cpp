@@ -241,7 +241,7 @@ bool GameRuntime::initializePlayer() {
     avatar_ready= map_.actors.player_model >= 0 && map_.actors.scratch_model && gameplayCollision().valid();
     player_appearance_logged= false; rendered_player_human= false;
     if (avatar_ready) {
-        const CharacterData& c = map_.actors.models[map_.actors.player_model].data;
+        const CharacterData& c = playerView(&map_.actors); // the packs committed at map load (loadActors)
         const char* pname = map_.actors.models[map_.actors.player_model].name;
         logf("player model: %s", pname);
         for (uint32_t id : {0u, 200u, 500u, 701u, 2000u}) {
@@ -359,7 +359,8 @@ bool GameRuntime::initializePlayer() {
         logf("combat: %s, blade %s, %d targets", map_.actors.player_combat >= 0 ? "player attacks with R light / Y heavy" : "unavailable",
              c.hit_volume_count ? c.hit_volumes[0].name : "none", map_.actors.actor_count);
         logf("Broadsword source heavy: a53_3300 %s; a53_3301 full-imports the same motion/events",
-             animationIndex(c,533300)>=0?"available":"MISSING (heavy action rejected; update assets)");
+             animationIndex(c,533300)>=0?"available":"not in the view (a23 pack not loaded; heavy action refused)");
+        if(map_.actors.weapon_packs_active)logPlayerWeaponPacks(&map_.actors,"player-start");
     }
     game_mode= cfg.game && cfg.bench <= 0 && avatar_ready;
     if (cfg.game && !game_mode && cfg.bench <= 0)

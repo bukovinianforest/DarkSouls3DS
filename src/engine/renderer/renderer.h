@@ -17,6 +17,8 @@
 #include "render_settings.h"
 #include "screen_dither_3ds.h"
 #include "stereo_view.h"
+#include "picascale/dynamic_resolution.h"
+#include "picascale/picascale_3ds.h"
 
 namespace dsl {
 struct LightZone;  // src/lighting/lighting_types.h
@@ -48,14 +50,27 @@ struct CharacterGpu {
     C3D_Tex* textures = nullptr;
     uint8_t* tex_ok = nullptr;          // 1: loaded and owned here, 2: shared from a texture donor
     uint32_t gpu_bytes = 0;
-    uint64_t* material_ids = nullptr; // CPU source keys; owned/freed with this GPU upload
 };
 
 class Renderer : public SceneBackend {
 public:
     // rgb565: 16-bit colour buffer (half the fill/transfer bandwidth of RGBA8, slight banding).
     // source_tone: draw into an offscreen target and apply SourceTone in a final pass (ScreenDither).
-    bool init(bool rgb565 = false, bool source_tone = false);
+    // upscale (optional, src/engine/renderer/picascale): render the world below native resolution and
+    // reconstruct it on the GPU before the HUD. When it cannot be set up the renderer stays native and
+    // picaScale() records why; init still succeeds.
+    bool init(bool rgb565 = false, bool source_tone = false, const picascale::UpscaleConfig* upscale = nullptr);
+    // PicaScale: one call per finished frame (dynamic resolution input; ignored when not dynamic).
+    void observePicaScale(const picascale::FrameTiming& timing);
+    const picascale::Telemetry& picaScale() const { return ps_tel_; }
+    // The configuration in effect; with the upscaler off it still holds the configured resolution
+    // choice, so a menu can turn it back on with the previous scale.
+    const picascale::UpscaleConfig& picaScaleConfig() const { return ps_cfg_; }
+    // Changes the upscaler at the next beginFrame (any time between frames, e.g. from the System menu).
+    // Off releases the offscreen target when the source tone does not need it; turning it on again
+    // allocates it (1 MiB VRAM) only when that much VRAM is free, otherwise picaScale() reports why.
+    void setPicaScale(const picascale::UpscaleConfig& config) { ps_pending_ = config; ps_pending_set_ = true; }
+    const picascale::DynamicResolution& dynamicResolution() const { return drs_; }
     void setSourceTone(const SourceTone& tone){tone_=tone.supported()?tone:SourceTone();}
     void shutdown();
 
@@ -72,9 +87,25 @@ public:
     void setStereoSlider(float slider) { stereo_half_=stereoHalfSeparation(slider); }
     float stereoHalf() const { return stereo_half_; }
     unsigned eyeCount() const { return stereo_half_>0 ? 2u : 1u; }
-    // Finish the left eye without swapping the display, then wait before
-    // reusing the same render target, command buffer and dynamic vertex buffers.
+    // Finish the left eye without swapping the display and start the right one on the same render
+    // target. With stereo overlap (the default) and room in the command buffer
+    // (stereoRightEyeFits), the left eye's commands, its display transfer and the right eye's
+    // clear are handed to the GX queue at once and the GPU draws the left eye while the CPU
+    // submits the right one behind it in the same command buffer; nothing is waited for. Otherwise
+    // the left eye is ended, the GPU is waited for and the right eye reuses the command buffer from
+    // its start. Either way the right eye must not rewrite vertex data the left eye's draws read
+    // (SurfaceEffects::setReplay). Returns the GPU wait in ms.
     float beginRightEye();
+    void setStereoOverlap(bool on) { stereo_overlap_=on; }
+    bool stereoOverlap() const { return stereo_overlap_; }
+    // Right eyes since the last reset: started behind the running left eye, or after a GPU wait
+    // (overlap off, no GX queue hook, or the command buffer too full).
+    struct StereoSubmitStats { uint32_t overlapped=0, waited=0, full=0; };
+    const StereoSubmitStats& stereoSubmitStats() const { return stereo_stats_; }
+    void resetStereoSubmitStats() { stereo_stats_=StereoSubmitStats(); }
+    // Share of the command buffer used since C3D_FrameBegin, 0..1. Unlike C3D_GetCmdBufUsage it
+    // does not restart at splits, so an overlapped stereo frame reports both eyes.
+    float cmdBufUsage() const;
     void drawScene(const Scene& scene, const DrawList& list, const Vec3& eye, float yaw, float pitch,
                    const float sh[3][4], RenderStats* stats);
     // Optional split lets characters/effects precede world transparency. All retains the old API.
@@ -97,6 +128,14 @@ public:
     // texture unloaded, tex_ok 0). Reads no file and uses no donor; the memory is only read during the call.
     bool loadCharacter(const CharacterData& c, const uint8_t* const* texture_data, const uint32_t* texture_bytes,
                        uint32_t texture_count, CharacterGpu* out);
+    // Vertices read straight into the memory the GPU draws from: allocCharacterVertices gives linear
+    // memory (16-byte aligned, null when short) for c.vdat, and loadCharacterAdopting (the file
+    // overload without a donor) keeps that block as the upload's instead of copying it, so freeCharacter
+    // frees it. The block is the upload's whether it succeeds or not (freed on failure);
+    // freeCharacterVertices frees one that never reached loadCharacterAdopting.
+    uint8_t* allocCharacterVertices(uint32_t bytes);
+    void freeCharacterVertices(uint8_t* vertices);
+    bool loadCharacterAdopting(const CharacterData& c, const char* dir, CharacterGpu* out);
     void freeCharacter(CharacterGpu* g);
     // `skin` = per-bone skin matrices from evaluatePose; world = translate(pos) * rotateY(yaw).
     // disp_mask: NpcParam modelDispMask | 0x80000000 (0 = draw every part); parts are materials whose
@@ -205,9 +244,6 @@ public:
     const GeometryAllocationTrace& geometryWaits() const { return allocation_wait_trace_; }
     uint32_t geometryCapacitySkips() const { return capacity_skips_; }
     const RenderSettings& settings() const { return settings_; }
-    renderlab::Owner& tuning(){return tuning_;}
-    const renderlab::Owner& tuning()const{return tuning_;}
-    uint64_t worldMaterialKey(uint32_t index)const{return scene_&&index<scene_->material_count&&material_ids_?material_ids_[index]:0;}
     const FogOverride* worldFogOverride()const{return fog_world_;}
     void setFog(bool on) { settings_.fog = on; }
     // Source cinematics film beyond the gameplay fog wall (owner 2026-12-09): far plane, wall and the
@@ -218,9 +254,12 @@ public:
     bool setDiagnostics(const RenderDebugSettings& settings);
 
 private:
-    // Shared by both loadCharacter overloads: the vertex copy and tables, then one texture import
-    // (from `file`, or from `memory` when `file` is null) with the VRAM-then-linear retry.
-    bool beginCharacterUpload(const CharacterData& c, CharacterGpu* out);
+    // Shared by the loadCharacter overloads: the vertex copy (or, adopt, c.vdat itself) and tables,
+    // then one texture import (from `file`, or from `memory` when `file` is null) with the
+    // VRAM-then-linear retry; loadCharacterTextures imports a file upload's textures.
+    bool beginCharacterUpload(const CharacterData& c, CharacterGpu* out, bool adopt);
+    void loadCharacterTextures(const CharacterData& c, const char* dir, CharacterGpu* out,
+                               const CharacterGpu* texture_donor, const char* donor_dir);
     bool importCharacterTexture(const CharacterData& c, uint32_t i, FILE* file, const uint8_t* memory,
                                 uint32_t memory_bytes, CharacterGpu* out);
     void setupTexEnv(int type);
@@ -230,15 +269,22 @@ private:
     void setupFog();
     void bindFog(const FogOverride* o, C3D_FogLut* lut, uint32_t* built, const FogOverride** built_ptr, bool set_color);
     void flushDeferred();
-    void refreshTuning(bool changed);
+    // Rebuilds the fallback and world fog LUTs from the current settings and drops the bound copies.
+    void refreshFog();
     void splitSubmit();
     void rebuildWorldFog();
     uint32_t fallbackFogColor()const;
     static uint32_t packFogColor(const float color[3]);  // C3D_FogColor layout 0xBBGGRR
-    void bindRgbGain(float gain);
+    void setupPicaScale(const picascale::UpscaleConfig& config);
+    void applyPicaScale(const picascale::UpscaleConfig& config);
+    void choosePicaScale();
 
     C3D_RenderTarget* target_ = nullptr;
     float stereo_half_=0;
+    bool stereo_overlap_=true;
+    StereoSubmitStats stereo_stats_;
+    u32* frame_cmd_base_=nullptr;  // gpuCmdBuf after C3D_FrameBegin: the start of this frame's commands
+    u32 frame_cmd_words_=0;        // gpuCmdBufSize there: the whole buffer
     void beginEye(bool right);
     DVLB_s* dvlb_ = nullptr;
     shaderProgram_s program_{};
@@ -269,15 +315,7 @@ private:
     TextureCache textures_;
     const SceneData* scene_ = nullptr;
     RenderSettings settings_;
-    renderlab::Owner tuning_;
-    uint64_t* material_ids_=nullptr;
-    renderlab::MaterialState* material_states_=nullptr;
-    const FogOverride* tune_world_source_=nullptr;
-    const FogOverride* tune_char_source_=nullptr;
-    const FogOverride* tune_world_built_=nullptr;
-    const FogOverride* tune_char_built_=nullptr;
-    uint32_t tune_world_rev_=~0u,tune_char_rev_=~0u;
-    FogOverride tuned_world_,tuned_chars_,tuned_fallback_;
+    bool fog_refresh_=true;  // set by bindScene: beginFrame rebuilds the fog LUTs once
 #if DS_RENDER_DIAGNOSTICS
     RenderDebugSettings debug_;
 #endif
@@ -307,6 +345,18 @@ private:
     ScreenImage screen_image_;
     bool screen_image_drawn_ = false;  // this eye shows a pre-rendered image: present it without tone
     SourceTone tone_;
+    bool tone_pass_ = false;           // the source-tone resolve was requested and is available
+    // PicaScale (all inactive unless init received an enabled UpscaleConfig)
+    picascale::UpscaleConfig ps_cfg_;
+    picascale::ReconstructionPass ps_pass_;
+    picascale::DynamicResolution drs_;
+    picascale::Telemetry ps_tel_;
+    picascale::Viewport frame_vp_;     // this frame's world viewport (native unless PicaScale scales it)
+    bool eye_scaled_ = false;          // this eye draws the world below native size, offscreen
+    uint32_t ps_frames_ = 0;           // frames chosen while active (cycle mode)
+    uint32_t ps_cycle_index_ = 0;
+    picascale::UpscaleConfig ps_pending_;  // setPicaScale, applied by the next beginFrame
+    bool ps_pending_set_ = false;
 };
 
 }  // namespace ds

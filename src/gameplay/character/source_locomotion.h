@@ -31,8 +31,10 @@ inline bool bindSourceLocomotion(const CharacterData& data,CharacterController& 
             if(!rootMotionDelta(data,index,0,c.duration*float(i)/float(c.kMaxSamples-1),&d))return false;
             c.distance[i]=(d.x*total.x+d.z*total.z)/length;
         }
+        const dsf::TaeEvent* events=characterClipEvents(data,index);
+        if(source->event_count && !events)return false;
         for(unsigned i=0;i<source->event_count;++i) {
-            const auto& e=data.events[source->first_event+i];
+            const auto& e=events[i];
             if(e.type!=225)continue;
             const float start=std::fmax(0.f,e.start),end=std::fmin(c.duration,e.end);
             if(start>=end)continue; // original TAE windows may extend beyond a short loop

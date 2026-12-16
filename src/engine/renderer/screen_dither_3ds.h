@@ -4,6 +4,10 @@
 #include "source_tone.h"
 
 namespace ds {
+// Source-tone combiners for a colour pass that samples the final scene colour on texture unit 0
+// (ScreenDither; PicaScale's bilinear reconstruction). Resets all six TEV stages; nullptr, unsupported
+// or neutral tones copy texture 0. Alpha = the stage-0 constant.
+void configureToneTev(const SourceTone* tone);
 // Optional GPU-only final colour pass (SourceTone): the world is drawn into an offscreen target and
 // copied to the display through the tone combiners. No readback or per-frame allocations.
 class ScreenDither {
@@ -11,8 +15,20 @@ public:
     bool init();
     void shutdown();
     bool active()const{return scene_!=nullptr;}
-    void begin(uint32_t clear);
-    bool present(C3D_RenderTarget* display,const SourceTone* tone=nullptr);
+    // Clears the offscreen target and draws the world into its [0,width) x [0,height) corner
+    // (tilted axes; PicaScale passes less than the native 240x400).
+    void begin(uint32_t clear,unsigned width=240,unsigned height=400);
+    // True between begin and the present that resolves it.
+    bool pending()const{return frame_.pending;}
+    // split_flags: the C3D_FrameSplit flags that hand the scene list to the GX queue. While the queue
+    // already runs (Renderer early submit, stereo overlap) the list starts at once and must flush
+    // itself (GX_CMDLIST_FLUSH); otherwise C3D_FrameEnd(0) flushes it before the queue runs.
+    bool present(C3D_RenderTarget* display,const SourceTone* tone=nullptr,uint8_t split_flags=0);
+    // The first half of present: ends this frame's offscreen drawing (once per begin) and makes
+    // `display` the target. False when nothing is pending. The caller then draws its own pass.
+    bool beginResolve(C3D_RenderTarget* display,uint8_t split_flags=0);
+    // The offscreen scene colour (256x512 RGBA8, nearest filtering, clamp to edge).
+    const C3D_Tex& color()const{return color_;}
     static constexpr unsigned kVramBytes=256*512*8; // RGBA8 + depth24/stencil8
 private:
     C3D_Tex color_{},dummy_{};

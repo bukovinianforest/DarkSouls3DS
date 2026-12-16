@@ -786,7 +786,9 @@ static void adapter() {
         // Bell Gargoyle tail ItemLot 53520000 (EMEVD 11015397): ownership only.
         {ItemSpace::Weapon,705000},
         // Bell Gargoyle death ItemLots 53500000/01/02 and 53500100/01 (EMEVD 11010750): ownership only.
-        {ItemSpace::Weapon,1103000},{ItemSpace::Weapon,1478000},{ItemSpace::Armor,630000}};
+        {ItemSpace::Weapon,1103000},{ItemSpace::Weapon,1478000},{ItemSpace::Armor,630000},
+        // Stage-1 weapon classes without an earlier entry (Rapier/Buckler/Warrior's Round Shield merchant stock).
+        {ItemSpace::Weapon,601000},{ItemSpace::Weapon,809000},{ItemSpace::Weapon,1405000},{ItemSpace::Weapon,1460000}};
     CHECK(gameItemCatalog().size()==sizeof(source_items)/sizeof(source_items[0]));
     for(const auto item:source_items) {
         const auto* found=gameItemCatalog().find(item);CHECK(found && found->name && found->name[0]);
@@ -802,7 +804,9 @@ static void adapter() {
     const auto* helm=gameItemCatalog().find({ItemSpace::Armor,630000});
     CHECK(helm && !std::strcmp(helm->name,"Gargoyle Helm") && helm->category==ItemCategory::Armor && helm->caps==0);
     const auto* wooden=gameItemCatalog().find({ItemSpace::Weapon,1401000});
-    CHECK(wooden && !std::strcmp(wooden->name,"Wooden Shield") && wooden->category==ItemCategory::Shield && wooden->caps==0);
+    // Hand equipment caps come from the source rows (combat_source::kEquipment): the Wooden Shield has one.
+    CHECK(wooden && !std::strcmp(wooden->name,"Wooden Shield") && wooden->category==ItemCategory::Shield &&
+          wooden->caps==kCapEquip && wooden->equip_mask==kEquipShield);
     const auto* crest=gameItemCatalog().find({ItemSpace::Weapon,1456000});
     CHECK(crest && !std::strcmp(crest->name,"Crest Shield") && crest->caps==kCapEquip && crest->equip_mask==kEquipShield);
     const auto* arrows=gameItemCatalog().find({ItemSpace::Weapon,gameplay::bow_source::kAmmo});
@@ -1097,7 +1101,179 @@ static void levelingMenu() {
     ui.setLevelUp({});CHECK(!ui.dialogueActive());
 }
 
+// Task 9: the Dagger (leftHandEquipable) is offered in Left hand 1 and equips through the picker;
+// the Short Bow (no left-hand melee) is not offered there, only in the right hand.
+static void leftHandWeaponPicker() {
+    gameplay::ProgressionState p;
+    p.newGame();
+    CHECK(p.initializeKnightEquipment());
+    constexpr uint32_t kDagger = 100000, kBow = 1200000;
+    CHECK(p.add(gameplay::inventoryKey(gameplay::ItemKind::Weapon, kDagger), 1));
+    CHECK(p.add(gameplay::inventoryKey(gameplay::ItemKind::Weapon, kBow), 1));
+    const ItemInfo* dagger = gameItemCatalog().find({ItemSpace::Weapon, kDagger});
+    const ItemInfo* bow = gameItemCatalog().find({ItemSpace::Weapon, kBow});
+    CHECK(dagger && dagger->equip_mask == (kEquipWeapon | kEquipLeftWeapon));
+    CHECK(bow && bow->equip_mask == kEquipWeapon);
+    DualScreenUI ui;
+    CHECK(ui.initialize());
+    Driver d(ui);
+    auto publish = [&] {
+        InventorySnapshot inv;
+        inventoryFromProgression(p, &inv);
+        ui.setInventory(inv);
+        ui.setEquipment(equipmentFromProgression(p));
+    };
+    publish();
+    ui.openMenu(UiScreen::Equipment);
+    auto picker = [&](EquipSlot slot, bool* has_dagger, bool* has_bow, int* dagger_row) {
+        while (ui.model().equip_cursor > 0) d.press(hid::kDUp);
+        for (int i = 0; i < int(slot); ++i) d.press(hid::kDDown);
+        CHECK(ui.model().equip_cursor == int(slot));
+        d.press(hid::kA);
+        CHECK(ui.model().popup == PopupKind::EquipPicker);
+        *has_dagger = *has_bow = false;
+        for (int i = 0; i < ui.model().popup_count; ++i) {
+            const auto& e = ui.model().popup_entries[i];
+            if (e.kind != CommandKind::Pick) continue;
+            if (e.item == ItemRef{ItemSpace::Weapon, kDagger}) {*has_dagger = true; if (dagger_row) *dagger_row = i;}
+            if (e.item == ItemRef{ItemSpace::Weapon, kBow}) *has_bow = true;
+        }
+    };
+    bool has_dagger = false, has_bow = false;
+    int row = -1;
+    picker(EquipSlot::LeftHand1, &has_dagger, &has_bow, &row);
+    CHECK(has_dagger && !has_bow);  // leftDaggerOffered, leftBowNotOffered
+    while (ui.model().popup_cursor < row) d.press(hid::kDDown);
+    CHECK(ui.model().popup_cursor == row);
+    d.press(hid::kA);
+    const UIAction a = ui.consumeAction();
+    CHECK(a.type == UIActionType::EquipItem && a.slot == uint8_t(EquipSlot::LeftHand1) &&
+          a.item == (ItemRef{ItemSpace::Weapon, kDagger}));
+    CHECK(p.equip(gameplay::EquipmentSlot(a.slot), a.item.id));
+    CHECK(p.shield() == kDagger);
+    publish();
+    CHECK(ui.model().equipment.slots[int(EquipSlot::LeftHand1)].item == (ItemRef{ItemSpace::Weapon, kDagger}));
+    if (ui.model().popup != PopupKind::None) d.press(hid::kB);
+    picker(EquipSlot::RightHand2, &has_dagger, &has_bow, nullptr);
+    CHECK(has_bow && !has_dagger);  // the bow fits a right hand; the only Dagger is held on the left
+    CHECK(!p.equip(gameplay::EquipmentSlot::LeftHand2, kBow));
+    ui.shutdown();
+}
+
+
+// Task 10: the dashboard's two hand buttons. A tap swaps that hand between its two slots
+// (ActivateHandSlot to the other slot, item 0); the runtime applies it through
+// changePlayerEquipment. Refused (no action, touches_ignored + 1) while dead, climbing, rolling,
+// staggered, jumping or acting, in a cutscene, with a menu or dialogue open, or when the other slot is
+// empty (the equipment picker offers Activate only for a slot that holds an item). Generic views.
+static void handSwapButtons() {
+    gameplay::ProgressionState p;
+    p.newGame();
+    CHECK(p.initializeKnightEquipment());
+    constexpr uint32_t kDagger = 100000, kScimitar = 400000;
+    CHECK(p.add(gameplay::inventoryKey(gameplay::ItemKind::Weapon, kScimitar), 1));
+    CHECK(p.equip(gameplay::EquipmentSlot::RightHand2, kScimitar));
+    DualScreenUI ui;
+    CHECK(ui.initialize());
+    Driver d(ui);
+    PlayerStatusSnapshot status;
+    status.hp = {100, 100, true};
+    status.activity = PlayerActivity::Idle;
+    auto publish = [&] {
+        InventorySnapshot inv;
+        inventoryFromProgression(p, &inv);
+        ui.setInventory(inv);
+        ui.setEquipment(equipmentFromProgression(p));
+        ui.setPlayerStatus(status);
+    };
+    publish();
+    // The buttons are the two hand rows: right above left, each with one hit region.
+    const HitRegion* rh = ui.lowerScreen().hitTest(160, 58);
+    const HitRegion* lh = ui.lowerScreen().hitTest(160, 78);
+    CHECK(rh && rh->kind == HitKind::SwapHand && rh->index == 0);
+    CHECK(lh && lh->kind == HitKind::SwapHand && lh->index == 1);
+    // The row shows the active slot and, dimmed, the other one.
+    CHECK(hasText(ui.lowerScreen(), "R1") && hasText(ui.lowerScreen(), "R2"));
+    auto ignored = [&] { return ui.stats().touches_ignored; };
+
+    // tapRightHandPostsSwap: RH1 active, so the tap asks for RH2; once applied, back to RH1.
+    const long news = g_news;
+    d.tap(160, 58);
+    UIAction a = ui.consumeAction();
+    CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::RightHand2) && !a.item.valid());
+    CHECK(ui.consumeAction().type == UIActionType::None);
+    CHECK(g_news == news);  // no allocation in the touch path or the rebuild
+    CHECK(p.activateHand(a.slot >= 2, a.slot % 2) && p.weapon() == kScimitar);
+    publish();
+    d.tap(160, 58);
+    a = ui.consumeAction();
+    CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::RightHand1));
+    CHECK(p.activateHand(false, 0));
+
+    // tapLeftHandPostsSwap: LH2 empty -> refused; with a Dagger in LH2 the tap asks for LH2.
+    uint32_t before = ignored();
+    d.tap(160, 78);
+    CHECK(ui.consumeAction().type == UIActionType::None && ignored() == before + 1);
+    CHECK(p.add(gameplay::inventoryKey(gameplay::ItemKind::Weapon, kDagger), 1));
+    CHECK(p.equip(gameplay::EquipmentSlot::LeftHand2, kDagger));
+    publish();
+    d.tap(160, 78);
+    a = ui.consumeAction();
+    CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::LeftHand2) && !a.item.valid());
+    CHECK(p.activateHand(true, 1) && p.shield() == kDagger);
+    publish();
+    d.tap(160, 78);
+    a = ui.consumeAction();
+    CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::LeftHand1));
+    // An empty active slot may swap to a held other slot (the target holds an item).
+    CHECK(p.equip(gameplay::EquipmentSlot::RightHand1, 0) && p.weapon() == 0);
+    publish();
+    d.tap(160, 58);
+    a = ui.consumeAction();
+    CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::RightHand2));
+
+    // tapIgnoredWhileMenuOpen: the dashboard's buttons are gone; nothing swaps.
+    ui.openMenu(UiScreen::Status);
+    CHECK(ui.lowerScreen().hitTest(160, 58) == nullptr || ui.lowerScreen().hitTest(160, 58)->kind != HitKind::SwapHand);
+    before = ignored();
+    d.tap(160, 58);
+    d.tap(160, 78);
+    CHECK(ui.consumeAction().type == UIActionType::None && ignored() == before + 2);
+    ui.closeMenu();
+    // Dialogue open: the buttons stay drawn under the panel but do nothing.
+    DialogueSnapshot talk;
+    talk.active = true;
+    std::snprintf(talk.text, sizeof(talk.text), "Hello");
+    ui.setDialogue(talk);
+    before = ignored();
+    d.tap(160, 58);
+    CHECK(ui.consumeAction().type == UIActionType::None && ignored() == before + 1);
+    ui.clearDialogue();
+    // Player states the equipment change refuses, death and a cutscene.
+    for (PlayerActivity busy : {PlayerActivity::Dead, PlayerActivity::Climbing, PlayerActivity::Rolling,
+                                PlayerActivity::Staggered, PlayerActivity::Jumping, PlayerActivity::Acting}) {
+        status.activity = busy;
+        publish();
+        before = ignored();
+        d.tap(160, 58);
+        CHECK(ui.consumeAction().type == UIActionType::None && ignored() == before + 1);
+    }
+    status.activity = PlayerActivity::Moving;
+    status.cutscene = true;
+    publish();
+    before = ignored();
+    d.tap(160, 58);
+    CHECK(ui.consumeAction().type == UIActionType::None && ignored() == before + 1);
+    status.cutscene = false;
+    publish();
+    d.tap(160, 58);  // walking is allowed, as in changePlayerEquipment
+    CHECK(ui.consumeAction().type == UIActionType::ActivateHandSlot);
+    ui.shutdown();
+}
+
 int main() {
+    handSwapButtons();
+    leftHandWeaponPicker();
     levelingMenu();
     lifecycle();
     dialogueOverlay();

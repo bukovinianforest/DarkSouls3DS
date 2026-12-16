@@ -58,11 +58,21 @@ inline C3D_RenderTarget* C3D_RenderTargetCreate(int,int,int,int){return new C3D_
 inline void C3D_RenderTargetDelete(C3D_RenderTarget* t){delete t;}
 template<class... T>inline void C3D_RenderTargetSetOutput(T...){}
 template<class... T>inline void C3D_RenderTargetDetachOutput(T...){}
-template<class... T>inline void C3D_FrameBufTransfer(T...){}
+template<class... T>inline void C3D_FrameBufTransfer(T...){spy::events.push_back({'T',0});}
 template<class... T>inline void C3D_RenderTargetClear(T...){}
-inline void C3D_FrameBegin(int){++spy::frames;spy::in_frame=true;}
+// libctru's command buffer (words) as citro3d leaves it: C3D_FrameBegin points it at the whole
+// buffer, a split moves the base past its list (GPUCMD_Split: a finalize pair, padded to 16 bytes).
+// Spy draws write no words; a test adds gpuCmdBufOffset to model a list's size.
+namespace spy {constexpr u32 kCmdBufWords=0x40000;inline u32 cmdbuf[kCmdBufWords];}
+inline u32* gpuCmdBuf=nullptr;inline u32 gpuCmdBufSize=0,gpuCmdBufOffset=0;
+inline float C3D_GetCmdBufUsage(){return gpuCmdBufSize?float(gpuCmdBufOffset)/float(gpuCmdBufSize):0.0f;}
+inline void C3D_FrameBegin(int){++spy::frames;spy::in_frame=true;gpuCmdBuf=spy::cmdbuf;gpuCmdBufSize=spy::kCmdBufWords;gpuCmdBufOffset=0;}
 inline void C3D_FrameEnd(int flags){spy::events.push_back({'E',flags});spy::in_frame=false;spy::runCopies();}
-inline void C3D_FrameSplit(int flags){spy::events.push_back({'S',flags});}
+inline void C3D_FrameSplit(int flags){
+    spy::events.push_back({'S',flags});
+    if(!gpuCmdBufOffset)return;  // nothing to split: citro3d queues no list
+    const u32 words=(gpuCmdBufOffset+2+3)&~3u;gpuCmdBuf+=words;gpuCmdBufSize-=words;gpuCmdBufOffset=0;
+}
 inline void C3D_FrameDrawOn(C3D_RenderTarget*){}
 inline DVLB_s* DVLB_ParseFile(u32*,size_t){return new DVLB_s;}
 inline void DVLB_Free(DVLB_s* p){delete p;}
@@ -103,4 +113,5 @@ inline void Mtx_Identity(C3D_Mtx* p){*p={};p->r[0].x=p->r[1].y=p->r[2].z=p->r[3]
 template<class... T>inline void Mtx_PerspTilt(C3D_Mtx* m,T...){Mtx_Identity(m);}
 inline void Mtx_Multiply(C3D_Mtx* o,const C3D_Mtx* a,const C3D_Mtx*){*o=*a;}
 inline void C3D_DrawElements(int,int,int,const void*){for(int u=0;u<3;++u)spy::state.filter[u]=spy::bound[u]?spy::bound[u]->filter:GPU_LINEAR;spy::draws.push_back(spy::drawState());}
+template<class... T>inline void C3D_SetViewport(T...){}
 inline void C3D_DrawArrays(int,int first,int count){spy::array_draws.push_back({spy::drawState(),first,count});}

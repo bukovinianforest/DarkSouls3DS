@@ -21,14 +21,18 @@ void TreasureVisuals::shutdown() {
     vertices_=nullptr;
     if(texture_ready_)C3D_TexDelete(&texture_);
     texture_ready_=false;
+    forget();
 }
-void TreasureVisuals::draw(const TreasureFrame& frame,float age,const Mat4& view,RenderStats* stats,const CoatingFrame& coating) {
+void TreasureVisuals::draw(const TreasureFrame& frame,float age,const Mat4& view,RenderStats* stats,const CoatingFrame& coating,bool replay) {
     if(!ready())return;
-    const Vec3 right(view.m[0][0],view.m[0][1],view.m[0][2]),up(view.m[1][0],view.m[1][1],view.m[1][2]);
-    unsigned used=treasureVertices(frame,age,right,up,vertices_,kVertices);
-    used+=coatingVertices(coating,right,up,vertices_+used,kVertices-used);
+    if(!replay) {
+        const Vec3 right(view.m[0][0],view.m[0][1],view.m[0][2]),up(view.m[1][0],view.m[1][1],view.m[1][2]);
+        used_=treasureVertices(frame,age,right,up,vertices_,kVertices);
+        used_+=coatingVertices(coating,right,up,vertices_+used_,kVertices-used_);
+        if(used_)GSPGPU_FlushDataCache(vertices_,used_*sizeof(SurfaceVertex));
+    }
+    const unsigned used=used_;
     if(!used)return;
-    GSPGPU_FlushDataCache(vertices_,used*sizeof(SurfaceVertex));
     auto* env=C3D_GetTexEnv(0);C3D_TexEnvSrc(env,C3D_Both,GPU_TEXTURE0,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);C3D_TexEnvFunc(env,C3D_Both,GPU_MODULATE);
     auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,vertices_,sizeof(SurfaceVertex),3,0x210);
     C3D_TexBind(0,&texture_);

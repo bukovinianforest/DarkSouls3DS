@@ -36,15 +36,18 @@ bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction& action) {
        player.guarding() || map_.actors.critical.active() || map_.actors.attack.parry ||
        persistent_.player_.hands().running() || estus_use.active() || soul_item_use.active() || bomb_use.active() || effect_item_use.active() || bow_use.active())return false;
     if(!activate && id && action.item.space!=(slot<4?ItemSpace::Weapon:slot<8?ItemSpace::Armor:ItemSpace::Ring))return false;
-    const auto& data=map_.actors.models[map_.actors.player_model].data;
-    if(slot<4 && !playerEquipmentPresent(data,activate?persistent_.progression.equipped(EquipmentSlot(slot)):id,slot>=2))return false;
+    const auto& data=playerView(&map_.actors);
+    if(slot<4 && !playerEquipmentPresent(&map_.actors,activate?persistent_.progression.equipped(EquipmentSlot(slot)):id,slot>=2))return false;
     if(slot>=4 && slot<8 && id) {
         const int bit=creation_source::armorBit(id);
         bool present=false;for(unsigned i=0;i<data.material_count;++i)present|=bit>=0 && data.materials[i].reserved==bit+1;
         if(!present)return false;
     }
     if(activate?!persistent_.progression.activateHand(slot>=2,slot%2):!persistent_.progression.equip(EquipmentSlot(slot),id))return false;
-    combat_input.clear();
+    // A new class streams in (update/commit); its attacks are refused until it is in the view.
+    requestPlayerWeaponPacks(&map_.actors,persistent_.progression);
+    // A left attack waiting for Y belongs to the item that was in hand: drop it with the queue.
+    combat_input.clear();left_chord.reset();
     // Preserve the authoritative stance for compatible straight swords and for
     // inactive/offhand slot changes. Empty hands and non-sword families have no
     // supported RightTwoHand action family and return to the source 1H owner.
@@ -60,14 +63,34 @@ bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction& action) {
     return true;
 }
 
+// The budget is the one a residency wake reads per update during play (96 KiB of keys): the a23
+// pack's 2.2 MB of keys stream in about 23 updates plus the core block's, under a second at 30 FPS,
+// inside the owner's 1-2 s for a class change.
+void GameRuntime::streamWeaponPacks() {
+    if(!map_.actors.weapon_packs_active)return;
+    requestPlayerWeaponPacks(&map_.actors,persistent_.progression);
+    map_.actors.weapon_packs.update(kWeaponPackStepBytes);
+}
+
+void GameRuntime::commitWeaponPacks() {
+    // AnimationState holds clip ids, not view indices: nothing of it re-resolves.
+    commitPlayerWeaponPacks(&map_.actors,&player);
+    // The meshes of the equipped pack items whose packs entered the view (drawn from this frame on);
+    // copies no longer drawn (pack left the view, item unequipped) are freed after beginFrame.
+    syncPlayerWeaponPackGpu(&map_.actors,&renderer,persistent_.progression.weapon(),persistent_.progression.shield());
+}
+
 bool GameRuntime::configurePlayerHands() {
     if(map_.actors.player_model<0)return false;
-    const auto& c=map_.actors.models[map_.actors.player_model].data;
+    const auto& c=playerView(&map_.actors);
     if(std::strcmp(map_.actors.models[map_.actors.player_model].name,"c0000"))return true;
     const uint32_t ids[]={40,86,91,30};float duration[4]{};
     for(unsigned i=0;i<4;++i){const int a=animationIndex(c,ids[i]);if(a<0)return false;duration[i]=c.anims[a].duration;}
-    for(uint32_t id:{100000u,100200u,100201u,100202u,100203u,100500u,5u,104u,150u,151u,152u,233100u,233600u,234000u,234001u,234002u,234300u,234301u,234310u})
+    // Only the clips c0000 holds are required here. A class's clips are checked once its pack is in
+    // the view (checkPlayerWeaponClasses); a missing pack refuses that weapon, never the startup.
+    for(uint32_t id:{100000u,100200u,100201u,100202u,100203u,100500u,5u,104u,150u,151u,152u})
         if(animationIndex(c,id)<0){logf("player moveset required animation missing clip=%lu",(unsigned long)id);return false;}
+    checkPlayerWeaponClasses(&map_.actors);
     for(uint32_t id:locomotion_source::kRequiredClips)
         if(animationIndex(c,id)<0){logf("player locomotion required animation missing clip=%lu",(unsigned long)id);return false;}
     auto& hands=persistent_.player_.hands();
@@ -91,12 +114,12 @@ void GameRuntime::applyPlayerHandMode() {
     const unsigned motion=equipment?equipment->guard_motion:0;
     clips.guard_start=equipment && equipment->can_guard ? 100+motion*2:0;
     clips.guard=equipment && equipment->can_guard ? 1+motion*2:0;
-    if(map_.actors.player_model>=0){const auto& c=map_.actors.models[map_.actors.player_model].data;
+    if(map_.actors.player_model>=0){const auto& c=playerView(&map_.actors);
         const int i=animationIndex(c,clips.guard_start);if(i>=0)clips.guard_start_seconds=c.anims[i].duration;
         bindPlayerReactionWindows(&map_.actors,player,equippedActionInputs(state),two?state.weapon():state.shield());}
     if(map_.actors.player_model>=0) {
         uint32_t missing=0;
-        const bool bound=bindSourceLocomotion(map_.actors.models[map_.actors.player_model].data,player,equippedWeightClass(state),two,&missing);
+        const bool bound=bindSourceLocomotion(playerView(&map_.actors),player,equippedWeightClass(state),two,&missing);
         logf("player locomotion source class=%u hand=%u bound=%u missing=%lu sprint_interval=%.3f",equippedWeightClass(state),unsigned(two),unsigned(bound),(unsigned long)missing,locomotion_source::kSprintInterval);
     }
     player_animation.setClips(clips);
@@ -109,7 +132,7 @@ bool GameRuntime::startPlayerHandSwitch() {
     auto& hands=persistent_.player_.hands();const auto* w=supportedEquipment(persistent_.progression.weapon());
     if(!hands.ready() || hands.running() || !supportedMelee(w) || !player.grounded())return false;
     const uint32_t id=hands.mode()==HumanoidWeaponMode::OneHand?91u:40u;
-    const auto& c=map_.actors.models[map_.actors.player_model].data;const int i=animationIndex(c,id);
+    const auto& c=playerView(&map_.actors);const int i=animationIndex(c,id);
     CharacterController::ActionClip clip;
     if(i<0 || !actionClip(c,id,&clip) || !sourceActionWindows(c,unsigned(i),&clip,
         equippedActionInputs(persistent_.progression),true))return false;
@@ -122,7 +145,7 @@ bool GameRuntime::startPlayerHandSwitch() {
 void GameRuntime::advancePlayerHands(float dt,uint32_t previous_clip,float previous_time,bool source_cancel) {
     auto& hands=persistent_.player_.hands();if(!hands.running())return;
     const uint32_t expected=hands.activeClip();const auto mode=hands.mode();
-    const auto& c=map_.actors.models[map_.actors.player_model].data;const int i=animationIndex(c,expected);
+    const auto& c=playerView(&map_.actors);const int i=animationIndex(c,expected);
     const bool active=player.state()==CharacterState::Acting && player.actionClipId()==expected;
     const bool mobile=player.state()==CharacterState::Idle || player.moving();
     const bool finished=i>=0 && previous_clip==expected && mobile &&
@@ -147,7 +170,7 @@ void GameRuntime::advancePlayerHands(float dt,uint32_t previous_clip,float previ
 
 void GameRuntime::configurePlayerItems() {
     if(map_.actors.player_model<0)return;
-    const CharacterData& c = map_.actors.models[map_.actors.player_model].data;
+    const CharacterData& c = playerView(&map_.actors);
     bool right_mask=false,left_mask=false;
     for(uint32_t i=0;i<c.material_count;++i) {
         right_mask |= c.materials[i].reserved==25;
@@ -166,8 +189,9 @@ void GameRuntime::configurePlayerItems() {
     const int drink = animationIndex(c, 7586);
     if (drink >= 0) {
         const auto& a = c.anims[drink];
-        for (uint32_t i = 0; i < a.event_count; ++i) {
-            const auto& e = c.events[a.first_event + i];
+        const dsf::TaeEvent* events = characterClipEvents(c, uint32_t(drink));
+        for (uint32_t i = 0; events && i < a.event_count; ++i) {
+            const auto& e = events[i];
             if (e.type == 65) { consume_time = e.start; break; }
         }
     }
@@ -178,8 +202,9 @@ void GameRuntime::configurePlayerItems() {
     const int soul_anim = animationIndex(c,player_source::kSoulClip);
     if (soul_anim >= 0) {
         const auto& a = c.anims[soul_anim];
-        for (uint32_t i = 0; i < a.event_count; ++i) {
-            const auto& e = c.events[a.first_event+i];
+        const dsf::TaeEvent* events = characterClipEvents(c, uint32_t(soul_anim));
+        for (uint32_t i = 0; events && i < a.event_count; ++i) {
+            const auto& e = events[i];
             if (e.type == 65) { consume_time = e.start; break; }
         }
     }
@@ -198,8 +223,9 @@ void GameRuntime::configurePlayerItems() {
         const int bomb=animationIndex(c,source.clip);
         unsigned cue_count=0;float cue=-1;bool dummy=false;
         for(uint32_t i=0;i<c.dummy_count;++i)dummy|=c.dummies[i].ref_id==int(source.dummy);
-        if(bomb>=0)for(uint32_t i=0;i<c.anims[bomb].event_count;++i) {
-            const auto& e=c.events[c.anims[bomb].first_event+i];int32_t ref=-1;
+        const dsf::TaeEvent* bomb_events=bomb>=0?characterClipEvents(c,uint32_t(bomb)):nullptr;
+        if(bomb_events)for(uint32_t i=0;i<c.anims[bomb].event_count;++i) {
+            const auto& e=bomb_events[i];int32_t ref=-1;
             if(e.type==65 && e.param_size>=4){std::memcpy(&ref,e.params,4);if(ref==int(source.dummy)){++cue_count;cue=e.start;}}
         }
         const bool bomb_ready=dummy && cue_count==1 && actionClip(c,source.clip,&bomb_clip) &&
@@ -219,8 +245,9 @@ void GameRuntime::configurePlayerItems() {
     }
     for(uint32_t id:{bow_source::kFire,bow_source::kWeakFire}) {
         const int ai=animationIndex(c,id);unsigned found=0;
-        if(ai>=0)for(uint32_t i=0;i<c.anims[ai].event_count;++i) {
-            const auto& e=c.events[c.anims[ai].first_event+i];
+        const dsf::TaeEvent* fire_events=ai>=0?characterClipEvents(c,uint32_t(ai)):nullptr;
+        if(fire_events)for(uint32_t i=0;i<c.anims[ai].event_count;++i) {
+            const auto& e=fire_events[i];
             int32_t words[4];memcpy(words,e.params,sizeof(words));
             if(e.type==2 && e.start==0 && words[0]==2 && words[1]==30 && words[2]==300 && words[3]==0)++found;
         }
@@ -240,7 +267,7 @@ void GameRuntime::configurePlayerItems() {
 visuals::CoatingFrame GameRuntime::playerCoatingFrame() {
     const auto& effect=persistent_.player_.effects().coating();const auto& a=map_.actors;
     if(!effect.goods || player.health()<=0 || a.player_model<0 || !a.scratch_model)return {};
-    const auto& cd=a.models[a.player_model].data;const int blade=playerWeaponBlade(cd,effect.weapon);
+    const auto& cd=playerView(&a);const int blade=playerWeaponBlade(cd,effect.weapon);
     Mat34 bone;const PoseSource pose{nullptr,{},a.scratch_model};
     if(blade<0 || !pose.bone(cd.hit_volumes[blade].bone,&bone))return {};
     CharTransform t;t.position=player.position();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
@@ -264,13 +291,14 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
                      persistent_.player_.hands().running()))return false;
         const uint32_t clip_id=homeward?homeward_source::kClip:resin?coating_source::kClip:status_source::kMossClip;
         const float commit_time=homeward?homeward_source::kCommit:resin?coating_source::kCommit:status_source::kMossCommit;
-        const auto& data=map_.actors.models[map_.actors.player_model].data;
+        const auto& data=playerView(&map_.actors);
         const int anim=animationIndex(data,clip_id);
         CharacterController::ActionClip clip;unsigned commits=0;float at=-1;
         if(anim<0 || !actionClip(data,clip_id,&clip) ||
            !sourceActionWindows(data,unsigned(anim),&clip,equippedActionInputs(persistent_.progression),true))return false;
-        for(unsigned i=0;i<data.anims[anim].event_count;++i) {
-            const auto& event=data.events[data.anims[anim].first_event+i];int32_t dummy=-1;
+        const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(anim));
+        for(unsigned i=0;events && i<data.anims[anim].event_count;++i) {
+            const auto& event=events[i];int32_t dummy=-1;
             if(event.type==65 && event.param_size>=4){std::memcpy(&dummy,event.params,4);if(dummy==1){++commits;at=event.start;}}
         }
         if(commits!=1 || std::fabs(at-commit_time)>1e-5f)return false;

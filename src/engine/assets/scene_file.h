@@ -23,6 +23,7 @@ enum class LoadError {
     MissingSection,
     BadReference,
     BadBlob,
+    Format,  // parts that do not fit together (e.g. CompositeCharacter: another skeleton)
 };
 
 const char* loadErrorString(LoadError e);

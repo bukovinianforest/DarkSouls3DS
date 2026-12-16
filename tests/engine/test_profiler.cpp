@@ -66,6 +66,11 @@ void runProfilerTests(int* total_checks, int* total_failures) {
         s.debris_piles = 2;
         s.debris_pieces_awake = 17;
         s.debris_ms = 0.375f;
+        s.render_scale = 0.8f;
+        s.upscale_mode = 3;
+        s.scale_changes = 4;
+        s.upscale_cpu_ms = 0.0625f;
+        s.drs_sample = 1;
         p.record(s);
     };
     record(0);
@@ -107,12 +112,14 @@ void runProfilerTests(int* total_checks, int* total_failures) {
         }
         PCHECK(lines[1].rfind(",0.125,0.500,0.250,1,1536") != std::string::npos);
         // Breakable props (appended after vram_free_kb): props broken on the map, active debris piles,
-        // pieces of the piles still awake, time of the breakable update.
-        const std::string tail = "vram_free_kb,brk_broken,debris_piles,debris_pieces_awake,debris_ms";
+        // pieces of the piles still awake, time of the breakable update. PicaScale columns follow them.
+        PCHECK(lines[0].find("vram_free_kb,brk_broken,debris_piles,debris_pieces_awake,debris_ms,") != std::string::npos);
+        const std::string tail = "debris_ms,render_scale,upscale_mode,scale_changes,upscale_cpu_ms,drs_sample";
         PCHECK(lines[0].size() >= tail.size() && lines[0].compare(lines[0].size() - tail.size(), tail.size(), tail) == 0);
-        const char* names[] = {"brk_broken", "debris_piles", "debris_pieces_awake", "debris_ms"};
-        const char* values[] = {"3", "2", "17", "0.375"};
-        for (int k = 0; k < 4; ++k) {
+        const char* names[] = {"brk_broken", "debris_piles", "debris_pieces_awake", "debris_ms",
+                               "render_scale", "upscale_mode", "scale_changes", "upscale_cpu_ms", "drs_sample"};
+        const char* values[] = {"3", "2", "17", "0.375", "0.800", "3", "4", "0.062", "1"};
+        for (int k = 0; k < 9; ++k) {
             auto at = std::find(header.begin(), header.end(), names[k]);
             PCHECK(at != header.end());
             if (at != header.end()) {

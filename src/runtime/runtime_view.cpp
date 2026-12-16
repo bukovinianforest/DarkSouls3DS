@@ -186,14 +186,18 @@ void GameRuntime::prepareView(Frame& frame_state) {
         map_.cameras.yawPitch(frame_state.active_camera, &frame_state.view_yaw, &frame_state.view_pitch);  // telemetry/audio only
         frame_state.view_fov = map_.cameras.fov(frame_state.active_camera) * 180.0f / float(M_PI);
     }
-    prepareRenderLabCamera(frame_state);
     renderer.setFov(frame_state.view_fov);
     const bool stereo_before=renderer.eyeCount()==2;
     // A pre-rendered frame has no depth: both eyes would show the same image.
-    renderer.setStereoSlider(renderLabOpen() || cinematicVideoFrame()?0:osGet3DSliderState());
-    if(stereo_before!=(renderer.eyeCount()==2))
-        logf("stereo: eyes=%u half_separation=%.5f convergence=%.2f shared_target=1",
-             renderer.eyeCount(),renderer.stereoHalf(),kStereoConvergence);
+    renderer.setStereoSlider(cinematicVideoFrame()?0:osGet3DSliderState());
+    if(stereo_before!=(renderer.eyeCount()==2)) {
+        const auto& eyes=renderer.stereoSubmitStats();
+        logf("stereo: eyes=%u half_separation=%.5f convergence=%.2f shared_target=1 overlap=%u "
+             "right_eyes_since_toggle overlapped=%lu waited=%lu cmdbuf_full=%lu",
+             renderer.eyeCount(),renderer.stereoHalf(),kStereoConvergence,unsigned(renderer.stereoOverlap()),
+             (unsigned long)eyes.overlapped,(unsigned long)eyes.waited,(unsigned long)eyes.full);
+        renderer.resetStereoSubmitStats();
+    }
     // Like the game, keep the last collision the camera was over (flying or inside walls keeps it).
     int probe = currentPart(map_.world, game_mode ? player.position() + Vec3(0, 1.6f, 0) : frame_state.eye, world_maps::is(cfg.map,world_maps::Asylum));
     if (probe >= 0) last_part = probe;
@@ -243,7 +247,7 @@ void GameRuntime::prepareView(Frame& frame_state) {
     // Fog changes surface colour, not visibility. Even a fully fogged object
     // occludes the unfogged background; removing it changes the visible scene.
     const float view_far = viewFar(range);
-    if (frame_state.active_camera || renderLabFrozen())
+    if (frame_state.active_camera)
         frame_state.vp.frustum.buildBasis(frame_state.eye, frame_state.camera_basis.forward, frame_state.camera_basis.right, frame_state.camera_basis.up,
                               frame_state.view_fov * float(M_PI) / 180.0f, 400.0f / 240.0f, map_.rset.znear, view_far);
     else

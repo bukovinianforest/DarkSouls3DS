@@ -95,7 +95,7 @@ void GameRuntime::applyAsylumEffects() {
                 // Do not rewind that clip when this effect is drained after player.update().
                 const bool already_started = player.actionClipId() == e.a;
                 const bool started = already_started || (map_.actors.player_model >= 0 &&
-                    actionClip(map_.actors.models[map_.actors.player_model].data, e.a, &clip) &&
+                    actionClip(playerView(&map_.actors), e.a, &clip) &&
                     player.startAction(clip, player.position(), yaw));
                 logf("Asylum event: player animation %lu %s", (unsigned long)e.a, started ? "started" : "unavailable");
                 asylum_face_valid = false;
@@ -199,7 +199,7 @@ void GameRuntime::respawn(const char* why) {
     follow.reset(player.position(), player.yaw(), &cameraCollision());
     fixed_clock.reset();
     pending_roll = pending_jump = b_jump_press = b_tracking = false;
-    combat_input.clear();combat_chords.reset();persistent_.player_.hands().cancel();
+    combat_input.clear();combat_chords.reset();left_chord.reset();persistent_.player_.hands().cancel();
     combat_stamina_spent=combat_stamina_regenerated=0;
     persistent_.progression.resetEnemyDefeats();
     const float presentation_wall_ms=msSince(stage_started);

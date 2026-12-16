@@ -86,12 +86,41 @@ PLAYER_CLASS_ANIMS = (
     284810,284900,723300,723301,724300,724301,724310,915100)
 PLAYER_ANIMS = tuple(dict.fromkeys(PLAYER_ANIMS + PLAYER_CLASS_ANIMS))
 
+# Weapon-class packs (stage 1): every clip of an enabled class's pack groups (its motion group and the
+# special groups of its weapons, weapon_class_source.pack_groups) leaves c0000.dsa for
+# chars/c0000/wp_aNN.dsa (weapon_packs.convert_weapon_pack). c0000 keeps the common clips: groups
+# a00..a1x, the bow (a44), shields (a48) and the Target Shield parry (a91), which configurePlayerHands
+# and the item, guard, ladder and event systems use. Class clips the runtime needs at startup (233100,
+# 234000..234310) move as well; the runtime reads them from the resident pack.
+from .gameplay.weapon_class_source import ENABLED_GROUPS as _ENABLED_GROUPS, pack_groups as _pack_groups
+from .weapon_packs import SHIELD_GROUP as _SHIELD_GROUP
+
+
+def pack_clip_groups(enabled) -> frozenset[int]:
+    """Clip groups that leave c0000 for the packs of the `enabled` classes. The shield pack (a48) holds
+    meshes only (weapon_packs.pack_clip_ids), so the shield groups (a48, a91) always stay in c0000."""
+    return frozenset(g for e in enabled if e != _SHIELD_GROUP for g in _pack_groups(e))
+
+
+PACK_GROUPS = pack_clip_groups(_ENABLED_GROUPS)
+
+
+def is_pack_clip(clip: int) -> bool:
+    """True for a clip that belongs to an enabled class pack, never to c0000."""
+    return clip // 10000 in PACK_GROUPS
+
+
+PLAYER_PACK_ANIMS = tuple(c for c in PLAYER_ANIMS if is_pack_clip(c))
+PLAYER_COMMON_ANIMS = tuple(c for c in PLAYER_ANIMS if not is_pack_clip(c))
+PLAYER_ANIMS = PLAYER_COMMON_ANIMS
+
 # Audited but not part of this checkpoint's supported conversion contract:
 # a23_4800/4801 have HKX-only imports of233800/233801 and their own TAE.
 # The current player import adapter handles the reviewed stance chain only.
 # Do not advertise these absent clips or replace them with one-hand events.
 # Ordinary one-handed plunge remains supported; two-handed plunge requires
 # the import adapter plus separate native acceptance before enabling these IDs.
+# They are never in c0000; the a23 pack holds them (weapon_class_source.PACK_CLIPS).
 PLAYER_DEFERRED_ANIMS = (234800, 234801)
 PLAYER_ANIBNDS = ("c0000.anibnd.dcx", "c0000_a00_lo.anibnd.dcx", "c0000_a00_md.anibnd.dcx", "c0000_a00_hi.anibnd.dcx",
                   "c0000_a1x.anibnd.dcx", "c0000_a2x.anibnd.dcx", "c0000_a3x.anibnd.dcx", "c0000_a4x.anibnd.dcx", "c0000_a5x.anibnd.dcx", "c0000_a7x.anibnd.dcx", "c0000_a9x.anibnd.dcx")

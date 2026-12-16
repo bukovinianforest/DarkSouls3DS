@@ -107,6 +107,7 @@ void GameRuntime::finishFrame(Frame& frame_state) {
         fs.boss_clip=map_.actors.taurus_boss.clipState().anim_id;
     }
     if ((frame % 30) == 0) fs.heap_used_kb = uint32_t(mallinfo().uordblks / 1024);
+    observePicaScale(fs);
     if((frame%300)==0){const auto s=observeLinearMemory();
         logf("linear sample: frame=%lu complete=%u free=%lu largest16=%lu live_bytes=%lu allocations=%lu errors=%lu",
             (unsigned long)frame,unsigned(s.complete),(unsigned long)s.free,(unsigned long)s.largest,
@@ -226,4 +227,40 @@ void GameRuntime::finishFrame(Frame& frame_state) {
     }
     saveProgression(false);
     frame++;}
+void GameRuntime::observePicaScale(FrameSample& fs) {
+    const auto& ps=renderer.picaScale();
+    if(!ps.configured)return;
+    // Frames that must not steer the resolution: the first two seconds of a map, cutscene video and the
+    // crow transfer, frames with streaming reads or CSV flushes (loading and I/O spikes). Steady CPU work
+    // such as the console HUD overlay stays in: it is part of cpu_ms, which the controller compares with
+    // the GPU time anyway (an Azahar Asylum run had the overlay at 3.3 ms on every frame, and excluding
+    // it left dynamic resolution without a single sample).
+    ds::picascale::FrameTiming t;
+    t.frame_ms=fs.frame_ms;
+    t.cpu_ms=fs.frame_ms>fs.wait_ms?fs.frame_ms-fs.wait_ms:0.0f;
+    t.gpu_ms=fs.gpu_ms;
+    t.representative=frame>=60 && !cinematicVideoFrame() && !map_.crow_transfer.active() &&
+                     fs.stream_ms<4.0f && fs.flush_ms<2.0f;
+    renderer.observePicaScale(t);
+    fs.render_scale=ps.scale;
+    fs.upscale_mode=ps.active?uint32_t(ps.mode):0u;
+    fs.scale_changes=ps.scale_changes;
+    fs.upscale_cpu_ms=ps.viewport.native()?0.0f:ps.last_present_cpu_ms;
+    fs.drs_sample=t.representative?1u:0u;
+    const uint32_t period=cfg.upscale.logFrames;
+    if(period && frame%period==0) {
+        const auto& d=renderer.dynamicResolution();
+        logf("[PicaScale] frame=%lu mode=%s active=%u resolution=%ux%u render_scale=%.2f cpu_ms=%.2f gpu_ms=%.2f frame_ms=%.2f "
+             "upscale_cpu_submit_ms=%.3f vram_used=%lu draw_calls=%lu scale_changes=%lu reason=%s bottleneck=%s "
+             "gpu_median_ms=%.2f cpu_median_ms=%.2f drs_ignored=%lu drs_backoff=%lu presents=%lu native_frames=%lu "
+             "tev_stages=%u sharpen_tone_fallbacks=%lu fallback_events=%lu cmdbuf=%.3f",
+             (unsigned long)frame,ds::picascale::modeName(ps.mode),unsigned(ps.active),
+             unsigned(ps.viewport.screenWidth()),unsigned(ps.viewport.screenHeight()),ps.scale,t.cpu_ms,t.gpu_ms,t.frame_ms,
+             fs.upscale_cpu_ms,(unsigned long)ps.vram_bytes,(unsigned long)fs.draw_calls,(unsigned long)ps.scale_changes,
+             ds::picascale::reasonName(ps.last_reason),ds::picascale::bottleneckName(ps.bottleneck),
+             d.gpuMedian(),d.cpuMedian(),(unsigned long)d.ignoredFrames(),(unsigned long)d.backoff(),
+             (unsigned long)ps.presents,(unsigned long)ps.native_frames,unsigned(ps.tev_stages),
+             (unsigned long)ps.sharpen_tone_fallbacks,(unsigned long)ps.fallback_events,fs.cmdbuf);
+    }
+}
 }

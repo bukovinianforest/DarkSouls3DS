@@ -366,7 +366,9 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     `bind_pose_clip` (static debris models: no anibnd, `anim_ids` empty) gives every bone its own track and
     writes exactly one one-frame clip (id 0) holding each bone's bind pose; the runtime rejects anim_count 0.
     `simplify` (error_m, min_ratio[, lock_border=True]; debris models only) reduces every mesh with geometry.simplify_mesh,
-    keeping the vertices (bones, weights, UVs) of the surviving triangles; None leaves the triangles alone."""
+    keeping the vertices (bones, weights, UVs) of the surviving triangles; None leaves the triangles alone.
+    `binders.geometry_optional` (weapon class packs) accepts a model without drawable meshes and writes
+    empty TEXT/MATL/SBAT/VDAT sections (vertex_bytes 0, zero bounds) instead of raising."""
     from soulstruct.flver import FLVER
     import soulstruct.havok  # noqa: F401
     from soulstruct.havok.fromsoft.darksouls1r import AnimationHKX, SkeletonHKX
@@ -693,10 +695,13 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         batches_src.append(dict(mat=mat_keys[key], pos=pos_rt, nrm=nrm_rt, uv=uv_gl, bones=bone_new,
                                 w=weights, tris=tris))
 
-    if not batches_src:
+    if not batches_src and not getattr(binders, "geometry_optional", False):
         raise ValueError(f"{model}: no drawable meshes")
-    allpos = np.concatenate(pos_all)
-    mn, mx = allpos.min(0), allpos.max(0)
+    if pos_all:
+        allpos = np.concatenate(pos_all)
+        mn, mx = allpos.min(0), allpos.max(0)
+    else:  # a clip-only file (weapon class pack without new weapon models): empty TEXT/MATL/SBAT/VDAT
+        mn = mx = np.zeros(3)
     dq_offset = (mn + mx) / 2
     dq_scale = np.maximum((mx - mn) / 2 / 32767.0, 1e-5)
 
@@ -969,7 +974,7 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     res.stats = {
         "model": model, "bones": len(bones_out), "animated_bones": n_tracks, "triangles": total_tris,
         "vertices": sum(r["vcount"] for r in batch_recs), "batches": len(batch_recs),
-        "max_palette": max(len(r["pal"]) for r in batch_recs), "materials": len(materials),
+        "max_palette": max((len(r["pal"]) for r in batch_recs), default=0), "materials": len(materials),
         "textures": [{"name": t.name, "size": [t.width, t.height], "gpu_bytes": t.gpu_bytes} for t in tex_results],
         "animations": [{"id": a["id"], "frames": a["frames"], "duration": round(a["duration"], 3),
                         "events": a["evn"]} for a in anim_recs],

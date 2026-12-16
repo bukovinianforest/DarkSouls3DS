@@ -21,17 +21,17 @@ public:
     enum class Result:uint8_t { None,Running,Completed,Failed };
     bool configure(const NpcVariantProfile& profile,const CharacterData& data) {
         profile_=nullptr;
-        if(!data.anims || !data.events || profile.initial>1 || profile.modes[0].clip==profile.modes[1].clip ||
+        if(!data.anims || !characterHasEvents(data) || profile.initial>1 || profile.modes[0].clip==profile.modes[1].clip ||
            profile.modes[0].effect==profile.modes[1].effect)return false;
         for(unsigned mode=0;mode<2;++mode) {
-            const auto& p=profile.modes[mode];const dsf::CharAnim* clip=nullptr;
-            for(unsigned i=0;i<data.anim_count;++i)if(data.anims[i].id==p.clip)clip=&data.anims[i];
-            if(!clip || clip->first_event>data.event_count || clip->event_count>data.event_count-clip->first_event ||
+            const auto& p=profile.modes[mode];const dsf::CharAnim* clip=nullptr;const dsf::TaeEvent* events=nullptr;
+            for(unsigned i=0;i<data.anim_count;++i)if(data.anims[i].id==p.clip){clip=&data.anims[i];events=characterClipEvents(data,i);}
+            if(!clip || (clip->event_count && !events) ||
                !ds::isFinite(clip->duration) || clip->duration<=0 ||
                !ds::isFinite(p.commit) || p.commit<0 || p.commit>=clip->duration)return false;
             unsigned effects=0,masks=0;
             for(unsigned i=0;i<clip->event_count;++i) {
-                const auto& event=data.events[clip->first_event+i];
+                const auto& event=events[i];
                 if(event.type==66) {
                     uint32_t id=0;if(event.param_size>=4)std::memcpy(&id,event.params,4);
                     if(id!=p.effect || event.start!=p.commit)return false;

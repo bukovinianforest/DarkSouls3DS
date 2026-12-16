@@ -69,6 +69,8 @@ public:
     void clearDialogue();
     void setDeathPresentation(bool active,uint8_t alpha,bool sacrifice);
     void setLevelUp(const LevelUpSnapshot& snapshot);
+    // System page graphics options; call every frame (only a change rebuilds the lower screen).
+    void setGraphics(const GraphicsSnapshot& graphics);
     bool dialogueActive() const { return model_.dialogue.active || model_.leveling.active; }
     void postMessage(const char* text, float seconds = 3.0f, bool warning = false);  // upper screen
     // "Item obtained": the item and how many (upper screen). The generic views show it as a message.
@@ -109,6 +111,8 @@ private:
     void pressConfirm();
     void pressBack();
     void switchTab(int delta);
+    void moveSystemCursor(int delta);
+    void changeOption(int delta);
     void setFilter(InvFilter f);
     void rebuildFiltered();
     void selectInventoryRow(int row);

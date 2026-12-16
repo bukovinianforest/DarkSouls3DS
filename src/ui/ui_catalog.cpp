@@ -1,8 +1,29 @@
 #include "ui_catalog.h"
 
 #include "ui_icons.h"
+#include "gameplay/combat/equipment_source_tables.h"
+#include "gameplay/combat/equipment_combat.h"
 
 namespace ds::ui {
+namespace {
+constexpr const char* kEquipUnsupported = "Equip is not supported in this alpha.";
+// Hand equipment is equippable iff the generated source rows have it (combat_source::kEquipment,
+// built from the enabled weapon classes, weapon_class_source.ENABLED_GROUPS), in the row's hand.
+// Names and descriptions stay hand-written; an item without a row shows the alpha limitation.
+void deriveHandEquipment(ItemInfo& info) {
+    if (info.item.space != ItemSpace::Weapon ||
+        (info.category != ItemCategory::Weapon && info.category != ItemCategory::Shield)) return;
+    if (const auto* row = gameplay::combat_source::equipment(info.item.id)) {
+        info.caps = uint8_t(info.caps | kCapEquip);
+        info.equip_mask = row->left ? uint8_t(kEquipShield) :
+            gameplay::leftHandWeapon(row) ? uint8_t(kEquipWeapon | kEquipLeftWeapon) : uint8_t(kEquipWeapon);
+    } else {
+        info.caps = uint8_t(info.caps & ~kCapEquip);
+        info.equip_mask = 0;
+        info.description = kEquipUnsupported;
+    }
+}
+}  // namespace
 
 const ItemInfo* ItemCatalog::find(ItemRef item) const {
     if (!item.valid()) return nullptr;
@@ -13,7 +34,8 @@ const ItemInfo* ItemCatalog::find(ItemRef item) const {
 
 const ItemCatalog& gameItemCatalog() {
     // Names and key/consumable roles come from the extracted English item FMG and EquipParamGoods.
-    static const ItemInfo kItems[] = {
+    // Hand equipment caps/equip masks below are overwritten from the source rows (deriveHandEquipment).
+    static const ItemInfo kSource[] = {
         // Solaire's original common911 / ItemLot1000 gift. Ownership and FMG
         // name only: multiplayer use is intentionally unavailable.
         {goods(100), "White Sign Soapstone", "Use is not supported in this alpha.", ItemCategory::Unknown, kIconNone, 0, 0, 0, nullptr},
@@ -24,7 +46,7 @@ const ItemCatalog& gameItemCatalog() {
         {{ItemSpace::Armor,163000}, "Iron Leggings", "Cannot equip: player armor model unavailable.", ItemCategory::Armor, kIconArmor, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,206000}, "Sunlight Straight Sword", "Source equipment; requirements and preview apply.", ItemCategory::Weapon, kIconSword, kCapEquip, kEquipWeapon, 0, nullptr},
         {{ItemSpace::Weapon,1472000}, "Sunlight Shield", "Source equipment; requirements and preview apply.", ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},
-        {{ItemSpace::Weapon,1365000}, "Sunlight Talisman", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconNone, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1365000}, "Sunlight Talisman", nullptr, ItemCategory::Weapon, kIconNone, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,202000}, "Broadsword", "Base attack: 82. STR/DEX scaling. Stamina: 20/32.", ItemCategory::Weapon, kIconSword,
          kCapEquip, kEquipWeapon, 0, nullptr},
         {{ItemSpace::Weapon,1452000}, "Tower Kite Shield", "Physical block: 100%. Stability: 58.", ItemCategory::Shield, kIconShield,
@@ -38,19 +60,19 @@ const ItemCatalog& gameItemCatalog() {
          kCapEquip, kEquipWeapon, 0, nullptr},
         {{ItemSpace::Armor,620000}, "Fang Boar Helm", nullptr, ItemCategory::Armor, kIconHelm, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,355000}, "Black Knight Greatsword", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,310000}, "Black Knight Sword", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1474000}, "Black Knight Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,310000}, "Black Knight Sword", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1474000}, "Black Knight Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,1456000}, "Crest Shield", "Physical block: 100%. Magic block: 80%. Stability: 55.", ItemCategory::Shield, kIconShield,
          kCapEquip, kEquipShield, 0, nullptr},
         {goods(1030), "Titanite Chunk", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,701000}, "Battle Axe", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,701000}, "Battle Axe", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
         // EMEVD 11015397 -> ItemLot 53520000 -> weapon 705000 (owner-approved English UI name). Ownership only:
         // the Tail Axe has no motion category or model in this alpha.
-        {{ItemSpace::Weapon,705000}, "Gargoyle Tail Axe", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,705000}, "Gargoyle Tail Axe", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
         // EMEVD 11010750 -> ItemLots 53500000/01/02 and 53500100/01 (3 % rows) -> weapon 1103000, shield 1478000,
         // protector 630000 (owner-approved English UI names). Ownership only: no model or motion in this alpha.
-        {{ItemSpace::Weapon,1103000}, "Gargoyle Halberd", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1478000}, "Gargoyle's Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1103000}, "Gargoyle Halberd", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1478000}, "Gargoyle's Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
         {{ItemSpace::Armor,630000}, "Gargoyle Helm", "Equip is not supported in this alpha.", ItemCategory::Armor, kIconHelm, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,200000}, "Shortsword", "Source equipment; requirements and preview apply.", ItemCategory::Weapon, kIconSword, kCapEquip, kEquipWeapon, 0, nullptr},
         {{ItemSpace::Weapon,1401000}, "Wooden Shield", "Source equipment; requirements and preview apply.", ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},
@@ -97,35 +119,35 @@ const ItemCatalog& gameItemCatalog() {
         {goods(371), "Binoculars", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
         {goods(292), "Firebomb", "Throw to inflict fire damage. Simplified effect.", ItemCategory::Consumable, kIconBomb, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {{ItemSpace::Weapon,1410000}, "Caduceus Round Shield", "Source equipment; requirements and preview apply.", ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},
-        {{ItemSpace::Weapon,350000}, "Zweihander", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1001000}, "Winged Spear", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,350000}, "Zweihander", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1001000}, "Winged Spear", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
         {{ItemSpace::Ring,100}, "Havel's Ring", "Boosts maximum equipment load by 50%.", ItemCategory::Ring, kIconRing, kCapEquip, kEquipRing, 0, nullptr},
         {{ItemSpace::Ring,111}, "Tiny Being's Ring", "Small increase in maximum HP.", ItemCategory::Ring, kIconRing, kCapEquip, kEquipRing, 0, nullptr},
         {{ItemSpace::Ring,126}, "Ring of Sacrifice", "Preserves souls, Humanity and bloodstain on death; breaks.", ItemCategory::Ring, kIconRing, kCapEquip, kEquipRing, 0, nullptr},
         {{ItemSpace::Ring,147}, "Blue Tearstone Ring", "Boosts defense when HP is low.", ItemCategory::Ring, kIconRing, kCapEquip, kEquipRing, 0, nullptr},
         // Existing source awards and merchant stock: ownership metadata only.
-        {{ItemSpace::Weapon,100000}, "Dagger", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,100000}, "Dagger", "Base attack: 56. Requires STR 5 / DEX 8.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,103000}, "Bandit's Knife", nullptr, ItemCategory::Weapon, kIconSword, kCapEquip, kEquipWeapon, 0, nullptr},
         {{ItemSpace::Weapon,400000}, "Scimitar", nullptr, ItemCategory::Weapon, kIconSword, kCapEquip, kEquipWeapon, 0, nullptr},
-        {{ItemSpace::Weapon,700000}, "Hand Axe", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,800000}, "Club", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,801000}, "Mace", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,802000}, "Morning Star", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,852000}, "Demon's Great Hammer", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1000000}, "Spear", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1250000}, "Light Crossbow", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1300000}, "Sorcerer's Catalyst", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1330000}, "Pyromancy Flame", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1360000}, "Talisman", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1361000}, "Canvas Talisman", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1400000}, "East-West Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1402000}, "Large Leather Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1403000}, "Small Leather Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,700000}, "Hand Axe", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,800000}, "Club", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,801000}, "Mace", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,802000}, "Morning Star", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,852000}, "Demon's Great Hammer", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1000000}, "Spear", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1250000}, "Light Crossbow", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1300000}, "Sorcerer's Catalyst", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1330000}, "Pyromancy Flame", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1360000}, "Talisman", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1361000}, "Canvas Talisman", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1400000}, "East-West Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1402000}, "Large Leather Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1403000}, "Small Leather Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,1404000}, "Target Shield", nullptr, ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},
         {{ItemSpace::Weapon,1408000}, "Leather Shield", nullptr, ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},
-        {{ItemSpace::Weapon,1409000}, "Plank Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1450000}, "Heater Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1462000}, "Spider Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1409000}, "Plank Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1450000}, "Heater Shield", "Physical block: 100%. Stability: 55.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1462000}, "Spider Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,2003000}, "Fire Arrow", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,2004000}, "Poison Arrow", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
         {{ItemSpace::Weapon,2100000}, "Standard Bolt", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
@@ -157,10 +179,24 @@ const ItemCatalog& gameItemCatalog() {
         {goods(2001), "Basement Key", "Opens a locked door past the far end of the Hellkite bridge.", ItemCategory::Key, kIconKey, 0, 0, 0, nullptr},
         {goods(403), "Large Soul of a Nameless Soldier", "Use to acquire 1000 souls.", ItemCategory::Consumable, kIconSoul, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(396), "Fire Keeper Soul", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1100000}, "Halberd", "Equip is not supported in this alpha.", ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
-        {{ItemSpace::Weapon,1451000}, "Knight Shield", "Equip is not supported in this alpha.", ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1100000}, "Halberd", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1451000}, "Knight Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        // Stage-1 weapon classes (spec table) without an earlier entry: merchant stock and Burg/Parish
+        // items, English Weapon_name FMG names. Equippable once their class is enabled.
+        {{ItemSpace::Weapon,601000}, "Rapier", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,809000}, "Reinforced Club", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1405000}, "Buckler", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
+        {{ItemSpace::Weapon,1460000}, "Warrior's Round Shield", nullptr, ItemCategory::Shield, kIconShield, 0, 0, 0, nullptr},
     };
-    static const ItemCatalog kCatalog(kItems, sizeof(kItems) / sizeof(kItems[0]));
+    constexpr uint32_t kCount = sizeof(kSource) / sizeof(kSource[0]);
+    static ItemInfo kItems[kCount];
+    static const ItemCatalog kCatalog = [] {
+        for (uint32_t i = 0; i < kCount; ++i) {
+            kItems[i] = kSource[i];
+            deriveHandEquipment(kItems[i]);
+        }
+        return ItemCatalog(kItems, kCount);
+    }();
     return kCatalog;
 }
 
@@ -187,7 +223,7 @@ uint8_t equipKindOfSlot(EquipSlot slot) {
         case EquipSlot::RightHand1:
         case EquipSlot::RightHand2: return kEquipWeapon;
         case EquipSlot::LeftHand1:
-        case EquipSlot::LeftHand2: return kEquipShield | kEquipWeapon;
+        case EquipSlot::LeftHand2: return kEquipShield | kEquipLeftWeapon;
         case EquipSlot::Head: return kEquipHead;
         case EquipSlot::Chest: return kEquipChest;
         case EquipSlot::Hands: return kEquipHands;

@@ -33,5 +33,13 @@ int main() {
             assert(expanded.intersectsAabb(lo,hi));
         }
     }
-    std::puts("PASS: zero-slider identity, convergence/sign, both-eye culling");
+    // Right eye behind the left one in the command buffer: the left eye's words, an eighth more and
+    // the slack, or the frame waits as before. The 1 MiB buffer the game allocates is 0x40000 words.
+    constexpr uint32_t words=0x40000;
+    assert(stereoRightEyeFits(0,kStereoSlackWords) && !stereoRightEyeFits(0,kStereoSlackWords-1));
+    assert(stereoRightEyeFits(100000,words-100000) && !stereoRightEyeFits(120000,words-120000));
+    const uint32_t edge=8u*(words-kStereoSlackWords)/17u;  // largest left eye that fits, up to rounding
+    assert(stereoRightEyeFits(edge-8,words-(edge-8)) && !stereoRightEyeFits(edge+8,words-(edge+8)));
+    assert(!stereoRightEyeFits(0xffffffffu,0xffffffffu));  // no wrap-around
+    std::puts("PASS: zero-slider identity, convergence/sign, both-eye culling, right-eye command-buffer fit");
 }

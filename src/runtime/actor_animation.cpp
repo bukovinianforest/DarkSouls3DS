@@ -64,7 +64,7 @@ bool ladderSlideClips(const CharacterData& c, CharacterController::LadderClip* o
 
 void updatePlayerPose(Actors* A, const AnimationRequest& request, const LayerRequest& layer) {
     if (A->player_model < 0 || !A->scratch_model) return;
-    const CharacterData& c = A->models[A->player_model].data;
+    const CharacterData& c = playerView(A);
     const int previous_anim=A->player_anim;
     A->player_anim = animationIndex(c, request.id);
     if (A->player_anim < 0) return;
@@ -91,6 +91,97 @@ void updatePlayerPose(Actors* A, const AnimationRequest& request, const LayerReq
     A->player_guard_time=lt;
     evaluatePoseLayered(c, A->player_anim, A->player_time, li, lt, layer.weight, A->guard_mask, A->scratch_model,
                         A->player_skin);
+}
+
+namespace {
+// The clips a class needs before its attacks are admitted (they were required at startup while c0000
+// held them): the one-handed light opener of every class weapon (its kPlayerMotions logical 3000 row;
+// the Halberd opens with a108_3000 and the a38 pack holds no a38_3000), the class's own 3000 when no
+// row names one, and for a23 the kick, jump attack and two-handed chain the Knight's moveset binds
+// (Task 3: the a23 pack holds them now).
+bool classClipsPresent(const CharacterData& c,uint8_t group,uint32_t* missing) {
+    if(group==kShieldPackGroup)return true;  // meshes only: shield clips stay in c0000
+    const uint32_t family=uint32_t(group)*10000u;
+    bool opener=false;
+    for(const auto& m:combat_source::kPlayerMotions) {
+        if(m.logical_clip!=3000 || m.hit)continue;
+        const auto* e=combat_source::equipment(m.weapon);
+        if(!e || e->pack_group!=group)continue;
+        opener=true;
+        if(animationIndex(c,m.clip)<0){*missing=m.clip;return false;}
+    }
+    if(!opener && animationIndex(c,family+3000)<0){*missing=family+3000;return false;}
+    if(group==23)for(uint32_t id:{233100u,233600u,234000u,234001u,234002u,234300u,234301u,234310u})
+        if(animationIndex(c,id)<0){*missing=id;return false;}
+    return true;
+}
+void setClassMissing(Actors* A,uint8_t group,bool missing) {
+    const uint8_t bit=uint8_t(1u<<(group&7));
+    if(missing)A->weapon_class_missing[group>>3]|=bit;else A->weapon_class_missing[group>>3]&=uint8_t(~bit);
+}
+}
+
+void logPlayerWeaponPacks(const Actors* A,const char* stage) {
+    const auto& p=A->weapon_packs;const auto memory=p.memory();
+    const uint8_t right=A->player_loadout?weaponPackGroup(A->player_loadout->weapon()):0;
+    const uint8_t left=A->player_loadout?weaponPackGroup(A->player_loadout->shield()):0;
+    const auto heap=mallinfo();
+    logf("player weapon packs stage=%s right=%u ready=%u failed=%u left=%u ready=%u failed=%u packs=%lu key_bytes=%lu core_bytes=%lu view_bytes=%lu view_clips=%lu heap=%lu arena_free=%lu linear_free=%lu",
+         stage,unsigned(right),unsigned(right && p.ready(right)),unsigned(right && p.failed(right)),
+         unsigned(left),unsigned(left && p.ready(left)),unsigned(left && p.failed(left)),(unsigned long)memory.packs,
+         (unsigned long)memory.key_bytes,(unsigned long)memory.core_bytes,(unsigned long)memory.view_bytes,
+         (unsigned long)p.view().anim_count,(unsigned long)heap.uordblks,(unsigned long)heap.fordblks,(unsigned long)linearSpaceFree());
+}
+
+void checkPlayerWeaponClasses(Actors* A) {
+    if(!A->player_loadout || A->player_model<0)return;
+    const CharacterData& c=playerView(A);
+    for(uint8_t group:{weaponPackGroup(A->player_loadout->weapon()),weaponPackGroup(A->player_loadout->shield())}) {
+        if(!group || !A->weapon_packs.ready(group))continue;
+        uint32_t missing=0;const bool present=classClipsPresent(c,group,&missing);
+        setClassMissing(A,group,!present);
+        if(!present)logf("player moveset required class animation missing group=%u clip=%lu; the class is refused",
+                         unsigned(group),(unsigned long)missing);
+    }
+}
+
+bool commitPlayerWeaponPacks(Actors* A,CharacterController* player) {
+    if(!A->weapon_packs_active || A->player_model<0)return false;
+    const CharacterData& base=A->models[A->player_model].data;
+    // Clip ids of every cached view index, taken before the commit frees the old tables.
+    const CharacterData& before=playerView(A);
+    const uintptr_t tables=uintptr_t(before.anims);const uint32_t count=before.anim_count;
+    auto idOf=[&](int index){return index>=0 && uint32_t(index)<before.anim_count?before.anims[index].id:0u;};
+    const uint32_t pose=idOf(A->player_anim),sound=idOf(A->player_prev_anim);
+    const uint32_t guard=idOf(A->player_guard_anim),guard_sound=idOf(A->player_guard_prev_anim);
+    const uint32_t pair=A->critical.active()?idOf(A->critical.attacker_anim):0u;
+    A->weapon_packs.commit(base);
+    const CharacterData& after=playerView(A);
+    if(uintptr_t(after.anims)==tables && after.anim_count==count)return false;
+    auto resolve=[&](uint32_t id){return id?animationIndex(after,id):-1;};
+    A->player_anim=resolve(pose);
+    A->player_prev_anim=resolve(sound);if(A->player_prev_anim<0)A->player_prev_time=0;
+    A->player_guard_anim=resolve(guard);
+    A->player_guard_prev_anim=resolve(guard_sound);if(A->player_guard_prev_anim<0)A->player_guard_prev_time=0;
+    // An action whose clip left the view ends here: never sample a released pack's clip.
+    const uint32_t action=player?player->actionClipId():0u;
+    if(action && resolve(action)<0) {
+        if(A->critical.active())cancelPlayerBackstab(A,player,"weapon-pack-released");
+        player->cancelAction(action);
+        logf("player action ended clip=%lu reason=weapon-pack-released state=%u",(unsigned long)action,unsigned(player->state()));
+    }
+    if(A->critical.active()) {
+        A->critical.attacker_anim=resolve(pair);
+        if(A->critical.attacker_anim<0)cancelPlayerBackstab(A,player,"weapon-pack-released");
+    }
+    PlayerAttack& at=A->attack;
+    if(at.clip && resolve(at.clip)<0) {
+        A->combat.endSwing(at.swing);
+        at=PlayerAttack();
+    } else if(at.blade>=0)at.blade=playerWeaponBlade(after,at.weapon);  // hit volume indices move too
+    checkPlayerWeaponClasses(A);
+    logPlayerWeaponPacks(A,"commit");
+    return true;
 }
 
 void pushSound(Actors* A, const TaeSoundCue& cue, const Vec3& pos, uint32_t clip, const char* emitter,
@@ -138,7 +229,7 @@ void queueSound(Actors* A, const AnimEvent& ev) {
 
 void queuePlayerSounds(Actors* A, const Vec3& pos) {
     if (A->player_model < 0 || A->player_anim < 0) return;
-    const CharacterData& c = A->models[A->player_model].data;
+    const CharacterData& c = playerView(A);
     auto scan=[&](int clip,float time,int& previous,float& previous_time,const char* emitter,bool allow_loop) {
         if(clip<0){previous=-1;previous_time=0;return;}
         const dsf::CharAnim& a=c.anims[clip];
@@ -148,8 +239,9 @@ void queuePlayerSounds(Actors* A, const Vec3& pos) {
             t=std::fmod(t,a.duration);if(t<0)t+=a.duration;
         }
         const bool same=clip==previous;
-        for(uint32_t k=0;k<a.event_count;++k) {
-            const dsf::TaeEvent& e=c.events[a.first_event+k];TaeSoundCue cue;
+        const dsf::TaeEvent* events=characterClipEvents(c,uint32_t(clip));
+        for(uint32_t k=0;events && k<a.event_count;++k) {
+            const dsf::TaeEvent& e=events[k];TaeSoundCue cue;
             if(!decodeTaeSound(e.type,e.params,e.param_size<16?e.param_size:16,&cue))continue;
             if(taeSoundCrossed(e.start,previous_time,t,same,looping)) {
                 if(cue.dummy>=0)++A->sound_dummy_fallback;

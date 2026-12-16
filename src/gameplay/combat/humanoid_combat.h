@@ -89,7 +89,7 @@ inline float sourceHumanoidAttackCost(uint32_t clip,uint32_t entity=6024) {
     return -1;
 }
 inline bool sourceHumanoidResourceReady(const CharacterData& data,uint32_t entity=6024) {
-    if(!data.bones || !data.anims || !data.events || !data.attacks || !data.dummies || !data.hit_volumes || !data.batches)return false;
+    if(!data.bones || !data.anims || !characterHasEvents(data) || !data.attacks || !data.dummies || !data.hit_volumes || !data.batches)return false;
     int right=-1,left=-1;
     for(unsigned i=0;i<data.bone_count;++i) {
         if(!std::strcmp(data.bones[i].name,"R_Weapon"))right=int(i);

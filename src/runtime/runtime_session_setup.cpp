@@ -122,7 +122,7 @@ bool GameRuntime::initializeSessionDiagnostics() {
     // Combat lines (hits on the player, its death, respawns): written after the update timing too.
 
     if(map_.actors.player_model>=0) {
-        const auto& data=map_.actors.models[map_.actors.player_model].data;
+        const auto& data=playerView(&map_.actors);
         CharacterController::ActionClip nest[3];
         const bool nest_ready=actionClip(data,7815,&nest[0]) && actionClip(data,7816,&nest[1]) &&
             actionClip(data,7817,&nest[2]) && map_.crow_nest.configure(nest);

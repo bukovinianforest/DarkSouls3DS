@@ -13,10 +13,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
     while (fgets(line, sizeof(line), f)) {
         char key[32], val[150];
         if (line[0] == '#' || sscanf(line, " %31[^= ] = %149s", key, val) != 2) continue;
-        if (!strcmp(key,"renderlab")) {cfg->renderlab=!strcmp(val,"1");continue;}
-        if (!strcmp(key,"render_asset_id")) {if(strlen(val)<sizeof(cfg->render_asset_id))snprintf(cfg->render_asset_id,sizeof(cfg->render_asset_id),"%s",val);continue;}
-        if (!strcmp(key,"render_preset")) {if(strlen(val)<sizeof(cfg->render_preset))snprintf(cfg->render_preset,sizeof(cfg->render_preset),"%s",val);continue;}
-        if (!strcmp(key,"renderlab_root")) {if(strlen(val)<sizeof(cfg->renderlab_root))snprintf(cfg->renderlab_root,sizeof(cfg->renderlab_root),"%s",val);continue;}
+        if (ds::picascale::applyConfigKey(&cfg->upscale,key,val)) continue;
         if (!strcmp(key,"prerender_root")) {if(strlen(val)<sizeof(cfg->prerender_root))snprintf(cfg->prerender_root,sizeof(cfg->prerender_root),"%s",val);continue;}
         if (!strcmp(key, "map")) snprintf(cfg->map, sizeof(cfg->map), "%.15s", val);
         else if (!strcmp(key, "player")) snprintf(cfg->player, sizeof(cfg->player), "%.15s", val);
@@ -110,6 +107,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
         }
         else if (!strcmp(key, "submit_split")) cfg->submit_split = atoi(val) > 0 ? atoi(val) : 0;
         else if (!strcmp(key, "fast_submit")) cfg->fast_submit = atoi(val) < 0 ? 0 : (atoi(val) > 2 ? 2 : atoi(val));
+        else if (!strcmp(key, "stereo_overlap")) cfg->stereo_overlap = atoi(val) != 0;
         else if (!strcmp(key, "texture_trilinear")) cfg->texture_trilinear = atoi(val) != 0;
         else if (!strcmp(key, "character_vram")) cfg->character_vram = atoi(val) != 0;
         else if (!strcmp(key, "background_textures")) cfg->background_textures = atoi(val) != 0;

@@ -47,6 +47,9 @@ void GameRuntime::synchronizePlayerPassage() {
         player.health(),player.position().x,player.position().y,player.position().z,unsigned(map_.player_passage.exempt()));
 }
 bool GameRuntime::updatePlayer(Frame& frame_state) {
+    // A paused game reads no combat input: a left attack waiting for Y must not fire after it (the
+    // input barrier in handleInput resets it too; this keeps updatePlayer correct on its own).
+    if(paused)left_chord.reset();
     if (bench.active) {
         // Scripted camera: settle (streaming idle for 1 s, at most 15 s), then a 360 degree turn.
         bench.phase_time += frame_state.dt;
@@ -78,12 +81,19 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
     } else if (game_mode && !paused) {
         decodeEvadeInput(frame_state.down,frame_state.held,frame_state.up,frame_state.dt);
         if(!ui.menuOpen() && !ui.dialogueActive() && persistent_.progression.weapon()!=bow_source::kWeapon){
-            const auto chord=combat_chords.decode(frame_state.down,frame_state.held,frame_state.up,{KEY_A,KEY_R,KEY_Y,KEY_L});
+            const auto decoded=combat_chords.decode(frame_state.down,frame_state.held,frame_state.up,{KEY_A,KEY_R,KEY_Y,KEY_L});
+            // Left-hand weapon bindings (task 9): L press and the L+Y parry chord follow the left
+            // item's enableGuard/enableParry (leftHandCommand); a shield keeps the old bindings.
+            // With a parry-capable left weapon, L's attack waits for Y (LeftHandChord::kWindow).
+            auto chord=decoded;
+            chord.command=left_chord.update(decoded.command,(frame_state.down&KEY_L)!=0,((frame_state.held|frame_state.down)&KEY_L)!=0,
+                                            frame_state.dt,leftHandRules(persistent_.progression.shield()),
+                                            persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
             if(chord.command!=CombatInputBuffer::Command::None){combat_input.submit(chord.command);
                 logf("player combat chord command=%u consumed=%lx raw=%lx/%lx/%lx",unsigned(chord.command),(unsigned long)chord.consumed,
                     (unsigned long)frame_state.down,(unsigned long)frame_state.held,(unsigned long)frame_state.up);}
             frame_state.down&=~chord.consumed;frame_state.held&=~chord.consumed;frame_state.up&=~chord.consumed;
-        }
+        } else left_chord.reset();
         updateLockAndInteractions(frame_state);
         const bool autoplay_run = applyDevelopmentInput(frame_state) || (cfg.dev_crow_input==6 && development_.crow_input.run);
         // R: light attack, Y: heavy attack; a press is kept 0.4 s so it can chain into the combo
@@ -130,7 +140,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         }
         if (!bow_equipped && (frame_state.down & (KEY_R | KEY_Y)) && persistent_.progression.weapon())
             combat_input.submit((frame_state.down&KEY_R)?CombatInputBuffer::Command::Light:
-                (frame_state.held&KEY_L)?CombatInputBuffer::Command::Parry:CombatInputBuffer::Command::Heavy);
+                (frame_state.held&KEY_L)?leftHandCommand(CombatInputBuffer::Command::Parry,false,leftHandRules(persistent_.progression.shield()),
+                    persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand):CombatInputBuffer::Command::Heavy);
         if(pending_roll)combat_input.submit(CombatInputBuffer::Command::Roll);
         if(pending_jump)combat_input.submit(CombatInputBuffer::Command::Jump);
         pending_roll=pending_jump=false;
@@ -148,13 +159,16 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         pi.lock_on = bow_aim.active() || lock.locked();
         pi.lock_target = bow_aim.active()?bow_aim.facing(player.position()):lock.targetFeet();
         if(bow_aim.active())pi.run=false;
-        pi.guard = (frame_state.held & KEY_L) != 0 && (persistent_.progression.shield()!=0 || persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand) && !bow_equipped;
+        // A left weapon without enableGuard attacks on L instead of guarding (leftHandCommand).
+        const LeftHandRules left_rules=leftHandRules(persistent_.progression.shield());
+        pi.guard = (frame_state.held & KEY_L) != 0 && ((persistent_.progression.shield()!=0 && (!left_rules.weapon || left_rules.guard)) ||
+                    persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand) && !bow_equipped;
         // the live actors near the player are bodies it cannot walk through
         Body bodies[kMaxActors+1];
         int body_count = 0;
         const auto& pair=map_.actors.critical;
         const bool paired_body_disabled=pair.active() && player.actionClipId()==pair.motion->clip &&
-            sourceActionFlag(map_.actors.models[map_.actors.player_model].data,unsigned(pair.attacker_anim),
+            sourceActionFlag(playerView(&map_.actors),unsigned(pair.attacker_anim),
                              player.actionClipTime()*pair.clock.attacker_end,50);
         for (int i = 0; i < map_.actors.actor_count; i++) {
             const Actor& a = map_.actors.actors[i];
@@ -326,7 +340,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 const auto before=development_.tower_input.phase();
                 if(clip.clip>=0 && a.taurus_boss.data()){
                     const auto& data=*a.taurus_boss.data();const auto& anim=data.anims[clip.clip];
-                    for(unsigned k=0;k<anim.event_count;++k){const auto& e=data.events[anim.first_event+k];if(e.type!=1)continue;
+                    const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(clip.clip));
+                    for(unsigned k=0;events && k<anim.event_count;++k){const auto& e=events[k];if(e.type!=1)continue;
                         if(v.first_window<0 || e.start<v.first_window)v.first_window=e.start;v.last_window=std::max(v.last_window,e.end);}}
                 const bool mobile=view.player_state==CharacterState::Idle || view.player_state==CharacterState::Moving || view.player_state==CharacterState::Running;
                 view.items={view.player_state==CharacterState::Acting,mobile || player.canTransition(CharacterController::ActionClip::Item),estus_use.active(),persistent_.progression.quantity(201),frame_state.dt};
@@ -370,8 +385,9 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 const auto clip=a.taurus_boss.clipState();v.clip=clip.anim_id;v.clip_time=clip.time;
                 if(clip.clip>=0 && a.taurus_boss.data()) {
                     const auto& data=*a.taurus_boss.data();const auto& anim=data.anims[clip.clip];
-                    for(unsigned k=0;k<anim.event_count;++k) {
-                        const auto& e=data.events[anim.first_event+k];if(e.type!=1)continue;
+                    const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(clip.clip));
+                    for(unsigned k=0;events && k<anim.event_count;++k) {
+                        const auto& e=events[k];if(e.type!=1)continue;
                         if(v.first_window<0 || e.start<v.first_window)v.first_window=e.start;
                         v.last_window=std::max(v.last_window,e.end);
                     }
@@ -472,7 +488,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                     const int ai=enemyAiForActor(&map_.actors,target);if(ai>=0){view.target_guard=map_.actors.enemy_ai[ai].guard.active();view.target_guard_hits=map_.actors.enemy_ai[ai].guard.impactSerial();}
                     const auto h=map_.actors.world.animation(actor.ch);const int clip=map_.actors.anim.clip(h);
                     if(clip>=0){const auto& data=map_.actors.models[actor.model].data;view.enemy_clip=data.anims[clip].id;view.enemy_time=map_.actors.anim.time(h);
-                        for(unsigned i=0;i<data.anims[clip].event_count;++i){const auto& e=data.events[data.anims[clip].first_event+i];if(e.type==1 && (view.enemy_hit_start<0||e.start<view.enemy_hit_start))view.enemy_hit_start=e.start;}}
+                        const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(clip));
+                        for(unsigned i=0;events && i<data.anims[clip].event_count;++i){const auto& e=events[i];if(e.type==1 && (view.enemy_hit_start<0||e.start<view.enemy_hit_start))view.enemy_hit_start=e.start;}}
                 }
                 const auto phase=development_.moveset_input.phase();const auto in=development_.moveset_input.tick(cfg.dev_burg_input,FixedStep::kStep,view);
                 development_.moveset_intent=in;development_.moveset_pending_r|=in.r;development_.moveset_pending_y|=in.y;development_.moveset_pending_b|=in.roll;
@@ -502,7 +519,9 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             const float tick_stamina=player.stamina();
             const auto command=combat_input.command();
             const auto hands_before_command=persistent_.player_.hands().mode();
-            if(command==Command::Light || command==Command::Heavy || command==Command::Kick || command==Command::JumpAttack) {
+            if(command==Command::Light || command==Command::Heavy || command==Command::Kick || command==Command::JumpAttack ||
+               command==Command::LeftLight) {
+                const bool left_attack=command==Command::LeftLight;
                 if((frame_state.down&KEY_R) && !player.grounded() && step==0 && map_.actors.combat_log && map_.actors.falling_admission_records<32)
                     logf("falling HID R1 frame=%lu fixed_step=%llu state=%u clip=%lu grounded=%u vy=%.7f SP=%.7f down=%lu held=%lu up=%lu",
                         (unsigned long)frame,(unsigned long long)development_.tower_step,unsigned(player.state()),
@@ -520,11 +539,37 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                     (startPlayerRiposte(&map_.actors,player,persistent_.progression.weapon(),persistent_.progression.shield(),
                                         persistent_.progression.stats(),map_.col_query,gameplayCollision()) || startPlayerBackstab(&map_.actors,player,persistent_.progression.weapon(),persistent_.progression.shield(),
                                         persistent_.progression.stats(),map_.col_query,gameplayCollision()));
-                if(critical || startPlayerAttack(&map_.actors,&player,persistent_.progression.weapon(),command==Command::Heavy,yaw,persistent_.progression.shield(),persistent_.progression.stats(),command==Command::Kick?3100u:command==Command::JumpAttack?3600u:0u))combat_input.clear();
+                if(critical || (left_attack ?
+                    startPlayerLeftAttack(&map_.actors,&player,persistent_.progression.shield(),persistent_.progression.weapon(),yaw,persistent_.progression.stats()) :
+                    startPlayerAttack(&map_.actors,&player,persistent_.progression.weapon(),command==Command::Heavy,yaw,persistent_.progression.shield(),persistent_.progression.stats(),command==Command::Kick?3100u:command==Command::JumpAttack?3600u:0u)))combat_input.clear();
+                const char* refused=critical?nullptr:map_.actors.player_admission;
+                const bool pack_refusal=weaponPackRefusal(refused);
+                // An unsupported left pair is logged once per equip and never retried.
+                if(left_attack && refused && !std::strcmp(refused,"left-hand-unsupported"))combat_input.clear();
+                const uint32_t attacker=left_attack?persistent_.progression.shield():persistent_.progression.weapon();
+                const char* message=pack_refusal?weaponPackRefusalMessage(refused):nullptr;
+                if(message && (!weapon_refusal_message || std::strcmp(message,weapon_refusal_message))) {
+                    // Once per refusal message: the queued command retries every step until it expires,
+                    // and a load that fails out of memory turns "Weapon not ready" into "Not enough memory".
+                    logf("player attack refused reason=%s weapon=%lu group=%u",refused,
+                         (unsigned long)attacker,unsigned(weaponPackGroup(attacker)));
+                    if(ui_ready)ui.postMessage(message,1.5f,true);
+                }
+                weapon_refusal_message=message;
             } else if(command==Command::WeaponSwitch) {
                 if(startPlayerHandSwitch())combat_input.clear();
             } else if(command==Command::Parry) {
-                if(startPlayerParry(&map_.actors,player,persistent_.progression.weapon(),persistent_.progression.shield(),persistent_.progression.stats()))combat_input.clear();
+                if(startPlayerParry(&map_.actors,player,persistent_.progression.weapon(),persistent_.progression.shield(),persistent_.progression.stats())) {
+                    combat_input.clear();weapon_refusal_message=nullptr;
+                } else if(weaponPackRefusal(map_.actors.player_admission)) {
+                    const char* message=weaponPackRefusalMessage(map_.actors.player_admission);
+                    if(!weapon_refusal_message || std::strcmp(message,weapon_refusal_message)) {
+                        logf("player parry refused reason=%s item=%lu group=%u",map_.actors.player_admission,
+                             (unsigned long)persistent_.progression.shield(),unsigned(weaponPackGroup(persistent_.progression.shield())));
+                        if(ui_ready)ui.postMessage(message,1.5f,true);
+                    }
+                    weapon_refusal_message=message;
+                }
             } else if(command==Command::Item && beginConsumable(combat_input.item()))combat_input.clear();
             if(hands_before_command!=persistent_.player_.hands().mode())applyPlayerHandMode();
             const bool neutral=pi.move_x*pi.move_x+pi.move_z*pi.move_z<.0025f;
@@ -544,7 +589,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             // the original TAE hit window. Static collision remains in move().
             bool falling_body_disabled=false;
             if(player.fallingAction() && map_.actors.player_model>=0){
-                const auto& data=map_.actors.models[map_.actors.player_model].data;
+                const auto& data=playerView(&map_.actors);
                 for(uint32_t i=0;i<data.anim_count;++i)if(data.anims[i].id==player.actionClipId()){
                     falling_body_disabled=sourceFallingBodySeparationDisabled(data,player.actionClipId(),
                         player.actionClipTime()*data.anims[i].duration);break;}
@@ -583,8 +628,9 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                         const int ai=map_.actors.anim.clip(h);const auto& data=map_.actors.models[actor.model].data;
                         if(ai>=0) {
                             const auto& clip=data.anims[ai];const float now=map_.actors.anim.time(h);
-                            for(unsigned k=0;k<clip.event_count;++k) {
-                                const auto& e=data.events[clip.first_event+k];int32_t flag=-1;
+                            const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(ai));
+                            for(unsigned k=0;events && k<clip.event_count;++k) {
+                                const auto& e=events[k];int32_t flag=-1;
                                 if(e.type!=0 || e.param_size<4)continue;std::memcpy(&flag,e.params,4);
                                 const float remaining=e.start-now;
                                 if(flag==5 && remaining>=0 && remaining<=(mode==45?.12f:.65f)) {
@@ -612,8 +658,9 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                         const int ai=map_.actors.anim.clip(h);const auto& data=map_.actors.models[actor.model].data;
                         if(ai>=0) {
                             const auto& clip=data.anims[ai];const float now=map_.actors.anim.time(h);
-                            for(unsigned k=0;k<clip.event_count;++k) {
-                                const auto& e=data.events[clip.first_event+k];
+                            const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(ai));
+                            for(unsigned k=0;events && k<clip.event_count;++k) {
+                                const auto& e=events[k];
                                 if(e.type==1 && e.start-now>=0 && e.start-now<=.08f)evade=true;
                             }
                         }

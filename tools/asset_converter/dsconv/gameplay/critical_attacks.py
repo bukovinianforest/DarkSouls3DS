@@ -9,6 +9,89 @@ from ..gameparam import scan_gameparam
 from ..character import parse_tae_ds1,tae_full_imports_ds1
 from .sources import Sources, binder_entry_name
 from .native_damage import SUPPORTED_SHA256
+from .weapon_class_source import CLASS_GROUPS, CRITICALS, ENABLED_GROUPS, class_weapons
+
+# Weapons with criticals before stage 1, in row order; their rows stay byte-identical.
+LEGACY_CRITICAL_WEAPONS = (201000, 202000, 203000, 103000, 400000, 211000)
+SHIELD_GROUP = 48
+
+
+def critical_weapons(enabled=ENABLED_GROUPS):
+    """Weapons that get backstab/riposte rows: the pre-stage-1 six, then every weapon of the enabled
+    classes that is not a pre-stage-1 item (player.PLAYER_EQUIPMENT keeps its rows unchanged) and
+    has criticals in weapon_class_source.CRITICALS, ascending id. Two-hit criticals give two rows
+    each (weapon_critical); only the unknown a26_3201 second-event form is a gap."""
+    from ..player import PLAYER_EQUIPMENT
+    legacy = {wid for wid, _, _ in PLAYER_EQUIPMENT} | set(LEGACY_CRITICAL_WEAPONS)
+    new = sorted(w for g in enabled if g != SHIELD_GROUP for w in class_weapons(g) if w not in legacy and w in CRITICALS)
+    return LEGACY_CRITICAL_WEAPONS + tuple(new)
+
+
+def player_anibnd(game):
+    return Binder.from_path(Sources.open(game).path('chr/c0000.anibnd.dcx'))
+
+
+def critical_hits(events, judge):
+    """The reviewed TAE304 ThrowAttackBehavior events of one backstab/riposte clip, in time order:
+    one event (240, 0, judge), or the two-hit form (240, 0, judge) then (240, 0, judge+1) with the
+    second starting after the first ends (axes, hammers, ultra greatswords; KB gameplay_semantics 69).
+    None: the two-hit form whose second event's first byte is 0 instead of 240 (a26_3201, judge 511).
+    The TAE304 handler (RVA 0x33f320) forwards that byte to thunk 0x14310600b in protected code, so its
+    meaning is unknown and the critical is a recorded gap. Any other shape raises."""
+    events=sorted(events,key=lambda e:e.start)
+    args=[struct.unpack_from('<Hhi',e.params) for e in events]
+    if len(events)==1 and args[0]==(240,0,judge):return events
+    if (len(events)==2 and args[0]==(240,0,judge) and args[1][1:]==(0,judge+1) and
+            events[0].end<=events[1].start):
+        if args[1][0]==240:return events
+        if args[1][0]==0:return None
+    raise ValueError(f'unreviewed critical event shape {args}')
+
+
+def critical_event(bnd, weapon, logical, judge):
+    """(resolved clip, its reviewed TAE304 events or None for the recorded gap) of a weapon's backstab
+    (3400) / riposte (3201) in its wepmotionCategory group, following full imports (critical_hits)."""
+    clip=weapon['wepmotionCategory']*10000+logical
+    seen=set()
+    while True:
+        if clip in seen:raise ValueError('cyclic critical import')
+        seen.add(clip)
+        raw=next(e.data for e in bnd.entries if binder_entry_name(e)==f'a{clip//10000:02}.tae')
+        imp=tae_full_imports_ds1(raw).get(clip%10000)
+        if imp is not None:clip=imp;continue
+        return clip,critical_hits([e for e in parse_tae_ds1(raw)[clip%10000] if e.type==304],judge)
+
+
+def weapon_critical(tables, bnd, wid, logical, judge):
+    """The kMotions (3400, judge 500) or kRiposteMotions (3201, judge 510) rows of one weapon, one per
+    TAE304 hit (hit 0, then hit 1 of a two-hit critical, judge+1), or None for a recorded gap
+    (critical_hits). Same checks per hit as the reviewed straight-sword rows: one BehaviorParam_PC row
+    of the weapon's variation, refType 0, AtkParam_Pc throwFlag 2, physical only."""
+    weapon=tables['EquipParamWeapon'].rows[wid]
+    if weapon['wepmotionCategory'] not in CLASS_GROUPS or weapon['wepmotionCategory']==SHIELD_GROUP:
+        raise ValueError('unsupported critical weapon class')
+    clip,events=critical_event(bnd,weapon,logical,judge)
+    if events is None:return None
+    rows=[]
+    for hit,event in enumerate(events):
+        hit_judge=struct.unpack_from('<Hhi',event.params)[2]
+        behavior=[(bid,b) for bid,b in tables['BehaviorParam_PC'].rows.items()
+                  if b['variationId']==weapon['behaviorVariationId'] and b['behaviorJudgeId']==hit_judge]
+        if len(behavior)!=1:raise ValueError('ambiguous critical behavior')
+        bid,b=behavior[0];a=tables['AtkParam_Pc'].rows[b['refId']]
+        if b['refType']!=0 or a['throwFlag']!=2:raise ValueError('unsupported critical weapon/attack')
+        if any(a[k] for k in ('atkMag','atkFire','atkThun')):
+            raise ValueError('unreviewed additional critical modifier/channel')
+        rows.append(dict(weapon=wid,clip=clip,behavior=bid,attack=b['refId'],judge=hit_judge,hit=hit,
+            stamina=b['stamina'],physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],
+            attribute=a['atkAttribute'],throw_flag=a['throwFlag'],critical_rate=weapon['throwAtkRate'],
+            start=event.start,end=event.end))
+    if wid in CRITICALS:
+        known={c.logical:c for c in CRITICALS[wid]}[logical]
+        if (known.clip,known.judges,known.behaviors,known.attacks)!=(
+                clip,tuple(r['judge'] for r in rows),tuple(r['behavior'] for r in rows),tuple(r['attack'] for r in rows)):
+            raise ValueError(f'{wid}/{logical}: critical row differs from weapon_class_source.CRITICALS')
+    return rows
 
 
 def receiver_motions(model, motions):
@@ -45,35 +128,15 @@ def extract(game):
     channel, index, judge=struct.unpack_from('<Hhi',event.params)
     if (channel,index,judge)!=(240,0,500):
         raise ValueError('unreviewed native throw event arguments')
-    def critical_event(weapon, logical, judge):
-        clip=weapon['wepmotionCategory']*10000+logical
-        seen=set()
-        while True:
-            if clip in seen:raise ValueError('cyclic critical import')
-            seen.add(clip)
-            raw=next(e.data for e in bnd.entries if binder_entry_name(e)==f'a{clip//10000:02}.tae')
-            imp=tae_full_imports_ds1(raw).get(clip%10000)
-            if imp is not None:clip=imp;continue
-            events=[e for e in parse_tae_ds1(raw)[clip%10000] if e.type==304]
-            if len(events)!=1 or struct.unpack_from('<Hhi',events[0].params)!=(240,0,judge):
-                raise ValueError('unreviewed critical event')
-            return clip,events[0]
-    motions=[]
-    for wid in (201000,202000,203000,103000,400000,211000):
-        weapon=tables['EquipParamWeapon'].rows[wid]
-        clip,event=critical_event(weapon,3400,500)
-        behavior=[(bid,b) for bid,b in tables['BehaviorParam_PC'].rows.items()
-                  if b['variationId']==weapon['behaviorVariationId'] and b['behaviorJudgeId']==judge]
-        if len(behavior)!=1:raise ValueError('ambiguous critical behavior')
-        bid,b=behavior[0];a=tables['AtkParam_Pc'].rows[b['refId']]
-        if weapon['wepmotionCategory'] not in (20,23,28) or b['refType']!=0 or a['throwFlag']!=2:
-            raise ValueError('unsupported critical weapon/attack')
-        if any(a[k] for k in ('atkMag','atkFire','atkThun')):
-            raise ValueError('unreviewed additional critical modifier/channel')
-        motions.append(dict(weapon=wid,clip=clip,behavior=bid,attack=b['refId'],judge=judge,
-            stamina=b['stamina'],physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],
-            attribute=a['atkAttribute'],throw_flag=a['throwFlag'],critical_rate=weapon['throwAtkRate'],
-            start=event.start,end=event.end,channel=channel,index=index))
+    motions=[];riposte_motions=[];gaps=[]
+    for wid in critical_weapons():
+        for logical,judge,rows in ((3400,500,motions),(3201,510,riposte_motions)):
+            found=weapon_critical(tables,bnd,wid,logical,judge)
+            if found is None:
+                gaps.append(dict(weapon=wid,logical_clip=logical,
+                                 reason='two-hit critical: second TAE304 first byte 0, not 240 (meaning unknown)'));continue
+            rows.extend(found)
+    for m in motions:m.update(channel=channel,index=index)
     ripostes=[]
     for rid in (2,22500,22540,22550,22792,22793):
         row=dict(tables['ThrowParam'].rows[rid])
@@ -83,20 +146,9 @@ def extract(game):
     critical=[e for e in tae[3201] if e.type==304]
     if len(critical)!=1 or struct.unpack_from('<Hhi',critical[0].params)!=(240,0,510):
         raise ValueError('unreviewed riposte contact')
-    riposte_motions=[]
-    for wid in (201000,202000,203000,103000,400000,211000):
-        weapon=tables['EquipParamWeapon'].rows[wid]
-        clip,event=critical_event(weapon,3201,510)
-        candidates=[(i,b) for i,b in tables['BehaviorParam_PC'].rows.items()
-                    if b['variationId']==weapon['behaviorVariationId'] and b['behaviorJudgeId']==510]
-        if len(candidates)!=1:raise ValueError('ambiguous riposte behavior')
-        bid,b=candidates[0];a=tables['AtkParam_Pc'].rows[b['refId']]
-        if b['refType']!=0 or a['throwFlag']!=2 or any(a[k] for k in ('atkMag','atkFire','atkThun')):
-            raise ValueError('unreviewed riposte damage path')
-        riposte_motions.append(dict(weapon=wid,clip=clip,critical_rate=weapon['throwAtkRate'],behavior=bid,attack=b['refId'],judge=510,
-            stamina=b['stamina'],physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],
-            attribute=a['atkAttribute'],start=event.start,end=event.end))
-    return dict(throws=throws,motions=motions,ripostes=ripostes,riposte_motions=riposte_motions,sources=src.manifest(),
+    for m in riposte_motions:
+        for key in ('throw_flag',):m.pop(key)
+    return dict(throws=throws,motions=motions,ripostes=ripostes,riposte_motions=riposte_motions,critical_gaps=gaps,sources=src.manifest(),
         native=dict(exe_sha256=SUPPORTED_SHA256,tae304_handler_rva=0x33f320,
                     critical_weapon_rate_rva=0x2d82ec,critical_weapon_rate_end_rva=0x2d8315))
 
@@ -118,13 +170,14 @@ def header(data):
       return result
     lines+=throw_lines(data['throws'])
     lines+=['};','inline constexpr Throw kRipostes[]={']+throw_lines(data['ripostes'])
-    lines += ['};','struct Motion {uint32_t weapon,clip,behavior,attack;float stamina,physical_correction,physical_add;uint8_t attribute;float hit_start,hit_end;float rate;};','inline constexpr Motion kMotions[]={']
+    lines += ['};','// hit: TAE304 event of the clip (0 = judge 500/510; 1 = judge 501/511 of a two-hit critical, row right after hit 0).',
+              'struct Motion {uint32_t weapon,clip,behavior,attack;float stamina,physical_correction,physical_add;uint8_t attribute;float hit_start,hit_end;float rate;uint8_t hit;};','inline constexpr Motion kMotions[]={']
     def motion_lines(rows):
       result=[]
       for m in rows:
         vals=[str(m[k]) for k in ('weapon','clip','behavior','attack')]
         vals += [f(m[k]) for k in ('stamina','physical_correction','physical_add')]
-        vals += [str(m['attribute']),f(m['start']),f(m['end']),f((100+m['critical_rate'])*0.01)]
+        vals += [str(m['attribute']),f(m['start']),f(m['end']),f((100+m['critical_rate'])*0.01),str(m['hit'])]
         result.append('    {'+','.join(vals)+'},')
       return result
     lines+=motion_lines(data['motions'])
@@ -132,9 +185,14 @@ def header(data):
     return '\n'.join(lines+['};','} // namespace ds::gameplay::critical_source',''])
 
 
+def dump_json(data):
+    """Deterministic JSON of extract() (sorted keys)."""
+    return json.dumps(data,indent=2,sort_keys=True)+'\n'
+
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('game',type=Path);p.add_argument('--json',required=True,type=Path);p.add_argument('--header',required=True,type=Path)
     args=p.parse_args();data=extract(args.game)
-    args.json.write_text(json.dumps(data,indent=2)+'\n');args.header.write_text(header(data))
+    args.json.write_text(dump_json(data));args.header.write_text(header(data))
 
 if __name__=='__main__':main()

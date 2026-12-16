@@ -32,10 +32,9 @@ bool BombVisuals::init(const char* dir) {
     printf("bomb source presentation: CPU=%lu GPU=%lu vertices=%lu\n",(unsigned long)data_.byte_count,(unsigned long)gpuBytes(),(unsigned long)vertex_capacity_);return true;
 }
 void BombVisuals::shutdown(){if(vertices_)linearFree(vertices_);vertices_=nullptr;vertex_capacity_=0;
-    for(unsigned i=0;i<textures_ready_;++i)C3D_TexDelete(&textures_[i]);textures_ready_=0;texture_bytes_=0;freeBombFx(&data_);state_=BombPresentation{};}
-void BombVisuals::draw(const gameplay::ProjectilePool& pool,const Mat4& view,const Mat34* hand,int variant,float action_time,uint32_t fog_color,RenderStats* stats) {
-    if(!ready())return;
-    struct Batch{unsigned first,count,texture,blend;};Batch batches[24];unsigned nb=0,used=0;
+    for(unsigned i=0;i<textures_ready_;++i)C3D_TexDelete(&textures_[i]);textures_ready_=0;texture_bytes_=0;freeBombFx(&data_);state_=BombPresentation{};forget();}
+void BombVisuals::build(const gameplay::ProjectilePool& pool,const Mat4& view,const Mat34* hand,int variant,float action_time) {
+    Batch* batches=batches_;unsigned nb=0,used=0;
     const auto& h=*data_.header;const Vec3 right(view.m[0][0],view.m[0][1],view.m[0][2]),up(view.m[1][0],view.m[1][1],view.m[1][2]);
     for(unsigned tex=0;tex<8;++tex)for(unsigned blend: {0u,2u,4u}) {
         const unsigned first=used;
@@ -76,9 +75,15 @@ void BombVisuals::draw(const gameplay::ProjectilePool& pool,const Mat4& view,con
         }
         if(used>first)batches[nb++]={first,used-first,tex,blend};
     }
-    if(!used)return;
+    batch_count_=nb;
     // One upload; no subsequent writes until the owning frame has completed.
-    GSPGPU_FlushDataCache(vertices_,used*sizeof(SurfaceVertex));
+    if(used)GSPGPU_FlushDataCache(vertices_,used*sizeof(SurfaceVertex));
+}
+void BombVisuals::draw(const gameplay::ProjectilePool& pool,const Mat4& view,const Mat34* hand,int variant,float action_time,uint32_t fog_color,RenderStats* stats,bool replay) {
+    if(!ready())return;
+    if(!replay)build(pool,view,hand,variant,action_time);
+    const unsigned nb=batch_count_;const Batch* batches=batches_;
+    if(!nb)return;
     auto* env=C3D_GetTexEnv(0);C3D_TexEnvSrc(env,C3D_Both,GPU_TEXTURE0,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);C3D_TexEnvFunc(env,C3D_Both,GPU_MODULATE);
     auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,vertices_,sizeof(SurfaceVertex),3,0x210);
     for(unsigned i=0;i<nb;++i) {

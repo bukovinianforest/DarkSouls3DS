@@ -23,7 +23,6 @@ void GameRuntime::shutdown(bool final) {
     logLinearPhase(LinearPhase::Teardown,cfg.map,true);
     if(player.cancelClimb())logf("ladder owner released before map unload; state=%u clip=%lu sliding=%u",
         unsigned(player.state()),(unsigned long)player.climbClipId(),unsigned(player.ladderSliding()));
-    shutdownRenderLab();
     flushBurgWorldTrace();
     map_module_.get().shutdown(*this);
     if(final)persistent_.finite_audio.shutdown();

@@ -45,6 +45,51 @@ def append_animations(base: bytes, converted: bytes, ids: tuple[int, ...]) -> by
         payload,count=replacement.get(tag,a.section(tag));writer.add_section(tag,payload,count)
     return writer.build()
 
+def remove_animations(base: bytes, ids) -> bytes:
+    """Drop clips by id: their ANIM rows and the KEYS, EVNT and root-motion ranges no kept clip uses.
+
+    Every kept clip keeps its record fields, keys, events and root-motion samples byte for byte, in
+    the original order; ranges shared by kept clips (HKX aliases) stay shared. Every other section is
+    copied verbatim. The inverse of append_animations for the player's class packs.
+    """
+    drop=set(ids)
+    if not drop:return base
+    a=F.read_character(base)
+    anims=a.section('ANIM',F.CHAR_ANIM)
+    missing=drop-{v[0] for v in anims}
+    if missing:raise ValueError(f'clips to remove absent: {sorted(missing)}')
+    ntracks=a.section('INFO',F.CHAR_INFO)[0][2]
+    keys,events=a.section('KEYS')[0],a.section('EVNT')[0]
+    if ('RMOT' in a.sections)!=('RMIX' in a.sections):raise ValueError('incomplete root motion sections')
+    root='RMIX' in a.sections
+    indices=a.section('RMIX',F.CHAR_ROOT_MOTION) if root else [(0,0)]*len(anims)
+    motion=a.section('RMOT')[0] if root else b''
+    out_anims,out_indices=[],[]
+    out_keys,out_events,out_motion=bytearray(),bytearray(),bytearray()
+    key_at,event_at,root_at={},{},{}
+
+    def place(store,table,data,first,size):
+        span=(first,size)
+        if span not in table:table[span]=len(store);store.extend(data[first:first+size])
+        return table[span]
+    for row,(first,count) in zip(anims,indices):
+        if row[0] in drop:continue
+        record=list(row)
+        record[6]=place(out_keys,key_at,keys,row[6],row[1]*ntracks*F.ANIM_KEY.size)
+        record[7]=place(out_events,event_at,events,row[7]*F.TAE_EVENT.size,row[8]*F.TAE_EVENT.size)//F.TAE_EVENT.size
+        sample=place(out_motion,root_at,motion,first*F.ROOT_MOTION_SAMPLE.size,count*F.ROOT_MOTION_SAMPLE.size)
+        out_anims.append(record);out_indices.append((sample//F.ROOT_MOTION_SAMPLE.size,count))
+    replacement={'ANIM':(b''.join(F.CHAR_ANIM.pack(*v) for v in out_anims),len(out_anims)),
+                 'KEYS':(bytes(out_keys),len(out_keys)//F.ANIM_KEY.size),
+                 'EVNT':(bytes(out_events),len(out_events)//F.TAE_EVENT.size)}
+    if root:
+        replacement['RMIX']=(b''.join(F.CHAR_ROOT_MOTION.pack(*v) for v in out_indices),len(out_indices))
+        replacement['RMOT']=(bytes(out_motion),len(out_motion)//F.ROOT_MOTION_SAMPLE.size)
+    writer=F.ContainerWriter(F.CHAR_MAGIC,a.version)
+    for tag in a.sections:
+        payload,count=replacement.get(tag,a.section(tag));writer.add_section(tag,payload,count)
+    return writer.build()
+
 def append_hkx_alias(base: bytes, alias: int, source: int, source_events) -> bytes:
     """Import a proven HKX-only alias, sharing existing keys/root samples.
 

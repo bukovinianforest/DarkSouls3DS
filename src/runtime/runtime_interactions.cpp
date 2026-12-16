@@ -179,7 +179,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
             if(map_.source_object_hint && (frame_state.down&KEY_A)) {
                 CharacterController::ActionClip clip;ProgressionState next=persistent_.progression;
                 const auto ah=map_.actors.world.animation(map_.actors.source_shortcut_ladder);
-                const bool available=map_.actors.player_model>=0 && actionClip(map_.actors.models[map_.actors.player_model].data,source.player_clip,&clip) &&
+                const bool available=map_.actors.player_model>=0 && actionClip(playerView(&map_.actors),source.player_clip,&clip) &&
                     map_.actors.anim.findClip(map_.actors.anim.modelOf(ah),source.object_clip)>=0;
                 const Vec3 before=player.position();
                 if(available && next.setFlag(source.event) && player.startAction(clip,stand,std::atan2(-push.x,-push.z)) && map_.source_object_action.begin()) {
@@ -250,7 +250,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
     }
     if(gate) {
         const auto& passage_source=*gate;
-        const auto& data=map_.actors.models[map_.actors.player_model].data;
+        const auto& data=playerView(&map_.actors);
         const int animation=animationIndex(data,passage_source.clip);
         CharacterController::ActionClip clip;
         const bool resource=animation>=0 && actionClip(data,passage_source.clip,&clip) &&
@@ -449,7 +449,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
                 door_action_available = map_.actors.doors.action(door, &act);
             }
             const bool has_player_action = map_.actors.player_model >= 0 && door_action_available &&
-                                           actionClip(map_.actors.models[map_.actors.player_model].data, act.player_anim, &clip);
+                                           actionClip(playerView(&map_.actors), act.player_anim, &clip);
             if (!has_player_action || (source && act.player_anim!=source->player_clip)) {
                 logf("world door rejected part=%s entity=%lu reason=source-player-animation-unavailable-or-mismatch expected=%lu available=%u",
                      door_name?door_name:"?",(unsigned long)(source?source->entity:door_entity),
@@ -496,7 +496,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
         destination_yaw = std::remainder(destination_yaw + float(M_PI), 2.0f * float(M_PI));
         CharacterController::ActionClip clip;
         const bool has_clip = map_.actors.player_model >= 0 &&
-                              actionClip(map_.actors.models[map_.actors.player_model].data, 7410, &clip);
+                              actionClip(playerView(&map_.actors), 7410, &clip);
         const bool can_act = player.grounded() && player.state() != CharacterState::Rolling &&
                              player.state() != CharacterState::Staggered;
         if (has_clip && can_act && anchored &&
@@ -522,7 +522,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
     if ((frame_state.down & KEY_A) && map_.actors.asylum_route_hint == 2 && map_.actors.door_hint < 0 && map_.actors.ladder_hint < 0) {
         CharacterController::ActionClip clip;
         const bool has_clip = map_.actors.player_model >= 0 &&
-                              actionClip(map_.actors.models[map_.actors.player_model].data, 7410, &clip);
+                              actionClip(playerView(&map_.actors), 7410, &clip);
         const bool can_act = player.grounded() && player.state() != CharacterState::Rolling &&
                              player.state() != CharacterState::Staggered;
         Vec3 face_target;

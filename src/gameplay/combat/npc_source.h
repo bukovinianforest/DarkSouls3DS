@@ -26,9 +26,10 @@ inline const burg_encounter::Npc* sourceEncounter(uint32_t key) {
 inline bool parishNoncontactAttack(uint32_t key,const CharacterData& c,int anim) {
     if(key!=1010310 || anim<0 || uint32_t(anim)>=c.anim_count || c.anims[anim].id!=3003)return false;
     const auto& clip=c.anims[anim];
+    const dsf::TaeEvent* events=characterClipEvents(c,uint32_t(anim));
     unsigned effects=0;
-    for(unsigned i=0;i<clip.event_count;++i) {
-        const auto& e=c.events[clip.first_event+i];
+    for(unsigned i=0;events && i<clip.event_count;++i) {
+        const auto& e=events[i];
         if(e.type==1 || e.type==2)return false;
         effects+=e.type==96;
     }

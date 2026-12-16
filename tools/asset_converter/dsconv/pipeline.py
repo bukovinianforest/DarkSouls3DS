@@ -666,6 +666,21 @@ def convert_map(opts: Options) -> dict:
         except Exception as ex:
             report.warn(f"player {PL.MODEL} failed: {type(ex).__name__}: {ex}")
             char_stats.append({"model": PL.MODEL, "error": str(ex), "validation": {"errors": [str(ex)]}})
+        # Weapon-class packs next to c0000.dsa: the enabled classes' clips (and new weapon models)
+        # that c0000 no longer holds (player.PLAYER_PACK_ANIMS). A slim c0000 without its packs cannot
+        # attack, so a failed or invalid pack stops the conversion instead of becoming a warning.
+        base_dsa = chars_root / PL.MODEL / f"{PL.MODEL}.dsa"
+        if base_dsa.exists():
+            from . import weapon_packs as WP
+            from .validate import validate_character_bytes
+            pack_stats = []
+            for path in WP.convert_enabled_packs(game.root, gp_tables, base_dsa.parent, converter, opts.profile,
+                                                 base_dsa=base_dsa):
+                errors = validate_character_bytes(path.read_bytes(), path.parent)["errors"]
+                if errors:
+                    raise ValueError(f"weapon pack {path.name} validation: {errors}")
+                pack_stats.append({"pack": path.name, "bytes": path.stat().st_size})
+            report.data["weapon_packs"] = pack_stats
     report.stage("characters", t0)
 
     # 15b. Animated objects (objs/<model>/<model>.dsa): door actions and source-bound scripted props.

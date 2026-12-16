@@ -23,6 +23,8 @@ void GameRuntime::preloadMap() {
     gameplay_budget_cap_= gameplay_geometry_budget;  // a seal's credit raises the budget up to this cap
     residency_claim_= 0;
     residency_credit_= 0;  // a load ends the sealed arena (ActorResidency::reset)
+    claim_logged_others_= claim_logged_credit_= UINT32_MAX;  // afterActorResidency logs this map's first claim
+    claim_logged_weapons_= 0;
     arena_sealed_= arena_seal_report_= false;
     gameplay_linear_budget_= UINT32_MAX;  // only Burg's resident-source budget is linear-bound here
     map_.scfg.geometry_budget = gameplay_geometry_budget;
@@ -58,16 +60,20 @@ void GameRuntime::preloadMap() {
         // Awake object residency units (the Parish lift copy) count as available: the claim takes their
         // bytes out of the linear budget only while they are awake or waking (afterActorResidency), so
         // the budget while they sleep is the same whichever state the load left them in.
-        // The Bell Gargoyle sound bank's overlay block is claimed the same way (GargoyleSoundBank::claimBytes).
+        // The Bell Gargoyle sound bank's overlay block is claimed the same way (GargoyleSoundBank::claimBytes),
+        // and so are the player's weapon pack keys (weaponPackGeometryClaim): the claim also takes what an
+        // out-of-memory pack load needs, so a class swap during play gets its linear memory back.
         const uint64_t objects = burg_resident_ambush ?
-            uint64_t(residencyObjectHeld(&map_.actors)) + map_.gargoyle_sounds.heldBytes() : 0;
+            uint64_t(residencyObjectHeld(&map_.actors)) + map_.gargoyle_sounds.heldBytes() +
+            weaponPackLinearHeld(&map_.actors) : 0;
         const uint64_t available = uint64_t(linearSpaceFree()) + map_.scene.geometryBytes() + objects;
         const uint32_t budget = available > reserve ? uint32_t(available - reserve) : 0;
         map_.scfg.geometry_budget = std::min(map_.scfg.geometry_budget, budget);
         if(burg_resident_ambush) {
             gameplay_geometry_budget=map_.scfg.geometry_budget;  // min(budget_mb cap, linear)
             gameplay_linear_budget_=budget;
-            residency_claim_=residencyGeometryClaim(&map_.actors)+map_.gargoyle_sounds.claimBytes();
+            residency_claim_=residencyGeometryClaim(&map_.actors)+map_.gargoyle_sounds.claimBytes()+
+                             weaponPackGeometryClaim(&map_.actors);
             map_.scfg.geometry_budget=gameplayGeometryBudget();
         }
         logf("%s memory: geometry budget %lu KiB (gameplay %lu), all textures %lu KiB, linear free %lu KiB, residency reserve %lu KiB, debris reserve %lu KiB, object claim %lu KiB",

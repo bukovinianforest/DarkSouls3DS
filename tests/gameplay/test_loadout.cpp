@@ -45,8 +45,22 @@ static void menuSchedules(){
  }
 }
 
+// A stage-1 class weapon in right hand 2 survives the save codec; snapshot v17, no version bump.
+static void saveRoundTripClassWeapon(){
+ ProgressionState p;CHECK(p.initializeKnightEquipment());
+ CHECK(p.add(inventoryKey(ItemKind::Weapon,100000),1));CHECK(p.equip(EquipmentSlot::RightHand2,100000));CHECK(p.activateHand(false,1));
+ CHECK(p.weapon()==100000);const auto snapshot=p.snapshot();CHECK(snapshot.version==17);
+ AsylumSaveData data;data.progression=snapshot;unsigned char bytes[AsylumSaveCodec::kMaxEncodedBytes];uint32_t used=0;
+ CHECK((used=AsylumSaveCodec::encode(data,bytes,sizeof bytes)));
+ AsylumSaveData loaded;CHECK(AsylumSaveCodec::decode(bytes,used,&loaded));CHECK(loaded.progression.version==17);
+ ProgressionState q;CHECK(q.restore(loaded.progression));
+ CHECK(q.equipped(EquipmentSlot::RightHand2)==100000&&q.activeHand(false)==1&&q.weapon()==100000);
+ CHECK(q.equipped(EquipmentSlot::RightHand1)==p.equipped(EquipmentSlot::RightHand1)&&q.shield()==p.shield());
+ CHECK(near(equippedWeight(q),equippedWeight(p)));
+}
+
 int main(int argc,char**argv){
- menuSchedules();
+ menuSchedules();saveRoundTripClassWeapon();
  ProgressionState p;CHECK(p.initializeKnightEquipment());const auto inventory=p.snapshot();
  CHECK(near(equippedWeight(p),31));CHECK(equippedWeightClass(p)==3);
  CHECK(p.equip(EquipmentSlot::Head,0));CHECK(near(equippedWeight(p),26.8));

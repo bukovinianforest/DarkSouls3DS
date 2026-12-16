@@ -4,6 +4,8 @@
 //  B. refused import, a null / empty texture and a failing allocation leave the texture unloaded (tex_ok 0) or the
 //     load false, with nothing leaked (spy::linear and texture_mock::live empty after free).
 //  C. a texture count that differs from the model's is refused.
+//  D. loadCharacterAdopting keeps the allocCharacterVertices block as the upload's vertices (no second
+//     linear block, freed by freeCharacter) and frees it when the upload fails.
 // usage: character_memory_tests <character.dsa> (a character with one texture; tests/converter/dsa_fixture.py)
 #include "engine/renderer/renderer.h"
 #include "engine/scene/scene.h"
@@ -14,7 +16,7 @@
 #include <string>
 #include <vector>
 extern "C" {u32 __ctru_linear_heap=0x30000000u,__ctru_linear_heap_size=0x01000000u;}
-namespace ds {bool ScreenDither::init(){return false;} void ScreenDither::shutdown(){} void ScreenDither::begin(uint32_t){} bool ScreenDither::present(C3D_RenderTarget*,const SourceTone*){return false;}}
+namespace ds {bool ScreenDither::init(){return false;} void ScreenDither::shutdown(){} void ScreenDither::begin(uint32_t,unsigned,unsigned){} bool ScreenDither::beginResolve(C3D_RenderTarget*,uint8_t){return false;} bool ScreenDither::present(C3D_RenderTarget*,const SourceTone*,uint8_t){return false;}}
 namespace ds {
 bool ScreenImage::init(){return false;} void ScreenImage::shutdown(){} bool ScreenImage::draw(const C3D_Tex&){return false;}
 LinearMemorySnapshot observeLinearMemory(uint32_t){return {};}
@@ -63,6 +65,22 @@ int main(int argc,char** argv){
     // C. wrong texture count
     CharacterGpu wrong;CHECK(!renderer.loadCharacter(c,data,bytes,2,&wrong));CHECK(!wrong.vdat&&!wrong.textures);
     CHECK(!renderer.loadCharacter(c,nullptr,bytes,1,&wrong));
+    // D. adopted vertices: the same linear block (no second one), freed with the upload or on failure
+    {
+        uint8_t* block=renderer.allocCharacterVertices(c.vdat_size);CHECK(block&&reinterpret_cast<uintptr_t>(block)%16==0);
+        if(block)std::memcpy(block,c.vdat,c.vdat_size);
+        const size_t linear_after_alloc=spy::linear.size();
+        CharacterData copy=c;copy.vdat=block;
+        CharacterGpu adopted;CHECK(renderer.loadCharacterAdopting(copy,dir.c_str(),&adopted));
+        CHECK(adopted.vdat==block&&adopted.tex_ok&&adopted.tex_ok[0]==1&&adopted.gpu_bytes==mem.gpu_bytes);
+        CHECK(spy::linear.size()==linear_after_alloc);  // the texture's staging comes and goes; no vertex copy
+        renderer.freeCharacter(&adopted);CHECK(spy::linear.size()==linear_after_alloc-1);
+        // an upload refused before it starts (no vertex bytes) still frees the block it was handed
+        CharacterData empty=c;empty.vdat=renderer.allocCharacterVertices(c.vdat_size);empty.vdat_size=0;
+        CharacterGpu refused_upload;CHECK(!renderer.loadCharacterAdopting(empty,dir.c_str(),&refused_upload)&&!refused_upload.vdat);
+        CHECK(spy::linear.size()==linear_after_alloc-1);
+        CHECK(!renderer.allocCharacterVertices(0));renderer.freeCharacterVertices(nullptr);
+    }
     renderer.freeCharacter(&mem);freeCharacter(&c);renderer.shutdown();
     CHECK(spy::linear.empty());CHECK(texture_mock::live.empty());
     std::printf("%u checks, %u failures\n",checks,failures);

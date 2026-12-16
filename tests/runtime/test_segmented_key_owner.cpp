@@ -81,6 +81,44 @@ int main(int argc,char** argv) {
         if(result!=LoadError::None)CHECK(!data.data && !data.clip_keys);
         freeCharacter(&data);CHECK(normal==0 && linear==0);
     }
+    // Weapon pack keys (allocatePackKeys): normal heap while the budget lasts, block by block in load
+    // order, then linear; a release returns each block to its own heap and a normal block's bytes to
+    // the budget, so the next pack load gets the same placement.
+    for(unsigned m=0;m<2;++m)for(size_t limit:{size_t(0),size_t(24u<<10),size_t(256u<<10),size_t(1u<<20)}) {
+        PackKeyBudget budget;budget.limit=budget.remaining=limit;
+        bool first_pass=true;uint32_t placement[2][256]={};uint32_t placed=0;
+        for(unsigned pass=0;pass<2;++pass) {
+            CharacterData data;
+            CHECK(cloneSegmentedCharacter(source[m],&data,allocatePackKeys,releasePackKeys,&budget)==LoadError::None);
+            CHECK(data.release_clip_keys==releasePackKeys);
+            CHECK(budget.normal_bytes<=limit && budget.remaining==limit-budget.normal_bytes);
+            size_t normal_blocks=0,linear_blocks=0;uint32_t n=0;
+            for(uint32_t i=0;i<data.anim_count && data.clip_keys;++i) {
+                bool repeat=false;for(uint32_t j=0;j<i;++j)repeat|=data.clip_keys[j]==data.clip_keys[i];
+                if(repeat || !data.clip_keys[i])continue;
+                void* raw=const_cast<dsf::AnimKey*>(data.clip_keys[i]);
+                const auto* prefix=static_cast<const AmbushKeyBlock*>(raw)-1;
+                const Block* b=nullptr;for(const auto& x:blocks)if(x.p==prefix)b=&x;
+                CHECK(b && b->linear==(prefix->linear!=0));
+                if(!b)continue;
+                (b->linear?linear_blocks:normal_blocks)+=b->bytes;
+                // A block went linear only when it did not fit what the budget had left.
+                if(b->linear)CHECK(b->bytes>budget.remaining);
+                if(n<256)placement[pass][n++]=b->linear;
+            }
+            placed=n;
+            CHECK(normal_blocks==budget.normal_bytes && linear_blocks==budget.linear_bytes);
+            if(!pass)std::printf("pack keys source=%s limit=%zu normal=%zu linear=%zu\n",argv[m+1],limit,budget.normal_bytes,budget.linear_bytes);
+            if(limit==0)CHECK(budget.normal_bytes==0);
+            freeCharacter(&data);
+            CHECK(budget.remaining==limit && budget.normal_bytes==0 && budget.linear_bytes==0);
+            CHECK(normal==0 && linear==0);
+            first_pass=false;
+        }
+        (void)first_pass;
+        CHECK(!std::memcmp(placement[0],placement[1],sizeof(placement[0])));  // deterministic after a release
+        std::printf("pack keys source=%s limit=%zu blocks=%u\n",argv[m+1],limit,placed);
+    }
     observing=false;for(auto& d:source)freeCharacter(&d);
     std::printf("segmented owner: %u checks, %u failures\n",checks,failures);
     return failures?1:0;

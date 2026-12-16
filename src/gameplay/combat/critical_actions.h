@@ -27,6 +27,16 @@ inline const critical_source::Motion* riposteMotion(uint32_t weapon) {
     for(const auto& row:critical_source::kRiposteMotions)if(row.weapon==weapon)return &row;
     return nullptr;
 }
+// Hit 1 of a two-hit backstab/riposte (TAE304 judge 501/511; its row follows hit 0 in the same
+// array, task 10b), or nullptr for a single-hit critical.
+inline const critical_source::Motion* criticalSecondHit(const critical_source::Motion* first) {
+    if(!first)return nullptr;
+    for(const auto& row:critical_source::kMotions)
+        if(row.weapon==first->weapon && row.clip==first->clip && row.hit==1)return &row;
+    for(const auto& row:critical_source::kRiposteMotions)
+        if(row.weapon==first->weapon && row.clip==first->clip && row.hit==1)return &row;
+    return nullptr;
+}
 enum class CriticalAdmission : uint8_t {Accepted,Unsupported,Unavailable,Distance,Height,Facing,Direction,Collision,Resource};
 // Yaws are CharacterWorld/render yaws (+Z forward), including the player's
 // existing +pi render adjustment. No controller or source coordinate is rewritten.
@@ -45,11 +55,12 @@ inline CriticalAdmission backstabAdmission(const critical_source::Throw* source,
     return direction>source->target_angle?CriticalAdmission::Direction:CriticalAdmission::Accepted;
 }
 inline bool criticalFlagCrossed(const CharacterData& data,int anim,uint32_t flag,float from,float to) {
-    if(anim<0 || uint32_t(anim)>=data.anim_count || !data.events || to<from)return false;
+    if(anim<0 || uint32_t(anim)>=data.anim_count || !characterHasEvents(data) || to<from)return false;
     const auto& clip=data.anims[anim];
-    if(clip.first_event>data.event_count || clip.event_count>data.event_count-clip.first_event)return false;
+    const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(anim));
+    if(clip.event_count && !events)return false;
     for(uint32_t k=0;k<clip.event_count;++k) {
-        const auto& e=data.events[clip.first_event+k];uint32_t actual=0;
+        const auto& e=events[k];uint32_t actual=0;
         if(e.type!=0 || e.param_size<4)continue;
         std::memcpy(&actual,e.params,4);
         if(actual==flag && to>=e.start && from<e.end)return true;
@@ -61,6 +72,7 @@ inline bool criticalFlagCrossed(const CharacterData& data,int anim,uint32_t flag
 struct CriticalTimeline {
     float time=0,previous=0,attacker_end=0,victim_end=0;
     bool hit=false;
+    bool second_hit=false;   // hit 1 of a two-hit critical submitted (only after hit 0)
     bool valid() const {return criticalFinite(attacker_end)&&criticalFinite(victim_end)&&attacker_end>0&&victim_end>0;}
     bool advance(float dt) {
         if(!valid() || !criticalFinite(dt) || dt<0 || dt>.1f)return false;
@@ -68,6 +80,9 @@ struct CriticalTimeline {
     }
     bool contactDue(const critical_source::Motion& source) const {
         return !hit && time>=source.hit_start && previous<source.hit_end;
+    }
+    bool secondContactDue(const critical_source::Motion& second) const {
+        return hit && !second_hit && time>=second.hit_start && previous<second.hit_end;
     }
     bool complete()const{return time>=std::max(attacker_end,victim_end);}
 };

@@ -114,6 +114,15 @@ bool CombatWorld::pairContact(int swing,int target,const Vec3& point) {
     return true;
 }
 
+bool CombatWorld::rearmPairContact(int swing,int target) {
+    if(!swingActive(swing) || !valid(target))return false;
+    auto& attacker=slots_[swingAttacker(swing)];
+    if(attacker.pair!=swing || slots_[target].pair!=swing)return false;
+    uint64_t* hit=attacker.hit[swingChannel(swing)];
+    hit[uint32_t(target)>>6]&=~(uint64_t(1)<<(uint32_t(target)&63));
+    return true;
+}
+
 bool CombatWorld::setBodyParts(int id, const BodyPart* parts, uint32_t count) {
     if (!valid(id)) return false;
     Slot& s = slots_[id];

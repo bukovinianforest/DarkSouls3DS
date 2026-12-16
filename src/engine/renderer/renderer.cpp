@@ -28,6 +28,8 @@ namespace ds {
 gxCmdQueue_s* g_citro3d_queue = nullptr;
 
 namespace {
+// Alpha-test reference for kBlendAlphaTest materials, world and characters alike.
+constexpr int kAlphaCutoff = 127;
 
 // The flush C3D_FrameEnd(0) performs before the GPU reads a frame: the whole linear heap.
 void flushLinearHeap() {
@@ -73,7 +75,7 @@ bool Renderer::setDiagnostics(const RenderDebugSettings& settings) {
 #endif
 }
 
-bool Renderer::init(bool rgb565, bool source_tone) {
+bool Renderer::init(bool rgb565, bool source_tone, const picascale::UpscaleConfig* upscale) {
     rgb565_ = rgb565;
     // The restored source Burg roster reached1386 draws/25 visible characters
     // and exhausted512 KiB in native GPUCMD_AddInternal. Reserve1 MiB for the
@@ -83,9 +85,18 @@ bool Renderer::init(bool rgb565, bool source_tone) {
     c3d_ready_ = true;
     fast_layout_ok_ = Citro3dFastDraw::verifyLayout();
     if(source_tone && !screen_dither_.init())return false;
+    tone_pass_ = screen_dither_.active();
+    // Before the display target: PicaScale may need the offscreen target without the source tone.
+    // A disabled configuration is kept too: the System menu turns it on with the configured scale.
+    ps_tel_ = picascale::Telemetry();
+    ps_pending_set_ = false;
+    if (upscale) { ps_cfg_ = *upscale; picascale::sanitize(&ps_cfg_); }
+    if (upscale && upscale->enabled()) setupPicaScale(*upscale);
     screen_image_.init();  // optional: pre-rendered cutscene frames only
+    // Without the tone pass the display keeps its depth buffer: native frames still draw on it directly
+    // and only PicaScale's scaled frames go through the offscreen target.
     target_ = C3D_RenderTargetCreate(240, 400, rgb565 ? GPU_RB_RGB565 : GPU_RB_RGBA8,
-                                   screen_dither_.active() ? C3D_DEPTHTYPE(-1) : C3D_DEPTHTYPE(GPU_RB_DEPTH24_STENCIL8));
+                                   tone_pass_ ? C3D_DEPTHTYPE(-1) : C3D_DEPTHTYPE(GPU_RB_DEPTH24_STENCIL8));
     if (!target_) return false;
     C3D_RenderTargetSetOutput(target_, GFX_TOP, GFX_LEFT, displayTransferFlags(rgb565));
 
@@ -126,6 +137,9 @@ bool Renderer::init(bool rgb565, bool source_tone) {
 
 void Renderer::shutdown() {
     unbindScene();
+    ps_pass_.shutdown();
+    ps_tel_.active = false;
+    tone_pass_ = false;
     screen_dither_.shutdown();
     screen_image_.shutdown();
     if (dvlb_) {
@@ -153,15 +167,7 @@ bool Renderer::bindScene(const SceneData* scene, const char* texture_dir, const 
     resource_trace_.clear();textures_.setTrace(&resource_trace_);
     scene_ = scene;
     settings_ = settings;
-    tuning_.setMap(scene->info->map_id);
-    const bool tuning_ready=renderlab::validAsset(tuning_.preset().asset);
-    if(tuning_ready){material_ids_=static_cast<uint64_t*>(malloc(sizeof(uint64_t)*scene->material_count));
-        material_states_=static_cast<renderlab::MaterialState*>(malloc(sizeof(renderlab::MaterialState)*scene->material_count));}
-    if(tuning_ready && scene->material_count && (!material_ids_||!material_states_))return false;
-    for(uint32_t i=0;material_ids_&&i<scene->material_count;++i){
-        material_ids_[i]=renderlab::materialKey("world",scene->materials[i],scene->textures,scene->texture_count);
-        material_states_[i]=renderlab::materialState(scene->materials[i],tuning_.material(material_ids_[i]));
-    }
+    fog_refresh_=true;  // the first frame rebuilds the fog LUTs and drops the bound copies
     deferred_capacity_ = scene->cell_count * 2 + 16;
     deferred_geometry_ = static_cast<void**>(malloc(sizeof(void*) * deferred_capacity_));
     if (!deferred_geometry_ || !textures_.init(scene, texture_dir)) return false;
@@ -172,8 +178,6 @@ bool Renderer::bindScene(const SceneData* scene, const char* texture_dir, const 
 void Renderer::unbindScene() {
     stereo_half_=0;settings_.stereo_eye=0;
     setWorldLighting(nullptr);
-    free(material_ids_);material_ids_=nullptr;free(material_states_);material_states_=nullptr;
-    tune_world_source_=tune_char_source_=tune_world_built_=tune_char_built_=nullptr;
     fog_world_=fog_chars_=nullptr;
     flushDeferred();
     free(deferred_geometry_);
@@ -196,12 +200,9 @@ bool Renderer::setWorldLighting(const LightingSystem* lighting) {
         FogOverride source;
         fogs[i].active=lighting->worldFogRecord(uint16_t(i),&source);
         if(!fogs[i].active)continue;
-        for(float& v:source.visibility)v=renderlab::fogVisibility(v,tuning_.active());
-        for(unsigned c=0;c<3;++c)source.color[c]=renderlab::fogColor(source.color[c],c,tuning_.active());
         float values[256];fogLutArray(source.visibility,values);FogLut_FromArray(&fogs[i].lut,values);
         FogOverride background;
         if(lighting->worldFogRecord(uint16_t(i),&background,settings_.background_far)) {
-            for(float& v:background.visibility)v=renderlab::fogVisibility(v,tuning_.active());
             fogLutArray(background.visibility,values);FogLut_FromArray(&fogs[i].background_lut,values);
         }
         fogs[i].color=uint32_t(source.color[0]*255)|(uint32_t(source.color[1]*255)<<8)|(uint32_t(source.color[2]*255)<<16);
@@ -216,14 +217,13 @@ void Renderer::setupFog() {
     if(settings_.distance_fog)curve=distanceFogCurve(curve);
     if(settings_.fog_wall)curve=fogWallCurve(curve,settings_.fog_far,settings_.fog_wall_clear);
     fogVisibilityLut(curve,settings_.znear,settings_.zfar,visibility,settings_.fog_depth);
-    for(float& value:visibility)value=renderlab::fogVisibility(value,tuning_.active());
     fogLutArray(visibility,data);
     FogLut_FromArray(&fog_lut_, data);
 }
 
 void Renderer::setViewRange(float zfar, float fog_far, float fog_wall_clear) {
     settings_.zfar=zfar;settings_.fog_far=fog_far;settings_.fog_wall_clear=fog_wall_clear;
-    refreshTuning(true); // the fallback LUT, the world fog records and the tuned copies
+    refreshFog();
 }
 
 void Renderer::setCharacterKeyLight(const float dir[3], const float color[3]) {
@@ -239,7 +239,6 @@ void Renderer::clearCharacterKeyLight() { setCharacterKeyLight(nullptr, nullptr)
 void Renderer::setFogOverride(const FogOverride* world, const FogOverride* characters) {
     fog_world_=world;
     fog_chars_=characters ? characters : world; // Source fog, as in Standard character rendering.
-    tune_world_source_=fog_world_;tune_char_source_=fog_chars_;
 }
 
 uint32_t Renderer::packFogColor(const float color[3]) {
@@ -253,62 +252,24 @@ uint32_t Renderer::packFogColor(const float color[3]) {
 
 uint32_t Renderer::fallbackFogColor()const{
     uint32_t c[3]{};
-    for(unsigned k=0;k<3;++k)c[k]=uint32_t(renderlab::fogColor(scene_?scene_->info->fog_color[k]:0,k,tuning_.active())*255);
+    for(unsigned k=0;k<3;++k)c[k]=uint32_t((scene_?scene_->info->fog_color[k]:0)*255);
     return c[0]|(c[1]<<8)|(c[2]<<16);
 }
 void Renderer::rebuildWorldFog(){
     for(uint32_t i=0;world_lighting_&&i<world_fog_count_;++i){
         FogOverride source;if(!world_lighting_->worldFogRecord(uint16_t(i),&source))continue;
-        for(float& v:source.visibility)v=renderlab::fogVisibility(v,tuning_.active());
-        for(unsigned c=0;c<3;++c)source.color[c]=renderlab::fogColor(source.color[c],c,tuning_.active());
         float data[256];fogLutArray(source.visibility,data);FogLut_FromArray(&world_fogs_[i].lut,data);
         FogOverride background;
         if(world_lighting_->worldFogRecord(uint16_t(i),&background,settings_.background_far)) {
-            for(float& v:background.visibility)v=renderlab::fogVisibility(v,tuning_.active());
             fogLutArray(background.visibility,data);FogLut_FromArray(&world_fogs_[i].background_lut,data);
         }
         world_fogs_[i].color=uint32_t(source.color[0]*255)|(uint32_t(source.color[1]*255)<<8)|(uint32_t(source.color[2]*255)<<16);
     }
 }
-void Renderer::refreshTuning(bool changed){
-    const auto& v=tuning_.active();
-    const bool fog_tuned=v.get(renderlab::Param::FogAmount)!=1||v.get(renderlab::Param::FogRed)!=0||
-        v.get(renderlab::Param::FogGreen)!=0||v.get(renderlab::Param::FogBlue)!=0;
-    if(changed&&scene_){
-        setupFog();rebuildWorldFog();
-        fog_world_built_=fog_chars_built_=nullptr;
-        for(uint32_t i=0;material_states_&&i<scene_->material_count;++i)material_states_[i]=renderlab::materialState(scene_->materials[i],tuning_.material(material_ids_[i]));
-        auto curve=engineFogCurve(settings_.fog_near,settings_.fog_far,scene_->info->fog_color);
-        if(settings_.distance_fog)curve=distanceFogCurve(curve);
-        if(settings_.fog_wall)curve=fogWallCurve(curve,settings_.fog_far,settings_.fog_wall_clear);
-        fogVisibilityLut(curve,settings_.znear,settings_.zfar,tuned_fallback_.visibility,settings_.fog_depth);
-        for(float& value:tuned_fallback_.visibility)value=renderlab::fogVisibility(value,v);
-        for(unsigned c=0;c<3;++c)tuned_fallback_.color[c]=renderlab::fogColor(curve.color[c],c,v);
-        ++tuned_fallback_.revision;
-    }
-    auto adapt=[&](const FogOverride* source,FogOverride& output,const FogOverride*& built,uint32_t& rev)->const FogOverride*{
-        if(!fog_tuned)return source;
-        if(!source)return scene_?&tuned_fallback_:nullptr;
-        if(changed||source!=built||source->revision!=rev){
-            const uint32_t next=output.revision+1;output=*source;output.revision=next;
-            for(float& value:output.visibility)value=renderlab::fogVisibility(value,v);
-            for(unsigned c=0;c<3;++c)output.color[c]=renderlab::fogColor(output.color[c],c,v);
-            built=source;rev=source->revision;
-        }
-        return &output;
-    };
-    fog_world_=adapt(tune_world_source_,tuned_world_,tune_world_built_,tune_world_rev_);
-    fog_chars_=adapt(tune_char_source_,tuned_chars_,tune_char_built_,tune_char_rev_);
-}
-void Renderer::bindRgbGain(float gain){
-    auto* env=C3D_GetTexEnv(4);C3D_TexEnvInit(env);
-    if(gain==1)return;
-    C3D_TexEnvSrc(env,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT,GPU_PREVIOUS);
-    C3D_TexEnvFunc(env,C3D_RGB,GPU_MODULATE);
-    const uint32_t factor=uint32_t(gain*.5f*255+.5f);
-    C3D_TexEnvColor(env,0xff000000u|factor*0x010101u);
-    C3D_TexEnvScale(env,C3D_RGB,GPU_TEVSCALE_2);
-    // Alpha remains the default GPU_PREVIOUS, independent of RGB adjustment.
+void Renderer::refreshFog(){
+    if(!scene_)return;
+    setupFog();rebuildWorldFog();
+    fog_world_built_=fog_chars_built_=nullptr;  // rebuild the bound LUTs at the next draw
 }
 
 void Renderer::bindFog(const FogOverride* o, C3D_FogLut* lut, uint32_t* built, const FogOverride** built_ptr,
@@ -363,16 +324,117 @@ float Renderer::beginFrame() {
     if (scene_) textures_.retryRefused();
     u64 t0 = svcGetSystemTick();
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    frame_cmd_base_ = gpuCmdBuf;
+    frame_cmd_words_ = gpuCmdBufSize;
     textures_.setFrameOpen(true);
     float wait = float(svcGetSystemTick() - t0) / float(SYSCLOCK_ARM11 / 1000);
     submit_draws_ = 0;
     submit_splits_ = 0;
     submit_early_ = false;  // C3D_FrameBegin stopped and cleared the GX queue
     flushDeferred();  // the previous frame's GPU work is complete here
-    refreshTuning(tuning_.beginFrame());
+    if(fog_refresh_){fog_refresh_=false;refreshFog();}
     gfxSet3D(stereo_half_>0);
+    if (ps_pending_set_) {  // the GPU has finished the previous frame: targets may change here
+        ps_pending_set_ = false;
+        applyPicaScale(ps_pending_);
+    }
+    choosePicaScale();
     beginEye(false);
     return wait;
+}
+
+void Renderer::setupPicaScale(const picascale::UpscaleConfig& config) {
+    using namespace picascale;
+    ps_cfg_ = config;
+    sanitize(&ps_cfg_);
+    // Counters survive a runtime change (setPicaScale); init starts from a fresh Telemetry.
+    ps_tel_.configured = true;
+    ps_tel_.mode = ps_cfg_.mode;
+    ps_tel_.resolution_mode = ps_cfg_.resolutionMode;
+    ps_tel_.init_error = "";
+    bool ok = true;
+    if (!screen_dither_.active()) {
+        // No tone pass: PicaScale owns the offscreen target (256x512 RGBA8 + D24S8 in VRAM).
+        ok = screen_dither_.init();
+        if (ok) ps_tel_.vram_bytes = ScreenDither::kVramBytes;
+        else { screen_dither_.shutdown(); ps_tel_.init_error = "offscreen target allocation failed"; }
+    }
+    if (ok && !ps_pass_.ready() && !ps_pass_.init()) {
+        ok = false;
+        ps_pass_.shutdown();
+        ps_tel_.init_error = "reconstruction pass initialisation failed";
+        if (!tone_pass_) { screen_dither_.shutdown(); ps_tel_.vram_bytes = 0; }
+    }
+    ps_tel_.active = ok;
+    if (!ok) ++ps_tel_.fallback_events;
+    drs_.configure(ps_cfg_.drs, ps_cfg_.minScale, ps_cfg_.maxScale, ps_cfg_.maxScale);
+    ps_frames_ = ps_cycle_index_ = 0;
+}
+
+void Renderer::applyPicaScale(const picascale::UpscaleConfig& requested) {
+    using namespace picascale;
+    UpscaleConfig c = requested;
+    sanitize(&c);
+    if (!c.enabled()) {
+        // Off: native frames draw as before. Without the tone pass nothing else uses the offscreen
+        // target, so its VRAM goes back to the texture cache (the GPU finished the last frame).
+        ps_cfg_ = c;
+        ps_tel_.active = false;
+        ps_tel_.mode = c.mode;
+        ps_tel_.resolution_mode = c.resolutionMode;
+        if (!tone_pass_ && screen_dither_.active()) { screen_dither_.shutdown(); ps_tel_.vram_bytes = 0; }
+        return;
+    }
+    if (!screen_dither_.active() && vramSpaceFree() < ScreenDither::kVramBytes) {
+        // Allocating anyway would push streamed textures out of VRAM into the linear heap.
+        ps_cfg_ = c;
+        ps_tel_.configured = true;
+        ps_tel_.active = false;
+        ps_tel_.mode = c.mode;
+        ps_tel_.resolution_mode = c.resolutionMode;
+        ps_tel_.init_error = "not enough free VRAM for the offscreen target";
+        ++ps_tel_.fallback_events;
+        return;
+    }
+    setupPicaScale(c);  // allocates what is missing, reconfigures the controller (starts at maxScale)
+}
+
+void Renderer::choosePicaScale() {
+    using namespace picascale;
+    frame_vp_ = Viewport();
+    float s = 1.0f;
+    // Only map frames: menus and the title screen draw no streamed world worth scaling.
+    if (ps_tel_.active && scene_) {
+        if (ps_cfg_.cycleFrames) {
+            const uint32_t index = (ps_frames_ / ps_cfg_.cycleFrames) % kProfileCount;
+            if (index != ps_cycle_index_) { ps_cycle_index_ = index; ++ps_tel_.scale_changes; ps_tel_.last_reason = SwitchReason::Cycle; }
+            s = kProfiles[index].scale;
+        } else if (ps_cfg_.resolutionMode == ResolutionMode::Fixed) {
+            s = ps_cfg_.renderScale;
+            ps_tel_.last_reason = SwitchReason::Fixed;
+        } else {
+            s = drs_.scale();
+        }
+        ++ps_frames_;
+        frame_vp_ = viewportForScale(s);
+        if (frame_vp_.native()) s = 1.0f;
+    }
+    if (frame_vp_.native()) ++ps_tel_.native_frames;
+    ps_tel_.scale = s;
+    ps_tel_.viewport = frame_vp_;
+}
+
+void Renderer::observePicaScale(const picascale::FrameTiming& t) {
+    using namespace picascale;
+    if (!ps_tel_.active) return;
+    if (ps_cfg_.resolutionMode == ResolutionMode::Dynamic && !ps_cfg_.cycleFrames) {
+        drs_.observe(t);
+        ps_tel_.scale_changes = drs_.changes();
+        ps_tel_.last_reason = drs_.lastReason();
+        ps_tel_.bottleneck = drs_.bottleneck();
+    } else if (t.representative && t.gpu_ms > 0) {
+        ps_tel_.bottleneck = t.gpu_ms >= t.cpu_ms ? Bottleneck::Gpu : Bottleneck::Cpu;
+    }
 }
 
 void Renderer::beginEye(bool right) {
@@ -388,8 +450,10 @@ void Renderer::beginEye(bool right) {
         const u32 f = fog_world_ ? packFogColor(fog_world_->color) : fallbackFogColor();
         clear = ((f & 0xFF) << 24) | (((f >> 8) & 0xFF) << 16) | (((f >> 16) & 0xFF) << 8) | 0xFF;
     }
-    if(screen_dither_.active()) {
-        screen_dither_.begin(clear);
+    eye_scaled_ = ps_tel_.active && !frame_vp_.native();
+    if(screen_dither_.active() && (tone_pass_ || eye_scaled_)) {
+        if (eye_scaled_) screen_dither_.begin(clear, frame_vp_.w, frame_vp_.h);
+        else screen_dither_.begin(clear);
         return;
     }
     if (rgb565_) {  // the fill value is written raw: pack to the 16-bit buffer format
@@ -404,11 +468,29 @@ void Renderer::beginEye(bool right) {
 float Renderer::beginRightEye() {
     finishWorld();
     // Queue a left transfer explicitly, then suppress automatic transfer/swap.
-    // The right submission swaps the completed pair together. No extra target,
-    // command-buffer capacity or per-frame allocation is needed.
+    // The right submission swaps the completed pair together. No extra target
+    // or per-frame allocation is needed.
     // Early-submit mode may already be consuming the queue. Flush the HUD and
     // effects before appending their final commands and the left-eye transfer.
     flushLinearHeap();
+    const uint32_t left_words=uint32_t(gpuCmdBuf-frame_cmd_base_)+gpuCmdBufOffset;
+    const bool fits=frame_cmd_base_ && stereoRightEyeFits(left_words,gpuCmdBufSize-gpuCmdBufOffset);
+    if(stereo_overlap_ && g_citro3d_queue && fits) {
+        // One GX queue, run in order: the left list (it flushes its own split words), the left
+        // transfer, then the right eye's clear. The right eye's commands follow the left eye's in
+        // the command buffer and reach the queue at its later splits and C3D_FrameEnd, which
+        // swaps the pair (endFrame's early-submit path). The GPU draws the left eye meanwhile.
+        C3D_FrameSplit(GX_CMDLIST_FLUSH);
+        C3D_FrameBufTransfer(&target_->frameBuf,GFX_TOP,GFX_LEFT,target_->transferFlags);
+        target_->used=false;
+        if(!submit_early_){gxCmdQueueRun(g_citro3d_queue);submit_early_=true;}
+        submit_draws_=0;  // submit_splits_ keeps counting this frame's queue entries
+        ++stereo_stats_.overlapped;
+        beginEye(true);
+        return 0.0f;
+    }
+    if(stereo_overlap_ && g_citro3d_queue && !fits)++stereo_stats_.full;
+    ++stereo_stats_.waited;
     C3D_FrameSplit(GX_CMDLIST_FLUSH);
     C3D_FrameBufTransfer(&target_->frameBuf,GFX_TOP,GFX_LEFT,target_->transferFlags);
     target_->used=false;
@@ -422,16 +504,48 @@ float Renderer::beginRightEye() {
     return wait;
 }
 
+float Renderer::cmdBufUsage() const {
+    if(!frame_cmd_base_ || !frame_cmd_words_)return C3D_GetCmdBufUsage();
+    return float(uint32_t(gpuCmdBuf-frame_cmd_base_)+gpuCmdBufOffset)/float(frame_cmd_words_);
+}
+
 void Renderer::finishWorld(RenderStats* stats) {
     // UI/dither/fades use screen-space Z, never the world's W-buffer mapping.
     C3D_DepthMap(true,-1.0f,0.0f);
-    if(screen_dither_.present(target_,screen_image_drawn_ ? nullptr : &tone_) && stats) {
+    // A running GX queue starts the present's split list at once, ahead of C3D_FrameEnd(0)'s
+    // flush: flush what the CPU wrote since the last flush (e.g. linear texels tex3ds imported
+    // in this frame), and let the list flush its own words.
+    const bool running=submit_early_ && screen_dither_.pending();
+    if(running)flushLinearHeap();
+    const uint8_t split=running ? GX_CMDLIST_FLUSH : 0;
+    if (eye_scaled_ && !screen_image_drawn_) {
+        // PicaScale: the low-resolution world is reconstructed on the display target before the HUD.
+        if (screen_dither_.beginResolve(target_, split)) {
+            const u64 t0 = svcGetSystemTick();
+            bool fell_back = false;
+            const unsigned stages = ps_pass_.draw(screen_dither_.color(), frame_vp_, ps_cfg_.mode, ps_cfg_.sharpness,
+                                                  ps_cfg_.sharpenAxis, tone_pass_ ? &tone_ : nullptr, &fell_back);
+            const float ms = float(svcGetSystemTick() - t0) / float(SYSCLOCK_ARM11 / 1000);
+            ps_tel_.last_present_cpu_ms = ms;
+            ps_tel_.present_cpu_ms_sum += ms;
+            ps_tel_.tev_stages = stages;
+            if (fell_back) ++ps_tel_.sharpen_tone_fallbacks;
+            if (stages) ++ps_tel_.presents;
+            if (stages && stats) {
+                ++stats->draw_calls;stats->triangles+=picascale::ReconstructionPass::kTriangles;
+                stats->vertices+=picascale::ReconstructionPass::kVertices;stats->texture_binds+=3;
+            }
+        }
+    } else if(screen_dither_.present(target_,screen_image_drawn_ ? nullptr : (tone_pass_ ? &tone_ : nullptr),split) && stats) {
         ++stats->draw_calls;stats->triangles+=2;stats->vertices+=4;stats->texture_binds+=3;
     }
     screen_image_drawn_=false;
 }
 bool Renderer::drawScreenImage(const C3D_Tex& image) {
     C3D_DepthMap(true,-1.0f,0.0f);
+    // Pre-rendered frames are native: a scaled eye draws them over the whole offscreen area and is
+    // then presented 1:1 (finishWorld), not reconstructed.
+    if (eye_scaled_) C3D_SetViewport(0, 0, 240, 400);
     if(!screen_image_.draw(image))return false;
     screen_image_drawn_=true;
     return true;
@@ -663,8 +777,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
     int cur_pass = -1, cur_env = -1, cur_blend = -1, cur_cull = -1, cur_vf = -1, cur_unlit = -1;
     int cur_vertex_opacity = -1;
     float cur_unlit_gain = -1;
-    float cur_rgb_gain=-1;
-    int cur_cutoff=-2;
     uint32_t cur_chunk = 0xFFFFFFFF;
     uint32_t cur_light_part=0xFFFFFFFF;
     int cur_world_mode=-1;
@@ -674,7 +786,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
     bool light_uploaded=false;
     const int light_locations[5]={loc_sh_[0],loc_sh_[1],loc_sh_[2],loc_world_key_dir_,loc_world_key_color_};
     C3D_Tex* cur_tex[3] = {nullptr, nullptr, nullptr};
-    bool cur_nearest[3] = {};
     const uint8_t* cur_vbuf = nullptr;
     float cur_uv[3] = {-1, -1, -1};
     const bool split_submit = submit_split_draws_ && pass != SceneDrawPass::Transparent;
@@ -689,7 +800,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
         if(!validSceneDraw(s,item)){++st.invalid_draws;continue;}
         const dsf::Batch& b = s.batches[item.batch];
         const dsf::Material& m = s.materials[b.material];
-        const auto tune=material_states_?material_states_[b.material]:renderlab::untunedMaterialState(m);
+        const bool two_sided=m.cull!=0;
         if((pass==SceneDrawPass::Opaque && m.pass==dsf::kPassTransparent) ||
            (pass==SceneDrawPass::Transparent && m.pass!=dsf::kPassTransparent))continue;
         const dsf::Chunk& ch = s.chunks[item.chunk];
@@ -763,7 +874,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             through_citro3d = true;
         }
         int env = envSetupFor(m.type);
-        if(!tune.lightmaps&&(env==kEnvLightmap||env==kEnvBlend2))env=kEnvDiffuse;
 #if DS_RENDER_DIAGNOSTICS
         if(debug_.no_lightmap && (env==kEnvLightmap || env==kEnvBlend2))env=kEnvDiffuse;
         if(debug_.mode==RenderDebugMode::Unlit)env=kEnvDiffuse;
@@ -803,11 +913,9 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             ++st.state_changes;
             through_citro3d = true;
         }
-        if(cur_rgb_gain!=tune.gain){bindRgbGain(tune.gain);cur_rgb_gain=tune.gain;++st.state_changes;through_citro3d=true;}
-        if (m.blend != cur_blend || cur_cutoff!=tune.cutoff) {
+        if (m.blend != cur_blend) {
             cur_blend = m.blend;
-            cur_cutoff=tune.cutoff;
-            C3D_AlphaTest(m.blend == dsf::kBlendAlphaTest, GPU_GREATER, tune.cutoff);
+            C3D_AlphaTest(m.blend == dsf::kBlendAlphaTest, GPU_GREATER, kAlphaCutoff);
             if (m.blend == dsf::kBlendAlpha)
                 C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA,
                                GPU_ONE_MINUS_SRC_ALPHA);
@@ -818,9 +926,9 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             st.state_changes++;
             through_citro3d = true;
         }
-        if (int(tune.two_sided) != cur_cull) {
-            cur_cull = int(tune.two_sided);
-            C3D_CullFace((tune.two_sided
+        if (int(two_sided) != cur_cull) {
+            cur_cull = int(two_sided);
+            C3D_CullFace((two_sided
 #if DS_RENDER_DIAGNOSTICS
                          || debug_.no_cull
 #endif
@@ -867,16 +975,14 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             cur_world_mode=int(source_world);
             lighting::CharacterLight light;
             const bool use_source=source_world && world_lighting_->worldLight(world_zone,source_sh,&light);
-            const float gain=tuning_.active().get(renderlab::Param::WorldLight);
-            const float key_gain=tuning_.active().get(renderlab::Param::KeyLight);
             float next[5][4];
             for (int c = 0; c < 3; c++) {
                 const float* source=use_source?light.sh[c]:source_sh[c];
-                for(int k=0;k<4;++k)next[c][k]=unlit ? (k==3 ? 0.5f : 0.0f) : (gain==1 ? source[k] : source[k]*gain);
+                for(int k=0;k<4;++k)next[c][k]=unlit ? (k==3 ? 0.5f : 0.0f) : source[k];
             }
             for(int k=0;k<3;++k){
                 next[3][k]=use_source?light.key_dir[k]:0;
-                next[4][k]=use_source?light.key_color[k]*key_gain:0;
+                next[4][k]=use_source?light.key_color[k]:0;
             }
             next[3][3]=next[4][3]=0;
             // Most parts share their light. Each dirty uniform also sends citro3d through its
@@ -895,10 +1001,8 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             bool used = m.tex[u] != dsf::kNoTexture && (u == 0 || env == kEnvLightmap || env == kEnvBlend2) &&
                         (u != 2 || env == kEnvBlend2);
             C3D_Tex* t = used ? textures_.get(m.tex[u]) : textures_.dummy();
-            const bool nearest=used && !tune.inherit_filter && tune.nearest;
-            if (t != cur_tex[u] || nearest!=cur_nearest[u]) {
-                C3D_TexSetFilter(t,nearest ? GPU_NEAREST : GPU_LINEAR,nearest ? GPU_NEAREST : GPU_LINEAR);
-                cur_nearest[u]=nearest;
+            if (t != cur_tex[u]) {
+                C3D_TexSetFilter(t,GPU_LINEAR,GPU_LINEAR);
                 bind[u] = t;
                 cur_tex[u] = t;
                 st.texture_binds++;
@@ -1024,21 +1128,22 @@ void Renderer::geometryWritten(void* p, uint32_t size) { GSPGPU_FlushDataCache(p
 // ------------------------------------------------------------------------------------------------
 // Characters
 
-bool Renderer::beginCharacterUpload(const CharacterData& c, CharacterGpu* out) {
+bool Renderer::beginCharacterUpload(const CharacterData& c, CharacterGpu* out, bool adopt) {
     *out = CharacterGpu();
-    if(!c.vdat || !c.vdat_size)return false; // CPU upload data may already have been released
+    if(!c.vdat || !c.vdat_size){  // CPU upload data may already have been released
+        if(adopt)freeCharacterVertices(const_cast<uint8_t*>(c.vdat));
+        return false;
+    }
     out->data = &c;
-    out->vdat = static_cast<uint8_t*>(linearMemAlign(c.vdat_size, 16));
+    // Adopted: c.vdat is linear memory from allocCharacterVertices, kept as this upload's (no copy).
+    out->vdat = adopt ? const_cast<uint8_t*>(c.vdat) : static_cast<uint8_t*>(linearMemAlign(c.vdat_size, 16));
     out->textures = static_cast<C3D_Tex*>(calloc(c.texture_count ? c.texture_count : 1, sizeof(C3D_Tex)));
     out->tex_ok = static_cast<uint8_t*>(calloc(c.texture_count ? c.texture_count : 1, 1));
-    const bool tuning_ready=renderlab::validAsset(tuning_.preset().asset);
-    if(tuning_ready)out->material_ids=static_cast<uint64_t*>(malloc(sizeof(uint64_t)*(c.material_count?c.material_count:1)));
-    if (!out->vdat || !out->textures || !out->tex_ok || (tuning_ready&&!out->material_ids)) {
+    if (!out->vdat || !out->textures || !out->tex_ok) {
         freeCharacter(out);
         return false;
     }
-    for(uint32_t i=0;out->material_ids&&i<c.material_count;++i)out->material_ids[i]=renderlab::materialKey(c.info->model,c.materials[i],c.textures,c.texture_count);
-    memcpy(out->vdat, c.vdat, c.vdat_size);
+    if (!adopt) memcpy(out->vdat, c.vdat, c.vdat_size);
     GSPGPU_FlushDataCache(out->vdat, c.vdat_size);
     out->gpu_bytes = c.vdat_size;
     return true;
@@ -1065,9 +1170,29 @@ bool Renderer::importCharacterTexture(const CharacterData& c, uint32_t i, FILE* 
     return true;
 }
 
+uint8_t* Renderer::allocCharacterVertices(uint32_t bytes) {
+    return bytes ? static_cast<uint8_t*>(linearMemAlign(bytes, 16)) : nullptr;
+}
+
+void Renderer::freeCharacterVertices(uint8_t* vertices) {
+    if (vertices) linearFree(vertices);
+}
+
+bool Renderer::loadCharacterAdopting(const CharacterData& c, const char* dir, CharacterGpu* out) {
+    if (!beginCharacterUpload(c, out, true)) return false;
+    loadCharacterTextures(c, dir, out, nullptr, nullptr);
+    return true;
+}
+
 bool Renderer::loadCharacter(const CharacterData& c, const char* dir, CharacterGpu* out,
                              const CharacterGpu* texture_donor, const char* donor_dir) {
-    if (!beginCharacterUpload(c, out)) return false;
+    if (!beginCharacterUpload(c, out, false)) return false;
+    loadCharacterTextures(c, dir, out, texture_donor, donor_dir);
+    return true;
+}
+
+void Renderer::loadCharacterTextures(const CharacterData& c, const char* dir, CharacterGpu* out,
+                                     const CharacterGpu* texture_donor, const char* donor_dir) {
     for (uint32_t i = 0; i < c.texture_count; i++) {
         char path[256];
         snprintf(path, sizeof(path), "%s/%s.t3x", dir, c.textures[i].file);
@@ -1090,7 +1215,6 @@ bool Renderer::loadCharacter(const CharacterData& c, const char* dir, CharacterG
         importCharacterTexture(c, i, f, nullptr, 0, out);
         fclose(f);
     }
-    return true;
 }
 
 bool Renderer::loadCharacter(const CharacterData& c, const uint8_t* const* texture_data, const uint32_t* texture_bytes,
@@ -1099,7 +1223,7 @@ bool Renderer::loadCharacter(const CharacterData& c, const uint8_t* const* textu
         *out = CharacterGpu();
         return false;
     }
-    if (!beginCharacterUpload(c, out)) return false;
+    if (!beginCharacterUpload(c, out, false)) return false;
     for (uint32_t i = 0; i < c.texture_count; i++)
         if (texture_data[i] && texture_bytes[i]) importCharacterTexture(c, i, nullptr, texture_data[i], texture_bytes[i], out);
     return true;
@@ -1112,7 +1236,6 @@ void Renderer::freeCharacter(CharacterGpu* g) {
     }
     free(g->textures);
     free(g->tex_ok);
-    free(g->material_ids);
     if (g->vdat) linearFree(g->vdat);
     *g = CharacterGpu();
 }
@@ -1210,27 +1333,21 @@ void Renderer::drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat
         if (!characterPartVisible(part, disp_mask)) continue;
         if (int(b.material) != cur_mat) {
             const dsf::Material& m = c.materials[b.material];
-            const auto values=tuning_.material(g.material_ids?g.material_ids[b.material]:0);
-            const auto tune=renderlab::materialState(m,values);
-            bindRgbGain(tune.gain);
             // Reuse the existing SH/key uniforms: apply the source material factor before the
             // VSH clamps irradiance. No new texture, vertex attribute, shader instruction or draw.
             // Legacy DSA materials carry 1.0. Upload only when the scalar changes.
             if(m.lightmap_scale!=cur_gain) {
                 cur_gain=m.lightmap_scale;
                 auto light=characterMaterialLight(model_sh,key ? key_color_ : nullptr,cur_gain);
-                const float sh_gain=tuning_.active().get(renderlab::Param::CharacterLight),key_gain=tuning_.active().get(renderlab::Param::KeyLight);
-                if(sh_gain!=1)for(auto& channel:light.sh)for(float& value:channel)value*=sh_gain;
-                if(key_gain!=1)for(float& value:light.key)value*=key_gain;
                 for(int k=0;k<3;++k)C3D_FVUnifSet(GPU_VERTEX_SHADER,sk_sh_[k],
                     light.sh[k][0],light.sh[k][1],light.sh[k][2],light.sh[k][3]);
                 if(sk_key_>=0)C3D_FVUnifSet(GPU_VERTEX_SHADER,sk_key_,light.key[0],light.key[1],light.key[2],0);
             }
             auto* tex=g.tex_ok[m.tex[0]] ? &g.textures[m.tex[0]] : textures_.dummy();
-            C3D_TexSetFilter(tex,tune.nearest?GPU_NEAREST:GPU_LINEAR,tune.nearest?GPU_NEAREST:GPU_LINEAR);
+            C3D_TexSetFilter(tex,GPU_LINEAR,GPU_LINEAR);
             C3D_TexBind(0,tex);
-            C3D_AlphaTest(m.blend == dsf::kBlendAlphaTest, GPU_GREATER, tune.cutoff);
-            C3D_CullFace(tune.two_sided ? GPU_CULL_NONE : GPU_CULL_BACK_CCW);
+            C3D_AlphaTest(m.blend == dsf::kBlendAlphaTest, GPU_GREATER, kAlphaCutoff);
+            C3D_CullFace(m.cull != 0 ? GPU_CULL_NONE : GPU_CULL_BACK_CCW);
             cur_mat = int(b.material);
         }
         C3D_FVec* rows = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, sk_bones_, int(b.palette_count) * 3);

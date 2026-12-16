@@ -272,7 +272,10 @@ add_executable(runtime_input_tests test_runtime_input.cpp runtime_input_platform
     ../../src/gameplay/core/world_collision.cpp ../../src/engine/assets/scene_file.cpp
     ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp
     ../../src/engine/nav/navmesh.cpp ../../src/engine/anim/character.cpp
-    ../../src/engine/anim/animation.cpp ../../src/engine/anim/pose.cpp)
+    ../../src/engine/anim/animation.cpp ../../src/engine/anim/pose.cpp
+    ../../src/engine/anim/composite_character.cpp ../../src/runtime/weapon_pack_residency.cpp
+    # the System page's graphics options map onto PicaScale profiles and names
+    ../../src/engine/renderer/picascale/picascale_config.cpp)
 target_include_directories(runtime_input_tests PRIVATE fake_3ds ../../src)
 target_compile_definitions(runtime_input_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
 target_compile_options(runtime_input_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
@@ -283,12 +286,9 @@ find_package(Threads REQUIRED)
 target_link_libraries(runtime_input_tests PRIVATE Threads::Threads)
 
 target_sources(runtime_input_tests PRIVATE
-    renderlab_disabled.cpp
     ../../src/app/input_devices.cpp
     ../../src/gameplay/camera/adjacent_camera_collision.cpp
     ../../src/runtime/runtime_view.cpp
-    ../../src/engine/renderer/render_settings.cpp
-    ../../src/engine/renderer/render_preset.cpp
     ../../src/engine/audio/audio_system.cpp
     ../../src/engine/audio/ambience_system.cpp
     ../../src/engine/scene/scene.cpp
@@ -375,7 +375,7 @@ file(GLOB_RECURSE BURG_GAMEPLAY_SOURCES CONFIGURE_DEPENDS ../../src/gameplay/*.c
 list(APPEND BURG_INTEGRATED_SOURCES ${BURG_GAMEPLAY_SOURCES})
 set(BURG_RUNTIME_CPU map_loading runtime_actor_startup runtime_player_startup runtime_view runtime_combat
     runtime_interactions runtime_player runtime_progression runtime_shutdown map_session map_manager
-    actor_lifecycle actor_residency actor_animation actor_combat player_critical actor_helpers hollow_integration asylum_integration
+    actor_lifecycle actor_residency actor_animation actor_combat player_critical actor_helpers hollow_integration asylum_integration weapon_pack_gpu
     runtime_diagnostics runtime_breakables maps/map_module_registry maps/asylum_module maps/burg_module maps/parish_gate maps/bell_gargoyles maps/parish_bell
     maps/firelink_module maps/firelink_lift maps/merchant_interaction)
 foreach(unit IN LISTS BURG_RUNTIME_CPU)
@@ -480,6 +480,14 @@ target_compile_options(drake_sword_runtime_tests PRIVATE -O1 -g -Wall -Wextra -f
     -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(drake_sword_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
 target_link_libraries(drake_sword_runtime_tests PRIVATE Threads::Threads ds_lua50)
+add_executable(weapon_pack_runtime_tests test_weapon_pack_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(weapon_pack_runtime_tests PRIVATE fake_3ds ../../src)
+target_compile_definitions(weapon_pack_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
+target_compile_options(weapon_pack_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(weapon_pack_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(weapon_pack_runtime_tests PRIVATE Threads::Threads ds_lua50)
 add_executable(homeward_runtime_tests test_homeward_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
 target_include_directories(homeward_runtime_tests PRIVATE fake_3ds ../../src)
 target_compile_definitions(homeward_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
@@ -523,6 +531,7 @@ target_link_libraries(player_critical_tests PRIVATE Threads::Threads ds_lua50)
 
 add_executable(gameapp_burg_tests test_burg_integrated.cpp runtime_burg_platform.cpp runtime_gameapp_platform.cpp
     ../../src/app/game_app.cpp ../../src/app/app_config.cpp ../../src/app/app_log.cpp
+    ../../src/engine/renderer/picascale/picascale_config.cpp
     ../../src/runtime/runtime_startup.cpp ../../src/runtime/runtime_lighting.cpp
     ../../src/runtime/runtime_cinematic.cpp ../../src/runtime/runtime_map_audio.cpp
     ../../src/runtime/runtime_session_setup.cpp ../../src/runtime/runtime_preload.cpp
@@ -738,3 +747,11 @@ target_include_directories(gargoyle_sound_bank_tests PRIVATE fake_3ds ../../src)
 target_compile_options(gargoyle_sound_bank_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(gargoyle_sound_bank_tests PRIVATE -fsanitize=address,undefined)
+# Weapon class pack residency (stage 1 weapon system): synthetic DSA packs in a temporary directory.
+add_executable(weapon_pack_residency_tests test_weapon_pack_residency.cpp
+    ../../src/runtime/weapon_pack_residency.cpp ../../src/engine/anim/composite_character.cpp
+    ../../src/engine/anim/character.cpp ../../src/engine/assets/scene_file.cpp)
+target_include_directories(weapon_pack_residency_tests PRIVATE fake_3ds ../../src)
+target_compile_options(weapon_pack_residency_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(weapon_pack_residency_tests PRIVATE -fsanitize=address,undefined -Wl,--wrap=malloc)

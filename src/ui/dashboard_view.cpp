@@ -21,9 +21,24 @@ void vital(UiDrawList& out, int y, const char* label, const Meter& m, uint32_t c
     out.textRight(312, y + 2, v.c_str(), kText);
 }
 
-void handRow(const UiModel& m, UiDrawList& out, int y, const char* label, EquipSlot slot) {
-    const EquipSlotState& s = m.equipment.slots[int(slot)];
-    out.text(8, y + 4, label, kTextDim);
+// A hand button (HitKind::SwapHand, index 0 right, 1 left): the active slot ("R1".."L2") and its item,
+// then, dimmed, the other slot of that hand, which a tap swaps in.
+void handRow(const UiModel& m, UiDrawList& out, int y, bool left) {
+    const unsigned active = (left ? m.equipment.active_left : m.equipment.active_right) ? 1 : 0;
+    const int first = left ? int(EquipSlot::LeftHand1) : int(EquipSlot::RightHand1);
+    const EquipSlotState& s = m.equipment.slots[first + int(active)];
+    const EquipSlotState& o = m.equipment.slots[first + 1 - int(active)];
+    out.hit(8, y, kBottomWidth - 16, 18, HitKind::SwapHand, left ? 1 : 0);
+    Line label;
+    label.add(left ? 'L' : 'R').num(active + 1);
+    out.text(8, y + 4, label.c_str(), kTextDim);
+    if (o.supported) {
+        Line other;
+        other.add(left ? 'L' : 'R').num(2 - active).add(' ');
+        if (o.item.valid()) other.item(m.catalog, o.item);
+        else other.add(o.label[0] ? o.label : "empty");
+        out.text(212, y + 4, other.c_str(), kTextDisabled, kBottomWidth - 8 - 212);
+    }
     if (!s.supported) {
         out.text(36, y + 4, "-", kTextDisabled);
         return;
@@ -35,7 +50,7 @@ void handRow(const UiModel& m, UiDrawList& out, int y, const char* label, EquipS
     } else {
         name.add(s.label[0] ? s.label : "empty");
     }
-    out.text(54, y + 4, name.c_str(), s.item.valid() || s.label[0] ? kText : kTextDisabled, 256);
+    out.text(54, y + 4, name.c_str(), s.item.valid() || s.label[0] ? kText : kTextDisabled, 150);
 }
 
 }  // namespace
@@ -48,8 +63,8 @@ void buildDashboard(const UiModel& m, UiDrawList& out) {
     vital(out, 26, "ST", s.stamina, kStamina);
     out.rect(8, 44, kBottomWidth - 16, 1, kBorder);
 
-    handRow(m, out, 50, "R", EquipSlot(int(EquipSlot::RightHand1)+m.equipment.active_right));
-    handRow(m, out, 70, "L", EquipSlot(int(EquipSlot::LeftHand1)+m.equipment.active_left));
+    handRow(m, out, 50, false);
+    handRow(m, out, 70, true);
     if(m.equipment.ranged) {
         Line ammo;ammo.item(m.catalog,m.equipment.ammo).add(" ").quantity(m.equipment.ammo_quantity).add(m.equipment.under_stats?"  Stats too low":"  two hands");
         out.text(8,88,ammo.c_str(),m.equipment.ammo_quantity?kText:kTextDisabled,304);

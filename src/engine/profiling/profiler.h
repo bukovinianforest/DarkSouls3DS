@@ -46,6 +46,13 @@ struct FrameSample {
     // piles, pieces of the piles still awake, time of the breakable update (sources, events, piles, cache).
     uint32_t brk_broken, debris_piles, debris_pieces_awake;
     float debris_ms;
+    // PicaScale, appended likewise: world render scale of the frame (1 = native), upscaler mode
+    // (picascale::UpscaleMode, 0 when inactive), resolution changes so far, CPU time issuing the
+    // reconstruction pass (not its GPU time), 1 when the frame was fed to dynamic resolution.
+    float render_scale;
+    uint32_t upscale_mode, scale_changes;
+    float upscale_cpu_ms;
+    uint32_t drs_sample;
 };
 
 class Profiler {

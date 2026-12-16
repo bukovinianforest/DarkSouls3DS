@@ -140,8 +140,12 @@ def test_converted_knight_attacks():
     c = F.read_container(data, F.CHAR_MAGIC, F.CHAR_VERSION)
     anims = c.section("ANIM", F.CHAR_ANIM)
     events = c.section("EVNT", F.TAE_EVENT)
-    light = next(a for a in anims if a[0] == 233000)
-    windows = [(round(e[1], 2), round(e[2], 2)) for e in events[light[7]:light[7] + light[8]] if e[0] == 1]
+    # Class clips live in the a23 pack next to c0000 (weapon-class packs, stage 1).
+    pack = F.read_container((path.parent / "wp_a23.dsa").read_bytes(), F.CHAR_MAGIC, F.CHAR_VERSION)
+    assert 233000 not in {a[0] for a in anims}
+    light = next(a for a in pack.section("ANIM", F.CHAR_ANIM) if a[0] == 233000)
+    pack_events = pack.section("EVNT", F.TAE_EVENT)
+    windows = [(round(e[1], 2), round(e[2], 2)) for e in pack_events[light[7]:light[7] + light[8]] if e[0] == 1]
     assert windows == [(0.53, 0.67)]          # from a23.tae, not the first TAE of the binder
     idle = next(a for a in anims if a[0] == 0)
     assert any(e[0] == 130 for e in events[idle[7]:idle[7] + idle[8]])   # a00 clips keep their own events

@@ -1,10 +1,15 @@
 """Drake Sword player resources on an accepted bundle.
 
-Adds the WP_A_0291 attachment (display bit 53, its HITV blade), c0000 dummy 1 (the TAE2
-bullet origin on R_Weapon) and clip a58_4300 to every in-map c0000 model, and the weapon
-icon (EquIcon_<iconId>, three sizes) to ui/ui_original.dsu in unused pixels of an existing
-page. Every other section and every non-player payload of the base stays byte-identical.
-The creator previews show only the starting loadout and are not touched.
+Adds the WP_A_0291 attachment (display bit 53, its HITV blade) and c0000 dummy 1 (the TAE2
+bullet origin on R_Weapon) to every in-map c0000 model, and the weapon icon (EquIcon_<iconId>,
+three sizes) to ui/ui_original.dsu in unused pixels of an existing page. Every other non-player
+payload of the base stays byte-identical. The creator previews show only the starting loadout
+and are not touched.
+
+Weapon-class packs (stage 1): the Drake Sword's clip a58_4300 is a class clip of the a23 pack
+(chars/c0000/wp_a23.dsa, weapon_packs), never a c0000 clip. merge() therefore adds no clip and
+drops every pack clip a fat base still holds (weapon_packs.strip_pack_clips); the other clips
+stay byte-identical.
 """
 from pathlib import Path
 import argparse
@@ -16,26 +21,52 @@ from .. import formats as F, player as P, textures as T
 from ..gameparam import scan_gameparam
 from ..profiles import PROFILES
 from ..validate import validate_character_bytes
-from .critical_resources import append_motions
 from .player_equipment_resources import replace_geometry
+from ..weapon_packs import strip_pack_clips
 from ..ui import ui_extract as UX
 from ..ui.ui_append import append_subset
 from ..ui import ui_convert as UC
 
-CLIP = 584300
+CLIP = 584300   # in the a23 pack, not in c0000
 DUMMY = 1
 PART = 'WP_A_0291'
 WEAPON = 211000
 
 
+def with_dummy(base_bytes, fresh_bytes, ident):
+    """base with the fresh conversion's DMY1 row `ident` appended (unchanged when already bound
+    identically)."""
+    base, fresh = F.read_character(base_bytes), F.read_character(fresh_bytes)
+    old = base.section('DMY1', F.CHAR_DUMMY) if 'DMY1' in base.sections else []
+    rows = [r for r in fresh.section('DMY1', F.CHAR_DUMMY)] if 'DMY1' in fresh.sections else []
+    rows = [r for r in rows if r[0] == ident]
+    if len(rows) != 1:
+        raise ValueError(f'Drake Sword dummy {ident} is not uniquely bound')
+    existing = [r for r in old if r[0] == ident]
+    if existing:
+        if existing != rows:
+            raise ValueError('Drake Sword assembly would change an existing dummy binding')
+        return base_bytes
+    dummies = old + rows
+    writer = F.ContainerWriter(F.CHAR_MAGIC, base.version)
+    for tag in base.sections:
+        writer.add_section(tag, *((b''.join(F.CHAR_DUMMY.pack(*r) for r in dummies), len(dummies)) if tag == 'DMY1'
+                                  else base.section(tag)))
+    if 'DMY1' not in base.sections:
+        writer.add_section('DMY1', b''.join(F.CHAR_DUMMY.pack(*r) for r in dummies), len(dummies))
+    return writer.build()
+
+
 def merge(base_bytes, fresh_bytes):
-    merged = append_motions(replace_geometry(base_bytes, fresh_bytes), fresh_bytes, extra_dummies=(DUMMY,))
+    merged = strip_pack_clips(with_dummy(replace_geometry(base_bytes, fresh_bytes), fresh_bytes, DUMMY))
     before, after = F.read_character(base_bytes), F.read_character(merged)
-    if [a[0] for a in after.section('ANIM', F.CHAR_ANIM)] != [a[0] for a in before.section('ANIM', F.CHAR_ANIM)] + [CLIP]:
-        raise ValueError('Drake Sword assembly must append exactly a58_4300')
-    if after.section('DMY1', F.CHAR_DUMMY)[:-1] != before.section('DMY1', F.CHAR_DUMMY):
+    kept = [a[0] for a in before.section('ANIM', F.CHAR_ANIM) if not P.is_pack_clip(a[0])]
+    if [a[0] for a in after.section('ANIM', F.CHAR_ANIM)] != kept:
+        raise ValueError('Drake Sword assembly must keep exactly the base clips outside the class packs')
+    old_dummies = before.section('DMY1', F.CHAR_DUMMY) if 'DMY1' in before.sections else []
+    if after.section('DMY1', F.CHAR_DUMMY)[:len(old_dummies)] != old_dummies:
         raise ValueError('Drake Sword assembly changed an existing dummy binding')
-    # INFO.radius bounds every converted pose; the fresh conversion saw only a58_4300.
+    # INFO.radius bounds every converted pose; the fresh conversion saw none.
     info = list(after.section('INFO', F.CHAR_INFO)[0])
     base_radius = before.section('INFO', F.CHAR_INFO)[0][15]
     if info[15] < base_radius:
@@ -71,7 +102,8 @@ def assemble(game, base, out, tex3ds):
     for hair in (0, 1):
         dest = out / f'conversion-{hair}'
         dest.mkdir()
-        result = P.convert_player(game, tables, P.DEFAULT_PLAYER, dest, tex, PROFILES['low'], anim_ids=(CLIP,), hair=hair)
+        # Geometry and dummy 1 only: the clip is converted into the a23 pack (weapon_packs).
+        result = P.convert_player(game, tables, P.DEFAULT_PLAYER, dest, tex, PROFILES['low'], anim_ids=(), hair=hair)
         (dest / 'stats.json').write_text(json.dumps(result.stats, indent=2, default=str))
         if result.stats['missing_animations'] or PART not in {r['part'] for r in result.stats['weapons']}:
             raise ValueError(f'Drake Sword conversion incomplete: {result.stats["missing_animations"]}')

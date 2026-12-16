@@ -194,6 +194,7 @@ void DualScreenUI::setPlayerStatus(const PlayerStatusSnapshot& in) {
     s.action = s.activity==PlayerActivity::Acting && in.action<=PlayerAction::BonfireExit ? in.action : PlayerAction::None;
     s.guarding = in.guarding;
     s.locked_on = in.locked_on;
+    s.cutscene = in.cutscene;
     copyText(s.context_hint, sizeof(s.context_hint), in.context_hint);
     copyText(s.location, sizeof(s.location), in.location);
     copyText(s.character_name,sizeof(s.character_name),in.character_name);
@@ -204,7 +205,7 @@ void DualScreenUI::setPlayerStatus(const PlayerStatusSnapshot& in) {
                       sameMeter(s.poison_buildup,o.poison_buildup) && s.poisoned==o.poisoned &&
                       s.form_supported==o.form_supported && s.human==o.human &&
                       s.activity == o.activity && s.action == o.action && s.guarding == o.guarding &&
-                      s.locked_on == o.locked_on && sameText(s.context_hint, o.context_hint, sizeof(s.context_hint)) &&
+                      s.locked_on == o.locked_on && s.cutscene == o.cutscene && sameText(s.context_hint, o.context_hint, sizeof(s.context_hint)) &&
                       sameText(s.location, o.location, sizeof(s.location));
     if (same) return;
     const bool souls_changed = !sameMeter(s.souls, o.souls) || !sameMeter(s.humanity,o.humanity) ||
@@ -372,6 +373,39 @@ void DualScreenUI::setDialogue(const DialogueSnapshot& in) {
     lowerChanged();
 }
 
+void DualScreenUI::setGraphics(const GraphicsSnapshot& in) {
+    if (!initialized()) return;
+    GraphicsSnapshot g = in;
+    if (g.upscaler >= kUpscalerCount) g.upscaler = kUpscalerOff;
+    if (g.resolution >= kResolutionCount) g.resolution = kResolution80;
+    if (g == model_.graphics) return;
+    model_.graphics = g;
+    if (!g.supported) model_.system_cursor = kSystemQuit;
+    if (model_.screen == UiScreen::System) lowerChanged();
+}
+
+void DualScreenUI::moveSystemCursor(int delta) {
+    const int first = firstSystemRow(model_.graphics.supported);
+    int row = int(model_.system_cursor) + delta;
+    row = row < first ? first : (row >= kSystemRowCount ? kSystemRowCount - 1 : row);
+    if (row == model_.system_cursor) return;
+    model_.system_cursor = uint8_t(row);
+    lowerChanged();
+}
+
+// Left/right (or A) on a graphics row: ask the runtime for the neighbouring value. The UI does not
+// change model_.graphics itself; the next setGraphics shows what the renderer accepted.
+void DualScreenUI::changeOption(int delta) {
+    const GraphicsSnapshot& g = model_.graphics;
+    if (!g.supported || !delta) return;
+    if (model_.system_cursor == kSystemUpscaler) {
+        emit(UIActionType::SetUpscaler, ItemRef(), uint8_t((g.upscaler + delta + kUpscalerCount) % kUpscalerCount));
+    } else if (model_.system_cursor == kSystemResolution && g.upscaler != kUpscalerOff) {
+        emit(UIActionType::SetResolution, ItemRef(),
+             uint8_t((g.resolution + delta + kResolutionCount) % kResolutionCount));
+    }
+}
+
 void DualScreenUI::setLevelUp(const LevelUpSnapshot& snapshot) {
     if(!initialized())return;
     if(!model_.leveling.active && snapshot.active) {
@@ -480,6 +514,7 @@ void DualScreenUI::openMenu(UiScreen tab) {
     if (model_.screen == tab && model_.popup == PopupKind::None) return;
     model_.popup = PopupKind::None;
     model_.quit_confirm=model_.quit_yes=false;
+    if (tab == UiScreen::System) model_.system_cursor = firstSystemRow(model_.graphics.supported);
     model_.screen = tab;
     lowerChanged();
 }
@@ -694,6 +729,7 @@ void DualScreenUI::pressConfirm() {
     UiModel& m = model_;
     if(m.quit_requested)return;
     if(m.screen==UiScreen::System) {
+        if(!m.quit_confirm && m.system_cursor!=kSystemQuit){changeOption(1);return;}
         if(!m.quit_confirm){m.quit_confirm=true;m.quit_yes=false;}
         else if(!m.quit_yes)m.quit_confirm=false;
         else if(action_count_<kActionQueue){emit(UIActionType::QuitGame,ItemRef(),0);m.quit_requested=true;}
@@ -731,13 +767,23 @@ void DualScreenUI::touchLower(int x, int y) {
         if (hit->kind == HitKind::DialogueAction)
             emit(m.dialogue.choice_count ? UIActionType::DialogueChoice : UIActionType::DialogueAdvance,
                  ItemRef(), uint8_t(index));
+        else if (hit->kind == HitKind::SwapHand) ++stats_.touches_ignored;  // drawn under the panel
         return;
     }
     switch (hit->kind) {
         case HitKind::OpenMenu:
         case HitKind::Tab: openMenu(UiScreen(1 + index % kMenuTabCount)); break;
         case HitKind::CloseMenu: if(m.quit_confirm)pressBack();else closeMenu();break;
-        case HitKind::QuitGame: if(m.screen==UiScreen::System)pressConfirm();break;
+        case HitKind::QuitGame:
+            if(m.screen==UiScreen::System){if(m.system_cursor!=kSystemQuit){m.system_cursor=kSystemQuit;lowerChanged();}pressConfirm();}
+            break;
+        case HitKind::SystemRow:
+        case HitKind::OptionPrev:
+        case HitKind::OptionNext:
+            if(m.screen!=UiScreen::System || index>=kSystemQuit || !m.graphics.supported)break;
+            if(m.system_cursor!=index){m.system_cursor=uint8_t(index);lowerChanged();}
+            if(hit->kind!=HitKind::SystemRow)changeOption(hit->kind==HitKind::OptionNext?1:-1);
+            break;
         case HitKind::QuitChoice:
             if(m.quit_confirm){m.quit_yes=index==1;pressConfirm();}
             break;
@@ -775,6 +821,26 @@ void DualScreenUI::touchLower(int x, int y) {
             if (index < m.equipment.quick_capacity && m.equipment.quick_supported && m.equipment.quick[index].valid())
                 emit(UIActionType::SelectItem, m.equipment.quick[index], uint8_t(index));
             break;
+        case HitKind::SwapHand: {
+            // The hand's other slot (RH1<->RH2, LH1<->LH2). Refused, as the equipment picker's Activate
+            // and changePlayerEquipment refuse it: an empty or unsupported other slot, death, a
+            // cutscene, and the player states other than standing or walking (Climbing included).
+            const bool left = index == 1;
+            const unsigned active = left ? m.equipment.active_left : m.equipment.active_right;
+            const int target = (left ? int(EquipSlot::LeftHand1) : int(EquipSlot::RightHand1)) + (active ? 0 : 1);
+            const PlayerActivity act = m.status.activity;
+            const bool busy = act == PlayerActivity::Dead || act == PlayerActivity::Climbing ||
+                              act == PlayerActivity::Rolling || act == PlayerActivity::Staggered ||
+                              act == PlayerActivity::Jumping || act == PlayerActivity::Acting;
+            const EquipSlotState& to = m.equipment.slots[target];
+            if (index > 1 || m.screen != UiScreen::Dashboard || busy || m.death_active || m.status.cutscene ||
+                (m.status.hp.supported && m.status.hp.value <= 0) || !to.supported || !to.item.valid()) {
+                ++stats_.touches_ignored;
+                break;
+            }
+            emit(UIActionType::ActivateHandSlot, ItemRef(), uint8_t(target));
+            break;
+        }
         default: ++stats_.touches_ignored; break;
     }
 }
@@ -860,6 +926,9 @@ void DualScreenUI::update(const UIInput& in, float dt) {
             if (dx) setFilter(InvFilter((int(m.filter) + dx + kInvFilterCount) % kInvFilterCount));
         } else if (m.screen == UiScreen::Equipment) {
             if (dy) navigateList(dy, kEquipRows, model_.list_rows, &m.equip_cursor, &m.equip_scroll);
+        } else if (m.screen == UiScreen::System) {
+            if (dy) moveSystemCursor(dy);
+            if (dx) changeOption(dx);
         }
         if (p & kUiConfirm) pressConfirm();
         if (p & kUiBack) pressBack();

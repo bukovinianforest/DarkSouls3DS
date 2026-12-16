@@ -107,7 +107,8 @@ bool ProgressionState::equip(EquipmentSlot slot,uint32_t id) {
         if(!quantity(kind,id))return false;
         if(i<4) {
             const auto* e=combat_source::equipment(id);
-            if(!e || e->left!=(i>=2))return false;
+            // Left slots: shields and the weapons the original lets the left hand hold (leftHandEquipable).
+            if(!e || (i>=2 ? !leftHandItem(e) : e->left))return false;
         } else if(i<8) {
             const auto* a=loadout_source::armor(id);if(!a || a->slot!=i)return false;
         } else {
@@ -765,7 +766,7 @@ bool ProgressionState::restore(const Snapshot& s) {
         auto owned=[&](uint32_t id){for(uint16_t i=0;i<s.goods_count;++i)if(s.goods[i]==inventoryKey(ItemKind::Weapon,id))return true;return false;};
         const auto* weapon=combat_source::equipment(s.weapon);const auto* shield=combat_source::equipment(s.shield);
         if((s.weapon && (!weapon || weapon->left || !owned(s.weapon))) ||
-           (s.shield && (!shield || !shield->left || !owned(s.shield))) ||
+           (s.shield && (!shield || !leftHandItem(shield) || !owned(s.shield))) ||
            (s.version<14 && s.consumable!=201 && (s.version<6 ? s.consumable!=player_source::kSoulGoods :
                                   (!player_source::resourceItem(s.consumable) && !bomb_source::item(s.consumable))))) return false;
     }
@@ -815,7 +816,7 @@ bool ProgressionState::restore(const Snapshot& s) {
         const uint32_t hands[]={s.weapon,s.weapon2,s.shield,s.shield2};
         for(unsigned i=0;i<4;++i)if(hands[i]) {
             const auto* e=combat_source::equipment(hands[i]);
-            if(!e || e->left!=(i>=2))return false;
+            if(!e || (i>=2 ? !leftHandItem(e) : e->left))return false;
             unsigned refs=0;for(auto id:hands)refs+=id==hands[i];
             if(refs>quantity(ItemKind::Weapon,hands[i]))return false;
         }

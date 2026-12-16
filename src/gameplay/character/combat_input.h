@@ -8,7 +8,7 @@ namespace ds::gameplay {
 // the same fixed clock as action gates. Holding a button never calls submit.
 class CombatInputBuffer {
 public:
-    enum class Command : uint8_t { None, Light, Heavy, Roll, Jump, Item, Parry, WeaponSwitch, Kick, JumpAttack };
+    enum class Command : uint8_t { None, Light, Heavy, Roll, Jump, Item, Parry, WeaponSwitch, Kick, JumpAttack, LeftLight };
     void submit(Command command,uint32_t item=0) {
         command_=command;item_=item;remaining_=command==Command::None?0:kLifetime;
     }

@@ -23,17 +23,26 @@ def test_stance_commit_commands_and_generated_identity(bindings):
     assert header(bindings)==path.read_text()
 
 def test_body_kick_is_not_a_sword_or_hp_multiplier(bindings):
-    assert len(bindings['kicks'])==2
-    for k,clip,judge,attack in zip(bindings['kicks'],[233100,234100],[410,420],[2300410,2300420]):
-        assert (k['clip'],k['judge'],k['attack'],k['dummy'],k['damage_level'])==(clip,judge,attack,5,5)
+    kicks=bindings['kicks']
+    # One 3100/4100 pair per enabled class family (Task 11), in the generator's order.
+    assert [k['clip'] for k in kicks]==[g*10000+l for g in (23,20,25,26,30,32,33,35,36,38) for l in (3100,4100)]
+    for k,clip,judge,attack in zip(kicks[:4],[233100,234100,203100,204100],[410,420,410,420],
+                                   [2300410,2300420,2000410,2000420]):
+        assert (k['clip'],k['judge'],k['attack'])==(clip,judge,attack)
+    for k in kicks:
+        assert (k['dummy'],k['damage_level'])==(5,5)
         assert k['stamina']==10 and k['radius']==.5
         assert k['start']==pytest.approx(13/30) and k['end']==pytest.approx(17/30)
         assert k['knockback']==pytest.approx(1.47)
+    # Import-resolved TAE clips (melee_equipment.PlayerTae): the rest resolve to themselves.
+    imported={k['clip']:k['resolved'] for k in kicks if k['resolved']!=k['clip']}
+    assert imported=={303100:333100,304100:334100,323100:353100,324100:354100,363100:383100}
 
 def test_strength_namespace_and_base_families(bindings):
     assert bindings['requirement_curve']['two_hand_strength']==1.5
-    assert [w['id'] for w in bindings['weapons']]==[202000,201000,203000]
-    assert all((w['one_hand_base'],w['two_hand_base'],w['motion'])==(0,10,23) for w in bindings['weapons'])
+    weapons=bindings['weapons']
+    assert [(w['id'],w['motion']) for w in weapons]==[(202000,23),(201000,23),(203000,23),(103000,20),(400000,28)]
+    assert all((w['one_hand_base'],w['two_hand_base'])==(0,10) for w in weapons)
 
 def test_all_two_hand_rows_keep_distinct_source_attacks(source):
     data=equipment(source)

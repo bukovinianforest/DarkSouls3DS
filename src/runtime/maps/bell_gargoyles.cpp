@@ -348,7 +348,7 @@ void BurgModule::updateGargoylesBefore(GameRuntime& rt, float dt) {
         c.attack_hit = g.hit; g.hit = false; c.movement_blocked = g.blocked;
         c.backstep_available = g.boss.hasClip(701); c.step_clips = stepClips(g.boss);
         c.run_available = g.boss.hasClip(500);
-        c.player_attacking = a.attack.swing >= 0; c.player_attack_serial = a.attack.swing;
+        c.player_attacking = a.attack.swing >= 0; c.player_attack_serial = a.attack.serial();
         c.player_using_item = playerUsingItem(rt);
         // 535000_battle reads GetPartsDmg(PARTS_IDX_TAIL = 0): broken after 1010800's tail cut
         // (EMEVD 11015397); 1010801 has no NPC part and reads it intact.

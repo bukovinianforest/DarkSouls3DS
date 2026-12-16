@@ -2,6 +2,51 @@
 #include "gameplay/character/bomb_source_tables.h"
 namespace ds::runtime {
 using namespace ds::app;
+
+namespace {
+// System page graphics options <-> the renderer's PicaScale configuration. The menu choice lasts for
+// this session; config.ini keeps the start-up value.
+ds::ui::GraphicsSnapshot graphicsOptions(const Renderer& renderer) {
+    using namespace ds::picascale;
+    const UpscaleConfig& c = renderer.picaScaleConfig();
+    const Telemetry& t = renderer.picaScale();
+    ds::ui::GraphicsSnapshot g;
+    g.supported = true;
+    // UpscaleMode and GraphicsUpscaler share their order (Disabled/Off, Nearest, Bilinear, PicaSharpen).
+    g.upscaler = c.enabled() ? uint8_t(c.mode) : uint8_t(ds::ui::kUpscalerOff);
+    uint32_t profile = nearestProfile(c.renderScale);  // kProfiles[1..5] = 90 % .. 50 %
+    if (profile == 0) profile = ds::ui::kResolution80;
+    g.resolution = c.resolutionMode == ResolutionMode::Dynamic ? uint8_t(ds::ui::kResolutionDynamic) : uint8_t(profile);
+    g.unavailable = c.enabled() && !t.active;
+    g.world_width = t.viewport.screenWidth();
+    g.world_height = t.viewport.screenHeight();
+    return g;
+}
+
+void applyGraphicsOption(Renderer& renderer, const ds::ui::UIAction& action) {
+    using namespace ds::picascale;
+    static_assert(uint8_t(UpscaleMode::PicaSharpen) == ds::ui::kUpscalerSharpen, "menu order follows UpscaleMode");
+    static_assert(kProfileCount == ds::ui::kResolutionCount, "menu rows 1..5 are kProfiles[1..5]");
+    UpscaleConfig c = renderer.picaScaleConfig();
+    c.cycleFrames = 0;  // a development A/B cycle ends when the player picks a setting
+    if (action.type == ds::ui::UIActionType::SetUpscaler) {
+        if (action.slot == ds::ui::kUpscalerOff || action.slot >= ds::ui::kUpscalerCount) {
+            c.mode = UpscaleMode::Disabled;
+        } else {
+            c.mode = UpscaleMode(action.slot);
+            if (c.resolutionMode == ResolutionMode::Native) c.resolutionMode = ResolutionMode::Fixed;
+        }
+    } else if (action.slot == ds::ui::kResolutionDynamic) {
+        c.resolutionMode = ResolutionMode::Dynamic;
+    } else if (action.slot < ds::ui::kResolutionCount) {
+        c.resolutionMode = ResolutionMode::Fixed;
+        c.renderScale = kProfiles[action.slot].scale;
+    }
+    renderer.setPicaScale(c);
+    logf("[PicaScale] menu: upscaler=%s resolution_mode=%s render_scale=%.2f", modeName(c.mode),
+         resolutionModeName(c.resolutionMode), c.renderScale);
+}
+}  // namespace
 bool GameRuntime::pollInput(Frame& frame_state) {
     if(aptCheckHomePressRejected()){logf("exit requested: HOME");return false;}
 
@@ -39,10 +84,9 @@ bool GameRuntime::pollInput(Frame& frame_state) {
     if(device_input.resumed){
         lock_switch_input.reset();
         pending_roll=pending_jump=b_jump_press=b_tracking=false;b_held_time=0;
-        combat_input.clear();combat_chords.reset();ui_input.reset();fixed_clock.reset();
+        combat_input.clear();combat_chords.reset();left_chord.reset();ui_input.reset();fixed_clock.reset();
     }
     frame_state.raw_down=frame_state.down;frame_state.raw_held=frame_state.held;frame_state.raw_up=frame_state.up;
-    pollRenderLab(frame_state);
     const bool world_enabled=BurgInputTest::worldInteractionFixture(cfg.dev_burg_input) && avatar_ready && game_mode && !paused;
     const auto world_edge=development_.world_tap.tick(world_enabled && development_.world_pending_a,
         ((frame_state.raw_down|frame_state.raw_held|frame_state.raw_up)&KEY_A)!=0,!world_enabled);
@@ -390,9 +434,9 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                 observed.attack_time=map_.actors.anim.time(handle);
                 const auto& cd=map_.actors.models[a.model].data;
                 if(clip>=0 && unsigned(clip)<cd.anim_count) {
-                    const auto& motion=cd.anims[clip];
-                    for(unsigned e=0;e<motion.event_count;++e) {
-                        const auto& event=cd.events[motion.first_event+e];
+                    const auto& motion=cd.anims[clip];const dsf::TaeEvent* events=characterClipEvents(cd,unsigned(clip));
+                    for(unsigned e=0;events && e<motion.event_count;++e) {
+                        const auto& event=events[e];
                         if(event.type!=1)continue;
                         if(observed.first_window<0 || event.start<observed.first_window)observed.first_window=event.start;
                         if(event.end>observed.last_window)observed.last_window=event.end;
@@ -474,7 +518,8 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         const auto clip=a.taurus_boss.clipState();view.clip=clip.anim_id;view.clip_time=clip.time;
         if(clip.clip>=0 && a.taurus_boss.data()) {
             const auto& data=*a.taurus_boss.data();const auto& animation=data.anims[clip.clip];
-            for(unsigned k=0;k<animation.event_count;++k){const auto& e=data.events[animation.first_event+k];if(e.type==1){if(view.first_window<0 || e.start<view.first_window)view.first_window=e.start;if(e.end>view.last_window)view.last_window=e.end;}}
+            const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(clip.clip));
+            for(unsigned k=0;events && k<animation.event_count;++k){const auto& e=events[k];if(e.type==1){if(view.first_window<0 || e.start<view.first_window)view.first_window=e.start;if(e.end>view.last_window)view.last_window=e.end;}}
         }
         const auto input=development_.taurus_test.tick(frame_state.dt,view,unsigned(cfg.dev_burg_input));
         development_.burg_combat_input=input;
@@ -722,7 +767,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         logf("bonfire menu interrupted entity=%lu hp=%.1f",(unsigned long)map_.bonfire_menu.bonfire(),player.health());
         map_.bonfire_menu.interrupt(player);ui.clearDialogue();ui.setLevelUp({});
     }
-    if (ui_active && !renderLabOpen()) {
+    if (ui_active) {
         touchPosition touch{};
         if (frame_state.held & KEY_TOUCH) hidTouchRead(&touch);
         // Bounded virtual touch is an ordinary HID coordinate, handled by the
@@ -730,9 +775,14 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         if(equipment_enabled && eq_mask==KEY_TOUCH && (eq_edge.down||eq_edge.held) &&
            !((frame_state.raw_down|frame_state.raw_held|frame_state.raw_up)&KEY_TOUCH)){touch.px=150;touch.py=220;}
         uint64_t ui_t0 = ticks();
+        ui.setGraphics(graphicsOptions(renderer));
         ui.update(ui_input.map(frame_state.down, frame_state.held, touch.px, touch.py, frame_state.dt), frame_state.dt);
         for (ds::ui::UIAction action; (action = ui.consumeAction()).type != ds::ui::UIActionType::None;) {
             if(action.type==ds::ui::UIActionType::QuitGame){logf("exit requested: System / Quit Game");return false;}
+            if(action.type==ds::ui::UIActionType::SetUpscaler || action.type==ds::ui::UIActionType::SetResolution) {
+                applyGraphicsOption(renderer,action);
+                continue;
+            }
             if(homeward_confirmation_) {
                 if(action.type==ds::ui::UIActionType::DialogueChoice || action.type==ds::ui::UIActionType::DialogueCancel) {
                     const bool yes=action.type==ds::ui::UIActionType::DialogueChoice && action.slot==0;
@@ -864,6 +914,10 @@ bool GameRuntime::pollInput(Frame& frame_state) {
             } else if ((action.type==ds::ui::UIActionType::EquipItem || action.type==ds::ui::UIActionType::UnequipItem ||
                         action.type==ds::ui::UIActionType::ActivateHandSlot) && changePlayerEquipment(action)) {
                 ui.postMessage("Equipment updated",1.5f);
+            } else if(action.type==ds::ui::UIActionType::ActivateHandSlot) {
+                // changePlayerEquipment's rule: standing or walking, not guarding or using an item.
+                logf("hand swap refused slot=%u state=%u",unsigned(action.slot),unsigned(player.state()));
+                ui.postMessage("Cannot switch weapons now",1.5f,true);
             } else {
                 logf("UI action rejected: type=%u item=%lu slot=%u (gameplay action unsupported)",
                      unsigned(action.type), (unsigned long)action.item.id, unsigned(action.slot));
@@ -1124,7 +1178,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         }
     }
     }
-    const bool ui_now_active = ui_ready && (game_mode || cfg.renderlab) && !diagnostic_mode;
+    const bool ui_now_active = ui_ready && game_mode && !diagnostic_mode;
     if (ui_now_active != ui_previous_active) {
         ui_input.reset();
         if (ui_now_active) {
@@ -1145,7 +1199,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         lock_switch_input.reset();
         app.inputDevices().barrier();frame_state.down=frame_state.held=frame_state.up=0;
         frame_state.camera_stick={};pending_roll=pending_jump=b_jump_press=b_tracking=false;
-        b_held_time=0;combat_input.clear();combat_chords.reset();
+        b_held_time=0;combat_input.clear();combat_chords.reset();left_chord.reset();
         device_context_blocked_=blocked;
     }
     if(blocked)frame_state.camera_stick={};

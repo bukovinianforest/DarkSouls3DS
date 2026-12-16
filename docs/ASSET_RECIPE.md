@@ -79,7 +79,7 @@ recorded transition. A step is **verified** when all of them are byte-identical.
 | 26-27 | `burg-encounters`, `taurus` | `gameplay.*` | Burg steps | runs |
 | 28 | `burg-alley` | `gameplay.burg_alley --baseline-map-dir <Burg>` (only `objs/o1318` is taken) | milestone 74-c11 | from scratch: `objs/o1318` identical (3 of 3) |
 | 29-30 | `solaire`, `hellkite` | `gameplay.*` (`hellkite` also takes the bridge model `c1201`) | Burg steps | runs |
-| 31 | `burg-cells` | `streaming_cells --per-chunk --max-blob-bytes 920672` | Burg streaming-cell split | **verified** (1 of 1); `BLOCKED` on the current base, see below |
+| 31 | `burg-cells` | `streaming_cells --per-chunk --max-blob-bytes 1048576` | Burg streaming-cell split | **verified** (1 of 1); runs again since 2026-12-16, see below |
 | 32 | `trade-death` | `trade_death` | trade/death step | **verified** (5 of 5) |
 | 33 | `homeward-icon` | port `ports/homeward_icon.py` (`ui_append.append_subset` with the Homeward Bone, `EquipParamGoods` 330) | status overlay of the gameplay-complete candidate, 2026-12-04 | standalone: the three icon sprites have production's pixels, no GPU growth; the skin still differs (item 5) |
 | 34 | `warrior` | `gameplay.warrior_assembly` | warrior assembler | superseded by `player-base`; 32 of 40, see below |
@@ -131,8 +131,16 @@ and the final Burg `c2500`, `c2540` and `c2550` are identical to production.
 
 `burg-cells`: production split the Burg streaming cells so that no blob is larger than
 920672 bytes; `step_check` reproduces the recorded transition byte for byte. The current Burg
-conversion has two more chunks than the one production split, and one of them (cell 629, chunk 1890)
-is larger than the cap on its own, so a build from scratch reports the step as `BLOCKED`.
+conversion has two more chunks than the one production split, and one of them (cell 629, chunk 1890,
+933136 bytes) is larger than that cap on its own, so from 2026-12-09 every build reported the step as
+`BLOCKED` and shipped Burg with 819 unsplit cells of up to 1.7 MB. On the console that showed as
+geometry holes: the visible cells needed up to 10 MB against a 6.2 MB budget, and the large blobs
+failed to fit the fragmented linear heap (`out/geometry-holes-20261215`). Per chunk the cap only
+rejects and never merges, so the step now uses 1 MiB and the output is the same as with any cap at or
+above the largest chunk. A bundle that already carries the later steps can be split in place:
+`streaming_cells --per-chunk --max-blob-bytes 1048576 --breakables IN OUT --collision collision.dsc`
+keeps the context sections, required-coverage cells and parish-gate's detached batches as they are,
+and rebinds `breakables.dbk` (run cells, scene CRC) to the split scene.
 
 `player-base`: the player chain before the Drake Sword was about ten bundle-editing scripts, most of
 them untracked. Their net result is the current converter's default player with a fixed clip order

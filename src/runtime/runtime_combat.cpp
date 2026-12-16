@@ -8,8 +8,10 @@ void GameRuntime::afterActorResidency(bool budget) {
     if(R.objects_placed){R.objects_placed=false;map_module_.get().residencyObjectsPlaced(*this);}
     // Only Burg's resident-source budget (preloadMap) leaves object units out.
     if(!budget || !map_.burg_ambush_ready)return;
-    // The Bell Gargoyle sound bank's overlay block is claimed like an object unit while it is awake.
-    const uint32_t claim=residencyGeometryClaim(&map_.actors)+map_.gargoyle_sounds.claimBytes();
+    // The Bell Gargoyle sound bank's overlay block is claimed like an object unit while it is awake, and
+    // the player's weapon pack keys with what an out-of-memory pack load still needs (weaponPackGeometryClaim).
+    const uint32_t weapons=weaponPackGeometryClaim(&map_.actors);
+    const uint32_t claim=residencyGeometryClaim(&map_.actors)+map_.gargoyle_sounds.claimBytes()+weapons;
     // The sealed arena returns the sleeping units' reserved linear bytes to the budget (residencySealedCredit).
     const uint32_t credit=residencySealedCredit(&map_.actors);
     if(R.sealed && !arena_sealed_)arena_budget_before_=gameplayGeometryBudget();
@@ -18,8 +20,16 @@ void GameRuntime::afterActorResidency(bool budget) {
         const bool gameplay=map_.scfg.geometry_budget==gameplayGeometryBudget();
         residency_claim_=claim;residency_credit_=credit;
         if(gameplay)map_.scfg.geometry_budget=gameplayGeometryBudget();
-        logf("Burg residency geometry claim=%lu KiB credit=%lu KiB: budget %lu KiB (gameplay %lu KiB without objects)%s",
-             (unsigned long)(claim/1024),(unsigned long)(credit/1024),(unsigned long)(map_.scfg.geometry_budget/1024),
+        // A streaming class pack can move the weapon part every frame: log it in 64 KiB steps and once
+        // it settles; any other change (object units, sound bank, credit) as before.
+        const uint32_t step=weapons>claim_logged_weapons_?weapons-claim_logged_weapons_:claim_logged_weapons_-weapons;
+        const bool log=claim-weapons!=claim_logged_others_ || credit!=claim_logged_credit_ || step>=(64u<<10) ||
+                       (step && !(map_.actors.weapon_packs_active && map_.actors.weapon_packs.busy()));
+        if(log){claim_logged_others_=claim-weapons;claim_logged_weapons_=weapons;claim_logged_credit_=credit;}
+        if(log)logf("Burg residency geometry claim=%lu KiB (weapon packs %lu KiB, out-of-memory need %lu KiB) credit=%lu KiB: budget %lu KiB (gameplay %lu KiB without objects)%s",
+             (unsigned long)(claim/1024),(unsigned long)(weapons/1024),
+             (unsigned long)(map_.actors.weapon_packs_active?map_.actors.weapon_packs.outOfMemoryNeed()/1024:0),
+             (unsigned long)(credit/1024),(unsigned long)(map_.scfg.geometry_budget/1024),
              (unsigned long)(gameplay_geometry_budget/1024),gameplay?"":"; applied when the gameplay budget returns");
     }
     // One line when the seal begins, once the uploads of the units it put to sleep are freed (the credit then
@@ -101,7 +111,7 @@ void GameRuntime::updateCombat(Frame& frame_state) {
             input.run_available = map_.actors.asylum_boss.hasClip(500);
             input.movement_blocked = map_.actors.asylum_boss_blocked;
             input.player_attacking = map_.actors.attack.swing>=0 && player.actionClipId()==map_.actors.attack.clip;
-            input.player_attack_serial = map_.actors.attack.swing;
+            input.player_attack_serial = map_.actors.attack.serial();
             input.player_using_item = estus_use.active() || soul_item_use.active() || bomb_use.active() || effect_item_use.active();
             const Vec3 sight_start=input.boss_feet+Vec3(0,2.5f,0);
             const Vec3 sight_delta=input.player_feet+Vec3(0,1.0f,0)-sight_start;

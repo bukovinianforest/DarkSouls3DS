@@ -40,7 +40,7 @@ void BurgModule::useBellLever(GameRuntime& rt, RuntimeFrame& f) {
     b.hint = true;
     if (!(f.down & KEY_A)) return;
     CharacterController::ActionClip clip;
-    if (!actionClip(m.actors.models[m.actors.player_model].data, pb::kPlayerClip, &clip)) {
+    if (!actionClip(playerView(&m.actors), pb::kPlayerClip, &clip)) {
         logf("Parish bell lever %lu: player clip %lu unavailable", (unsigned long)pb::kLever, (unsigned long)pb::kPlayerClip);
         return;
     }
@@ -66,7 +66,7 @@ void BurgModule::startBellCutscene(GameRuntime& rt) {
     const Vec3 stand = vec(pb::kStand), facing = vec(pb::kFacing);
     // chrSorbType 0: the user is moved to the action point; keep the feet on the floor it stands on.
     const bool acted = m.actors.player_model >= 0 &&
-        actionClip(m.actors.models[m.actors.player_model].data, pb::kPlayerClip, &clip) &&
+        actionClip(playerView(&m.actors), pb::kPlayerClip, &clip) &&
         player.startAction(clip, Vec3(stand.x, player.position().y, stand.z), std::atan2(-facing.x, -facing.z));
     logf("Parish bell cutscene %lu unavailable; ObjAct player clip %lu %s", (unsigned long)pb::kCutscene,
          (unsigned long)pb::kPlayerClip, acted ? "played" : "unavailable");

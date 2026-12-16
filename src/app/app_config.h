@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/renderer/render_debug.h"
+#include "engine/renderer/picascale/picascale_types.h"
 #include "gameplay/combat/equipment_combat.h"
 namespace ds::app {
 using namespace ds;
@@ -8,7 +9,7 @@ struct Config {
     char data_root[96] = "sdmc:/3ds/DarkSouls3DS";   // contains maps/<map>/
     char save_dir[160] = ""; // optional isolated save namespace; default is outside versioned assets
     char log_dir[96] = "sdmc:/3ds/DarkSouls3DS";     // ds3ds.log, profile CSV, benchmark summary
-    float draw_distance = 45.0f;      // owner choice 2026-12-06: fog hides the world from ~32 m (Full)
+    float draw_distance = 32.0f;      // owner choice 2026-12-15 (was 45): denser fog, opaque from ~22.5 m (Full)
     float lod1_distance = -1.0f;      // <0: use the value chosen by the converter profile
     float fov = 55.0f;
     float fps = 30.0f;
@@ -85,6 +86,7 @@ struct Config {
     bool front_to_back = false;        // opt-in until the Full graphics A/B is measured on hardware
     int submit_split = 0;             // >0: start the GPU after every N opaque world draws (Renderer::setSubmitSplit); opt-in until measured on hardware
     int fast_submit = 0;              // 1: world draws write citro3d's command words directly, 2: also compare every pass with citro3d (Renderer::setFastSubmit); opt-in until measured on hardware
+    bool stereo_overlap = true;       // 3D slider: submit the right eye while the GPU draws the left one (Renderer::setStereoOverlap); 0 waits as before
     bool texture_trilinear = false;   // blend two mip levels on world and character textures; opt-in until measured on hardware
     bool character_vram = true;       // character textures in free VRAM, map textures keep priority; frees linear memory for world geometry
     bool background_textures = true;  // read streamed map textures on the reader thread; a new cell appears once they are ready
@@ -108,11 +110,10 @@ struct Config {
     bool fog_wall = true;              // owner 2026-12-06: dense PS1-style fog, opaque where the corners reach
                                        // draw_distance; sky and far background neither drawn nor loaded
     bool source_tone = true;           // source ToneCorrectBank final scene pass; HUD is excluded
+    // PicaScale reduced-resolution world + GPU reconstruction (picascale_types.h: applyConfigKey).
+    // Default: disabled / native, the renderer is unchanged.
+    ds::picascale::UpscaleConfig upscale;
     bool water=true,contact_shadows=true; // optional visual pass, independent of gameplay/save state
-    bool renderlab=false; // only the isolated E100 title can expose the tuner
-    char render_asset_id[41]{}; // immutable dataset identity; presets require an exact match
-    char render_preset[192]{}; // explicit Full opt-in; empty never searches for a preset
-    char renderlab_root[128]="sdmc:/3ds/n64to3ds-agent/DarkSouls3DS/renderlab/r1";
     char prerender_root[128]="sdmc:/3ds/af02/prerender";  // dev_prerender output
     RenderDebugSettings render_debug; // honored only with DS_RENDER_DIAGNOSTICS=ON
     char source[64] = "defaults";

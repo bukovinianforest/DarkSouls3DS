@@ -75,9 +75,9 @@ bool arrowWindow(const CharacterData& c,int anim,float* time,int* dummy) {
     if(anim<0 || uint32_t(anim)>=c.anim_count)return false;
     const auto* behavior=findAttack(c,300);
     if(!behavior||behavior->ref_type!=dsf::kAttackRefBullet||behavior->ref_id!=25000)return false;
-    const auto& a=c.anims[anim];
-    for(uint32_t i=0;i<a.event_count;++i) {
-        const auto& e=c.events[a.first_event+i];if(e.type!=2||e.param_size<12)continue;
+    const auto& a=c.anims[anim];const dsf::TaeEvent* events=characterClipEvents(c,uint32_t(anim));
+    for(uint32_t i=0;events && i<a.event_count;++i) {
+        const auto& e=events[i];if(e.type!=2||e.param_size<12)continue;
         int32_t ref,judge;memcpy(&ref,e.params,4);memcpy(&judge,e.params+8,4);
         if(judge!=300)continue;
         for(uint32_t d=0;d<c.dummy_count;++d)if(c.dummies[d].ref_id==ref){*time=e.start;*dummy=int(d);return true;}

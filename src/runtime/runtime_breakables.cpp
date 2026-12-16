@@ -181,7 +181,7 @@ void GameRuntime::updateBreakables(float dt) {
         // Roll: TAE type 307 BehaviorJudgeID 504 (BehaviorParam_PC 504 -> AtkParam_Pc 304, atkObj 1), a
         // 0.7 m sphere on c0000 dummy 8 while the roll clip is inside its window.
         if (A.player_model >= 0 && A.player_anim >= 0 && A.player_skin) {
-            const CharacterData& c = A.models[A.player_model].data;
+            const CharacterData& c = playerView(&A);
             if (uint32_t(A.player_anim) < c.anim_count && breakable_source::kRollDummyBone < c.bone_count) {
                 const uint32_t clip = c.anims[A.player_anim].id;
                 for (const auto& w : breakable_source::kRollWindows) {

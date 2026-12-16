@@ -4,6 +4,7 @@
 //
 // Not included on purpose (3DS-only, they pull in <3ds.h> / <citro3d.h>):
 //   renderer/renderer.h, renderer/texture_cache.h, renderer/screen_dither_3ds.h,
+//   renderer/picascale/picascale_3ds.h,
 //   platform/*_3ds.h (blob reader, async writer thread, ndsp audio, linear memory observer).
 #pragma once
 
@@ -27,6 +28,7 @@
 #include "anim/animation.h"
 #include "anim/character_visibility.h"
 #include "anim/character.h"
+#include "anim/composite_character.h"
 #include "anim/pose.h"
 
 // camera: handle-based cameras; the debug free camera
@@ -55,6 +57,8 @@
 // rendering data that is platform independent (the PICA200 renderer itself is 3DS-only)
 #include "renderer/fog_curve.h"
 #include "renderer/source_tone.h"
+#include "renderer/picascale/picascale_types.h"       // PicaScale profiles, config keys, present mapping
+#include "renderer/picascale/dynamic_resolution.h"   // PicaScale dynamic resolution controller
 
 // diagnostics: frame profiler, spatial benchmark, asynchronous text output
 #include "platform/async_writer.h"

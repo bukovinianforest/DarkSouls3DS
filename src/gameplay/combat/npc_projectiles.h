@@ -16,8 +16,9 @@ struct NpcProjectileEvent {
 inline bool npcProjectileWindow(const CharacterData& c,int clip,NpcProjectileEvent* out) {
     if(!out || clip<0 || uint32_t(clip)>=c.anim_count)return false;
     const auto& a=c.anims[clip];
-    for(uint32_t i=0;i<a.event_count;++i) {
-        const auto& e=c.events[a.first_event+i];
+    const dsf::TaeEvent* events=characterClipEvents(c,uint32_t(clip));
+    for(uint32_t i=0;events && i<a.event_count;++i) {
+        const auto& e=events[i];
         if(e.type!=2 || e.param_size<12)continue;
         int32_t dummy=0,judge=0;
         std::memcpy(&dummy,e.params,4);std::memcpy(&judge,e.params+8,4);

@@ -255,7 +255,7 @@ void BurgModule::useParishLever(GameRuntime& rt,RuntimeFrame& f) {
     g.hint=true;
     if (!(f.down&KEY_A)) return;
     CharacterController::ActionClip clip;
-    if (actionClip(a.models[a.player_model].data,8000,&clip) &&
+    if (actionClip(playerView(&a),8000,&clip) &&
         player.startAction(clip,use.stand,std::atan2(-use.facing.x,-use.facing.z)) && toggleParishGate(rt,false)) {
         f.down&=~KEY_A; combatInput(rt).clear();
     }

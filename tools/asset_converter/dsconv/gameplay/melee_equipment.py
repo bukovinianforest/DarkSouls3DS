@@ -1,6 +1,8 @@
 """Offline source facts for supported Hollow variants and Knight physical combat.
 
 No runtime format changes: the small typed tables are compiled into gameplay.
+Player equipment rows: the pre-stage-1 items (player.PLAYER_EQUIPMENT, rows unchanged) plus every weapon
+of the enabled weapon classes (weapon_class_source.ENABLED_GROUPS), see stage_one_items().
 Damage normalization and native AI-goal approximations belong to gameplay, not these facts.
 """
 from pathlib import Path
@@ -13,6 +15,8 @@ from .sources import Sources
 from ..gameparam import scan_gameparam
 from ..character import parse_tae_ds1, tae_full_imports_ds1
 from .native_damage import extract as native_damage
+from .weapon_class_source import (CLASS_GROUPS, ENABLED_GROUPS, class_weapons, LEFT_HAND_JUDGE, LEFT_HAND_SELECTOR,
+                                  MOTION_ROW_CLIPS, WEAPONS, resolve_import, source_clip)
 
 
 def graph_value(row, value):
@@ -111,6 +115,306 @@ def bullet_chain(tables, first):
     return result
 
 
+SHIELD_GROUP = 48                  # shields: clips stay in c0000; unbaked meshes in the mesh-only wp_a48
+NO_DISPLAY_BIT = 0xFF              # Equipment.display_bit of a weapon with no c0000 mesh (drawn from its pack)
+NO_PACK_BIT = 0xFF                 # Equipment.pack_bit of a weapon baked into c0000 (player.PLAYER_EQUIPMENT)
+MELEE_GROUPS = frozenset(CLASS_GROUPS) - {SHIELD_GROUP}
+# Row order of the pre-stage-1 generator; every weapon keeps it (kPlayerMotions is searched, not indexed).
+MOTION_ROW_ORDER = (3000, 3001, 3002, 3300, 3301, 3800, 3801, 3810, 3500, 3600, 3900,
+                    3100, 4000, 4001, 4002, 4300, 4301, 4310, 4100, 4500, 4600, 4800, 4801, 4810, 4900)
+assert sorted(MOTION_ROW_ORDER) == sorted(MOTION_ROW_CLIPS)
+LEGACY_TAE_GROUPS = (20, 23, 28, 53, 58, 72)   # groups the pre-stage-1 rows were read from
+SPECIAL_OVERRIDE_CLIPS = (3300, 3301, 4300, 4301, 4310)   # pre-stage-1 rule: special group only for heavies
+
+
+def _legacy_weapons():
+    from ..player import PLAYER_EQUIPMENT
+    return frozenset(wid for wid, _, _ in PLAYER_EQUIPMENT)
+
+
+def stage_one_items(enabled=ENABLED_GROUPS):
+    """(weapon id, left hand, c0000 display bit) of every kEquipment row, in emission order: the items
+    that existed before stage 1 (player.PLAYER_EQUIPMENT: swords, bow, shields; rows unchanged), then
+    every other weapon of the `enabled` motion groups (weapon_class_source.CLASS_GROUPS), ascending id.
+    New items have no c0000 mesh (NO_DISPLAY_BIT); the hand follows the class (shields left)."""
+    from ..player import PLAYER_EQUIPMENT
+    items = [(wid, bone == 'L_Weapon', bit) for wid, bone, bit in PLAYER_EQUIPMENT]
+    known = {wid for wid, _, _ in items}
+    new = sorted({w for group in enabled for w in class_weapons(group)} - known)
+    return items + [(w, WEAPONS[w].motion == SHIELD_GROUP, NO_DISPLAY_BIT) for w in new]
+
+
+def pack_fields(wid):
+    """(pack_group, pack_bit) of a kEquipment row: the pack the runtime must hold for the item, and
+    the item's material display bit inside it (weapon_packs.pack_part_bits), NO_PACK_BIT for an item
+    whose mesh is baked into c0000. A melee weapon's pack_group is its motion group, whose class pack
+    (wp_aNN.dsa) holds its clips (and its mesh when not baked). A shield's clips stay in c0000: a baked
+    shield needs no pack (0), any other names the mesh-only shield pack wp_a48 (weapon_packs.SHIELD_GROUP).
+    Items outside the stage-1 classes (the bow) get 0."""
+    from ..weapon_packs import pack_part_bits
+    facts = WEAPONS.get(wid)
+    if facts is None:
+        return 0, NO_PACK_BIT
+    bit = pack_part_bits(facts.motion).get(wid, NO_PACK_BIT)
+    if facts.motion == SHIELD_GROUP:
+        return (0 if bit == NO_PACK_BIT else SHIELD_GROUP), bit
+    return facts.motion, bit
+
+
+def equipment_row(tables, wid, left, display_bit):
+    """One kEquipment row from EquipParamWeapon (+ resident SpEffects); refuses unsupported fields."""
+    r=tables['EquipParamWeapon'].rows[wid]
+    if left and r['enableGuard'] and (r['properMagic'] or r['properFaith']):
+        raise ValueError('supported guard requirements need unbound magic/faith fields')
+    resident=[0.0]*7
+    for field in ('residentSpEffectId','residentSpEffectId1','residentSpEffectId2'):
+        if r[field]<0:continue
+        effect=tables['SpEffectParam'].rows[r[field]]
+        if effect['equipWeightChangeRate']!=1 or effect['allItemWeightChangeRate']!=1:
+            raise ValueError('supported weapon needs unbound equipment-weight effects')
+        for index,value in resident_defense(effect,tables['SpEffectParam'].rows[0]).items():resident[index]+=value
+    pack_group,pack_bit=pack_fields(wid)
+    return dict(id=wid,base_physical=r['attackBasePhysics'],physical_block=r['physGuardCutRate'],
+                base_stamina=r['attackBaseStamina'],weapon_weight_rate=r['weaponWeightRate'],weight=r['weight'],
+                stability=r['staminaGuardDef'],enable_guard=r['enableGuard'],variation=r['behaviorVariationId'],
+                guard=[r[k] for k in ('physGuardCutRate','magGuardCutRate','fireGuardCutRate','thunGuardCutRate')],
+                strength_scaling=r['correctStrength'],dexterity_scaling=r['correctAgility'],
+                required_strength=r['properStrength'],required_dexterity=r['properAgility'],graph=r['correctType'],
+                model=int(r['equipModelId']),display_bit=display_bit,left=left,
+                motion=int(r['wepmotionCategory']),special=int(r['spAtkcategory']),
+                guard_level=r['guardLevel'],guard_motion=r['guardmotionCategory'],
+                base_poise=r['saWeaponDamage'],resident_defense=resident,
+                pack_group=pack_group,pack_bit=pack_bit)
+
+
+class PlayerTae:
+    """The player's c0000.anibnd TAE groups (loaded on demand) and their type-1 full imports."""
+    def __init__(self, bnd):
+        self.bnd=bnd;self.groups={};self.imports={}
+
+    @classmethod
+    def open(cls, game):
+        from soulstruct.containers import Binder
+        return cls(Binder.from_path(Sources.open(game).path('chr/c0000.anibnd.dcx')))
+
+    def load(self, group):
+        if group not in self.groups:
+            entry=next(e for e in self.bnd.entries if e.path.replace('\\','/').endswith(f'/a{group:02d}.tae'))
+            self.groups[group]=parse_tae_ds1(entry.data)
+            self.imports.update({group*10000+k:v for k,v in tae_full_imports_ds1(entry.data).items()})
+        return self.groups[group]
+
+    def resolved(self, group, clip):
+        """(clip id whose motion and events play, its TAE events), following full imports."""
+        aid=group*10000+clip
+        seen=set()
+        while True:
+            self.load(aid//10000)
+            if aid not in self.imports:break
+            if aid in seen:raise ValueError('cyclic TAE animation import')
+            seen.add(aid);aid=self.imports[aid]
+        if aid%10000 not in self.groups[aid//10000]:
+            raise ValueError(f'unresolved source motion {aid}')
+        return aid,self.groups[aid//10000][aid%10000]
+
+
+# AtkParam_Pc fields that give an attack's hit volumes (hit0..hit3 dummy pairs and radii, their source).
+HIT_SHAPE_FIELDS = ('hitSourceType',) + tuple(f'hit{i}_{k}' for i in range(4) for k in ('DmyPoly1', 'DmyPoly2', 'Radius'))
+# HP and stamina damage channels of an AtkParam_Pc row (flat and correction).
+DAMAGE_FIELDS = ('atkPhys', 'atkPhysCorrection', 'atkMag', 'atkMagCorrection', 'atkFire', 'atkFireCorrection',
+                 'atkThun', 'atkThunCorrection', 'atkStam', 'atkStamCorrection')
+# A reviewed area hit "without HP damage" has every DAMAGE_FIELDS channel and every field below at 0
+# (no flat poise or guard damage, no throw, no hit SpEffect)...
+AREA_ZERO_FIELDS = DAMAGE_FIELDS + ('atkSuperArmor', 'guardAtkRate', 'throwFlag', 'hitStopTime') + \
+    tuple(f'spEffectId{i}' for i in range(5))
+# ...and may carry only these non-HP channels, which its gap names per weapon (AtkParam_Pc 2600001,
+# a26: poise correction 100, guard 500, knockback 0.8; 3200101/3200301/3500101/3500301, a32/a35:
+# poise correction 0, guard 500, knockback 1.0; all guard break 100, throw escape 100, dmgLevel 2,
+# atkObj 10). Forms: 'poise-carrying sphere' (atkSuperArmorCorrection > 0) or 'sphere without poise'.
+AREA_CHANNELS = {'poise_correction': 'atkSuperArmorCorrection', 'guard_correction': 'guardAtkRateCorrection',
+                 'guard_break_correction': 'guardBreakCorrection', 'throw_escape_correction': 'atkThrowEscapeCorrection',
+                 'knockback': 'knockbackDist', 'damage_level': 'dmgLevel', 'atk_obj': 'atkObj'}
+
+
+def area_hit(attack):
+    """(form, {channel: value}) of a reviewed one-sphere AtkParam_Pc hit without HP or stamina damage,
+    or None if `attack` is not that reviewed form."""
+    if not (attack['hitSourceType']==0 and attack['hit0_DmyPoly1']>=0 and attack['hit0_DmyPoly2']==-1 and
+            all(attack[f'hit{i}_DmyPoly1']==-1 for i in (1,2,3))):
+        return None
+    if any(attack[k] for k in AREA_ZERO_FIELDS):return None
+    channels={name:attack[field] for name,field in AREA_CHANNELS.items()}
+    return ('poise-carrying sphere' if channels['poise_correction']>0 else 'sphere without poise'),channels
+
+
+def motion_hits(tables, behaviors, events):
+    """Split one clip's attack events (TAE1, or the TAE307 kick) by BehaviorJudgeID into hits.
+
+    Returns ([(judge, events) of every shipped hit in time order], area) where area is None or the
+    (judge, events) of an unshipped second hit. One judge: one hit, as every row before task 10b.
+    Two judges (the reviewed multi-hit heavies of a26/a32/a35/a38; c0000.anibnd TAE1 AttackBehavior):
+    all events of the first judge end at or before the second judge's first start, and the second
+    hit's AtkParam_Pc is either
+      - a blade hit: the same hit-volume fields (HIT_SHAPE_FIELDS) as hit 0 and nonzero damage
+        (a38_4300 judges 300/301, AttackIndex 0/1): a second row, hit 1, with its own window;
+      - an area hit (area_hit): one sphere (hit0_DmyPoly2 -1, hit1-3 unused) with no HP or stamina
+        damage, carrying only the AREA_CHANNELS non-HP channels (a26/a32/a35 judges 1/101/301, radius
+        1.6/1.2 around dummy 100). It is not inert: a26's 2600001 carries poise (atkSuperArmorCorrection
+        100), and all of them guard (guardAtkRateCorrection 500), knockback and dmgLevel 2 (KB
+        gameplay_semantics 72, which corrects 68). Returned as `area`, a recorded gap (stage-1 ruling):
+        the runtime has no player sphere volume and drops zero-HP contacts (actor_combat.cpp applyHits),
+        so neither its poise nor its guard/knockback channels apply; never swept with the blade.
+    Anything else raises: an unreviewed shape is never a silent gap."""
+    by_judge={}
+    for e in events:by_judge.setdefault(struct.unpack_from('<3i',e.params)[2],[]).append(e)   # TAE order kept
+    order=sorted(by_judge.items(),key=lambda item:min(e.start for e in item[1]))
+    if len(order)<=1:return order,None
+    if len(order)!=2:raise ValueError(f'unreviewed multi-hit clip: judges {[j for j,_ in order]}')
+    (j0,e0),(j1,e1)=order
+    if max(e.end for e in e0)>min(e.start for e in e1):raise ValueError('unreviewed multi-hit clip: overlapping hits')
+    a0=tables['AtkParam_Pc'].rows[int(behaviors[j0][1]['refId'])]
+    a1=tables['AtkParam_Pc'].rows[int(behaviors[j1][1]['refId'])]
+    if all(a0[k]==a1[k] for k in HIT_SHAPE_FIELDS) and any(a1[k] for k in DAMAGE_FIELDS):return order,None
+    if area_hit(a1):return order[:1],order[1]
+    raise ValueError(f'unreviewed multi-hit clip: second hit {j1} shape/damage')
+
+
+def weapon_motions(tables, tae, weapon, links):
+    """kPlayerMotions and kPlayerBullets rows of one right-hand melee weapon (an equipment_row) and
+    the logical clips that get no row (gaps). Bullet chains are appended to `links` (shared).
+
+    Weapons that existed before stage 1 keep the old rule byte for byte: the special group only for
+    the heavies (SPECIAL_OVERRIDE_CLIPS), the import-resolved clip id for motion 23 and the requested
+    id for 20/28, kicks on 3100/4100 except for motion 28. Every other weapon follows
+    weapon_class_source: the row stores source_clip() (special group first, the requested id; the
+    class pack holds it with the imported motion and events, weapon_packs.pack_clip_ids), damage and
+    windows come from the import-resolved clip, and a clip is a body kick only when it has no TAE1
+    attack but the reviewed TAE307 kick dispatch. The requested id is what the runtime plays: it
+    builds kick, jump, plunge, rolling and running attacks as motion*10000+logical
+    (actor_combat.cpp startPlayerAttack) and looks the row up by that id; for every stage-1 weapon
+    outside PLAYER_EQUIPMENT the requested id equals it, the resolved id does not (e.g. a20_3800 ->
+    a23_3800). A clip with no source (a27 plunges) gets no row and is reported as a gap. A clip with
+    two attack behaviours (task 10b) gets one row per shipped hit, keyed (weapon, clip, hit), hit 0
+    directly before hit 1; an unshipped area hit is a gap entry with its hit index (motion_hits)."""
+    legacy=weapon['id'] in _legacy_weapons()
+    behaviors={int(r['behaviorJudgeId']):(rid,r) for rid,r in tables['BehaviorParam_PC'].rows.items()
+               if r['variationId']==weapon['variation']}
+    player=[];bullets=[];gaps=[]
+    for clip in MOTION_ROW_ORDER:
+        if legacy:
+            group=(weapon['special'] or weapon['motion']) if clip in SPECIAL_OVERRIDE_CLIPS else weapon['motion']
+            if group not in LEGACY_TAE_GROUPS:raise ValueError(f'unsupported special attack category {group}')
+            requested=group*10000+clip
+            motion_id,source_events=tae.resolved(group,clip)
+            row_clip=motion_id if weapon['motion']==23 else requested
+            body_kick=clip in (3100,4100) and weapon['motion']!=28
+            events=[e for e in source_events if e.type==(307 if body_kick else 1) and len(e.params)>=12]
+        else:
+            requested=source_clip(weapon['id'],clip)
+            if requested is None:
+                gaps.append(dict(weapon=weapon['id'],logical_clip=clip,reason='no source clip'));continue
+            motion_id,source_events=tae.resolved(requested//10000,requested%10000)
+            if motion_id!=resolve_import(requested):
+                raise ValueError(f'{requested}: TAE import chain differs from weapon_class_source')
+            row_clip=requested
+            attacks=[e for e in source_events if e.type==1 and len(e.params)>=12]
+            kicks=[e for e in source_events if e.type==307 and len(e.params)>=12]
+            body_kick=not attacks and bool(kicks) and clip in (3100,4100)
+            events=kicks if body_kick else attacks
+        if body_kick and any(struct.unpack_from('<3i',e.params)[1:]!=(8,410 if clip==3100 else 420) for e in events):
+            raise ValueError('unreviewed kick TAE307 dispatch')
+        judges={struct.unpack_from('<3i',e.params)[2] for e in events}
+        if len(judges)!=1 and legacy:raise ValueError(f'unsupported multi-behavior player clip {clip}')
+        hits,area=motion_hits(tables,behaviors,events)
+        for hit,(judge,hit_events) in enumerate(hits):
+            bid,b=behaviors[judge]
+            if b['refType']!=0:raise ValueError('Knight motion must use AtkParam_Pc')
+            aid=int(b['refId']);a=tables['AtkParam_Pc'].rows[aid]
+            player.append(dict(weapon=weapon['id'],logical_clip=clip,requested_clip=requested,
+                               clip=row_clip,judge=judge,behavior=bid,attack=aid,stamina=b['stamina'],
+                               hit_windows=[[e.start,e.end] for e in hit_events],hit=hit,
+                               stamina_correction=a['atkStamCorrection'],unblockable=bool(a['disableGuard']),
+                               physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],attribute=a['atkAttribute'],
+                               poise_correction=a['atkSuperArmorCorrection'],damage_level=a['dmgLevel']))
+        if area:
+            judge,hit_events=area;bid,b=behaviors[judge];a=tables['AtkParam_Pc'].rows[int(b['refId'])]
+            form,channels=area_hit(a)
+            named=', '.join(f'{k} {v:g}' for k,v in channels.items())
+            gaps.append(dict(weapon=weapon['id'],logical_clip=clip,clip=row_clip,hit=len(hits),judge=judge,
+                             behavior=bid,attack=int(b['refId']),form=form,channels=channels,
+                             window=[min(e.start for e in hit_events),max(e.end for e in hit_events)],
+                             reason=f"area hit: {form} without HP or stamina damage (AtkParam_Pc {int(b['refId'])}, "
+                                    f"hit0 dummy {a['hit0_DmyPoly1']}, radius {a['hit0_Radius']:.2f}; {named}); "
+                                    f"no player sphere volume, and zero-HP contacts are dropped, so its non-HP "
+                                    f"channels cannot apply in the runtime"))
+        for e in source_events:
+            if e.type!=2:continue
+            dummy,_,judge=struct.unpack_from('<3i',e.params)
+            bid,b=behaviors[judge]
+            if b['refType']!=1:raise ValueError('player TAE2 must invoke a Bullet behavior')
+            chain=bullet_chain(tables,int(b['refId']))
+            attack={x['attack'] for x in chain}
+            if len(attack)!=1:raise ValueError('bullet chain with several attacks')
+            aid=attack.pop();a=tables['AtkParam_Pc'].rows[aid]
+            first=next((i for i,x in enumerate(links) if x['id']==chain[0]['id']),None)
+            if first is None:first=len(links);links.extend(chain)
+            # Keyed by the clip the runtime plays (playerBullet(weapon, clip)): the row clip; pre-stage-1
+            # items keep the resolved id their rows always had (byte for byte).
+            bullets.append(dict(weapon=weapon['id'],logical_clip=clip,clip=motion_id if legacy else row_clip,time=e.start,dummy=dummy,
+                                judge=judge,behavior=bid,bullet=int(b['refId']),attack=aid,durability=b['mp'],
+                                link_first=first,link_count=len(chain),
+                                stamina_correction=a['atkStamCorrection'],unblockable=bool(a['disableGuard']),
+                                physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],attribute=a['atkAttribute'],
+                                poise_correction=a['atkSuperArmorCorrection'],damage_level=a['dmgLevel']))
+    return player,bullets,gaps
+
+
+def left_hand_motions(tables, tae, weapon):
+    """kPlayerMotions rows of one weapon held in the left hand, and the offsets that get no row (gaps).
+
+    ESD chr/c0000 machine 1 state 55 plays 5000 + GetEquipWeaponCategory(2); one-handed that is the
+    right active weapon's wepmotionOneHandId (0, 2 or 3; native 0x3571B0, KB gameplay_semantics 65),
+    so every offset of LEFT_HAND_SELECTOR gets a row and the runtime picks one by the right weapon.
+    The row stores the requested source clip (the class pack holds it with the imported motion and
+    events), like every row of a weapon new in stage 1; its hit window is the single TAE307
+    PCBehavior (0, 2, LEFT_HAND_JUDGE) of the import-resolved clip, its damage the (variation, 400)
+    BehaviorParam_PC row on AtkParam_Pc."""
+    behaviors={int(r['behaviorJudgeId']):(rid,r) for rid,r in tables['BehaviorParam_PC'].rows.items()
+               if r['variationId']==weapon['variation']}
+    rows=[];gaps=[]
+    for logical in LEFT_HAND_SELECTOR:
+        requested=source_clip(weapon['id'],logical)
+        if requested is None:
+            gaps.append(dict(weapon=weapon['id'],logical_clip=logical,reason='no source clip'));continue
+        motion_id,source_events=tae.resolved(requested//10000,requested%10000)
+        if motion_id!=resolve_import(requested):
+            raise ValueError(f'{requested}: TAE import chain differs from weapon_class_source')
+        events=[e for e in source_events if e.type==307 and len(e.params)>=12 and
+                struct.unpack_from('<3i',e.params)[:2]==(0,2)]
+        judges={struct.unpack_from('<3i',e.params)[2] for e in events}
+        if len(events)!=1 or judges!={LEFT_HAND_JUDGE} or any(e.type==1 for e in source_events):
+            gaps.append(dict(weapon=weapon['id'],logical_clip=logical,clip=requested,judges=sorted(judges),
+                             reason='not one TAE307 (0, 2, 400) left-hand behaviour'))
+            continue
+        bid,b=behaviors[LEFT_HAND_JUDGE]
+        if b['refType']!=0:raise ValueError('left-hand motion must use AtkParam_Pc')
+        aid=int(b['refId']);a=tables['AtkParam_Pc'].rows[aid]
+        rows.append(dict(weapon=weapon['id'],logical_clip=logical,requested_clip=requested,
+                         clip=requested,judge=LEFT_HAND_JUDGE,behavior=bid,attack=aid,stamina=b['stamina'],
+                         hit_windows=[[e.start,e.end] for e in events],hit=0,
+                         stamina_correction=a['atkStamCorrection'],unblockable=bool(a['disableGuard']),
+                         physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],attribute=a['atkAttribute'],
+                         poise_correction=a['atkSuperArmorCorrection'],damage_level=a['dmgLevel']))
+    return rows,gaps
+
+
+def hand_rule(tables, wid):
+    """EquipParamWeapon hand facts the runtime needs for a left-hand weapon (kHandRules)."""
+    r=tables['EquipParamWeapon'].rows[wid]
+    return dict(id=wid,left_hand=bool(r['leftHandEquipable']),parry=bool(r['enableParry']),
+                one_hand_motion=int(r['wepmotionOneHandId']))
+
+
 def extract(game):
     from soulstruct.containers import Binder
     from soulstruct.darksouls1r.maps import MSB
@@ -129,36 +433,10 @@ def extract(game):
     for model in ('c2500','c2550'):
         src.path(f'chr/{model}.chrbnd.dcx');src.path(f'chr/{model}.anibnd.dcx')
     initial=tables['CharaInitParam'].rows[3001]
-    equipment=[]
-    from ..player import PLAYER_EQUIPMENT
-    for wid,bone,bit in PLAYER_EQUIPMENT:
-        r=tables['EquipParamWeapon'].rows[wid]
-        if bone=='L_Weapon' and r['enableGuard'] and (r['properMagic'] or r['properFaith']):
-            raise ValueError('supported guard requirements need unbound magic/faith fields')
-        resident=[0.0]*7
-        for field in ('residentSpEffectId','residentSpEffectId1','residentSpEffectId2'):
-            if r[field]<0:continue
-            effect=tables['SpEffectParam'].rows[r[field]]
-            if effect['equipWeightChangeRate']!=1 or effect['allItemWeightChangeRate']!=1:
-                raise ValueError('supported weapon needs unbound equipment-weight effects')
-            for index,value in resident_defense(effect,tables['SpEffectParam'].rows[0]).items():resident[index]+=value
-        equipment.append(dict(id=wid,base_physical=r['attackBasePhysics'],physical_block=r['physGuardCutRate'],
-                              base_stamina=r['attackBaseStamina'],weapon_weight_rate=r['weaponWeightRate'],weight=r['weight'],
-                              stability=r['staminaGuardDef'],enable_guard=r['enableGuard'],variation=r['behaviorVariationId'],
-                              guard=[r[k] for k in ('physGuardCutRate','magGuardCutRate','fireGuardCutRate','thunGuardCutRate')],
-                              strength_scaling=r['correctStrength'],dexterity_scaling=r['correctAgility'],
-                              required_strength=r['properStrength'],required_dexterity=r['properAgility'],graph=r['correctType'],
-                              model=int(r['equipModelId']),display_bit=bit,left=bone=='L_Weapon',
-                              motion=int(r['wepmotionCategory']),special=int(r['spAtkcategory']),
-                              guard_level=r['guardLevel'],guard_motion=r['guardmotionCategory'],
-                              base_poise=r['saWeaponDamage'],resident_defense=resident))
-    bnd=Binder.from_path(src.path('chr/c0000.anibnd.dcx'))
-    tae_groups={}
-    imports={}
-    for group in (20,23,28,53,58,72):
-        entry=next(e for e in bnd.entries if e.path.replace('\\','/').endswith(f'/a{group:02d}.tae'))
-        tae_groups[group]=parse_tae_ds1(entry.data)
-        imports.update({group*10000+k:v for k,v in tae_full_imports_ds1(entry.data).items()})
+    equipment=[equipment_row(tables,wid,left,bit) for wid,left,bit in stage_one_items()]
+    tae=PlayerTae(Binder.from_path(src.path('chr/c0000.anibnd.dcx')))
+    for group in LEGACY_TAE_GROUPS:tae.load(group)
+    imports=tae.imports
     motion_binder=Binder.from_path(src.path('chr/c0000_a5x.anibnd.dcx'))
     if not any(e.name.replace('\\','/').rsplit('/',1)[-1]=='a53_3300.hkx' for e in motion_binder.entries):
         raise ValueError('Broadsword source motion a53_3300.hkx absent')
@@ -169,21 +447,6 @@ def extract(game):
     if any(imports.get(580000+clip)!=584300 for clip in (4301,4310)):
         raise ValueError('Drake Sword two-handed heavy continuations no longer import 584300')
 
-    def resolved_motion(group, clip):
-        aid=group*10000+clip
-        seen=set()
-        while True:
-            g=aid//10000
-            if g not in tae_groups:
-                entry=next(e for e in bnd.entries if e.path.replace('\\','/').endswith(f'/a{g:02d}.tae'))
-                tae_groups[g]=parse_tae_ds1(entry.data)
-                imports.update({g*10000+k:v for k,v in tae_full_imports_ds1(entry.data).items()})
-            if aid not in imports:break
-            if aid in seen:raise ValueError('cyclic TAE animation import')
-            seen.add(aid);aid=imports[aid]
-        if aid//10000 not in tae_groups or aid%10000 not in tae_groups[aid//10000]:
-            raise ValueError(f'unresolved source motion {aid}')
-        return aid,tae_groups[aid//10000][aid%10000]
     armor=[]
     for slot in ('equip_Helm','equip_Armer','equip_Gaunt','equip_Leg'):
         rid=int(initial[slot]);a=tables['EquipParamProtector'].rows[rid]
@@ -210,49 +473,21 @@ def extract(game):
     knight['poise_recovery']=f32(damage['resources']['poise']['base_recovery_seconds']*recovery)
     graphs={str(i):{k:float(v) for k,v in tables['CalcCorrectGraph'].rows[i].items() if isinstance(v,(int,float))}
             for i in (equipment[0]['graph'],100,102)}
-    player=[];bullets=[];links=[]
+    player=[];bullets=[];links=[];gaps=[]
     for weapon in equipment:
-        if weapon['left'] or weapon['motion'] not in (20,23,28):continue
+        if weapon['left'] or weapon['motion'] not in MELEE_GROUPS:continue
         if weapon['graph']!=equipment[0]['graph']:raise ValueError('weapon requires a different scaling graph')
-        behaviors={int(r['behaviorJudgeId']):(rid,r) for rid,r in tables['BehaviorParam_PC'].rows.items()
-                   if r['variationId']==weapon['variation']}
-        for clip in (3000,3001,3002,3300,3301,3800,3801,3810,3500,3600,3900,
-                     3100,4000,4001,4002,4300,4301,4310,4100,4500,4600,4800,4801,4810,4900):
-            group=(weapon['special'] or weapon['motion']) if clip in (3300,3301,4300,4301,4310) else weapon['motion']
-            if group not in tae_groups:raise ValueError(f'unsupported special attack category {group}')
-            motion_id,source_events=resolved_motion(group,clip)
-            body_kick=clip in (3100,4100) and weapon['motion']!=28
-            events=[e for e in source_events if e.type==(307 if body_kick else 1) and len(e.params)>=12]
-            if body_kick and any(struct.unpack_from('<3i',e.params)[1:]!=(8,410 if clip==3100 else 420) for e in events):
-                raise ValueError('unreviewed kick TAE307 dispatch')
-            judges={struct.unpack_from('<3i',e.params)[2] for e in events}
-            if len(judges)!=1:raise ValueError(f'unsupported multi-behavior player clip {clip}')
-            judge=judges.pop();bid,b=behaviors[judge]
-            if b['refType']!=0:raise ValueError('Knight motion must use AtkParam_Pc')
-            aid=int(b['refId']);a=tables['AtkParam_Pc'].rows[aid]
-            player.append(dict(weapon=weapon['id'],logical_clip=clip,requested_clip=group*10000+clip,
-                               clip=motion_id if weapon['motion']==23 else group*10000+clip,judge=judge,behavior=bid,attack=aid,stamina=b['stamina'],
-                               hit_windows=[[e.start,e.end] for e in events],
-                               stamina_correction=a['atkStamCorrection'],unblockable=bool(a['disableGuard']),
-                               physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],attribute=a['atkAttribute'],
-                               poise_correction=a['atkSuperArmorCorrection'],damage_level=a['dmgLevel']))
-            for e in source_events:
-                if e.type!=2:continue
-                dummy,_,judge=struct.unpack_from('<3i',e.params)
-                bid,b=behaviors[judge]
-                if b['refType']!=1:raise ValueError('player TAE2 must invoke a Bullet behavior')
-                chain=bullet_chain(tables,int(b['refId']))
-                attack={x['attack'] for x in chain}
-                if len(attack)!=1:raise ValueError('bullet chain with several attacks')
-                aid=attack.pop();a=tables['AtkParam_Pc'].rows[aid]
-                first=next((i for i,x in enumerate(links) if x['id']==chain[0]['id']),None)
-                if first is None:first=len(links);links.extend(chain)
-                bullets.append(dict(weapon=weapon['id'],logical_clip=clip,clip=motion_id,time=e.start,dummy=dummy,
-                                    judge=judge,behavior=bid,bullet=int(b['refId']),attack=aid,durability=b['mp'],
-                                    link_first=first,link_count=len(chain),
-                                    stamina_correction=a['atkStamCorrection'],unblockable=bool(a['disableGuard']),
-                                    physical_correction=a['atkPhysCorrection'],physical_add=a['atkPhys'],attribute=a['atkAttribute'],
-                                    poise_correction=a['atkSuperArmorCorrection'],damage_level=a['dmgLevel']))
+        rows,shots,missing=weapon_motions(tables,tae,weapon,links)
+        player+=rows;bullets+=shots;gaps+=missing
+    # Left-hand rows after every right-hand row: the existing rows keep their place.
+    left_gaps=[]
+    for weapon in equipment:
+        if weapon['left'] or weapon['motion'] not in MELEE_GROUPS:continue
+        if not tables['EquipParamWeapon'].rows[weapon['id']]['leftHandEquipable']:continue
+        rows,missing=left_hand_motions(tables,tae,weapon)
+        player+=rows;left_gaps+=missing
+    hand_rules=[hand_rule(tables,r['id']) for r in equipment]
+    unarmed=int(tables['EquipParamWeapon'].rows[900000]['wepmotionOneHandId'])   # Fists: the empty right hand
     variants=[];variations=set()
     for part in msb.characters:
         if not part.model or part.model.name not in ('c2500','c2232','c2550'):continue
@@ -293,7 +528,8 @@ def extract(game):
         move=tables['MoveParam'].rows[row]
         roll_classes.append(dict(weight_class=cls,move_param=row,
             clips=[int(move[k]) for k in ('escapeF','escapeB','escapeL','escapeR')]))
-    return dict(sources=src.manifest(),native_damage=damage,guard_reactions=guard_reactions,roll_classes=roll_classes,npc_guard=dict(clip=9910,judge=500,start=guard.start,end=guard.end),knight_init=3001,arrow_attack=int(tables['Bullet'].rows[25000]['atkId_Bullet']),equipment=equipment,armor=armor,knight=knight,graphs=graphs,goal_chunks=goal_chunks,player_motions=player,
+    return dict(sources=src.manifest(),native_damage=damage,guard_reactions=guard_reactions,roll_classes=roll_classes,npc_guard=dict(clip=9910,judge=500,start=guard.start,end=guard.end),knight_init=3001,arrow_attack=int(tables['Bullet'].rows[25000]['atkId_Bullet']),equipment=equipment,armor=armor,knight=knight,graphs=graphs,goal_chunks=goal_chunks,player_motions=player,motion_gaps=gaps,left_gaps=left_gaps,
+                hand_rules=hand_rules,unarmed_one_hand_motion=unarmed,
                 player_bullets=bullets,bullet_links=links,
                 npc_variants=sorted(variants,key=lambda v:v['entity']),npc_attacks=[attacks[i] for i in sorted(attacks)])
 
@@ -302,11 +538,13 @@ def header(data):
     lines=['// GENERATED by dsconv.gameplay.melee_equipment. Source IDs, not gameplay normalization.',
            '#pragma once','#include <cstdint>','namespace ds::gameplay::combat_source {',
            f'constexpr uint32_t kArrowAttack = {data["arrow_attack"]};',
-           'struct Equipment { uint32_t id; float physical, block, stability; bool can_guard; float guard[4], strength_scaling,dexterity_scaling; uint8_t required_strength,required_dexterity; float base_stamina; uint16_t model; uint8_t display_bit; bool left; uint8_t motion,special; float weapon_weight_rate,weight; uint8_t guard_level,guard_motion; float base_poise; float resident_defense[7]; };',
+           'struct Equipment { uint32_t id; float physical, block, stability; bool can_guard; float guard[4], strength_scaling,dexterity_scaling; uint8_t required_strength,required_dexterity; float base_stamina; uint16_t model; uint8_t display_bit; bool left; uint8_t motion,special; float weapon_weight_rate,weight; uint8_t guard_level,guard_motion; float base_poise; float resident_defense[7]; uint8_t pack_group, pack_bit; };',
+           '// display_bit kNoDisplayBit: no c0000 mesh (drawn from its class pack). pack_group: wp_aNN.dsa holding the clips (0: c0000). pack_bit: material bit in that pack, kNoPackBit when baked into c0000.',
+           f'constexpr uint8_t kNoDisplayBit = {NO_DISPLAY_BIT}, kNoPackBit = {NO_PACK_BIT};',
            'constexpr Equipment kEquipment[] = {']
     def floats(values):return ','.join(f'{float(v):.9f}f' for v in values)
     for r in data['equipment']:
-        lines.append('    {%d, %.9ff, %.9ff, %.9ff, %s, {%s},%.9ff,%.9ff,%d,%d,%.9ff,%d,%d,%s,%d,%d,%.9ff,%.9ff,%d,%d,%.9ff,{%s}},'%(r['id'],r['base_physical'],r['physical_block'],r['stability'],'true' if r['enable_guard'] else 'false',floats(r['guard']),r['strength_scaling'],r['dexterity_scaling'],r['required_strength'],r['required_dexterity'],r['base_stamina'],r['model'],r['display_bit'],'true' if r['left'] else 'false',r['motion'],r['special'],r['weapon_weight_rate'],r['weight'],r['guard_level'],r['guard_motion'],r['base_poise'],floats(r['resident_defense'])))
+        lines.append('    {%d, %.9ff, %.9ff, %.9ff, %s, {%s},%.9ff,%.9ff,%d,%d,%.9ff,%d,%d,%s,%d,%d,%.9ff,%.9ff,%d,%d,%.9ff,{%s},%d,%d},'%(r['id'],r['base_physical'],r['physical_block'],r['stability'],'true' if r['enable_guard'] else 'false',floats(r['guard']),r['strength_scaling'],r['dexterity_scaling'],r['required_strength'],r['required_dexterity'],r['base_stamina'],r['model'],r['display_bit'],'true' if r['left'] else 'false',r['motion'],r['special'],r['weapon_weight_rate'],r['weight'],r['guard_level'],r['guard_motion'],r['base_poise'],floats(r['resident_defense']),r['pack_group'],r['pack_bit']))
     k=data['knight']
     lines+=['};','inline const Equipment* equipment(uint32_t id) { for(const auto& r:kEquipment)if(r.id==id)return &r; return nullptr; }',f'constexpr float kKnightSourceHp={k["source_hp"]}.0f;',
             f'constexpr uint8_t kKnightStrength={k["stats"]["baseStr"]}, kKnightDexterity={k["stats"]["baseDex"]};',
@@ -318,8 +556,10 @@ def header(data):
                 for label,key in (('Light','light'),('Medium','medium'),('Limit','limit')))+';',
             'struct Armor { uint32_t id; float defense[7],poise,poise_recovery; };','constexpr Armor kKnightArmor[] = {']
     for r in data['armor']:lines.append('    {%d,{%s},%.9ff,%.9ff},'%(r['id'],floats(r['defense']),r['poise'],r['poise_recovery']))
-    lines+=['};','struct PlayerMotion { uint32_t clip, judge, behavior, attack; float stamina, physical_correction, physical_add; uint8_t attribute; float stamina_correction; bool unblockable; uint32_t weapon, logical_clip; float poise_correction; uint8_t damage_level; };','constexpr PlayerMotion kPlayerMotions[] = {']
-    for r in data['player_motions']:lines.append('    {%d,%d,%d,%d,%.9ff,%.9ff,%.9ff,%d,%.9ff,%s,%d,%d,%.9ff,%d},'%(r['clip'],r['judge'],r['behavior'],r['attack'],r['stamina'],r['physical_correction'],r['physical_add'],r['attribute'],r['stamina_correction'],'true' if r['unblockable'] else 'false',r['weapon'],r['logical_clip'],r['poise_correction'],r['damage_level']))
+    lines+=['};','// hit: index of the attack behaviour on the clip (0 = the first or only TAE1 BehaviorJudgeID; 1 = the second of a',
+            '// multi-hit heavy, row right after hit 0). judge: that hit\'s TAE1 BehaviorJudgeID, which selects its events.',
+            'struct PlayerMotion { uint32_t clip, judge, behavior, attack; float stamina, physical_correction, physical_add; uint8_t attribute; float stamina_correction; bool unblockable; uint32_t weapon, logical_clip; float poise_correction; uint8_t damage_level; uint8_t hit; };','constexpr PlayerMotion kPlayerMotions[] = {']
+    for r in data['player_motions']:lines.append('    {%d,%d,%d,%d,%.9ff,%.9ff,%.9ff,%d,%.9ff,%s,%d,%d,%.9ff,%d,%d},'%(r['clip'],r['judge'],r['behavior'],r['attack'],r['stamina'],r['physical_correction'],r['physical_add'],r['attribute'],r['stamina_correction'],'true' if r['unblockable'] else 'false',r['weapon'],r['logical_clip'],r['poise_correction'],r['damage_level'],r['hit']))
     lines+=['};','// TAE2 InvokeBulletBehavior on a player clip: a ChainBullet whose links are kBulletLinks[link_first..+link_count).',
             'struct PlayerBullet { uint32_t weapon, logical_clip, clip, judge, behavior, bullet, attack; float time; uint16_t dummy; uint8_t link_first, link_count; float physical_correction, physical_add; uint8_t attribute; float stamina_correction; bool unblockable; float poise_correction; uint8_t damage_level; };',
             'constexpr PlayerBullet kPlayerBullets[] = {']
@@ -350,7 +590,16 @@ def header(data):
     lines += ['    {%d,%d,{%s}},'%(r['weight_class'],r['move_param'],','.join(str(i) for i in r['clips'])) for r in data['roll_classes']]
     lines += ['};','constexpr uint8_t kGuardActions[5][12]={']
     lines += ['    {'+','.join(str(i) for i in row)+'},' for row in resources['guard']['actions']]
-    lines += ['};','} // namespace ds::gameplay::combat_source','']
+    lines += ['};',
+              '// EquipParamWeapon hand facts: leftHandEquipable, enableParry, wepmotionOneHandId (the left-hand clip offset',
+              '// 5000 + GetEquipWeaponCategory(2) takes from the RIGHT active weapon when one-handed; Fists for an empty hand).',
+              'struct HandRule { uint32_t id; bool left_hand, parry; uint8_t one_hand_motion; };',
+              'constexpr uint8_t kUnarmedOneHandMotion = %d;'%data['unarmed_one_hand_motion'],
+              'constexpr HandRule kHandRules[] = {']
+    lines += ['    {%d,%s,%s,%d},'%(r['id'],'true' if r['left_hand'] else 'false','true' if r['parry'] else 'false',r['one_hand_motion'])
+              for r in data['hand_rules']]
+    lines += ['};','inline const HandRule* handRule(uint32_t id) { for(const auto& r:kHandRules)if(r.id==id)return &r; return nullptr; }',
+              '} // namespace ds::gameplay::combat_source','']
     return '\n'.join(lines)
 
 

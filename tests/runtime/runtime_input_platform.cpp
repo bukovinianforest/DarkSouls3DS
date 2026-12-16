@@ -45,6 +45,7 @@ void Ndsp3dsStreamer::setGains(uint32_t,const float[4]){unexpected("stream gains
 void Ndsp3dsStreamer::pump(){unexpected("stream pump");}
 void ThreadedBlobReader::stop(){if(thread_)unexpected("reader acquired");}
 bool ThreadedBlobReader::submit(const SceneData*,uint32_t,int,uint8_t*,bool){unexpected("reader submit");}
+bool ThreadedBlobReader::resume(const SceneData*,uint32_t,int,uint8_t*,bool,uint32_t){unexpected("reader resume");}
 bool ThreadedBlobReader::submitFile(const TextureRead&){unexpected("reader file");}
 int ThreadedBlobReader::poll(){unexpected("reader poll");}
 void ThreadedBlobReader::wait(){unexpected("reader wait");}
@@ -78,9 +79,13 @@ int bindPlayerEvades(Actors*,CharacterController&,const SourceActionInputs&,unsi
 void bindPlayerReactionWindows(Actors*,CharacterController&,const SourceActionInputs&,uint32_t){unexpected("guard binding");}
 void placeAtEntity(FreeCamera*,const dsf::Entity&){unexpected("entity placement");}
 bool playerEquipmentPresent(const CharacterData&,uint32_t,bool){unexpected("equipment presence");}
+bool playerEquipmentPresent(const Actors*,uint32_t,bool){unexpected("equipment presence");}
 void printOverlayStatic(bool,bool){}
 bool publishOscarDialogue(ds::ui::DualScreenUI&,const OscarController&,const OscarDialogueBank&){unexpected("Oscar dialogue");}
 bool startPlayerAttack(Actors*,CharacterController*,uint32_t,bool,float,uint32_t,const CharacterStats&,uint32_t){unexpected("attack");}
+bool startPlayerLeftAttack(Actors*,CharacterController*,uint32_t,uint32_t,float,const CharacterStats&){unexpected("left attack");}
+uint8_t weaponPackGroup(uint32_t){unexpected("weapon pack class");}
+void GameRuntime::streamWeaponPacks(){if(map_.actors.weapon_packs_active)unexpected("weapon pack stream");}
 int enemyAiForActor(const Actors*,int){unexpected("NPC query outside input-only fixture");}
 bool GameRuntime::startPlayerHandSwitch(){unexpected("stance switch outside input-only fixture");}
 void GameRuntime::applyPlayerHandMode(){unexpected("hand mode outside input-only fixture");}

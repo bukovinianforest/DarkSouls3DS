@@ -36,9 +36,11 @@ namespace spy {
 struct Event {char kind;int value;};
 inline std::vector<Event> events;
 inline bool queue_busy=false; // the spy GPU is still drawing this frame's split lists
+inline unsigned range_flushes=0; // flushes of anything but the whole linear heap (not recorded as events)
 }
 inline void GSPGPU_FlushDataCache(const void* p,size_t n){
     if(p==reinterpret_cast<const void*>(uintptr_t(__ctru_linear_heap)) && n==__ctru_linear_heap_size)spy::events.push_back({'F',0});
+    else ++spy::range_flushes;
 }
 struct gxCmdQueue_s {};
 #define GX_CMDLIST_FLUSH (1<<1)

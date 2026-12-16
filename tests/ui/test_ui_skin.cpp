@@ -1087,6 +1087,74 @@ void realSkin() {
 
 }  // namespace
 
+
+// Task 10: both original layouts have a hit area per hand. Adapted: the lower-screen hand frames
+// themselves; Classic (hand frames on the upper screen): two buttons of their own on the dashboard.
+// A tap asks for the other slot of that hand; an empty other slot is refused.
+void handSwapBothLayouts() {
+    const std::vector<uint8_t> f = makeSkin();
+    UiSkin s;
+    CHECK(s.load(f.data(), f.size()) == SkinError::None);
+    for (HudLayout layout : {HudLayout::Classic, HudLayout::Adapted}) {
+        DualScreenUI ui;
+        UiConfig cfg;
+        cfg.catalog = &demo::demoCatalog();
+        cfg.skin = &s;
+        cfg.hud_layout = layout;
+        CHECK(ui.initialize(cfg));
+        demo::DemoGame game;
+        game.reset();
+        publishDemo(ui, game);
+        EquipmentSnapshot e = game.equipment();
+        e.slots[int(EquipSlot::RightHand2)] = EquipSlotState();
+        e.slots[int(EquipSlot::RightHand2)].supported = true;
+        e.slots[int(EquipSlot::RightHand2)].item = {ItemSpace::Weapon, 9000300};  // Demo Club
+        e.slots[int(EquipSlot::LeftHand2)].item = ItemRef();
+        ui.setEquipment(e);
+        PlayerStatusSnapshot st;
+        st.activity = PlayerActivity::Idle;
+        ui.setPlayerStatus(st);
+        Driver d(ui);
+        const UiDrawList& dash = ui.lowerScreen();
+        CHECK(skinOpsValid(dash, s) && inside(dash, kBottomWidth, kBottomHeight));
+        const HitRegion* r = findHit(dash, HitKind::SwapHand, 0);
+        const HitRegion* l = findHit(dash, HitKind::SwapHand, 1);
+        CHECK(r && l);
+        if (!r || !l) continue;
+        // One hit test per touch finds the button at its centre: nothing drawn later covers it.
+        CHECK(dash.hitTest(r->x + r->w / 2, r->y + r->h / 2) == r && dash.hitTest(l->x + l->w / 2, l->y + l->h / 2) == l);
+        CHECK(r->x + r->w <= kBottomWidth && l->x + l->w <= kBottomWidth && r->y + r->h <= kBottomHeight);
+        CHECK(l->x + l->w <= r->x);  // left hand on the left, as the original cluster
+        for (int q = 0; q < kQuickSlotCount; ++q)
+            if (const HitRegion* h = findHit(dash, HitKind::QuickSlot, q))
+                CHECK(h->y >= r->y + r->h || h->y + h->h <= r->y || h->x >= r->x + r->w || h->x + h->w <= r->x);
+        if (layout == HudLayout::Adapted) {
+            // The existing hand frames (SlotFrameLC/RC at 12/78, 34, 54 x 66).
+            CHECK(l->x == 12 && l->y == 34 && l->w == 54 && l->h == 66);
+            CHECK(r->x == 78 && r->y == 34 && r->w == 54 && r->h == 66);
+        }
+        const uint32_t ignored = ui.stats().touches_ignored;
+        CHECK(d.tapHit(HitKind::SwapHand, 0));
+        UIAction a = ui.consumeAction();
+        CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::RightHand2) && !a.item.valid());
+        CHECK(d.tapHit(HitKind::SwapHand, 1));  // LH2 empty
+        CHECK(ui.consumeAction().type == UIActionType::None && ui.stats().touches_ignored == ignored + 1);
+        e.slots[int(EquipSlot::LeftHand2)].item = {ItemSpace::Weapon, 9000100};  // Demo Sword
+        e.active_right = 1;
+        ui.setEquipment(e);
+        CHECK(skinOpsValid(ui.lowerScreen(), s) && inside(ui.lowerScreen(), kBottomWidth, kBottomHeight));
+        CHECK(d.tapHit(HitKind::SwapHand, 1));
+        a = ui.consumeAction();
+        CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::LeftHand2));
+        CHECK(d.tapHit(HitKind::SwapHand, 0));
+        a = ui.consumeAction();
+        CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::RightHand1));
+        // Menu open: the buttons are not on the lower screen.
+        ui.openMenu(UiScreen::Status);
+        CHECK(findHit(ui.lowerScreen(), HitKind::SwapHand, 0) == nullptr);
+    }
+}
+
 int main(int argc,char** argv) {
     if(argc==2 && !std::strcmp(argv[1],"--merchant-confirmation")) {
         UiSkin skin;const char* path=std::getenv("DS_UI_SKIN");CHECK(path);
@@ -1103,6 +1171,7 @@ int main(int argc,char** argv) {
     genericViewsUnchanged();
     presentationSwitchKeepsSelection();
     originalTouchRegions();
+    handSwapBothLayouts();
     skinTextClipsAndWraps();
     noticeExpires();
     weaponModelIcon();

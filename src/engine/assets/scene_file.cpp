@@ -22,6 +22,7 @@ const char* loadErrorString(LoadError e) {
         case LoadError::MissingSection: return "required section missing";
         case LoadError::BadReference: return "invalid reference between records";
         case LoadError::BadBlob: return "invalid geometry blob";
+        case LoadError::Format: return "incompatible data (skeleton or clip mismatch)";
     }
     return "unknown error";
 }

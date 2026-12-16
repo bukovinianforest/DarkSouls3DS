@@ -15,7 +15,8 @@ def source():
     return Path(path).read_bytes()
 
 
-@pytest.fixture(scope='module', params=[920672, 1 << 20])
+# 920672 was production's cap; the current conversion's largest chunk (933136 bytes) exceeds it.
+@pytest.fixture(scope='module', params=[1 << 20])
 def result(source, request):
     return split_streaming_cells(source, request.param)
 
@@ -110,3 +111,71 @@ def test_visibility_owners_preserve_geometry_and_reduce_bridge_demand(source):
         if not cell[2]&F.CELL_ALWAYS_LOADED:assert cell[18]==1
     again, identity=split_streaming_cells(converted,1<<30,per_chunk=True)
     assert again==converted and not identity['changed']
+
+
+# The final Burg map (after adjacent-visuals, parish-gate and breakables): DS_BURG_MAP_DIR holds its
+# scene.dsm, breakables.dbk and collision.dsc. The recipe's burg-cells step was blocked from
+# 2026-12-09, so shipped bundles carried the unsplit scene (out/geometry-holes-20261215).
+@pytest.fixture(scope='module')
+def final_map():
+    path = os.environ.get('DS_BURG_MAP_DIR')
+    if not path:
+        pytest.skip('DS_BURG_MAP_DIR must identify a converted final Burg map directory')
+    d = Path(path)
+    return {n: (d / n).read_bytes() for n in ('scene.dsm', 'breakables.dbk', 'collision.dsc')}
+
+
+@pytest.fixture(scope='module')
+def final_split(final_map):
+    return split_streaming_cells(final_map['scene.dsm'], 1 << 20, per_chunk=True)
+
+
+def test_final_scene_splits_per_chunk_and_keeps_contexts_required_cells_and_orphans(final_map, final_split):
+    source = final_map['scene.dsm']
+    converted, report = final_split
+    before, after = (F.read_container(d, F.SCENE_MAGIC, F.SCENE_VERSION) for d in (source, converted))
+    assert report['changed'] and report['after_cells'] > 2 * report['before_cells']
+    assert F.FILE_HEADER.unpack_from(converted)[1] == F.FILE_HEADER.unpack_from(source)[1]
+    assert batch_payloads(source) == batch_payloads(converted)
+    for tag in ('INFO', 'TEXT', 'MATL', 'ENVL', 'PART', 'ENTS', 'VCTX', 'CCTX'):
+        assert before.section(tag) == after.section(tag)
+    for a, b in zip(before.section('CHNK', F.CHUNK), after.section('CHNK', F.CHUNK)):
+        assert a[:16] == b[:16] and a[17:] == b[17:]
+    old, new = before.section('CELL', F.CELL), after.section('CELL', F.CELL)
+    for entry, cell in zip(report['cells'], new):
+        original = old[entry['old']]
+        if original[2] & (F.CELL_ALWAYS_LOADED | 2):
+            assert cell[5:7] == original[5:7] and cell[17:19][1] == original[18]
+        else:
+            assert cell[18] == 1
+    owned = {bi for ch in after.section('CHNK', F.CHUNK) for f, n in (ch[17:19], ch[23:25]) for bi in range(f, f + n)}
+    orphans = [i for i in range(len(after.section('BTCH', F.BATCH))) if i not in owned]
+    assert len(orphans) == report['orphan_batches']
+    for i in orphans:
+        assert before.section('BTCH', F.BATCH)[i] == after.section('BTCH', F.BATCH)[i]
+    again, identity = split_streaming_cells(converted, 1 << 20, per_chunk=True)
+    assert again == converted and not identity['changed']
+
+
+def test_rebound_breakables_follow_their_batches_into_the_split_cells(final_map, final_split):
+    from dsconv.streaming_cells import rebind_breakables
+    from dsconv.validate import validate_breakables_bytes
+    converted, _report = final_split
+    dbk = final_map['breakables.dbk']
+    assert rebind_breakables(dbk, final_map['scene.dsm'], final_map['collision.dsc']) == dbk
+    rebound = rebind_breakables(dbk, converted, final_map['collision.dsc'])
+    assert not validate_breakables_bytes(rebound, converted, final_map['collision.dsc'])['errors']
+    h_old, h_new = F.BREAKABLE_HEADER.unpack_from(dbk), F.BREAKABLE_HEADER.unpack_from(rebound)
+    assert h_new[7] == F.FILE_HEADER.unpack_from(converted)[7]
+    assert h_old[:7] + h_old[8:10] == h_new[:7] + h_new[8:10]
+    s = F.read_container(converted, F.SCENE_MAGIC, F.SCENE_VERSION)
+    owner = {bi: ch[16] for ch in s.section('CHNK', F.CHUNK) for f, n in (ch[17:19], ch[23:25])
+             for bi in range(f, f + n)}
+    base = F.BREAKABLE_HEADER.size + h_old[3] * F.BREAKABLE_RECORD.size
+    assert dbk[F.BREAKABLE_HEADER.size:base] == rebound[F.BREAKABLE_HEADER.size:base]
+    for i in range(h_old[4]):
+        a = F.BREAKABLE_RUN.unpack_from(dbk, base + i * F.BREAKABLE_RUN.size)
+        b = F.BREAKABLE_RUN.unpack_from(rebound, base + i * F.BREAKABLE_RUN.size)
+        assert a[1:] == b[1:] and b[0] == owner[b[1]]
+    tail = base + h_old[4] * F.BREAKABLE_RUN.size
+    assert dbk[tail:] == rebound[tail:]

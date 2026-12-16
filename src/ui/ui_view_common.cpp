@@ -102,15 +102,53 @@ void buildMenuHeader(const UiModel& m, UiDrawList& out) {
     out.rect(0, kTabsH, kBottomWidth, 1, kBorder);
 }
 
+const char* upscalerLabel(uint8_t upscaler) {
+    static const char* const kNames[kUpscalerCount] = {"Off", "Nearest", "Bilinear", "PicaSharpen"};
+    return upscaler < kUpscalerCount ? kNames[upscaler] : "Off";
+}
+
+const char* resolutionLabel(uint8_t resolution) {
+    static const char* const kNames[kResolutionCount] = {"Dynamic", "90%", "80%", "70%", "60%", "50%"};
+    return resolution < kResolutionCount ? kNames[resolution] : "80%";
+}
+
+namespace {
+// One line of help for the selected System row (the original's menu shows such a line under the list).
+const char* systemHelp(const GraphicsSnapshot& g, uint8_t row) {
+    if (row == kSystemQuit) return "Save progress and close the game.";
+    if (g.unavailable) return "Not enough video memory. Rendering stays native.";
+    if (row == kSystemUpscaler) {
+        switch (g.upscaler) {
+            case kUpscalerNearest: return "Enlarges the world without smoothing.";
+            case kUpscalerBilinear: return "Smooths the enlarged world.";
+            case kUpscalerSharpen: return "Smooths, then sharpens edges slightly.";
+            default: return "The world renders at full resolution.";
+        }
+    }
+    if (g.upscaler == kUpscalerOff) return "Turn the upscaler on to choose a resolution.";
+    return g.resolution == kResolutionDynamic ? "Lowers resolution only when the GPU lags."
+                                              : "Renders the world smaller, then enlarges it.";
+}
+}  // namespace
+
 void buildSystem(const UiModel& m,UiDrawList& out) {
-    // Reuse the loaded source skin/font. The 320x240 layout and application exit
-    // are adaptations; no unimplemented settings or guessed source icon binding.
+    // Reuse the loaded source skin/font. The 320x240 layout, the graphics options and application
+    // exit are adaptations: label left, value between the original's arrows on the right, a help line
+    // in the original's hint box under the list.
     const UiSkin* skin=m.skin;
     const uint32_t ink=skin?skin->color(SkinColor::MenuText,kText):kText;
+    const uint32_t dim=skin?((ink&0x00FFFFFFu)|(uint32_t(120)<<24)):kTextDim;
     if(!skin)out.rect(0,0,320,240,kBackground);
     auto label=[&](int x,int y,int w,const char* s) {
         if(skin)out.skinTextCentered(*skin,SkinFont::Body,x,w,y,s,ink);
         else out.text(x+(w-textWidth(s))/2,y,s,ink,w);
+    };
+    auto text=[&](SkinFont font,int x,int y,int w,const char* s,uint32_t color,bool centred) {
+        if(skin){
+            if(centred)out.skinTextCentered(*skin,font,x,w,y,s,color);
+            else out.skinText(*skin,font,x,y,s,color,w);
+        }
+        else out.text(centred?x+(w-textWidth(s))/2:x,y,s,color,w);
     };
     auto sprite=[&](SkinSprite id,int x,int y,int w,int h) {
         if(const auto* source=skin->sprite(id))out.sprite(x,y,w,h,skin->spriteIndex(id),source->tint);
@@ -129,11 +167,62 @@ void buildSystem(const UiModel& m,UiDrawList& out) {
         label(20,104,280,"Your progress will be saved.");
         button(40,142,110,"YES",m.quit_yes,HitKind::QuitChoice,1);
         button(170,142,110,"NO",!m.quit_yes,HitKind::QuitChoice,0);
-    } else {
+        label(20,214,280,"A: Select     B: Back");
+        return;
+    }
+    const GraphicsSnapshot& g=m.graphics;
+    if(!g.supported) {
         button(28,82,264,"Quit Game",true,HitKind::QuitGame,0);
         label(20,128,280,"Save progress and close the game.");
+        label(20,214,280,"A: Select     B: Back");
+        return;
     }
-    label(20,214,280,"A: Select     B: Back");
+    constexpr int kRowX=14,kRowW=292,kRowH=26,kValueX=170,kValueW=124;
+    auto row=[&](int y,uint8_t index,const char* name,const char* value,bool enabled) {
+        const bool selected=m.system_cursor==index;
+        if(skin){
+            if(selected)sprite(SkinSprite::MenuCursorRow,kRowX,y,kRowW,kRowH);
+            sprite(SkinSprite::MenuListLine,kRowX+2,y+kRowH-2,kRowW-4,2);
+        } else {
+            out.rect(kRowX,y,kRowW,kRowH,selected?kPanelLight:kPanel);
+            if(selected)out.frame(kRowX,y,kRowW,kRowH,kAccent);
+        }
+        text(SkinFont::Body,kRowX+10,y+6,kValueX-kRowX-14,name,ink,false);
+        if(value) {
+            if(enabled){
+                if(skin){  // the original's arrows, in the menu text colour (their own tint is faint here)
+                    out.sprite(kValueX,y+7,12,12,skin->spriteIndex(SkinSprite::MenuArrowBack),ink);
+                    out.sprite(kValueX+kValueW-12,y+7,12,12,skin->spriteIndex(SkinSprite::MenuArrow),ink);
+                }
+                else {out.text(kValueX+2,y+6,"<",ink);out.text(kValueX+kValueW-8,y+6,">",ink);}
+            }
+            text(SkinFont::Body,kValueX+14,y+6,kValueW-28,value,enabled?ink:dim,true);
+            out.hit(kRowX,y,kValueX-kRowX,kRowH,HitKind::SystemRow,index);
+            out.hit(kValueX,y,kValueW/2,kRowH,HitKind::OptionPrev,index);
+            out.hit(kValueX+kValueW/2,y,kRowX+kRowW-kValueX-kValueW/2,kRowH,HitKind::OptionNext,index);
+        } else {
+            out.hit(kRowX,y,kRowW,kRowH,HitKind::QuitGame,0);
+        }
+    };
+    text(SkinFont::Small,kRowX+10,40,200,"Graphics",dim,false);
+    const bool on=g.upscaler!=kUpscalerOff && !g.unavailable;
+    row(54,kSystemUpscaler,"Upscaler",upscalerLabel(g.upscaler),true);
+    row(82,kSystemResolution,"Resolution",on?resolutionLabel(g.resolution):"Native",on);
+    text(SkinFont::Small,kRowX+10,118,200,"Game",dim,false);
+    row(132,kSystemQuit,"Quit Game",nullptr,true);
+    // Help line between the original's title rules, plus what the world renders at now (Dynamic
+    // changes it as the controller steps).
+    if(skin)sprite(SkinSprite::MenuTitleLine,kRowX,166,kRowW,3);
+    else out.rect(kRowX,166,kRowW,1,kBorder);
+    text(SkinFont::Small,kRowX+10,174,kRowW-20,systemHelp(g,m.system_cursor),ink,false);
+    if(m.system_cursor!=kSystemQuit) {
+        Line now;now.add("World ").num(g.world_width).add('x').num(g.world_height);
+        now.add(g.world_width>=400?"  (native)":"  HUD native");
+        text(SkinFont::Small,kRowX+10,189,kRowW-20,now.c_str(),dim,false);
+    }
+    if(skin)sprite(SkinSprite::MenuTitleLine2,kRowX,206,kRowW,2);
+    else out.rect(kRowX,206,kRowW,1,kBorder);
+    text(SkinFont::Small,20,216,280,"Left/Right: Change    A: Select    B: Back",ink,true);
 }
 
 const char* popupLabel(const UiModel& m, const PopupEntry& e, Line* line) {

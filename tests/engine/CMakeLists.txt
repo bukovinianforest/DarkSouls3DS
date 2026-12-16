@@ -24,7 +24,7 @@ target_compile_options(critical_action_tests PRIVATE -O1 -g -Wall -Wextra -fno-f
 target_link_options(critical_action_tests PRIVATE -fsanitize=address,undefined)
 
 add_executable(npc_memory_tests test_npc_memory.cpp ${SRC}/engine/anim/animation.cpp
-    ${SRC}/engine/anim/pose.cpp ${SRC}/engine/anim/character.cpp
+    ${SRC}/engine/anim/pose.cpp ${SRC}/engine/anim/character.cpp ${SRC}/engine/anim/composite_character.cpp
     ${SRC}/engine/scene/character_world.cpp ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(npc_memory_tests PRIVATE ${SRC})
 target_compile_options(npc_memory_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
@@ -64,6 +64,7 @@ add_executable(engine_tests
     test_async_writer.cpp
     test_profiler.cpp
     test_core.cpp
+    test_composite_character.cpp
     ${SRC}/engine/assets/scene_file.cpp
     ${SRC}/engine/audio/ambience_system.cpp
     ${SRC}/engine/audio/audio_system.cpp
@@ -80,6 +81,7 @@ add_executable(engine_tests
     ${SRC}/engine/camera/free_camera.cpp
     ${SRC}/engine/camera/camera.cpp
     ${SRC}/engine/anim/character.cpp
+    ${SRC}/engine/anim/composite_character.cpp
     ${SRC}/engine/anim/pose.cpp
     ${SRC}/engine/anim/animation.cpp
     ${SRC}/engine/scene/character_world.cpp

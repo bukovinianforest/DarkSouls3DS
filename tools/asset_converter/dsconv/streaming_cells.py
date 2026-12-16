@@ -3,6 +3,11 @@
 No mesh simplification, triangle reordering, format or runtime allocator changes.
 Always-loaded background cells are retained: they allocate before streaming starts.
 A chunk larger than the requested cap is rejected rather than silently degraded.
+
+The final Burg scene carries steps that ran after the production split: VCTX/CCTX context sections
+(indexed by chunk, whose order never changes here), required-coverage cells (adjacent-map visuals,
+kept whole), and the batch records of a chunk that parish-gate detached (owned by no chunk, kept
+verbatim so batch indices stay put). `rebind_breakables` moves a breakables.dbk to the split scene.
 """
 from __future__ import annotations
 import argparse
@@ -10,17 +15,24 @@ from pathlib import Path
 import struct
 import zlib
 from . import formats as F
-from .validate import validate_scene_bytes
+from .validate import validate_breakables_bytes, validate_scene_bytes
+
+CELL_REQUIRED_COVERAGE = 2
+# parish-gate zeroes a chunk's triangles after the converter wrote INFO; the split changes no
+# triangle, so INFO is carried over as it is.
+_TOLERATED_INPUT_ERRORS = ('INFO total_triangles',)
 
 
 def split_streaming_cells(data: bytes, max_blob_bytes: int, *, per_chunk: bool = False) -> tuple[bytes, dict]:
     if max_blob_bytes < 16 or max_blob_bytes % 16:
         raise ValueError("blob cap must be positive and 16-byte aligned")
     validation = validate_scene_bytes(data)
+    validation['errors'] = [e for e in validation['errors'] if not e.startswith(_TOLERATED_INPUT_ERRORS)]
     if validation['errors']:
         raise ValueError(f"invalid input scene: {validation['errors'][:3]}")
     scene = F.read_container(data, F.SCENE_MAGIC, F.SCENE_VERSION)
-    if set(scene.sections) != {'INFO', 'TEXT', 'MATL', 'ENVL', 'CELL', 'TREF', 'CHNK', 'BTCH', 'PART', 'ENTS'}:
+    base_sections = {'INFO', 'TEXT', 'MATL', 'ENVL', 'CELL', 'TREF', 'CHNK', 'BTCH', 'PART', 'ENTS'}
+    if not base_sections <= set(scene.sections) <= base_sections | {'VCTX', 'CCTX'}:
         raise ValueError('unsupported scene sections: cannot safely relocate unknown references')
     if F.FILE_HEADER.unpack_from(data)[8]:
         raise ValueError('unsupported scene header flags')
@@ -60,13 +72,12 @@ def split_streaming_cells(data: bytes, max_blob_bytes: int, *, per_chunk: bool =
                 if bi in owned_batches:
                     raise ValueError('shared batch records cannot be relocated independently')
                 owned_batches.add(bi)
-    if len(owned_batches) != len(batches):
-        raise ValueError('orphan batch records are not supported')
+    orphan_batches = len(batches) - len(owned_batches)
 
     for old_id, cell in enumerate(cells):
         first, count = cell[17:19]
         end = first + count
-        if cell[2] & F.CELL_ALWAYS_LOADED or (max(cell[5:7]) <= max_blob_bytes and not per_chunk):
+        if cell[2] & (F.CELL_ALWAYS_LOADED | CELL_REQUIRED_COVERAGE) or (max(cell[5:7]) <= max_blob_bytes and not per_chunk):
             split_ranges.append((old_id, first, end))
             continue
         start = first
@@ -123,7 +134,7 @@ def split_streaming_cells(data: bytes, max_blob_bytes: int, *, per_chunk: bool =
         new_cells.append(cell)
         mapping.append(dict(old=old_id, new=new_id, first_chunk=first, chunks=end-first,
                             bytes=cell[5:7], always_loaded=bool(cell[2] & F.CELL_ALWAYS_LOADED)))
-    writer = F.ContainerWriter(F.SCENE_MAGIC, F.SCENE_VERSION)
+    writer = F.ContainerWriter(F.SCENE_MAGIC, scene.version)
     replacements = {
         'CELL': (b''.join(F.CELL.pack(*c) for c in new_cells), len(new_cells)),
         'CHNK': (b''.join(F.CHUNK.pack(*c) for c in chunks), len(chunks)),
@@ -141,11 +152,43 @@ def split_streaming_cells(data: bytes, max_blob_bytes: int, *, per_chunk: bool =
     cell_section = next(s for s in writer.sections if s.tag == 'CELL')
     cell_section.payload = b''.join(F.CELL.pack(*c) for c in new_cells)
     result = writer.build()
-    errors = validate_scene_bytes(result)['errors']
+    errors = [e for e in validate_scene_bytes(result)['errors'] if not e.startswith(_TOLERATED_INPUT_ERRORS)]
     if errors:
         raise ValueError(f'invalid repacked scene: {errors[:3]}')
     return result, dict(before_cells=len(cells), after_cells=len(new_cells), changed=True,
-                       cap=max_blob_bytes, per_chunk=per_chunk, original_bytes=len(data), repacked_bytes=len(result), cells=mapping)
+                       cap=max_blob_bytes, per_chunk=per_chunk, orphan_batches=orphan_batches,
+                       original_bytes=len(data), repacked_bytes=len(result), cells=mapping)
+
+
+def rebind_breakables(dbk: bytes, scene: bytes, collision: bytes | None = None) -> bytes:
+    """breakables.dbk with every run's cell set to the cell that owns its batch in `scene`, and the
+    header bound to that scene. Batch indices, index ranges and every other byte stay the same."""
+    if validate_breakables_bytes(dbk)['errors']:
+        raise ValueError('invalid input breakables')
+    s = F.read_container(scene, F.SCENE_MAGIC, F.SCENE_VERSION)
+    owner = {}
+    for ch in s.section('CHNK', F.CHUNK):
+        for first, count in (ch[17:19], ch[23:25]):
+            for bi in range(first, first + count):
+                owner[bi] = ch[16]
+    header = list(F.BREAKABLE_HEADER.unpack_from(dbk, 0))
+    hs, n_rec, n_run = F.BREAKABLE_HEADER.size, header[3], header[4]
+    out = bytearray(dbk)
+    base = hs + n_rec * F.BREAKABLE_RECORD.size
+    for i in range(n_run):
+        off = base + i * F.BREAKABLE_RUN.size
+        run = list(F.BREAKABLE_RUN.unpack_from(out, off))
+        if run[1] not in owner:
+            raise ValueError(f'breakable run {i}: batch {run[1]} is owned by no chunk')
+        run[0] = owner[run[1]]
+        F.BREAKABLE_RUN.pack_into(out, off, *run)
+    header[7] = F.FILE_HEADER.unpack_from(scene, 0)[7]
+    header[10] = zlib.crc32(out[hs:]) & 0xffffffff
+    F.BREAKABLE_HEADER.pack_into(out, 0, *header)
+    errors = validate_breakables_bytes(bytes(out), scene, collision)['errors']
+    if errors:
+        raise ValueError(f'invalid rebound breakables: {errors[:3]}')
+    return bytes(out)
 
 
 def main():
@@ -156,11 +199,21 @@ def main():
     parser.add_argument('--max-blob-bytes', type=int, required=True)
     parser.add_argument('--per-chunk', action='store_true', help='one existing chunk per visibility/admission owner; background unchanged')
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--breakables', type=Path, nargs=2, metavar=('IN', 'OUT'),
+                        help='also rebind this breakables.dbk to the split scene')
+    parser.add_argument('--collision', type=Path, help='collision.dsc the breakables were built against (checked)')
     args = parser.parse_args()
-    if args.output.exists() or args.report.exists():
-        parser.error('output/report already exists; preserve immutable inputs')
+    outputs = [args.output, args.report] + ([args.breakables[1]] if args.breakables else [])
+    if any(p.exists() for p in outputs):
+        parser.error('an output already exists; preserve immutable inputs')
     result, report = split_streaming_cells(args.source.read_bytes(), args.max_blob_bytes,per_chunk=args.per_chunk)
+    dbk = None
+    if args.breakables:
+        dbk = rebind_breakables(args.breakables[0].read_bytes(), result,
+                                args.collision.read_bytes() if args.collision else None)
     args.output.write_bytes(result)
+    if dbk is not None:
+        args.breakables[1].write_bytes(dbk)
     args.report.write_text(json.dumps(report, indent=2) + '\n')
 
 

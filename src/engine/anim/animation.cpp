@@ -211,8 +211,9 @@ int AnimationSystem::registerModel(const CharacterData* data) {
             const float D = clip.duration > 0 ? clip.duration : 0.0f;
             md.clip_first[a] = n;
             uint32_t first = n;
+            const dsf::TaeEvent* evs = characterClipEvents(*data, a);
             for (uint32_t k = 0; k < clipEvents(clip); k++) {
-                const dsf::TaeEvent& e = data->events[clip.first_event + k];
+                const dsf::TaeEvent& e = evs[k];
                 if (!reachable(e, D)) continue;
                 float start = effStart(e), end = effEnd(e, D);
                 md.bounds[n++] = Boundary{start, uint16_t(k), 2, uint8_t(AnimEventKind::Begin)};
@@ -394,7 +395,7 @@ void AnimationSystem::makeEvent(AnimEvent* e, uint32_t slot, int clip, int ev, A
     e->flags = flags;
     e->count = count;
     if (ev >= 0) {
-        const dsf::TaeEvent& t = c.events[a.first_event + uint32_t(ev)];
+        const dsf::TaeEvent& t = characterClipEvents(c, uint32_t(clip))[ev];
         e->type = t.type;
         e->start = effStart(t);
         e->end = effEnd(t, a.duration);
@@ -411,8 +412,9 @@ void AnimationSystem::endActive(uint32_t slot, uint8_t flags) {
     if (in.clip < 0 || in.st == AnimState::Stopped) return;
     const CharacterData& c = *models_[in.model].data;
     const dsf::CharAnim& a = c.anims[in.clip];
+    const dsf::TaeEvent* evs = characterClipEvents(c, uint32_t(in.clip));
     for (uint32_t k = 0; k < clipEvents(a); k++)
-        if (activeAt(c.events[a.first_event + k], a.duration, in.time)) {
+        if (activeAt(evs[k], a.duration, in.time)) {
             AnimEvent e;
             makeEvent(&e, slot, in.clip, int(k), AnimEventKind::End, flags, 1);
             push(e);
@@ -424,8 +426,9 @@ void AnimationSystem::beginActive(uint32_t slot, uint8_t flags) {
     if (in.clip < 0 || in.st == AnimState::Stopped) return;
     const CharacterData& c = *models_[in.model].data;
     const dsf::CharAnim& a = c.anims[in.clip];
+    const dsf::TaeEvent* evs = characterClipEvents(c, uint32_t(in.clip));
     for (uint32_t k = 0; k < clipEvents(a); k++)
-        if (activeAt(c.events[a.first_event + k], a.duration, in.time)) {
+        if (activeAt(evs[k], a.duration, in.time)) {
             AnimEvent e;
             makeEvent(&e, slot, in.clip, int(k), AnimEventKind::Begin, flags, 1);
             push(e);
@@ -439,8 +442,9 @@ uint32_t AnimationSystem::activeEvents(AnimHandle h, AnimEvent* out, uint32_t ma
     const CharacterData& c = *models_[in->model].data;
     const dsf::CharAnim& a = c.anims[in->clip];
     uint32_t n = 0;
+    const dsf::TaeEvent* evs = characterClipEvents(c, uint32_t(in->clip));
     for (uint32_t k = 0; k < clipEvents(a) && n < max; k++)
-        if (activeAt(c.events[a.first_event + k], a.duration, in->time))
+        if (activeAt(evs[k], a.duration, in->time))
             makeEvent(&out[n++], slot, in->clip, int(k), AnimEventKind::Begin, 0, 1);
     return n;
 }
@@ -609,7 +613,7 @@ bool AnimationSystem::seek(AnimHandle h, float time) {
     float t = placeTime(time, a.duration, in->loop);
     if (in->st != AnimState::Stopped) {
         uint32_t slot = handle_slots::slotOf(h.id);
-        const dsf::TaeEvent* evs = c.events + a.first_event;
+        const dsf::TaeEvent* evs = characterClipEvents(c, uint32_t(in->clip));
         for (int pass = 0; pass < 2; pass++)  // all Ends first, then all Begins
             for (uint32_t k = 0; k < clipEvents(a); k++) {
                 bool was = activeAt(evs[k], a.duration, in->time), now = activeAt(evs[k], a.duration, t);
