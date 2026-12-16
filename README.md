@@ -9,6 +9,12 @@ Models, textures, animations, map geometry and audio are generated locally from 
 installation. Original and converted game asset packs are excluded from the source release.
 Gameplay JSON, source tables, converter code and tests remain included.
 
+## Demo
+
+[<img src="docs/demo-bell-gargoyles.jpg" alt="Demo video: Bell Gargoyles fight on the Undead Parish rooftop" width="640">](docs/demo-bell-gargoyles.mp4)
+
+Bell Gargoyles, the bell tower and the first bell cutscene ([video, 2:22](docs/demo-bell-gargoyles.mp4)).
+
 ## Support development
 
 If you enjoy the project and would like to support its development, you can [support me on Donatello](https://donatr.ee/nikto/) or [on Ko-fi](https://ko-fi.com/U5H32APJFR/?ref=qr&v=2). Thank you!
