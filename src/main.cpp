@@ -15,6 +15,8 @@ extern "C" {
 }
 
 int main() {
+    // New 3DS: 804 MHz and the L2 cache. No effect on an Old 3DS; memory and budgets are unchanged.
+    osSetSpeedupEnable(true);
     ds::paintMainStack();  // read-only stack watermark for the memory phase ledger
     ds::app::GameApp app;
     return app.run();

@@ -128,11 +128,12 @@ void TitleScreen::controls(){
     const bool analog=viewed_!=app::DeviceMode::Old,cpp=viewed_==app::DeviceMode::Cpp;
     const char* rows[3][6]={
         {"Circle Pad: move",analog?"Right stick: look / aim / target":"D-pad L/R: camera / target", "Up: lock / release / recenter",
-         "B tap: roll / backstep","B hold: sprint; tap again: jump","B on ladder: slide"},
-        {"R: light attack / bow draw","Y: heavy / select bow ammo","L: guard / bow aim; L+Y: parry",
-         "R+Y: change grip","A+R: kick; A+Y: jump attack","X: next item; Down: use item"},
-        {"A: interact / confirm","B: back / cancel", "Touch: Inventory / Equipment",
-         "Menu: D-pad; L/R: tabs","START: pause; SELECT+START: exit",analog?"ZL / ZR: unassigned":"Old 3DS: no second stick"}
+         "A tap: roll / backstep","A hold: sprint; tap again: jump","A on ladder: slide"},
+        {"R: light attack / bow draw",analog?"ZR or Y: heavy; Y: bow ammo":"Y: heavy / select bow ammo",
+         analog?"L: guard / bow aim; ZL: parry":"L: guard / bow aim; L+Y: parry",
+         "R+Y: change grip","B+R: kick; B+Y: jump attack","X: next item; Down: use item"},
+        {"B: interact","Menus: A confirm, B back", "Touch: Inventory / Equipment",
+         "Menu: D-pad; L/R: tabs","START: pause; SELECT+START: exit",analog?"L+Y also parries":"Old 3DS: no second stick"}
     };
     upper_.skinTextCentered(*skin_,SkinFont::Body,0,400,8,"CONTROLS",gold);
     upper_.skinTextCentered(*skin_,SkinFont::Small,0,400,29,app::deviceModeName(viewed_),white);
@@ -163,7 +164,8 @@ void TitleScreen::controls(){
     const bool dpad=(movement&&(selection_==2||(!analog&&selection_==1)))||(combat&&selection_==5)||(menus&&selection_==3);
     const bool rkey=combat&&(selection_==0||selection_==3||selection_==4);
     const bool lkey=combat&&selection_==2;
-    const bool zkey=analog&&menus&&selection_==5;
+    // Rows 3-5 of movement are the roll/run button (A); B interacts in the world; menus keep A/B.
+    const bool zl=analog&&combat&&selection_==2,zr=analog&&combat&&selection_==1;
     if(cpp){
         // CPP cradle extends to the right of the original console; only it gets
         // the large right Circle Pad. ZL/ZR sit on the rear shoulder line.
@@ -193,13 +195,13 @@ void TitleScreen::controls(){
     };
     button(280,160,"X",combat&&selection_==5);
     button(266,175,"Y",combat&&selection_>=1&&selection_<=4);
-    button(294,175,"A",(menus&&selection_==0)||(combat&&selection_==4));
-    button(280,190,"B",(movement&&selection_>=3)||(menus&&selection_==1));
+    button(294,175,"A",(movement&&selection_>=3)||(menus&&selection_==1));
+    button(280,190,"B",(menus&&selection_<=1)||(combat&&selection_==4));
     if(analog){
         if(cpp){disk(329,153,17,look?gold:well);disk(329,152,14,edge);disk(329,153,12,keyface);}
         else {disk(261,144,7,look?gold:edge);disk(261,144,5,keyface);}
-        text(cpp?38:123,111,25,"ZL",zkey?gold:muted);
-        text(cpp?340:253,111,25,"ZR",zkey?gold:muted);
+        text(cpp?38:123,111,25,"ZL",zl?gold:muted);
+        text(cpp?340:253,111,25,"ZR",zr?gold:muted);
     }
     // Shoulder callouts lie outside the lid, while the actual button locations
     // are indicated along the hinge. No labels are placed over the LCDs.

@@ -18,14 +18,14 @@ void GameRuntime::updateUi(Frame& frame_state) {
         vitals.locked_on = lock.locked();
         vitals.context_hint = gameplayContextPrompt(map_.actors, player, persistent_.progression, map_.oscar_controller.awaitingChoice(),
                                                     map_.starting_treasure_pos);
-        if(map_.firelink_npc_hint>=0 || map_.solaire_hint)vitals.context_hint="A: Talk";
-        if(map_.merchant_hint)vitals.context_hint="A: Talk";
-        if(map_.parish_gate.hint || map_.parish_bell.hint)vitals.context_hint="A: Pull lever";
-        if(map_.source_object_hint)vitals.context_hint="A: Kick ladder";
-        if(map_.chest_loot_hint>=0)vitals.context_hint="A: Pick up item";
-        if(map_.firelink_treasure_hint>=0 || map_.burg_treasure_hint>=0 || map_.breakable_treasure_hint>=0)vitals.context_hint="A: Pick up item";
-        if (recovery_hint) vitals.context_hint = "A: Retrieve bloodstain";
-        if(map_.crow_nest_hint)vitals.context_hint=map_.crow_nest.busy()?"A: Get up":"A: Curl up like a ball";
+        if(map_.firelink_npc_hint>=0 || map_.solaire_hint)vitals.context_hint="B: Talk";
+        if(map_.merchant_hint)vitals.context_hint="B: Talk";
+        if(map_.parish_gate.hint || map_.parish_bell.hint)vitals.context_hint="B: Pull lever";
+        if(map_.source_object_hint)vitals.context_hint="B: Kick ladder";
+        if(map_.chest_loot_hint>=0)vitals.context_hint="B: Pick up item";
+        if(map_.firelink_treasure_hint>=0 || map_.burg_treasure_hint>=0 || map_.breakable_treasure_hint>=0)vitals.context_hint="B: Pick up item";
+        if (recovery_hint) vitals.context_hint = "B: Retrieve bloodstain";
+        if(map_.crow_nest_hint)vitals.context_hint=map_.crow_nest.busy()?"B: Get up":"B: Curl up like a ball";
         vitals.location = map_.scene.data().info->map_id;
         ds::ui::PlayerStatusSnapshot player_status = ds::ui::playerStatus(vitals);
         // The same scripted-camera rule as the input barrier (handleInput): the dashboard's hand

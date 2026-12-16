@@ -76,6 +76,7 @@ public:
     const Recovery& recovery() const { return state_.recovery; }
     bool hasRecovery() const { return state_.recovery.souls || state_.recovery.humanity; }
     bool loseSouls(Vec3 safe_ground); // moves souls/Humanity to one replacement bloodstain, including zero-soul deaths
+    void clearSoulsAndHumanity(); // Darksign (SpEffect 3226 clearSoul, heroPointDamage 99): no bloodstain
     enum class DeathResult : uint8_t { Rejected, Bloodstain, Sacrifice };
     // One death receipt, called by the runtime death latch. Single revision, no I/O;
     // save retries serialize this result rather than replaying the transaction.

@@ -197,6 +197,8 @@ private:
     bool initializeLighting();
     using ExtraRemoActor = MapSession::ExtraRemoActor;
     bool device_context_blocked_=true;
+    bool world_button_layout_=false;
+    float airborne_seconds_=0; // unsupported time of the living player (fall safety net)
     ds::app::GameApp& app;
     ds::app::Config& cfg;
     Renderer& renderer;
@@ -234,9 +236,10 @@ private:
     void refreshPlayerStats(bool equipment_change=false);
     bool changePlayerEquipment(const ds::ui::UIAction&);
     bool beginConsumable(uint32_t goods,bool confirmed=false);
-    bool commitHomeward(uint32_t destination);
+    bool commitHomeward(uint32_t destination,uint32_t goods);
     void recoverHomeward();
     bool homeward_confirmation_=false;
+    uint32_t homeward_confirmation_goods_=0; // Homeward Bone or Darksign awaiting Yes/No
     visuals::CoatingFrame playerCoatingFrame();
     void releaseLock(LockLoss reason);
     void applyAsylumEffects();

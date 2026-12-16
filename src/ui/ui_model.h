@@ -17,7 +17,7 @@ enum class HudLayout : uint8_t { Classic, Adapted };
 constexpr int kMenuTabCount = 4;  // Inventory, Equipment, Status, System
 
 // Rows of the System page: the two graphics options (when supported), then Quit Game.
-enum SystemRow : uint8_t { kSystemUpscaler, kSystemResolution, kSystemQuit, kSystemRowCount };
+enum SystemRow : uint8_t { kSystemUpscaler, kSystemResolution, kSystemCamera, kSystemQuit, kSystemRowCount };
 inline uint8_t firstSystemRow(bool graphics) { return graphics ? kSystemUpscaler : kSystemQuit; }
 
 enum class InvFilter : uint8_t { All, Consumable, Key, Material, Weapon, Armor, Ring, Count };
@@ -56,6 +56,7 @@ struct UiModel {
     bool quit_confirm=false,quit_yes=false,quit_requested=false;
     GraphicsSnapshot graphics;   // System page options (supported=false: Quit Game only)
     uint8_t system_cursor = 0;   // SystemRow
+    uint8_t camera_speed = kCameraSpeedDefault;  // System page camera speed step
 
     InvFilter filter = InvFilter::All;
     uint16_t filtered[InventorySnapshot::kMaxEntries] = {};

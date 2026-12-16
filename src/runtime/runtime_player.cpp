@@ -277,7 +277,9 @@ visuals::CoatingFrame GameRuntime::playerCoatingFrame() {
 bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
     if (estus_use.active() || soul_item_use.active() || bomb_use.active() || effect_item_use.active() || bow_use.active()) return false;
     const auto* resin=coating_source::item(goods);
-    const bool homeward=goods==homeward_source::kGoods;
+    // Darksign shares Homeward Bone's use clip, commit and destination (darksign_source.h).
+    const bool darksign=goods==darksign_source::kGoods;
+    const bool homeward=goods==homeward_source::kGoods || darksign;
     if(goods==status_source::kMossGoods || resin || homeward) {
         if(map_.actors.player_model<0)return false;
         const uint32_t weapon=homeward?homewardDestination(persistent_.progression):resin?persistent_.progression.weapon():0;
@@ -305,11 +307,12 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
         if(homeward && !confirmed) {
             if(!ui_ready || ui.dialogueActive() || homeward_confirmation_)return false;
             ds::ui::DialogueSnapshot dialog;dialog.active=true;dialog.choice_count=2;dialog.selected_choice=1;
-            std::snprintf(dialog.speaker,sizeof(dialog.speaker),"Homeward Bone");
-            std::snprintf(dialog.text,sizeof(dialog.text),"Use this bone to return?");
+            std::snprintf(dialog.speaker,sizeof(dialog.speaker),darksign?"Darksign":"Homeward Bone");
+            std::snprintf(dialog.text,sizeof(dialog.text),darksign?"Return to the last bonfire? All souls and Humanity will be lost.":
+                          "Use this bone to return?");
             std::snprintf(dialog.choices[0],sizeof(dialog.choices[0]),"Yes");
             std::snprintf(dialog.choices[1],sizeof(dialog.choices[1]),"No");
-            homeward_confirmation_=true;ui.closeMenu();ui.setDialogue(dialog);return true;
+            homeward_confirmation_=true;homeward_confirmation_goods_=goods;ui.closeMenu();ui.setDialogue(dialog);return true;
         }
         const bool started=effect_item_use.begin(player,persistent_.progression,goods,clip,at,weapon,slot);
         if(started)logf("effect item started goods=%lu quantity=%lu clip=%lu TAE65=%.9f target=%lu slot=%u",
@@ -329,14 +332,18 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
 
 }
 
-bool GameRuntime::commitHomeward(uint32_t destination) {
+bool GameRuntime::commitHomeward(uint32_t destination,uint32_t goods) {
+    const bool darksign=goods==darksign_source::kGoods;
+    if(!darksign && goods!=homeward_source::kGoods)return false;
     if(!maps_ || persistent_.crow_return_arrival_ || persistent_.homeward_arrival_ ||
        !destination || destination!=homewardDestination(persistent_.progression) || player.health()<=0 ||
        player.state()!=CharacterState::Acting || player.actionClipId()!=homeward_source::kClip)return false;
     // Prepare the bounded inventory value first. A failed request publishes no
     // debit. After publication the loader owns rollback, with no automatic refund.
     auto next=persistent_.progression;
-    if(!next.consume(homeward_source::kGoods) ||
+    // Homeward Bone is consumed; the Darksign is kept (isConsume 0) and clears souls and Humanity.
+    if(darksign){if(!next.has(goods))return false;next.clearSoulsAndHumanity();}
+    if((!darksign && !next.consume(homeward_source::kGoods)) ||
        !maps_->requestReturn(world_maps::name(world_maps::checkpointMap(destination)),destination,
                              player.position(),player.yaw()))return false;
     persistent_.progression=next;
@@ -345,8 +352,8 @@ bool GameRuntime::commitHomeward(uint32_t destination) {
     persistent_.map_transfer_before_=persistent_.progression;
     persistent_.homeward_arrival_=destination;
     releaseLock(LockLoss::Reset);
-    logf("Homeward committed destination=%lu remaining=%lu souls=%lu humanity=%lu; transfer queued",
-        (unsigned long)destination,(unsigned long)next.quantity(homeward_source::kGoods),
+    logf("Homeward committed goods=%lu destination=%lu remaining=%lu souls=%lu humanity=%lu; transfer queued",
+        (unsigned long)goods,(unsigned long)destination,(unsigned long)next.quantity(goods),
         (unsigned long)next.souls(),(unsigned long)next.humanity());
     return true;
 }

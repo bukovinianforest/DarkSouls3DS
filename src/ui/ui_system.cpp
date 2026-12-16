@@ -403,7 +403,16 @@ void DualScreenUI::changeOption(int delta) {
     } else if (model_.system_cursor == kSystemResolution && g.upscaler != kUpscalerOff) {
         emit(UIActionType::SetResolution, ItemRef(),
              uint8_t((g.resolution + delta + kResolutionCount) % kResolutionCount));
+    } else if (model_.system_cursor == kSystemCamera) {
+        emit(UIActionType::SetCameraSpeed, ItemRef(),
+             uint8_t((model_.camera_speed + (delta > 0 ? 1 : kCameraSpeedCount - 1)) % kCameraSpeedCount));
     }
+}
+
+void DualScreenUI::setCameraSpeed(uint8_t step) {
+    if (!initialized() || step >= kCameraSpeedCount || step == model_.camera_speed) return;
+    model_.camera_speed = step;
+    lowerChanged();
 }
 
 void DualScreenUI::setLevelUp(const LevelUpSnapshot& snapshot) {

@@ -18,6 +18,7 @@
 #include "ui/ui_layout.h"
 #include "ui/ui_system.h"
 #include "ui/ui_views.h"
+#include "ui/ui_original_views.h"
 
 using namespace ds;
 using namespace ds::ui;
@@ -1271,7 +1272,22 @@ static void handSwapButtons() {
     ui.shutdown();
 }
 
+static void gaugeLengths() {
+    using original::gaugeLength;
+    // Full drb length (228) at the source caps, linear below, 1/8 floor, clamped above.
+    CHECK(gaugeLength(228, 1900, original::kHpGaugeFullAt) == 228);
+    CHECK(gaugeLength(228, 2500, original::kHpGaugeFullAt) == 228);
+    CHECK(gaugeLength(228, 950, original::kHpGaugeFullAt) == 114);
+    CHECK(gaugeLength(228, 80, original::kStaminaGaugeFullAt) == 114);
+    CHECK(gaugeLength(228, 160, original::kStaminaGaugeFullAt) == 228);
+    CHECK(gaugeLength(228, 10, original::kHpGaugeFullAt) == 28);
+    CHECK(gaugeLength(228, 0, original::kHpGaugeFullAt) == 28);
+    CHECK(gaugeLength(0, 500, original::kHpGaugeFullAt) == 0);
+    CHECK(gaugeLength(228, 400, original::kHpGaugeFullAt) < gaugeLength(228, 600, original::kHpGaugeFullAt));
+}
+
 int main() {
+    gaugeLengths();
     handSwapButtons();
     leftHandWeaponPicker();
     levelingMenu();

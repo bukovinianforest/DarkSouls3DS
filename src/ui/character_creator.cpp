@@ -5,7 +5,10 @@
 namespace ds::ui {
 namespace {
 constexpr auto gold=rgba(214,185,115),white=rgba(232,231,223),dim=rgba(177,171,156);
-constexpr const char* tabs[]={"Name","Class","Look","Gift","Ready"};
+// Name, class, gift, summary. Face and hair pages are left out until the creator has more than one
+// average male head (the source faces preview blurred); the draft keeps their source defaults.
+constexpr const char* tabs[]={"Name","Class","Gift","Ready"};
+constexpr unsigned kPages=4,kReady=kPages-1;
 constexpr const char* letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-' ";
 }
 CharacterCreator::CharacterCreator() {
@@ -19,45 +22,24 @@ bool CharacterCreator::setSkin(const UiSkin& skin) {
         if(skin.spriteIndex(id)<0)return false;
     skin_=&skin;rebuild();return true;
 }
-unsigned CharacterCreator::rows() const {return page_==3?4:page_==1?gameplay::creation_source::kProfileCount:page_==2?2:1;}
-void CharacterCreator::page(unsigned p) {face_menu_=false;page_=p;selection_=0;closeup_=p==2;error_[0]=0;}
+unsigned CharacterCreator::rows() const {return page_==2?4:page_==1?gameplay::creation_source::kProfileCount:1;}
+void CharacterCreator::page(unsigned p) {page_=p;selection_=0;closeup_=false;error_[0]=0;}
 void CharacterCreator::rotate(float d) {yaw_+=d;if(yaw_>6.283185f)yaw_-=6.283185f;if(yaw_<0)yaw_+=6.283185f;}
 void CharacterCreator::error(const char* s){std::snprintf(error_,sizeof(error_),"%s",s?s:"");rebuild();}
 CreationResult CharacterCreator::activate(int c) {
     error_[0]=0;
-    if(c>=100&&c<105){page(unsigned(c-100));return CreationResult::Editing;}
+    if(c>=100&&c<100+int(kPages)){page(unsigned(c-100));return CreationResult::Editing;}
     if(c==200){if(page_)page(page_-1);else return CreationResult::Cancel;}
-    if(c==201){if(page_<4)page(page_+1);else if(gameplay::creationDraftValid(draft_))return CreationResult::Confirm;}
+    if(c==201){if(page_<kReady)page(page_+1);else if(gameplay::creationDraftValid(draft_))return CreationResult::Confirm;}
     if(c==210)rotate(-.3f);
-    if(c==211)closeup_=!closeup_;
     if(c==212)helmet_=!helmet_;
     if(c==213)rotate(.3f);
     if(c==0&&page_==0){keyboard_=true;key_=0;}
     if(page_==1&&c>=0&&c<int(gameplay::creation_source::kProfileCount)){draft_.source_class=gameplay::creation_source::kProfiles[c].id;closeup_=false;}
-    if(page_==2&&c==0){face_menu_=true;previous_face_=draft_.face;closeup_=true;helmet_=false;}
-    if(page_==2&&c==1){draft_.hair^=1;closeup_=true;helmet_=false;}
-    if(page_==3&&c>=0&&c<4){gift_=unsigned(c);draft_.gift_row=gameplay::kCreationGifts[gift_].row;}
+    if(page_==2&&c>=0&&c<4){gift_=unsigned(c);draft_.gift_row=gameplay::kCreationGifts[gift_].row;}
     return CreationResult::Editing;
 }
 CreationResult CharacterCreator::update(const TitleInput& in) {
-    if(face_menu_) {
-        const unsigned count=gameplay::appearance_source::kFaceCount;
-        unsigned index=unsigned(draft_.face-1000);
-        if(in.up)index=(index+count-1)%count;
-        if(in.down)index=(index+1)%count;
-        if(in.left)index=(index+count-5)%count;
-        if(in.right)index=(index+5)%count;
-        draft_.face=gameplay::appearance_source::kFaces[index].id;
-        if(in.accept)face_menu_=false;
-        if(in.back){draft_.face=previous_face_;face_menu_=false;}
-        if(in.touch)if(const auto* h=lower_.hitTest(in.touch_x,in.touch_y)) {
-            if(h->index>=300 && h->index<300+count)draft_.face=gameplay::appearance_source::kFaces[h->index-300].id;
-            else if(h->index==401)face_menu_=false;
-            else if(h->index==402){draft_.face=previous_face_;face_menu_=false;}
-            else if(h->index==400)draft_.face=gameplay::appearance_source::kFaces[(index+5)%count].id;
-        }
-        rebuild();return CreationResult::Editing;
-    }
     if(keyboard_) {
         if(in.left)key_=(key_+42)%43;
         if(in.right)key_=(key_+1)%43;
@@ -74,7 +56,7 @@ CreationResult CharacterCreator::update(const TitleInput& in) {
         rebuild();return CreationResult::Editing;
     }
     // Focus is shared by D-pad and touch. Bottom actions remain reachable on every page.
-    const unsigned row_count=rows(), count=row_count+6;
+    const unsigned row_count=rows(), count=row_count+5;
     if(in.up)selection_=(selection_+count-1)%count;
     if(in.down)selection_=(selection_+1)%count;
     int command=-1;
@@ -83,11 +65,11 @@ CreationResult CharacterCreator::update(const TitleInput& in) {
             unsigned selected=0;for(unsigned i=0;i<row_count;++i)if(gameplay::creation_source::kProfiles[i].id==draft_.source_class)selected=i;
             command=int((selected+row_count+(in.right?1:-1))%row_count);
         }
-        else if(page_==2&&selection_<row_count)command=int(selection_);
-        else if(selection_<row_count&&page_==3)command=int((gift_+(in.right?1:3))%4);
+        else if(selection_<row_count&&page_==2)command=int((gift_+(in.right?1:3))%4);
         else rotate(in.right?.2f:-.2f);
     }
-    if(in.accept)command=selection_<row_count?int(selection_):selection_<row_count+4?210+int(selection_-row_count):200+int(selection_-row_count-4);
+    static constexpr int kCamera[]={210,212,213};
+    if(in.accept)command=selection_<row_count?int(selection_):selection_<row_count+3?kCamera[selection_-row_count]:200+int(selection_-row_count-3);
     if(in.back)command=200;
     if(in.touch)if(const auto* h=lower_.hitTest(in.touch_x,in.touch_y))command=h->index;
     const auto result=command>=0?activate(command):CreationResult::Editing;rebuild();return result;
@@ -112,7 +94,6 @@ void CharacterCreator::rebuild() {
     if(skin_) {
         upper_.skinText(*skin_,SkinFont::Body,14,8,draft_.name,white,240);
         upper_.skinTextRight(*skin_,SkinFont::Body,386,8,profile.name,white);
-        upper_.skinText(*skin_,SkinFont::Small,14,221,closeup_?"Portrait":"Full figure",dim);
         upper_.skinTextRight(*skin_,SkinFont::Small,386,221,"L / R: rotate",dim);
     }
     sprite(upper_,SkinSprite::MenuTitleLine,12,29,376,3);
@@ -124,14 +105,6 @@ void CharacterCreator::rebuild() {
         if(skin_)lower_.skinTextCentered(*skin_,SkinFont::Body,x+4,w-8,y+(h-skin_->lineHeight(SkinFont::Body))/2,value,white);
         lower_.hit(x,y,w,h,HitKind::Command,uint16_t(id));
     };
-    if(face_menu_) {
-        text(10,8,"FACE  /  PEOPLE OF LORDRAN",gold);
-        const unsigned index=unsigned(draft_.face-1000),first=(index/5)*5;
-        for(unsigned i=first;i<first+5;++i)button(8,32+int(i-first)*29,304,27,gameplay::appearance_source::kFaces[i].name,300+int(i),i==index);
-        text(10,184,"Up/down: preview   A: select",dim);
-        button(8,206,98,30,"Back",402,false);button(110,206,98,30,first?"1 - 5":"6 - 10",400,false);button(212,206,100,30,"Select",401,true);
-        return;
-    }
     if(keyboard_) {
         text(8,8,"NAME  /  16 ASCII CHARACTERS",gold);
         text(8,27,draft_.name,white,304);sprite(lower_,SkinSprite::MenuTitleLine,4,42,312,3);
@@ -140,7 +113,7 @@ void CharacterCreator::rebuild() {
         button(161,166,74,30,"Aa",41,key_==41);button(239,166,76,30,"Done",42,key_==42);
         text(8,211,"D-pad: select   A: type   B: done",dim);return;
     }
-    for(unsigned i=0;i<5;++i)button(int(i)*64,0,63,28,tabs[i],100+int(i),page_==i);
+    for(unsigned i=0;i<kPages;++i)button(int(i)*80,0,79,28,tabs[i],100+int(i),page_==i);
     if(page_==0){
         text(10,43,"YOUR NAME",gold);button(8,61,304,34,draft_.name,0,selection_==0);
         text(10,109,"Tap to open the keyboard.",dim);text(10,126,"Letters, numbers, space, - and '",dim);
@@ -154,26 +127,18 @@ void CharacterCreator::rebuild() {
         text(10,104,stats1,white);text(10,120,stats2,white);
         text(10,138,loadout,dim);text(10,153,profile.extra_good?"Starts with the Master Key.":"Class sets starting equipment and stats.",dim);
     } else if(page_==2) {
-        char face[64];std::snprintf(face,sizeof(face),"Face: %s",gameplay::appearance_source::face(draft_.face)->name);
-        button(8,37,304,30,face,0,selection_==0);
-        button(8,72,304,30,draft_.hair?"Hair: Style II":"Hair: Style I",1,selection_==1);
-        text(10,115,"Male / average physique",white);
-        text(10,134,"Face type does not change your class.",dim);
-        text(10,151,"Human preview; start as Hollow.",dim);
-    } else if(page_==3) {
         for(unsigned i=0;i<4;++i){char text[40];std::snprintf(text,sizeof(text),"%c %s",gift_==i?'*':' ',gameplay::kCreationGifts[i].name);button(8,34+int(i)*28,304,26,text,int(i),selection_==i);}
         text(10,151,gameplay::kCreationGifts[gift_].effect,dim,300);
     } else {
         char title[40];std::snprintf(title,sizeof(title),"%s / Level %u",profile.name,profile.level);
         button(8,36,304,28,title,0,selection_==0);
-        text(10,72,draft_.name,gold);text(10,89,gameplay::appearance_source::face(draft_.face)->name,white);
-        text(10,106,gameplay::kCreationGifts[gift_].name,white);
+        text(10,72,draft_.name,gold);text(10,89,gameplay::kCreationGifts[gift_].name,white);
         text(10,124,loadout,dim);text(10,146,"Old progress archived on Begin.",gold);
     }
     const unsigned row_count=rows();
-    button(8,170,58,28,"<",210,selection_==row_count);button(70,170,87,28,closeup_?"Full":"Face",211,selection_==row_count+1);
-    button(161,170,87,28,helmet_?"Helm off":"Helm on",212,selection_==row_count+2);button(252,170,60,28,">",213,selection_==row_count+3);
-    button(8,205,146,31,page_?"Back":"Cancel",200,selection_==row_count+4);button(166,205,146,31,page_==4?"Begin":"Next",201,selection_==row_count+5);
+    button(8,170,70,28,"<",210,selection_==row_count);
+    button(82,170,156,28,helmet_?"Helm off":"Helm on",212,selection_==row_count+1);button(242,170,70,28,">",213,selection_==row_count+2);
+    button(8,205,146,31,page_?"Back":"Cancel",200,selection_==row_count+3);button(166,205,146,31,page_==kReady?"Begin":"Next",201,selection_==row_count+4);
     if(error_[0]){sprite(lower_,SkinSprite::MenuPopupBg,4,70,312,85);const char* starts[5];int lengths[5];bool trunc=false;
         int n=wrapText(error_,36,5,starts,lengths,&trunc);for(int i=0;i<n;++i)if(skin_)lower_.skinTextSpan(*skin_,SkinFont::Small,12,77+i*13,starts[i],lengths[i],rgba(255,151,126),trunc&&i==n-1);}
 }

@@ -81,7 +81,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
     } else if (game_mode && !paused) {
         decodeEvadeInput(frame_state.down,frame_state.held,frame_state.up,frame_state.dt);
         if(!ui.menuOpen() && !ui.dialogueActive() && persistent_.progression.weapon()!=bow_source::kWeapon){
-            const auto decoded=combat_chords.decode(frame_state.down,frame_state.held,frame_state.up,{KEY_A,KEY_R,KEY_Y,KEY_L});
+            const auto decoded=combat_chords.decode(frame_state.down,frame_state.held,frame_state.up,{KEY_A,KEY_R,KEY_Y,KEY_L,KEY_ZL});
             // Left-hand weapon bindings (task 9): L press and the L+Y parry chord follow the left
             // item's enableGuard/enableParry (leftHandCommand); a shield keeps the old bindings.
             // With a parry-capable left weapon, L's attack waits for Y (LeftHandChord::kWindow).
@@ -138,9 +138,10 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 } else if(ui_ready && !bow_use.active())ui.postMessage(bow_use.ready()?"Cannot draw bow now":"Bow animation assets missing",1.5f,true);
             }
         }
-        if (!bow_equipped && (frame_state.down & (KEY_R | KEY_Y)) && persistent_.progression.weapon())
+        // ZR is the original's R2 (heavy attack) where the console has it; Y keeps heavy for the Old 3DS.
+        if (!bow_equipped && (frame_state.down & (KEY_R | KEY_Y | KEY_ZR)) && persistent_.progression.weapon())
             combat_input.submit((frame_state.down&KEY_R)?CombatInputBuffer::Command::Light:
-                (frame_state.held&KEY_L)?leftHandCommand(CombatInputBuffer::Command::Parry,false,leftHandRules(persistent_.progression.shield()),
+                ((frame_state.down&KEY_Y) && (frame_state.held&KEY_L))?leftHandCommand(CombatInputBuffer::Command::Parry,false,leftHandRules(persistent_.progression.shield()),
                     persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand):CombatInputBuffer::Command::Heavy);
         if(pending_roll)combat_input.submit(CombatInputBuffer::Command::Roll);
         if(pending_jump)combat_input.submit(CombatInputBuffer::Command::Jump);
@@ -717,6 +718,22 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                          previous_feet.z,player.position().x,player.position().y,player.position().z);
                 }
             }
+            // Port safety net, not a source rule: a geometry hole must not leave the player falling (or
+            // hanging unsupported) forever. A fall 10 m past the source lethal height (whose landing is
+            // already a full-HP loss), or 8 s without support, kills through the ordinary death path.
+            if(player.health()>0) {
+                constexpr float kSafetyDepth=fall_source::kLethalHeight+10.f,kSafetySeconds=8.f;
+                const bool supported=player.grounded() || player.state()==CharacterState::Climbing ||
+                    map_.player_passage.active() || map_.crow_transfer.active();
+                airborne_seconds_=supported?0.f:airborne_seconds_+FixedStep::kStep;
+                const float depth=player.fallDepth();
+                if((depth>=kSafetyDepth || airborne_seconds_>=kSafetySeconds) && player.kill()) {
+                    combat_input.clear();
+                    logf("fall safety net: depth=%.3f airborne=%.3f feet=(%.3f %.3f %.3f) map=%s frame=%lu",depth,airborne_seconds_,
+                         player.position().x,player.position().y,player.position().z,cfg.map,(unsigned long)frame);
+                    airborne_seconds_=0;
+                }
+            } else airborne_seconds_=0;
             const float landed_height=player.takeLandedHeight();
             if(landed_height>=fall_source::kSafeHeight && player.health()>0) {
                 const float weight=equippedWeight(persistent_.progression),before=player.health();
@@ -760,8 +777,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             synchronizePlayerPassage(); // periodic HP loss may interrupt an invulnerable action
             effect_item_use.update(FixedStep::kStep,player);
             const auto effect_commit=effect_item_use.takeCommit();
-            if(effect_commit.goods==homeward_source::kGoods) {
-                if(commitHomeward(effect_commit.target))return true;
+            if(effect_commit.goods==homeward_source::kGoods || effect_commit.goods==darksign_source::kGoods) {
+                if(commitHomeward(effect_commit.target,effect_commit.goods))return true;
                 logf("Homeward commit rejected: count unchanged; no transfer");
                 if(ui_ready)ui.postMessage("Cannot return now",2.0f,true);
             } else if(effect_commit.goods) {
@@ -877,7 +894,10 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         // away from the target selected above. Free camera and precision aim retain their axes.
         OrbitInput orbit;
         orbit.turn = (frame_state.held & KEY_DLEFT ? 1.0f : 0.0f) - (frame_state.held & KEY_DRIGHT ? 1.0f : 0.0f);
-        const auto axes=ds::app::orbitAxes(frame_state.camera_stick,orbit.turn,bow_aim.active());
+        // System > Camera speed scales the right stick's orbit rate (D-pad turning is unchanged).
+        const float camera_speed=ds::ui::cameraSpeedScale(ds::ui::cameraSpeedStep(cfg.camera_sensitivity));
+        const ds::app::Stick camera_orbit{frame_state.camera_stick.x*camera_speed,frame_state.camera_stick.y*camera_speed};
+        const auto axes=ds::app::orbitAxes(camera_orbit,orbit.turn,bow_aim.active());
         orbit.turn=lock.locked()?0.0f:axes.x;orbit.look=axes.y;
         const CharacterState ps = player.state();
         CameraSubject subject;

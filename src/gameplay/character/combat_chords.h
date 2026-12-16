@@ -6,12 +6,15 @@ namespace ds::gameplay {
 // A chord fires once and rearms only after all its buttons have been released.
 class CombatChords {
 public:
-    struct Keys {uint32_t a,r,y,l;};
+    // parry: a dedicated parry button (ZL on New 3DS / Circle Pad Pro), 0 = none.
+    struct Keys {uint32_t a,r,y,l,parry=0;};
     struct Result {CombatInputBuffer::Command command=CombatInputBuffer::Command::None;uint32_t consumed=0;};
     void reset(){latched_=0;}
     Result decode(uint32_t down,uint32_t held,uint32_t up,const Keys& k) {
         if(latched_ && !(held&latched_))latched_=0;
         const uint32_t active=held|down;
+        // The dedicated parry button is the original's L2: one press, one parry request.
+        if(k.parry && (down&k.parry))return {CombatInputBuffer::Command::Parry,k.parry};
         // Parry keeps precedence even when a combat chord is pressed with L.
         if((active&k.l) && (down&k.y)) {
             const uint32_t used=k.y|((active&k.r)?k.r:0)|((active&k.a)?k.a:0);
@@ -43,7 +46,7 @@ inline CombatInputBuffer::Command leftHandCommand(CombatInputBuffer::Command dec
     if(decoded==C::None && guard_button_down && !left.guard)return C::LeftLight;
     return decoded;
 }
-// L+Y stands in for the original's L2 (the Old 3DS has no ZL). With a left weapon that parries but
+// L+Y stands in for the original's L2 on an Old 3DS without ZL (ZL is the parry button where present). With a left weapon that parries but
 // cannot guard, L's attack waits kWindow for Y: Y inside it parries (no attack, no stamina); the
 // window ending, or L released first, gives one LeftLight. Shields, guard-capable left weapons, Y
 // pressed first and two-handing are unchanged (leftHandCommand). Port timing, not a native constant:

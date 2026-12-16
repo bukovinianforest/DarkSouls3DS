@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "ui/title_startup.h"
+#include "ui/ui_types.h"
 namespace ds::app {
 bool loadConfigFile(const char* path, Config* cfg) {
     FILE* f = fopen(path, "r");
@@ -34,6 +35,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
         else if (!strcmp(key, "title_screen")) cfg->title_screen = atoi(val) != 0;
         else if (!strcmp(key, "sound")) cfg->sound = atoi(val) != 0;
         else if (!strcmp(key, "ambience_gain")) cfg->ambience_gain = float(atof(val));
+        else if (!strcmp(key, "camera_sensitivity")) cfg->camera_sensitivity = ds::ui::cameraSpeedScale(ds::ui::cameraSpeedStep(float(atof(val))));
         else if (!strcmp(key, "ambience_log")) cfg->ambience_log = atoi(val) != 0;
         else if (!strcmp(key, "combat_pressure")) cfg->combat_pressure = atoi(val) != 0;
         else if (!strcmp(key, "dev_pressure_npcs")) cfg->dev_pressure_npcs = atoi(val);

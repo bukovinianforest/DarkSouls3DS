@@ -71,8 +71,8 @@ bool GameRuntime::prepareSession() {
          cfg.source, app.romfsReady() ? "yes" : "no", cfg.map, cfg.data_root, cfg.draw_distance, cfg.lod1_distance, cfg.fps,
          int(cfg.color565), cfg.front_to_back ? "depth" : cfg.chunk_major ? "chunk" : "material", cfg.bench, cfg.autoexit,
          (unsigned long long)cfg.return_title, cfg.dev_cutscene, int(cfg.ui));
-    logf("system: %s, app memory %lu KiB, linear heap %lu KiB (free %lu KiB), vram free %lu KiB",
-         is_new3ds ? "New 3DS" : "Old 3DS", (unsigned long)(osGetMemRegionSize(MEMREGION_APPLICATION) / 1024),
+    logf("system: %s%s, app memory %lu KiB, linear heap %lu KiB (free %lu KiB), vram free %lu KiB",
+         is_new3ds ? "New 3DS" : "Old 3DS", is_new3ds ? " (804 MHz + L2 cache)" : "", (unsigned long)(osGetMemRegionSize(MEMREGION_APPLICATION) / 1024),
          (unsigned long)(envGetLinearHeapSize() / 1024), (unsigned long)(linearSpaceFree() / 1024),
          (unsigned long)(vramSpaceFree() / 1024));
     if (cfg.return_title) aptSetChainloader(cfg.return_title, MEDIATYPE_SD);

@@ -65,6 +65,14 @@ int main(int argc,char** argv) {
    p.quantity(201),p.quantity(292),p.quantity(500),p.flag(51020110),p.flag(51020000),p.characterName(),p.hair());return 0;
  }
 
+ { // Darksign (goods 117): quick-slot usable; its commit clears souls and Humanity, no bloodstain.
+  ProgressionState d;d.newGame();CHECK(ProgressionState::quickItemSupported(117));
+  CHECK(d.add(117,1));CHECK(d.assignQuickSlot(1,117));
+  CHECK(d.addSouls(1234)==1234);
+  const auto before=d.snapshot();d.clearSoulsAndHumanity();
+  CHECK(d.souls()==0 && d.humanity()==0 && !d.hasRecovery() && d.quantity(117)==1);
+  CHECK(before.souls==1234);
+ }
  ProgressionState p;p.newGame();CHECK(!p.consumable());CHECK(!p.cycleQuickSlot());
  CHECK(p.initializeKnightEquipment());CHECK(p.add(201,5));CHECK(p.quickItem(0)==201);
  CHECK(p.add(292,2));CHECK(p.add(500,1));CHECK(p.add(401,1));

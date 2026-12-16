@@ -1106,9 +1106,24 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
             const float walk = settings_.walk_speed * (guard_wanted ? combat_.guard_walk_scale : 1.0f);
             displacement = wish * ((sprint ? settings_.run_speed : walk) * dt);
         }
+        if(settings_.surface_speed && grounded_ && magnitude>0 && grade_run_>1e-3f) {
+            const float grade=std::fmin(grade_rise_/grade_run_,settings_.surface_grade_max);
+            displacement=displacement*(1.0f/std::sqrt(1.0f+grade*grade));
+        }
         changeState(magnitude > 0 ? (sprint ? CharacterState::Running : CharacterState::Moving) : CharacterState::Idle);
     }
+    const Vec3 feet_before_move=feet_;
+    const bool grounded_before_move=grounded_;
     move(displacement, dt, *world, input.bodies, input.body_count);
+    if(mobile && grounded_before_move && grounded_) {
+        // About a 0.25 s window at 60 Hz: one stair riser per tread averages into the grade.
+        const float dx=feet_.x-feet_before_move.x,dz=feet_.z-feet_before_move.z;
+        const float run=std::sqrt(dx*dx+dz*dz);
+        if(run>1e-5f) {
+            grade_rise_=grade_rise_*0.94f+std::fabs(feet_.y-feet_before_move.y);
+            grade_run_=grade_run_*0.94f+run;
+        }
+    } else if(!grounded_) grade_rise_=grade_run_=0;
     // Source locomotion keeps its clock while pushing a wall or crossing a
     // zero-motion part of the root curve. Collision clips displacement, not pose.
     if (mobile && speed_ < 0.05f && !sourceLocomotion()) changeState(CharacterState::Idle);

@@ -77,7 +77,10 @@ AccessControlInfo:
   RunnableOnSleep               : false
   SpecialMemoryArrange          : true
 
-  # New3DS-only settings intentionally omitted (Old 3DS target).
+  # New 3DS: 804 MHz and the L2 cache (an Old 3DS ignores both); main() also calls
+  # osSetSpeedupEnable for the .3dsx. Memory stays in the Old 3DS 64 MB mode on both models.
+  CpuSpeed                      : 804MHz
+  EnableL2Cache                 : true
 
   # Virtual Address Mappings
   IORegisterMapping:

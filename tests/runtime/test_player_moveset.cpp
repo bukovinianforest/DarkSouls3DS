@@ -18,6 +18,13 @@ int main(){
     chord.reset();CHECK(chord.decode(4,15,0,keys).command==C::Parry);
     chord.reset();CHECK(chord.decode(2,2,0,keys).command==C::None); // ordinary R
     CHECK(chord.decode(1,3,0,keys).command==C::Kick);
+    { // ZL (bit 16 here) is a dedicated parry button: one press, one parry; Y alone stays heavy.
+        CombatChords z;const CombatChords::Keys zk{1,2,4,8,16};
+        auto p=z.decode(16,16,0,zk);CHECK(p.command==C::Parry && p.consumed==16);
+        CHECK(z.decode(0,16,0,zk).command==C::None);
+        CHECK(z.decode(4,4,0,zk).command==C::None);
+        CHECK(z.decode(4,4,0,keys).command==C::None);
+    }
     chord.reset();CHECK(chord.decode(1,1,0,keys).command==C::None); // ordinary A
     CombatInputBuffer queue;queue.submit(C::WeaponSwitch);for(int i=0;i<24;++i)queue.advance(1.f/60);CHECK(queue.command()==C::None);
     HumanoidEquipment hands;CHECK(hands.configure(.2f,.3f,.4f,.5f));CHECK(hands.mode()==HumanoidWeaponMode::OneHand);

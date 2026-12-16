@@ -65,7 +65,7 @@ void GameRuntime::shutdown(bool){if(initialized_ || activated_)unexpected("full 
 void GameRuntime::updateLockAndInteractions(Frame& f){updateCrowNest(f);} // Actual source nest lifecycle, no actor/door fixture.
 void GameRuntime::releaseLock(LockLoss reason){lock.release(reason);follow.clearLockTarget();}
 bool GameRuntime::beginConsumable(uint32_t,bool){unexpected("consumable input");}
-bool GameRuntime::commitHomeward(uint32_t){unexpected("Homeward commit");}
+bool GameRuntime::commitHomeward(uint32_t,uint32_t){unexpected("Homeward commit");}
 bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction&){unexpected("equipment transaction outside input-only fixture");}
 void GameRuntime::configurePlayerItems(){unexpected("equipment change");}
 void GameRuntime::refreshPlayerStats(bool){unexpected("stats change");}

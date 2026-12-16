@@ -19,6 +19,12 @@ int main(){
  auto full=cameraStick(156,0);assert(full.x==1&&full.y==0);assert(cameraStick(0,-156).y==-1);
  assert(cameraStick(12,0).x==0);auto diag=cameraStick(156,156);assert(std::fabs(diag.x*diag.x+diag.y*diag.y-1)<1e-5);
  assert(cameraStick(std::numeric_limits<float>::quiet_NaN(),0).x==0);
+ // Movement: radial deadzone 20, full tilt from 140 in every direction (diagonals and worn pads).
+ assert(moveStick(20,0).x==0&&moveStick(-14,14).y==0);
+ assert(moveStick(140,0).x==1&&moveStick(0,-150).y==-1);
+ {auto d=moveStick(100,100);assert(std::fabs(d.x*d.x+d.y*d.y-1)<1e-5f&&std::fabs(d.x-d.y)<1e-6f);}
+ {auto d=moveStick(70,0);assert(std::fabs(d.x-.5f)<1e-6f&&d.y==0);}
+ {auto d=moveStick(-98,98);assert(std::sqrt(d.x*d.x+d.y*d.y)>.98f);} // radius 138.6: dash threshold reached
  auto axes=orbitAxes({.5f,-.25f},1,false);assert(axes.x==-.5f&&axes.y==-.25f);
  assert(orbitAxes({},1,false).x==1);assert(orbitAxes({1,1},1,true).x==0);
  // Same calibrated input is integrated once per frame, never per IR packet.

@@ -147,6 +147,7 @@ void InputDevices::pollCpp(uint64_t now){
     if(cpp_.expire(now)){command(9);command(3);connected_=false;retry_=now+2000;}
     status_.cpp=cpp_.status();
 }
+static_assert(kHidA==KEY_A && kHidB==KEY_B,"HID A/B bits");
 DeviceInput InputDevices::scan(){
     const DeviceStatus before=status_;
     hidScanInput();

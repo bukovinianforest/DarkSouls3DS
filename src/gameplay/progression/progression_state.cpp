@@ -131,7 +131,7 @@ bool ProgressionState::activateHand(bool left,unsigned slot) {
 }
 
 bool ProgressionState::quickItemSupported(uint32_t id) {
-    return id==201 || id==status_source::kMossGoods || id==homeward_source::kGoods || player_source::resourceItem(id) || bomb_source::item(id) || coating_source::item(id);
+    return id==201 || id==status_source::kMossGoods || id==homeward_source::kGoods || id==darksign_source::kGoods || player_source::resourceItem(id) || bomb_source::item(id) || coating_source::item(id);
 }
 bool ProgressionState::assignQuickSlot(unsigned slot,uint32_t id) {
     if(slot>=kQuickSlots || (id && (!quickItemSupported(id) || (id==201 ? !state_.estus_capacity : !has(id)))))return false;
@@ -503,6 +503,12 @@ bool ProgressionState::loseSouls(Vec3 ground) {
     state_.human = false;
     ++mutation_serial_;
     return true;
+}
+
+void ProgressionState::clearSoulsAndHumanity() {
+    if (!state_.souls && !state_.humanity) return;
+    state_.souls = state_.humanity = 0;
+    ++mutation_serial_;
 }
 
 uint32_t ProgressionState::recoverSouls() {

@@ -168,6 +168,7 @@ const ItemCatalog& gameItemCatalog() {
         {goods(311), "Gold Pine Resin", "Temporarily adds lightning damage to an enchantable right-hand weapon.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(312), "Transient Curse", "Use is not supported in this alpha.", ItemCategory::Consumable, kIconNone, 0, 0, 0, nullptr},
         {goods(313), "Rotten Pine Resin", "Use is not supported in this alpha.", ItemCategory::Consumable, kIconNone, 0, 0, 0, nullptr},
+        {goods(117), "Darksign", "Returns to the last bonfire; all souls and Humanity are lost.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(330), "Homeward Bone", "Returns to the last bonfire without losing souls.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(370), "Prism Stone", "Use is not supported in this alpha.", ItemCategory::Consumable, kIconNone, 0, 0, 0, nullptr},
         {goods(384), "Peculiar Doll", "Key item.", ItemCategory::Key, kIconKey, 0, 0, 0, nullptr},

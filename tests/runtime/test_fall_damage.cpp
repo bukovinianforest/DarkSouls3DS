@@ -114,4 +114,46 @@ static void resets() {
     }
     std::puts("PASS placement/shortMove/recovery/death resets, failed placement retains history, invalid/pause dt do not advance");
 }
-int main(){formula();histories();resets();std::puts("fall damage component PASS");}
+static void bottomless() {
+    // A hole with no floor (the runtime safety net reads fallDepth): depth grows past the source
+    // lethal height while airborne and never produces a landing receipt; on the ground it is 0.
+    struct Hole final:WorldCollision {
+        bool valid()const override{return true;}
+        bool raycast(const Vec3& o,const Vec3& d,float distance,SurfaceHit* hit)const override {
+            if(o.x>=0 || d.y>=0)return false;const float t=-o.y/d.y;if(t<0||t>distance)return false;
+            hit->point=o+d*t;hit->normal=Vec3(0,1,0);hit->distance=t;return true;
+        }
+        int resolveCapsule(Vec3* p,float,float)const override{if(p->x<0&&p->y<0){p->y=0;return 1;}return 0;}
+    } world;
+    PlayerInput walk;walk.move_x=1;
+    CharacterController p;p.setStart({-1,0,0},0,&world);
+    for(unsigned i=0;i<30;++i){p.update({},0,1.f/60,&world);assert(p.fallDepth()==0);}
+    while(p.grounded())p.update(walk,0,1.f/60,&world);
+    float previous=0;unsigned steps=0;
+    for(;steps<600 && p.fallDepth()<fall_source::kLethalHeight+10;++steps) {
+        p.update({},0,1.f/60,&world);assert(!p.grounded() && p.fallDepth()>=previous && p.takeLandedHeight()==0);
+        previous=p.fallDepth();
+    }
+    assert(p.fallDepth()>=fall_source::kLethalHeight+10 && steps<180); // under 3 s of free fall
+}
+static void surfaceSpeed() {
+    // Port policy: on the ground the walk keeps its flat speed along the surface (slope grade 0.2,
+    // stairs 0.2 m per 1 m tread); the flat walk is unchanged.
+    auto walk=[](Terrain::Shape shape,float* horizontal,float* path){
+        Terrain world;world.shape=shape;world.top=20;CharacterController p;p.setStart({0.05f,shape==Terrain::Flat?0.f:20.f,0},0,&world);
+        PlayerInput in;in.move_x=1;
+        for(unsigned i=0;i<30;++i)p.update(in,0,1.f/60,&world);   // grade warm-up
+        const Vec3 a=p.position();*path=0;Vec3 last=a;
+        for(unsigned i=0;i<120;++i){p.update(in,0,1.f/60,&world);assert(p.grounded());*path+=length(p.position()-last);last=p.position();}
+        *horizontal=p.position().x-a.x;
+        if(shape==Terrain::Stairs)*path=length(p.position()-a); // risers: the straight climb, not the step sum
+    };
+    float flat_h,flat_path,slope_h,slope_path,stairs_h,stairs_path;
+    walk(Terrain::Flat,&flat_h,&flat_path);walk(Terrain::Slope,&slope_h,&slope_path);walk(Terrain::Stairs,&stairs_h,&stairs_path);
+    std::fprintf(stderr,"surface speed: flat %.3f m, slope %.3f m horizontal / %.3f m path, stairs %.3f / %.3f\n",
+                flat_h,slope_h,slope_path,stairs_h,stairs_path);
+    assert(flat_h>1 && std::fabs(flat_path-flat_h)<1e-3f);
+    assert(slope_h<flat_h*0.995f && std::fabs(slope_path-flat_h)<flat_h*0.02f);
+    assert(stairs_h<flat_h*0.995f && std::fabs(stairs_path-flat_h)<flat_h*0.03f);
+}
+int main(){formula();histories();resets();bottomless();surfaceSpeed();std::puts("fall damage component PASS");}

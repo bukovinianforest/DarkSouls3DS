@@ -74,24 +74,20 @@ int main(int argc,char** argv) {
     if(skin.valid())assert(editing.setSkin(skin));
     touch(editing,20,75);assert(editing.keyboard());touch(editing,100,180); // clear
     touch(editing,10,60);touch(editing,270,180);assert(!editing.keyboard()&&!std::strcmp(editing.draft().name,"A"));
-    touch(editing,140,10);assert(editing.page()==2&&editing.closeup());touch(editing,20,50); // original face submenu, preview before confirming
-    TitleInput face_next;face_next.down=true;editing.update(face_next);assert(editing.draft().face==1001);
-    TitleInput cancel_face;cancel_face.back=true;editing.update(cancel_face);assert(editing.draft().face==1000);
-    touch(editing,20,50);touch(editing,130,220);assert(editing.draft().face==1005);touch(editing,260,220);
-    touch(editing,20,85);assert(editing.draft().hair==1&&!editing.helmet());
-    touch(editing,80,10);assert(editing.page()==1&&!editing.closeup());touch(editing,140,10);assert(editing.draft().hair==1);
-    touch(editing,210,10);touch(editing,20,95);assert(editing.draft().gift_row==2403);
-    touch(editing,280,10);assert(touch(editing,220,220)==CreationResult::Confirm);
+    // Name / Class / Gift / Ready (80 px tabs); no face or hair page, no face close-up.
+    touch(editing,120,10);assert(editing.page()==1&&!editing.closeup());
+    touch(editing,200,10);assert(editing.page()==2);touch(editing,20,95);assert(editing.draft().gift_row==2403);
+    touch(editing,280,10);assert(editing.page()==3);assert(touch(editing,220,220)==CreationResult::Confirm);
     assert(original.snapshot().souls==before.souls&&original.hair()==0);
-    touch(editing,80,10);touch(editing,180,45);assert(editing.draft().source_class==3000);
-    assert(editing.draft().hair==1&&editing.draft().gift_row==2403&&!strcmp(editing.draft().name,"A"));
+    touch(editing,120,10);touch(editing,180,45);assert(editing.draft().source_class==3000);
+    assert(editing.draft().hair==0&&editing.draft().face==1000&&editing.draft().gift_row==2403&&!strcmp(editing.draft().name,"A"));
     for(unsigned i=0;i<creation_source::kProfileCount;++i){touch(editing,20+int(i%2)*156,45+int(i/2)*31);assert(editing.draft().source_class==creation_source::kProfiles[i].id);}
     assert(original.snapshot().souls==before.souls);
     // Every page fits; focus navigation and independently owned camera controls are bounded.
-    for(int page=0;page<5;++page){touch(editing,page*64+8,10);assert(!editing.lower().overflowed()&&!editing.upper().overflowed());
+    for(int page=0;page<4;++page){touch(editing,page*80+8,10);assert(!editing.lower().overflowed()&&!editing.upper().overflowed());
         for(unsigned h=0;h<editing.lower().hitCount();++h){const auto& r=editing.lower().hitAt(h);assert(r.x>=0&&r.y>=0&&r.x+r.w<=320&&r.y+r.h<=240&&r.w>=26&&r.h>=26);}
         for(int k=0;k<20;++k){TitleInput i;i.down=true;editing.update(i);assert(!editing.lower().overflowed());}}
-    CharacterCreator pad;TitleInput down;down.down=true;TitleInput accept;accept.accept=true;for(int k=0;k<6;++k)pad.update(down);pad.update(accept);assert(pad.page()==1);
+    CharacterCreator pad;TitleInput down;down.down=true;TitleInput accept;accept.accept=true;for(int k=0;k<5;++k)pad.update(down);pad.update(accept);assert(pad.page()==1);
     // Real file transaction: cancel creates nothing; success archives exactly the old bytes.
     char temporary[]="/tmp/ds-creation-focused-XXXXXX";assert(mkdtemp(temporary));fs::path dir=temporary;
     auto dest=dir/"progress.bin";assert(!fs::exists(dest));AsylumSaveData old;old.progression=original.snapshot();assert(AsylumSaveCodec::saveFile(dest.c_str(),old));

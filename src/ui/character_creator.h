@@ -30,7 +30,6 @@ private:
     char top_text_[256]{},bottom_text_[2048]{};
     HitRegion top_hits_[1]{},bottom_hits_[64]{};
     unsigned page_=0,selection_=0,gift_=0,key_=0;
-    bool face_menu_=false;uint16_t previous_face_=1000;
     bool keyboard_=false,upper_case_=true,closeup_=false,helmet_=true;
     float yaw_=0;
     char error_[96]{};

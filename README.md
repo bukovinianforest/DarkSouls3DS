@@ -79,22 +79,52 @@ texel density (px/m), texture caps, simplification error, LOD distance — see
 
 Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSouls3DS.cia`.
 
+## What's new (2026-12-16, player feedback)
+
+- **Movement:** the Circle Pad speed now follows the tilt in every direction, so diagonals and worn
+  pads no longer drop into a slow walk; a full tilt runs.
+- **Slopes and stairs:** walking and running keep their flat speed along the surface instead of
+  climbing faster than on flat ground.
+- **Buttons:** evade / run / jump moved to A, interact to B (menus still confirm with A and go back
+  with B). On a New 3DS or with the Circle Pad Pro, ZR is a heavy attack and ZL a parry.
+- **Camera speed:** System > Camera speed (50–200 %) scales the C-Stick; `camera_sensitivity` in
+  `config.ini` sets the start value.
+- **HUD:** the HP and stamina bars grow with the character's maximum HP and stamina.
+- **Getting unstuck:** the Darksign (already in the starting inventory) can be used from the quick
+  slot to return to the last bonfire, at the cost of all souls and Humanity, as in the original.
+  A fall deeper than 30 m or 8 s without ground under the feet kills the character.
+- **Character creation:** name, class and gift. The face and hair pages are gone (their preview
+  was blurred and only one male head exists); the defaults are kept.
+- **New 3DS:** the game asks for 804 MHz and the L2 cache. Nothing changes on an Old 3DS.
+
+None of this has been tested on a console yet.
+
 ## Controls
 
 Game mode (the default once `scripts/convert_gameplay_assets.sh` has run):
 
 | Input | Action |
 |---|---|
-| Circle Pad | move (relative to the camera; locked on: strafe round the target) |
-| B | tap: evade, hold: run, again while running: jump |
-| A | open the door / get onto the ladder in reach |
-| R / Y | light / heavy attack |
+| Circle Pad | move (relative to the camera; locked on: strafe round the target); the speed follows the tilt in every direction, a full tilt runs |
+| A | tap: evade, hold: run, again while running: jump; on a ladder: slide |
+| B | interact: open the door / get onto the ladder / talk / pick up; B + R: kick, B + Y: jump attack |
+| R / Y | light / heavy attack; R + Y: change grip |
+| ZR (New 3DS, Circle Pad Pro) | heavy attack |
+| ZL (New 3DS, Circle Pad Pro) | parry (L + Y also parries) |
 | L (hold) | guard with the shield (blocks hits from in front for stamina) |
+| C-Stick (New 3DS, Circle Pad Pro) | turn the camera; speed in the pause menu: System > Camera speed (50–200 %) |
 | D-Pad up | lock onto the best target in view, again to release; none in view: camera behind the character |
 | D-Pad left / right | turn the camera |
-| D-Pad down | use the selected consumable |
+| D-Pad down | use the selected consumable (the Darksign returns to the last bonfire and costs all souls and Humanity) |
 | START | pause; SELECT + START: exit |
 | SELECT | toggle the debug camera only when `dev_free_camera=1` is explicitly enabled |
+
+Menus keep the usual layout: A confirms, B goes back.
+
+Character creation offers name, class and gift. Walking and running
+keep their flat speed along slopes and stairs. A fall deeper than 30 m, or 8 s without ground under
+the feet, kills the character, so a fall out of the world ends at the last bonfire. On a New 3DS the
+game runs at 804 MHz with the L2 cache.
 
 Debug view is opt-in: `dev_free_camera=1` permits SELECT during gameplay;
 `game=0` starts the renderer-only diagnostic mode.
@@ -147,6 +177,7 @@ demo_char=0          # 1: integration example, an API-driven c2500 walking a cir
 demo_nav=0           # 1: integration example, a c2500 walking navmesh paths (collision + navigation API)
 demo_api=0           # 1: integration example using every public API, rendered from an API camera
 bench_spatial=0      # 1: spatial query benchmark at startup -> spatial_<map>.csv + ds3ds.log
+camera_sensitivity=1 # C-Stick camera speed, 0.5 .. 2 in 0.25 steps (also System > Camera speed, this session)
 camera_debug=1       # camera lines on the bottom screen (mode, target, distances, rays, time)
 start=x,y,z,yaw      # tests: the player's feet and facing instead of the MSB start
 data_root=sdmc:/3ds/DarkSouls3DS

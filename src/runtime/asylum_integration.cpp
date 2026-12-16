@@ -52,8 +52,8 @@ const char* gameplayContextPrompt(const Actors& actors, const CharacterControlle
     // Keep the displayed prompt in the same priority order as the A-button handlers below:
     // ladder, door, then treasure. Otherwise a nearby key can be advertised while A is consumed
     // by a closer door or ladder interaction.
-    if(actors.taurus_fog_hint)return "A: Enter the fog";
-    if (actors.ladder_hint >= 0) return "A: Climb ladder";
+    if(actors.taurus_fog_hint)return "B: Enter the fog";
+    if (actors.ladder_hint >= 0) return "B: Climb ladder";
     if (actors.door_hint >= 0) {
         const char* name = actors.world.name(actors.doors.handle(actors.door_hint));
         const uint32_t entity = asylumDoorEntity(name);
@@ -63,22 +63,22 @@ const char* gameplayContextPrompt(const Actors& actors, const CharacterControlle
             if (entity == 1811110) return "Locked: Big Pilgrim's Key required";
             return "Locked";
         }
-        return "A: Open door";
+        return "B: Open door";
     }
-    if (actors.asylum_route_hint == 1) return "A: Pass through light wall";
-    if (actors.asylum_route_hint == 2) return "A: Enter the fog";
-    if (actors.oscar_hint >= 0 && progression.flag(1073)) return "A: Search Oscar's corpse";
+    if (actors.asylum_route_hint == 1) return "B: Pass through light wall";
+    if (actors.asylum_route_hint == 2) return "B: Enter the fog";
+    if (actors.oscar_hint >= 0 && progression.flag(1073)) return "B: Search Oscar's corpse";
     if (actors.oscar_hint >= 0)
-        return oscar_choice_pending ? "A: Accept Oscar's offer  B: Refuse" : "A: Speak with Oscar";
-    if (actors.bonfire_hint >= 0) return "A: Rest at Bonfire";
+        return oscar_choice_pending ? "A: Accept Oscar's offer  B: Refuse" : "B: Speak with Oscar";
+    if (actors.bonfire_hint >= 0) return "B: Rest at Bonfire";
     const float tx = player.position().x - starting_treasure_pos.x;
     const float tz = player.position().z - starting_treasure_pos.z;
     const bool key_near = !progression.flag(kAsylumCompletionFlag) &&
                           tx * tx + tz * tz <= 1.15f * 1.15f &&
                           std::fabs(player.position().y - starting_treasure_pos.y) <= 1.0f;
-    if (key_near && !progression.flag(kStartingTreasureFlag)) return "A: Take Dungeon Cell Key";
-    if (actors.map_treasure_hint >= 0) return "A: Pick up item";
-    if (actors.enemy_loot_hint >= 0) return "A: Pillage corpse";
+    if (key_near && !progression.flag(kStartingTreasureFlag)) return "B: Take Dungeon Cell Key";
+    if (actors.map_treasure_hint >= 0) return "B: Pick up item";
+    if (actors.enemy_loot_hint >= 0) return "B: Pillage corpse";
     return "";
 }
 

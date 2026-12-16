@@ -55,7 +55,7 @@ static void checkGraphics(const UiSkin* skin,HudLayout layout){
             if(b.kind!=HitKind::SystemRow&&b.kind!=HitKind::OptionPrev&&b.kind!=HitKind::OptionNext&&b.kind!=HitKind::QuitGame)continue;
             CHECK(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}
     }
-    CHECK(rows==7);  // 2 option rows x (label, prev, next) + Quit Game
+    CHECK(rows==10);  // 3 option rows x (label, prev, next) + Quit Game
     key(ui,kUiRight);auto a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerNearest);
     key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerSharpen);  // wraps
     key(ui,kUiConfirm);a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerNearest);
@@ -68,11 +68,19 @@ static void checkGraphics(const UiSkin* skin,HudLayout layout){
     key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution90);
     g.resolution=kResolutionDynamic;ui.setGraphics(g);
     key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution50);  // wraps
-    key(ui,kUiDown);key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemQuit);
+    // Camera speed: 50 % .. 200 % in 25 % steps (default 100 %), wraps; the runtime echoes the step back.
+    key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemCamera&&ui.model().camera_speed==kCameraSpeedDefault);
+    key(ui,kUiRight);a=next(ui);CHECK(a.type==UIActionType::SetCameraSpeed&&a.slot==kCameraSpeedDefault+1);
+    ui.setCameraSpeed(a.slot);CHECK(ui.model().camera_speed==3&&cameraSpeedScale(3)==1.25f);
+    ui.setCameraSpeed(0);key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetCameraSpeed&&a.slot==kCameraSpeedCount-1);
+    CHECK(cameraSpeedScale(0)==0.5f&&cameraSpeedScale(kCameraSpeedCount-1)==2.0f&&cameraSpeedStep(1.0f)==kCameraSpeedDefault);
+    CHECK(cameraSpeedStep(-3.f)==kCameraSpeedDefault&&cameraSpeedStep(9.f)==kCameraSpeedDefault&&cameraSpeedStep(1.3f)==3);
+    ui.setCameraSpeed(kCameraSpeedDefault);
+    key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemQuit);
     key(ui,kUiRight);CHECK(next(ui).type==UIActionType::None);
     key(ui,kUiConfirm);CHECK(ui.model().quit_confirm&&!ui.model().quit_yes);
     key(ui,kUiBack);CHECK(!ui.model().quit_confirm&&ui.menuOpen());
-    key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);CHECK(ui.model().system_cursor==kSystemUpscaler);
+    key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);CHECK(ui.model().system_cursor==kSystemUpscaler);
     // Touch: a value half changes it and selects the row; the label only selects; Quit keeps its modal.
     CHECK(tap(ui,HitKind::OptionNext,kSystemResolution));CHECK(ui.model().system_cursor==kSystemResolution);
     a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution90);

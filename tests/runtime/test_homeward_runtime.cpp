@@ -105,7 +105,7 @@ public:
             host.missing=false;r.saveProgression(true);
         } else {
             assert(maps.pending() && p.quantity(330)==0 && steps>=106 && steps<=107);
-            assert(!r.commitHomeward(target) && !r.beginConsumable(330,true));
+            assert(!r.commitHomeward(target,330) && !r.beginConsumable(330,true));
             if(mode==6)host.fail_load=1;
             if(mode==7)host.fail_spawn=1;
             if(mode==8)host.missing=true;

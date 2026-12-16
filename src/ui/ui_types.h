@@ -148,7 +148,16 @@ enum class UIActionType : uint8_t {
     DialogueAdvance, DialogueChoice, DialogueCancel, DialogueLess, DialogueMore, SelectAmmo, LevelIncrease, LevelDecrease, LevelConfirm, LevelCancel, ActivateHandSlot, QuitGame,
     SetUpscaler,    // slot = GraphicsUpscaler value
     SetResolution,  // slot = GraphicsResolution value
+    SetCameraSpeed, // slot = camera speed step (cameraSpeedScale)
 };
+
+// Camera speed of the System page: right stick (C-Stick / Circle Pad Pro) orbit rate, 50 % .. 200 %.
+constexpr uint8_t kCameraSpeedCount = 7, kCameraSpeedDefault = 2;
+inline float cameraSpeedScale(uint8_t step) { return 0.5f + 0.25f * float(step < kCameraSpeedCount ? step : kCameraSpeedDefault); }
+inline uint8_t cameraSpeedStep(float scale) {  // nearest step; out of range or non-finite: 100 %
+    if (!(scale >= 0.5f && scale <= 2.0f)) return kCameraSpeedDefault;
+    return uint8_t((scale - 0.5f) / 0.25f + 0.5f);
+}
 
 // Graphics options of the System page (the runtime maps them onto the renderer's upscaler).
 enum GraphicsUpscaler : uint8_t { kUpscalerOff, kUpscalerNearest, kUpscalerBilinear, kUpscalerSharpen, kUpscalerCount };

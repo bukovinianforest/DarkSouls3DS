@@ -71,6 +71,7 @@ public:
     void setLevelUp(const LevelUpSnapshot& snapshot);
     // System page graphics options; call every frame (only a change rebuilds the lower screen).
     void setGraphics(const GraphicsSnapshot& graphics);
+    void setCameraSpeed(uint8_t step);  // what the runtime applies (cameraSpeedScale)
     bool dialogueActive() const { return model_.dialogue.active || model_.leveling.active; }
     void postMessage(const char* text, float seconds = 3.0f, bool warning = false);  // upper screen
     // "Item obtained": the item and how many (upper screen). The generic views show it as a message.

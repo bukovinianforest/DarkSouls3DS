@@ -116,6 +116,7 @@ namespace {
 // One line of help for the selected System row (the original's menu shows such a line under the list).
 const char* systemHelp(const GraphicsSnapshot& g, uint8_t row) {
     if (row == kSystemQuit) return "Save progress and close the game.";
+    if (row == kSystemCamera) return "Right stick camera turn speed (this session).";
     if (g.unavailable) return "Not enough video memory. Rendering stays native.";
     if (row == kSystemUpscaler) {
         switch (g.upscaler) {
@@ -204,18 +205,20 @@ void buildSystem(const UiModel& m,UiDrawList& out) {
             out.hit(kRowX,y,kRowW,kRowH,HitKind::QuitGame,0);
         }
     };
-    text(SkinFont::Small,kRowX+10,40,200,"Graphics",dim,false);
+    text(SkinFont::Small,kRowX+10,32,200,"Graphics",dim,false);
     const bool on=g.upscaler!=kUpscalerOff && !g.unavailable;
-    row(54,kSystemUpscaler,"Upscaler",upscalerLabel(g.upscaler),true);
-    row(82,kSystemResolution,"Resolution",on?resolutionLabel(g.resolution):"Native",on);
-    text(SkinFont::Small,kRowX+10,118,200,"Game",dim,false);
-    row(132,kSystemQuit,"Quit Game",nullptr,true);
+    row(44,kSystemUpscaler,"Upscaler",upscalerLabel(g.upscaler),true);
+    row(70,kSystemResolution,"Resolution",on?resolutionLabel(g.resolution):"Native",on);
+    text(SkinFont::Small,kRowX+10,100,200,"Game",dim,false);
+    Line speed;speed.num(unsigned(cameraSpeedScale(m.camera_speed)*100+.5f)).add('%');
+    row(112,kSystemCamera,"Camera speed",speed.c_str(),true);
+    row(138,kSystemQuit,"Quit Game",nullptr,true);
     // Help line between the original's title rules, plus what the world renders at now (Dynamic
     // changes it as the controller steps).
-    if(skin)sprite(SkinSprite::MenuTitleLine,kRowX,166,kRowW,3);
-    else out.rect(kRowX,166,kRowW,1,kBorder);
-    text(SkinFont::Small,kRowX+10,174,kRowW-20,systemHelp(g,m.system_cursor),ink,false);
-    if(m.system_cursor!=kSystemQuit) {
+    if(skin)sprite(SkinSprite::MenuTitleLine,kRowX,168,kRowW,3);
+    else out.rect(kRowX,168,kRowW,1,kBorder);
+    text(SkinFont::Small,kRowX+10,175,kRowW-20,systemHelp(g,m.system_cursor),ink,false);
+    if(m.system_cursor!=kSystemQuit && m.system_cursor!=kSystemCamera) {
         Line now;now.add("World ").num(g.world_width).add('x').num(g.world_height);
         now.add(g.world_width>=400?"  (native)":"  HUD native");
         text(SkinFont::Small,kRowX+10,189,kRowW-20,now.c_str(),dim,false);

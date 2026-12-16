@@ -2,6 +2,7 @@
 // positions come from the skin; what the skin lacks is left out (never replaced by a made-up look).
 #include "ui_original_views.h"
 #include "hud_view.h"
+#include <algorithm>
 #include <cstdio>
 
 #include "ui_layout.h"
@@ -100,17 +101,21 @@ uint32_t questCount(const UiModel& m, ItemRef item) {
 // --- upper screen ------------------------------------------------------------------------------
 
 void bar(const Ctx& c, const Meter& meter, SkinPlace bg, SkinPlace plate, SkinPlace frame, SkinPlace end,
-         SkinSprite fill) {
+         SkinSprite fill, int32_t full_at) {
     if (!meter.supported) return;
     SkinRect p;
     c.placed(SkinSprite::HudBarBg, bg);
+    int cut = 0;  // how much shorter than the drb layout this gauge is drawn
     if (c.skin.place(plate, &p)) {
-        c.out.rect(p.x, p.y, p.w, p.h, c.skin.color(SkinColor::HpPlate, rgba(10, 10, 10)));
-        const int w = meter.max > 0 ? int(int64_t(p.w) * meter.value / meter.max) : 0;
+        const int length = gaugeLength(p.w, meter.max, full_at);
+        cut = p.w - length;
+        c.out.rect(p.x, p.y, length, p.h, c.skin.color(SkinColor::HpPlate, rgba(10, 10, 10)));
+        const int w = meter.max > 0 ? int(int64_t(length) * std::max<int32_t>(0, std::min(meter.value, meter.max)) / meter.max) : 0;
         if (w > 0) c.out.sprite(p.x, p.y, w, p.h, c.idx(fill), c.tint(fill));
     }
-    c.placed(SkinSprite::HudBarFrame, frame);
-    c.placed(SkinSprite::HudBarEnd, end);
+    SkinRect r;
+    if (c.skin.place(frame, &r)) c.sprite(SkinSprite::HudBarFrame, r.x, r.y, std::max(1, r.w - cut), r.h);
+    if (c.skin.place(end, &r)) c.sprite(SkinSprite::HudBarEnd, r.x - cut, r.y, r.w, r.h);
 }
 
 void poisonStatus(const Ctx& c) {
@@ -740,13 +745,21 @@ void dashboard(const Ctx& c) {
 
 }  // namespace
 
+int gaugeLength(int full, int32_t max, int32_t full_at) {
+    if (full <= 0) return 0;
+    const int shortest = std::max(1, full / 8);
+    if (max <= 0 || full_at <= 0) return shortest;
+    const int64_t length = int64_t(full) * max / full_at;
+    return int(std::max<int64_t>(shortest, std::min<int64_t>(full, length)));
+}
+
 void buildHud(const UiModel& m, const UiSkin& skin, UiDrawList& out) {
     const Ctx c(m, skin, out);
     const HudState& h = m.hud;
     bar(c, h.hp, SkinPlace::HudBarBgHp, SkinPlace::HudHpPlate, SkinPlace::HudHpFrame, SkinPlace::HudHpEnd,
-        SkinSprite::HudHpFill);
+        SkinSprite::HudHpFill, kHpGaugeFullAt);
     bar(c, h.stamina, SkinPlace::HudBarBgSt, SkinPlace::HudStPlate, SkinPlace::HudStFrame, SkinPlace::HudStEnd,
-        SkinSprite::HudStFill);
+        SkinSprite::HudStFill, kStaminaGaugeFullAt);
     if ((h.hp.supported || h.stamina.supported) && skin.sprite(SkinSprite::HudBarStart)) {
         SkinRect r;
         if (skin.place(SkinPlace::HudBarStart, &r)) c.sprite(SkinSprite::HudBarStart, r.x, r.y, r.w, r.h);

@@ -50,6 +50,13 @@ Stick cameraStick(float x,float y) {
     const float gain=std::min(1.0f,(r-12)/144)/r;
     return {x*gain,y*gain};
 }
+Stick moveStick(int dx,int dy) {
+    constexpr float kDeadzone=20,kFull=140;
+    const float x=float(dx),y=float(dy),r=std::sqrt(x*x+y*y);
+    if(!(r>kDeadzone))return {};
+    const float scale=std::min(1.0f,r/kFull)/r;
+    return {x*scale,y*scale};
+}
 Stick calibratedCpp(const CppSample& s,const CppCalibration& c) {
     if(!c.valid)return {};
     return cameraStick((float(s.x)-c.x)*c.scale_x/8,(float(s.y)-c.y)*c.scale_y/8);

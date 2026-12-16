@@ -24,6 +24,16 @@ bool cppPacket(const uint8_t* ring,size_t capacity,uint32_t offset,uint32_t leng
 bool cppCalibration(const uint8_t*,size_t,uint16_t expected_offset,CppCalibration*);
 bool cppSample(const uint8_t*,size_t,CppSample*);
 Stick cameraStick(float x,float y); // calibrated HID units, +/-156; radial deadzone 12
+// Circle Pad movement: radial deadzone 20, full tilt from radius 140. Real pads, worn ones and
+// diagonals stop short of 156, so a per-axis 1/155 scale left them under the 0.98 dash threshold.
+Stick moveStick(int dx,int dy);
+// World button layout. The 3DS A button sits where the original pad's roll/run button does (Xbox B,
+// PS circle) and B where its interact button does, so in the world the two swap: A = roll/run,
+// B = interact. Menus, dialogue and pause keep A = confirm, B = back. HID bits: A = bit 0, B = bit 1.
+constexpr uint32_t kHidA=1u<<0,kHidB=1u<<1;
+inline uint32_t worldButtons(uint32_t keys){
+    return (keys&~(kHidA|kHidB))|((keys&kHidA)?kHidB:0u)|((keys&kHidB)?kHidA:0u);
+}
 Stick calibratedCpp(const CppSample&,const CppCalibration&);
 Stick orbitAxes(Stick camera,float dpad_turn,bool precision);
 

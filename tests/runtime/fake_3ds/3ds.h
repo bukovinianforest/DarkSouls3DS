@@ -25,7 +25,7 @@ enum GSPGPU_FramebufferFormat { GSP_BGR8_OES };
 // libctru services/hid.h key values.
 enum { KEY_A=1<<0,KEY_B=1<<1,KEY_SELECT=1<<2,KEY_START=1<<3,
  KEY_DRIGHT=1<<4,KEY_DLEFT=1<<5,KEY_DUP=1<<6,KEY_DDOWN=1<<7,
- KEY_R=1<<8,KEY_L=1<<9,KEY_X=1<<10,KEY_Y=1<<11,KEY_TOUCH=1<<20 };
+ KEY_R=1<<8,KEY_L=1<<9,KEY_X=1<<10,KEY_Y=1<<11,KEY_ZL=1<<14,KEY_ZR=1<<15,KEY_TOUCH=1<<20 };
 namespace runtime_hid_host {
 inline std::atomic<u64> tick{0};
 inline u32 down=0,held=0,up=0;
@@ -42,6 +42,7 @@ inline void hidTouchRead(touchPosition* p){*p={};}
 inline void consoleClear(){}
 inline u32 linearSpaceFree(){return 0;} // Unknown on host; never used as a hardware metric.
 inline bool aptCheckHomePressRejected(){return false;} // HOST fixtures have no HOME applet.
+inline void aptSetHomeAllowed(bool){} // HOST fixtures have no HOME applet.
 inline float osGet3DSliderState(){return 0.f;} // Monoscopic HOST view.
 inline bool aptMainLoop(){std::abort();} // Actual app loop is not part of this host input test.
 inline u32 vramSpaceFree(){return 0;}

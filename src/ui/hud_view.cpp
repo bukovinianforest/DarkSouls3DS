@@ -6,6 +6,7 @@
 
 #include "ui_layout.h"
 #include "ui_views.h"
+#include "ui_original_views.h"
 
 namespace ds::ui {
 
@@ -52,11 +53,11 @@ void buildHud(const UiModel& m, UiDrawList& out) {
     }
     if (h.hp.supported) {
         out.text(276, 8, "HP", kText);
-        drawBar(out, 296, 9, 96, 5, h.hp.value, h.hp.max, kHp);
+        drawBar(out, 296, 9, original::gaugeLength(96, h.hp.max, original::kHpGaugeFullAt), 5, h.hp.value, h.hp.max, kHp);
     }
     if (h.stamina.supported) {
         out.text(276, 20, "ST", kText);
-        drawBar(out, 296, 21, 96, 5, h.stamina.value, h.stamina.max, kStamina);
+        drawBar(out, 296, 21, original::gaugeLength(96, h.stamina.max, original::kStaminaGaugeFullAt), 5, h.stamina.value, h.stamina.max, kStamina);
     }
     if (h.recovery_visible) {
         out.rect(h.recovery_x - 5, h.recovery_y - 2, 11, 4, 0xFF50B040u);

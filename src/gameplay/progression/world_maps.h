@@ -4,6 +4,7 @@
 #include "asylum_source_tables.h"
 #include "burg_source_tables.h"
 #include "homeward_source_tables.h"
+#include "darksign_source.h"
 
 namespace ds::gameplay::world_maps {
 // Stable map identities in save v7. Source map numbers, not asset bundle versions.

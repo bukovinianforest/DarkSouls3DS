@@ -45,6 +45,12 @@ struct MovementSettings {
     // on a ladder the feet stay this far before its face (the ladder clips' hands and feet reach about
     // 0.42 m ahead of the root); the stick past ladder_stick (forward / back) climbs
     float ladder_standoff = 0.42f, ladder_stick = 0.5f;
+    // Port policy (slopes and stairs): walking/running on the ground keeps its flat speed along the
+    // surface, so a climb or descent covers less horizontal ground. The grade is measured from the
+    // feet's own recent ground motion (stair treads have flat normals). DSR moves the player with a
+    // Havok hkpCharacterProxy (RTTI 0x1BD8880) whose plane projection is not recovered here.
+    bool surface_speed = true;
+    float surface_grade_max = 1.0f;     // rise/run cap (45 degrees): at most 1/sqrt(2) of flat speed
 };
 
 // Guard and hit reactions. Example values (no original tables); the app sets the reaction times
@@ -151,6 +157,8 @@ public:
     // step and owns source damage/health. Placement and kinematic climbing reset
     // history; jump and plunge retain the last support height, not their apex.
     float takeLandedHeight() {const float height=landed_height_;landed_height_=0;return height;}
+    // Height fallen so far below the last support while airborne (0 on the ground or without history).
+    float fallDepth() const {return !grounded_ && fall_ready_ ? fall_origin_y_-feet_.y : 0.f;}
     bool moving() const { return state_ == CharacterState::Moving || state_ == CharacterState::Running; }
     bool running() const { return state_ == CharacterState::Running; }
     float speed() const { return speed_; }
@@ -309,7 +317,7 @@ public:
 
 private:
     bool guardFacesContact(const HitInfo& hit) const;
-    void resetFallHistory() {fall_origin_y_=feet_.y;landed_height_=0;fall_ready_=grounded_;}
+    void resetFallHistory() {fall_origin_y_=feet_.y;landed_height_=0;fall_ready_=grounded_;grade_rise_=grade_run_=0;}
     float guardStaminaCost(const HitInfo& hit) const;
     LocomotionClip locomotion_[9];
     unsigned locomotion_count_=0;
@@ -347,6 +355,7 @@ private:
     PoiseState poise_;
     float state_time_ = 0;
     bool exhausted_ = false, grounded_ = false, fall_ready_=false;
+    float grade_rise_=0, grade_run_=0;  // decayed sums of recent grounded locomotion (surface_speed)
     bool strafing_ = false;
     Vec3 walk_local_;
     float guard_time_ = -1.0f, recoil_ = 0, reaction_time_ = 0.45f;

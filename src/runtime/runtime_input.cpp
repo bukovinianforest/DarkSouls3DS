@@ -1,4 +1,5 @@
 #include "game_runtime.h"
+#include "app/input_devices.h"
 #include "gameplay/character/bomb_source_tables.h"
 namespace ds::runtime {
 using namespace ds::app;
@@ -78,8 +79,16 @@ bool GameRuntime::pollInput(Frame& frame_state) {
     map_.actors.last_hit = -1;
     frame_state.simulation_steps= 0;
     development_.crow_step_count=0;
+    // World layout (A roll/run, B interact) only while the world takes input; a layout change starts
+    // with a barrier so a key held across it gives no edge in the other meaning.
+    const bool world_layout=game_mode && !device_context_blocked_ && !map_.bonfire_menu.active();
+    if(world_layout!=world_button_layout_){app.inputDevices().barrier();world_button_layout_=world_layout;}
     const auto device_input=app.inputDevices().scan();
     frame_state.down=device_input.down;frame_state.held=device_input.held;frame_state.up=device_input.up;
+    if(world_layout){
+        frame_state.down=worldButtons(frame_state.down);frame_state.held=worldButtons(frame_state.held);
+        frame_state.up=worldButtons(frame_state.up);
+    }
     frame_state.camera_stick=device_input.camera;
     if(device_input.resumed){
         lock_switch_input.reset();
@@ -776,6 +785,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
            !((frame_state.raw_down|frame_state.raw_held|frame_state.raw_up)&KEY_TOUCH)){touch.px=150;touch.py=220;}
         uint64_t ui_t0 = ticks();
         ui.setGraphics(graphicsOptions(renderer));
+        ui.setCameraSpeed(ds::ui::cameraSpeedStep(cfg.camera_sensitivity));
         ui.update(ui_input.map(frame_state.down, frame_state.held, touch.px, touch.py, frame_state.dt), frame_state.dt);
         for (ds::ui::UIAction action; (action = ui.consumeAction()).type != ds::ui::UIActionType::None;) {
             if(action.type==ds::ui::UIActionType::QuitGame){logf("exit requested: System / Quit Game");return false;}
@@ -783,11 +793,16 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                 applyGraphicsOption(renderer,action);
                 continue;
             }
+            if(action.type==ds::ui::UIActionType::SetCameraSpeed) {
+                cfg.camera_sensitivity=ds::ui::cameraSpeedScale(action.slot);ui.setCameraSpeed(action.slot);
+                logf("camera speed: %.2f (System menu)",cfg.camera_sensitivity);
+                continue;
+            }
             if(homeward_confirmation_) {
                 if(action.type==ds::ui::UIActionType::DialogueChoice || action.type==ds::ui::UIActionType::DialogueCancel) {
                     const bool yes=action.type==ds::ui::UIActionType::DialogueChoice && action.slot==0;
                     homeward_confirmation_=false;ui.clearDialogue();
-                    if(yes && !beginConsumable(homeward_source::kGoods,true))ui.postMessage("Cannot return now",2.0f,true);
+                    if(yes && !beginConsumable(homeward_confirmation_goods_,true))ui.postMessage("Cannot return now",2.0f,true);
                 }
                 continue;
             }
@@ -890,7 +905,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                     ui.clearDialogue();
                 }
             } else if (action.type == ds::ui::UIActionType::UseItem && action.item.space == ds::ui::ItemSpace::Goods &&
-                (action.item.id == 201 || action.item.id == status_source::kMossGoods || action.item.id==homeward_source::kGoods ||
+                (action.item.id == 201 || action.item.id == status_source::kMossGoods || action.item.id==homeward_source::kGoods || action.item.id==darksign_source::kGoods ||
                  player_source::resourceItem(action.item.id) || bomb_source::item(action.item.id) || coating_source::item(action.item.id))) {
                 if (beginConsumable(action.item.id)) {
                     ui.closeMenu();
@@ -942,13 +957,12 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         // into an unintended bow release. The current pose safely finishes.
         if(ui.menuOpen() || ui.dialogueActive()){bow_use.cancel();combat_input.clear();}
         map_module_.get().uiInput(*this,frame_state);
-        if (ui.menuOpen() || ui.dialogueActive() || map_.bonfire_menu.active()) ui_keys_used |= KEY_Y | KEY_L | KEY_R;  // heavy attack is not a menu action
+        if (ui.menuOpen() || ui.dialogueActive() || map_.bonfire_menu.active()) ui_keys_used |= KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR;  // heavy attack is not a menu action
         frame_state.down &= ~ui_keys_used;
         frame_state.held &= ~ui_keys_used;
         frame_state.ui_update_ms = msSince(ui_t0);
     }
 
-    auto axis = [](int v) { return (v > 20 || v < -20) ? float(v) / 155.0f : 0.0f; };
     if (diagnostic_mode) {
         if ((frame_state.down & KEY_START) && (frame_state.held & KEY_SELECT)) return false;
         if (frame_state.down & KEY_START) paused = !paused;
@@ -1095,8 +1109,11 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         b_held_time = 0;
     }
     hidCircleRead(&frame_state.cp);
-    frame_state.in.move_x = axis(frame_state.cp.dx);
-    frame_state.in.move_z = axis(frame_state.cp.dy);
+    {
+        const app::Stick move=app::moveStick(frame_state.cp.dx,frame_state.cp.dy);
+        frame_state.in.move_x = move.x;
+        frame_state.in.move_z = move.y;
+    }
     if(cfg.dev_crow_input) {
         const Vec3 forward=forwardFromAngles(follow.orbitYaw(),0);
         frame_state.in.move_x=dot(development_.crow_input.direction,cross(forward,Vec3(0,1,0)));
