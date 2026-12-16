@@ -94,6 +94,7 @@ recorded transition. A step is **verified** when all of them are byte-identical.
 | 45 | `skull` | `gameplay.skull_motion_assembly` | Alluring Skull | **verified** (66 of 66) |
 | 46 | `parish-church` | `gameplay.parish_garrison --parts church` | Parish church | **verified** (2 of 2); from scratch after `burg-lineage`: Burg `c2500`/`c2550` identical to production |
 | 47 | `parish-special` | `gameplay.parish_special` | Parish boar and knights | **verified** (13 of 13; of the courtyard's 11 model files 8 identical, the boar `c3460` matches the final bundle, which no longer has its two old textures) |
+| 47b | `bell-video` | copies `data/cinematics/s100100.dsv` (pinned SHA-256 `50208e3f…`, DSV1 header checked) to `maps/m10_01_00_00/cinematics/` | cutscene 100100 far cuts, pre-rendered once in Azahar (2026-12-09) and shipped with the repository (owner decision, 2026-12-16) | byte-identical to the console-verified pack (2026-12-10: 429 frames, none held, blank or skipped) |
 | 48 | `optional-characters` | port `ports/optional_characters.py` (`optional_encounters` + `burg_encounters.convert_assets`, `asylum_return`, `optional_humanoid.convert_oscar`, recorded appends in `ports/character_chains.json`) | milestone 74 optional encounters, rc-combat appends, Asylum return | standalone: 24 of 24 files identical (`c2792` in both maps, `n6024`) |
 | 49 | `firelink-characters` | port `ports/firelink_characters.py` (`firelink_encounters` + `burg_encounters.convert_assets`, merchant `c2510`, humans `n6070`/`n6270` + `neutral_npc`) | firelink-encounters 2026-11-15, milestone 6 humans, rc-phase27 Crestfallen | standalone: 40 of 40 files identical, with the two pins below |
 | 50 | `burg-ladder` | port `ports/burg_ladder.py` (the object half of `gameplay.world_resources`) | kick-down ladder `o1208` | standalone: 2 of 2 identical |
@@ -167,7 +168,8 @@ State on 2026-12-16, from a build from scratch (`build.sh --assets-only`, fresh 
 26.3 minutes on 12 jobs, every step run, none `BLOCKED`), compared with the latest complete SD bundle
 (the 2026-12-15 weapon-system bundle plus the 2026-12-16 Burg cell patch, 1462 files): 1454 files
 are byte-identical. The bundle has one file fewer, because the cutscene video
-`maps/m10_01_00_00/cinematics/s100100.dsv` has no recipe step (below). Seven files differ, and
+`maps/m10_01_00_00/cinematics/s100100.dsv` had no recipe step then; since the same day the
+`bell-video` step installs it (below). Seven files differ, and
 each difference is explained:
 
 - Burg `scene.dsm`, `breakables.dbk`, `collision.dsc`, `collision.bvh`. The recipe splits the cells
@@ -180,13 +182,16 @@ each difference is explained:
 - Asylum `sounds.dsb`. It has five more events (1/5500..5800, 9/6025); see item 1.
 - `firelink_assets.json`. A converter report that the runtime does not read.
 
-**Cutscene 100100 video.** `s100100.dsv` is made by hand:
+**Cutscene 100100 video.** The repository ships the recorded pack as
+`data/cinematics/s100100.dsv`, and the `bell-video` step copies it into the bundle, so a build needs no
+emulator. To record it again (after a change to the Burg scene or the cutscene), the pack is made by hand:
 1. Build a pre-render variant of the runtime (`dev_prerender=1`, CMake `DS_LINEAR_HEAP_MB=56`,
    96 MB app mode).
 2. Run it in Azahar from a save at the bell lever, and capture the top screen frame by frame.
 3. Pack the frames with `dsconv.cinematic_video`.
 
-Without the file the runtime shows the stylised island fallback for the far cuts.
+Then replace the file and `BELL_VIDEO_SHA256` in `recipe_steps.py`. Without the file the runtime shows
+the stylised island fallback for the far cuts.
 
 State on 2026-12-09, from a build from scratch with every step and every pin (fresh work
 directory, 23.7 minutes on 16 jobs): the build completes all 12 stages. All 1285 required files are

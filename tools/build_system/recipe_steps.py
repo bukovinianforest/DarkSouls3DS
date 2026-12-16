@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import struct
 from collections.abc import Callable
 from pathlib import Path
 
@@ -335,6 +336,25 @@ PORTS = Path(__file__).resolve().parent / "ports"
 PLAYER_ORDER = PORTS / "player_clip_order.json"
 
 
+# Cutscene 100100 (Bell of Awakening): its far cuts 30 and 35 as a pre-rendered DSV1 frame pack. It was
+# rendered once in Azahar by the pre-render build (config dev_prerender=1, CMake DS_LINEAR_HEAP_MB=56) and
+# packed by dsconv.cinematic_video (cuts 30,35, dup_pixels 96): 430 frames, 427 ETC1 images. Console run
+# 2026-12-10: 429 frames shown, none held, blank or skipped. Without it the runtime draws the far cuts' fallback.
+BELL_VIDEO = ROOT / "data" / "cinematics" / "s100100.dsv"
+BELL_VIDEO_SHA256 = "50208e3fb1b62e8bbc21b5854313aff07bfe443af7ee0fad577ecb4d7b5e5b03"
+BELL_VIDEO_HEADER = struct.Struct("<4sIII")  # magic, version, scene, fps (dsconv.cinematic_video.HEADER)
+
+
+def bell_video(ctx: StepContext) -> None:
+    data = BELL_VIDEO.read_bytes()
+    if hashlib.sha256(data).hexdigest() != BELL_VIDEO_SHA256:
+        raise BuildError(f"{ctx.step.name}: {BELL_VIDEO} is not the recorded cutscene 100100 pack")
+    magic, version, scene, fps = BELL_VIDEO_HEADER.unpack_from(data)
+    if (magic, version, scene, fps) != (b"DSV1", 1, 100100, 30):
+        raise BuildError(f"{ctx.step.name}: unexpected DSV header {magic!r} v{version} scene {scene} {fps} fps")
+    ctx.take(BELL_VIDEO, f"maps/{BURG}/cinematics/s100100.dsv")
+
+
 def _file_digest(path: Path) -> str:
     # Port modules live outside CODE_DIRS: their digest in the step's params keys that step alone.
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
@@ -660,6 +680,8 @@ def production_steps() -> list[Step]:
              description="Parish church instances"),
         Step("parish-special", 7, parish_special, description="Parish boar, Balder and Berenike knights"),
         Step("bell-gargoyles", 7, bell_gargoyles, description="Bell Gargoyles (c5350, cut tail c5352) on the Parish roof, the first bell and cutscene 100100"),
+        Step("bell-video", 7, bell_video, params={"video": BELL_VIDEO_SHA256[:16]},
+             description="cutscene 100100 far cuts, pre-rendered (data/cinematics/s100100.dsv)"),
         Step("optional-characters", 7, optional_characters,
              params={"port": _file_digest(PORTS / "optional_characters.py"), "record": _file_digest(CHARACTER_CHAINS)},
              description="c2792 (Burg, Asylum) and Hollow Oscar n6024"),

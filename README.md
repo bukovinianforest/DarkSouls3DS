@@ -6,7 +6,8 @@ animation, gameplay and dual-screen UI. Its converter reads a locally installed
 complete port of the game.
 
 Models, textures, animations, map geometry and audio are generated locally from your own PC
-installation. Original and converted game asset packs are excluded from the source release.
+installation. Original and converted game asset packs are excluded from the source release; the
+one exception is the pre-rendered cutscene video `data/cinematics/s100100.dsv`.
 Gameplay JSON, source tables, converter code and tests remain included.
 
 ## Demo
@@ -97,9 +98,8 @@ Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSou
   was blurred and only one male head exists); the defaults are kept.
 - **New 3DS:** the game asks for 804 MHz and the L2 cache. Nothing changes on an Old 3DS.
 - **Asset bundle:** `build.sh` with your game folder builds the whole SD bundle from scratch
-  (about 25 minutes). The only file it does not make is the pre-rendered Bell of Awakening
-  cutscene video; without it the cutscene shows its stylised fallback. Details:
-  [asset recipe](docs/ASSET_RECIPE.md).
+  (about 25 minutes), including the Bell of Awakening cutscene video, which comes pre-rendered with
+  the repository (`data/cinematics/s100100.dsv`). Details: [asset recipe](docs/ASSET_RECIPE.md).
 
 None of this has been tested on a console yet.
 

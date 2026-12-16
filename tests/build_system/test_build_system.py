@@ -610,3 +610,21 @@ def test_sound_additions_maps_filter(tmp_path, monkeypatch) -> None:
     got = {m: (tmp_path / "out/maps" / m / "sounds.dsb").read_bytes() for m in audio.MAPS}
     assert got["m10_02_00_00"] == b"base|[(1, 1)]|[(3, 200000)]"
     assert got["m18_01_00_00"] == got["m10_01_00_00"] == b"base|[(1, 1)]"
+
+
+def test_bell_video_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The recorded cutscene 100100 pack ships with the repository; the step checks it and installs it.
+    from build_system import recipe_steps as RS
+    from build_system.asset_recipe import Step
+    contract = json.loads((ROOT / "tools/build_system/asset_contract.json").read_text())
+    assert "maps/m10_01_00_00/cinematics/s100100.dsv" in contract["required"]
+    assert hashlib.sha256(RS.BELL_VIDEO.read_bytes()).hexdigest() == RS.BELL_VIDEO_SHA256
+    names = [s.name for s in RS.production_steps()]
+    assert names.index("bell-video") == names.index("bell-gargoyles") + 1
+    steps = [Step("bell-video", 7, RS.bell_video)]
+    dataset = _recipe(tmp_path / "ok", steps, resume=False).run()
+    assert (dataset / "maps/m10_01_00_00/cinematics/s100100.dsv").read_bytes() == RS.BELL_VIDEO.read_bytes()
+    forged = write(tmp_path / "forged.dsv", b"DSV1" + bytes(60))
+    monkeypatch.setattr(RS, "BELL_VIDEO", forged)
+    with pytest.raises(BuildError):
+        _recipe(tmp_path / "bad", steps, resume=False).run()

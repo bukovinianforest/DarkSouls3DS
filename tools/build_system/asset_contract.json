@@ -7,7 +7,7 @@
   "m10_02_00_00",
   "m18_01_00_00"
  ],
- "file_count": 2159,
+ "file_count": 2160,
  "required": [
   "ai/original.aip",
   "ai/original.dai",
@@ -216,6 +216,7 @@
   "maps/m10_01_00_00/chars/n6001/n6001.dsa",
   "maps/m10_01_00_00/chars/n6001/wp_a_1511.t3x",
   "maps/m10_01_00_00/chars/n6001/wp_m_0231.t3x",
+  "maps/m10_01_00_00/cinematics/s100100.dsv",
   "maps/m10_01_00_00/collision.bvh",
   "maps/m10_01_00_00/collision.dsc",
   "maps/m10_01_00_00/dialogue_voice.dsb",
