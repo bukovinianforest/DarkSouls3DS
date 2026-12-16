@@ -13,9 +13,9 @@ void showDonationExit3ds() {
     gfxSet3D(false);gfxSetWide(false);
     consoleInit(GFX_TOP,&top);consoleClear();
     std::printf("\x1b[3;16H\x1b[33;1mKEEP THE FIRE ALIVE\x1b[0m");
-    std::printf("\x1b[6;23HKO-FI");
-    donation::drawQr(top.frameBuffer,(400-donation::kPixels)/2,56,donation::kKofi);
-    std::printf("\x1b[29;23Hnikto0");
+    std::printf("\x1b[6;21HDONATELLO");
+    donation::drawQr(top.frameBuffer,(400-donation::kPixels)/2,56,donation::kDonatello);
+    std::printf("\x1b[29;18Hdonatr.ee/nikto");
     consoleInit(GFX_BOTTOM,&bottom);consoleClear();
     std::printf("\x1b[7;11H\x1b[33;1mTHANK YOU FOR PLAYING\x1b[0m");
     std::printf("\x1b[12;6HScan the QR code with your phone");
