@@ -163,6 +163,31 @@ These parts of the production bundle were made by scripts that are not in the re
 or from intermediate files that no longer exist. Until each has a tracked recipe step, a build from
 a clean checkout writes these files differently from production.
 
+State on 2026-12-16, from a build from scratch (`build.sh --assets-only`, fresh work directory,
+26.3 minutes on 12 jobs, every step run, none `BLOCKED`), compared with the latest complete SD bundle
+(the 2026-12-15 weapon-system bundle plus the 2026-12-16 Burg cell patch, 1462 files): 1454 files
+are byte-identical. The bundle has one file fewer, because the cutscene video
+`maps/m10_01_00_00/cinematics/s100100.dsv` has no recipe step (below). Seven files differ, and
+each difference is explained:
+
+- Burg `scene.dsm`, `breakables.dbk`, `collision.dsc`, `collision.bvh`. The recipe splits the cells
+  at step 31, and the later steps add 70 cells, all below the blob cap. The reference split the
+  finished scene in place. Both scenes have 2223 cells, and neither can be split further. The
+  collision files hold the same parts: four breakable parts (`o1403`..`o1406`) come in another
+  order, and their vertices and grid entries move with them.
+- Burg `sounds.dsb`. The bell 130300002 is only in `gargoyle_sounds.dsb`, which `parish_bell`
+  plays from. The reference main bank still carried a copy.
+- Asylum `sounds.dsb`. It has five more events (1/5500..5800, 9/6025); see item 1.
+- `firelink_assets.json`. A converter report that the runtime does not read.
+
+**Cutscene 100100 video.** `s100100.dsv` is made by hand:
+1. Build a pre-render variant of the runtime (`dev_prerender=1`, CMake `DS_LINEAR_HEAP_MB=56`,
+   96 MB app mode).
+2. Run it in Azahar from a save at the bell lever, and capture the top screen frame by frame.
+3. Pack the frames with `dsconv.cinematic_video`.
+
+Without the file the runtime shows the stylised island fallback for the far cuts.
+
 State on 2026-12-09, from a build from scratch with every step and every pin (fresh work
 directory, 23.7 minutes on 16 jobs): the build completes all 12 stages. All 1285 required files are
 present; 1198 are identical to production, 66 have the same content (the player files above) and 21

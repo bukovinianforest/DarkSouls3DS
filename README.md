@@ -96,6 +96,10 @@ Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSou
 - **Character creation:** name, class and gift. The face and hair pages are gone (their preview
   was blurred and only one male head exists); the defaults are kept.
 - **New 3DS:** the game asks for 804 MHz and the L2 cache. Nothing changes on an Old 3DS.
+- **Asset bundle:** `build.sh` with your game folder builds the whole SD bundle from scratch
+  (about 25 minutes). The only file it does not make is the pre-rendered Bell of Awakening
+  cutscene video; without it the cutscene shows its stylised fallback. Details:
+  [asset recipe](docs/ASSET_RECIPE.md).
 
 None of this has been tested on a console yet.
 
