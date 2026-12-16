@@ -11,9 +11,9 @@ Gameplay JSON, source tables, converter code and tests remain included.
 
 ## Support development
 
-If you enjoy the project and would like to support its development, you can [support me on Ko-fi](https://ko-fi.com/U5H32APJFR/?ref=qr&v=2). Thank you!
+If you enjoy the project and would like to support its development, you can [support me on Donatello](https://donatr.ee/nikto/) or [on Ko-fi](https://ko-fi.com/U5H32APJFR/?ref=qr&v=2). Thank you!
 
-<a href="https://ko-fi.com/U5H32APJFR/?ref=qr&amp;v=2"><img src="docs/kofi-qr.svg" alt="Scan to support the project on Ko-fi" width="164"></a>
+<a href="https://donatr.ee/nikto/"><img src="docs/donatello-qr.gif" alt="Scan to support the project on Donatello" width="164"></a>
 
 ## One-command build (Windows and Linux)
 
