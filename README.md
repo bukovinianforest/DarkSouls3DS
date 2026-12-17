@@ -18,7 +18,7 @@ Bell Gargoyles, the bell tower and the first bell cutscene ([video, 2:22](docs/d
 
 ## Support development
 
-If you enjoy the project and would like to support its development, you can [donate to my monobank jar](https://send.monobank.ua/jar/7Wd3jmduo7) or [support me on Donatello](https://donatr.ee/nikto/). Thank you!
+If you enjoy the project and would like to support its development, you can [donate to my monobank jar](https://send.monobank.ua/jar/7Wd3jmduo7). Thank you!
 
 ## One-command build (Windows and Linux)
 
