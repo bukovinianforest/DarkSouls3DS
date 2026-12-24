@@ -1,4 +1,8 @@
 """Simplification guard: only defects the reducer adds count, repairs stay inside the map budget."""
+import platform
+import shutil
+
+import meshoptimizer._loader as mo_loader
 import numpy as np
 
 from dsconv import geometry as G
@@ -179,3 +183,18 @@ def test_attribute_aware_reducer_abi():
     assert tris.max() < len(mesh.positions)
     again = SG.simplify_attributes(mesh.positions, mesh.normals, mesh.triangles, 0.06, 0.08, True)
     assert np.array_equal(tris, again)
+
+
+def test_attribute_metric_loads_the_windows_extension_module(tmp_path, monkeypatch):
+    """On Windows the meshoptimizer extension is a .pyd, not a .so. This runs one through the real call: the
+    installed library under its Windows name, in a package folder that holds nothing else."""
+    package = tmp_path / "meshoptimizer"
+    package.mkdir()
+    shutil.copyfile(mo_loader.find_library(), package / "_meshoptimizer.cp313-win_amd64.pyd")
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(mo_loader, "__file__", str(package / "_loader.py"))
+    monkeypatch.setattr(SG.mo, "__file__", str(package / "__init__.py"))
+    monkeypatch.setattr(SG, "_simplify_attributes", None)
+    mesh = grid()
+    tris = SG.simplify_attributes(mesh.positions, mesh.normals, mesh.triangles, 0.06, 0.08, True)
+    assert 0 < len(tris) < len(mesh.triangles)
