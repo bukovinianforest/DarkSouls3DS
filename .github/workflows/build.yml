@@ -85,7 +85,17 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: C:\dkp-packages
-          key: dkp-packages-windows-1
+          key: dkp-packages-windows-2
+
+      - name: devkitPro signing key (Windows, MSYS2)
+        if: runner.os == 'Windows'
+        shell: C:\msys64\usr\bin\bash.exe --login -eo pipefail {0}
+        env:
+          MSYSTEM: MSYS
+          CHERE_INVOKING: "1"
+        run: |
+          pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
+          pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
 
       - name: Download devkitPro packages (Windows, MSYS2)
         if: runner.os == 'Windows' && steps.dkp-cache.outputs.cache-hit != 'true'
@@ -102,12 +112,10 @@ jobs:
             echo "::error::devkitPro refused this runner. Re-run the job: another runner usually gets through."
             return 1
           }
-          pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
-          pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
-          retry pacman -U --noconfirm https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
+          mkdir -p /c/dkp-packages
+          retry pacman --cachedir /c/dkp-packages -U --noconfirm https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
           cp /etc/pacman.conf /tmp/dkp.conf
           printf '\n[dkp-libs]\nServer = https://pkg.devkitpro.org/packages\n\n[dkp-windows]\nServer = https://pkg.devkitpro.org/packages/windows/$arch/\n' >> /tmp/dkp.conf
-          mkdir -p /c/dkp-packages
           retry pacman --config /tmp/dkp.conf -Sy --noconfirm
           retry pacman --config /tmp/dkp.conf --cachedir /c/dkp-packages -Sw --noconfirm 3ds-dev
 
@@ -116,7 +124,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: C:\dkp-packages
-          key: dkp-packages-windows-1
+          key: dkp-packages-windows-2
 
       - name: devkitPro (Windows, MSYS2)
         if: runner.os == 'Windows'
@@ -127,7 +135,9 @@ jobs:
         run: |
           pacman -Sy --noconfirm
           pacman -S --noconfirm --needed cmake make
-          find /c/dkp-packages -name '*.pkg.tar.*' ! -name '*.sig' -print0 | xargs -0 pacman -U --noconfirm --needed
+          # The keyring goes first: pacman checks the other packages' signatures with it.
+          pacman -U --noconfirm --needed $(ls /c/dkp-packages/devkitpro-keyring*.pkg.tar.* | grep -v '\.sig$')
+          find /c/dkp-packages -name '*.pkg.tar.*' ! -name '*.sig' ! -name 'devkitpro-keyring*' -print0 | xargs -0 pacman -U --noconfirm --needed
 
       - name: makerom (Windows)
         if: runner.os == 'Windows'
