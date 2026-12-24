@@ -1,6 +1,10 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 from dsconv import sound as S, formats as F
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def bank(path, events, value):
@@ -37,3 +41,24 @@ def test_source_additions_keep_existing_events_and_samples(tmp_path):
     assert repeated == merged and repeat_report['added_keys'] == []
     with pytest.raises(ValueError):
         S.add_missing_bank_events(original[:-1], additions)
+
+
+def test_sound_additions_maps_filter(tmp_path, monkeypatch) -> None:
+    """An addition with "maps" reaches only those maps; entries without the field go to every map."""
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    from build_system.ports import audio
+    monkeypatch.setattr(audio, "_player_armor", lambda game: 0)
+    monkeypatch.setattr(S, "build_sound_bank",
+                        lambda _d, _f, cues, _fl, _a, path, _c=None: path.write_bytes(repr(sorted(cues)).encode()))
+    monkeypatch.setattr(S, "add_missing_bank_events", lambda data, extra: (data + b"|" + extra, {}))
+    bundle = tmp_path / "bundle"
+    for m in audio.MAPS:
+        (bundle / "maps" / m).mkdir(parents=True)
+        (bundle / "maps" / m / "sounds.dsb").write_bytes(b"base")
+    record = {"additions": [
+        {"name": "all", "fevs": ["f"], "cues": [[1, 1]], "floors": [], "player_armor": False},
+        {"name": "one", "maps": ["m10_02_00_00"], "fevs": ["f"], "cues": [[3, 200000]], "floors": [], "player_armor": False}]}
+    audio.additions(tmp_path, record, bundle, tmp_path / "out")
+    got = {m: (tmp_path / "out/maps" / m / "sounds.dsb").read_bytes() for m in audio.MAPS}
+    assert got["m10_02_00_00"] == b"base|[(1, 1)]|[(3, 200000)]"
+    assert got["m18_01_00_00"] == got["m10_01_00_00"] == b"base|[(1, 1)]"
