@@ -63,9 +63,12 @@ def build(root: Path, chain: tc.Toolchain, build_dir: Path, jobs: int, icon: Pat
             raise BuildError("CMake is missing from devkitPro's MSYS2. Open 'MSYS2' from the devkitPro start menu "
                              "folder and run:\n         pacman -S --needed cmake make")
         defines = " ".join(shlex.quote(f"-D{k}={v}") for k, v in options.items())
+        # Name MSYS2's make: CMake looks for gmake first, and a native one on the inherited Windows PATH
+        # (Strawberry Perl ships it) cannot read /c/... paths.
         script = " && ".join([
             "set -e",
             f"cmake -S {shlex.quote(msys_path(root))} -B {shlex.quote(msys_path(build_dir))} -G 'Unix Makefiles' "
+            f"-DCMAKE_MAKE_PROGRAM=/usr/bin/make "
             f"-DCMAKE_TOOLCHAIN_FILE={shlex.quote(msys_path(toolchain_file))} {defines}",
             f"cmake --build {shlex.quote(msys_path(build_dir))} --target DarkSouls3DS_3dsx -j{jobs}",
         ])
