@@ -19,6 +19,25 @@ env:
   DEVKITARM_IMAGE: devkitpro/devkitarm:20250728@sha256:a8a5fbf5336ba400fd960d20c4c4c370d9a4c56abfc0a4348e40ba9c0071fb5c
 
 jobs:
+  # The converter needs neither devkitPro nor makerom for these tests, so a toolchain download that fails
+  # in the `build` job cannot hide a converter error that only Windows has.
+  converter-windows:
+    name: converter tests (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Converter unit tests (no game data; game-dependent tests skip)
+        shell: bash
+        run: |
+          uv venv --python 3.13 build/venv-py313
+          PY=build/venv-py313/Scripts/python.exe
+          uv pip install --python "$PY" -r tools/requirements.lock
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$PY" -m pytest tests/converter -q -p no:cacheprovider
+
   build:
     name: ${{ matrix.os }}
     strategy:

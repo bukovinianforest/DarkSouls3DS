@@ -14,10 +14,10 @@ LOD0. Meshes that stay unresolved keep their least-defective attempt and are rep
 from __future__ import annotations
 
 import ctypes
-from pathlib import Path
 
 import meshoptimizer as mo
 import numpy as np
+from meshoptimizer._loader import find_library
 
 GUARD_VERSION = 3
 ZERO_AREA_M2 = 1e-10          # model space; new triangles this small never rasterize and are dropped
@@ -46,8 +46,9 @@ _simplify_attributes = None
 def _attributes_fn():
     global _simplify_attributes
     if _simplify_attributes is None:
-        so = next(Path(mo.__file__).parent.glob("_meshoptimizer*.so"))
-        fn = ctypes.CDLL(str(so)).meshopt_simplifyWithAttributes
+        # find_library knows the platform's file name (.pyd on Windows, .so elsewhere). A handle of our own keeps
+        # the prototype below off the function object the Python wrapper uses.
+        fn = ctypes.CDLL(find_library()).meshopt_simplifyWithAttributes
         fn.argtypes, fn.restype = _ARGTYPES, ctypes.c_size_t
         _simplify_attributes = fn
     return _simplify_attributes
