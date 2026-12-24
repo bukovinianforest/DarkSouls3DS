@@ -1,12 +1,21 @@
 """Pinned DSR base stats/level costs; offline only, no source executable code runs."""
-import argparse, ctypes, hashlib, json, re, struct, subprocess
+import argparse, ctypes, hashlib, json, math, re, struct, subprocess
 from pathlib import Path
 from .native_damage import SUPPORTED_SHA256
 from ..gameparam import scan_gameparam
 
 f32=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
-_pow=ctypes.CDLL('libm.so.6').powf
-_pow.argtypes=[ctypes.c_float,ctypes.c_float];_pow.restype=ctypes.c_float
+def _pow_rounded(x,y):
+    """powf without glibc (Windows): the double result rounded once. In about 1 of 1500 inputs it is one float
+    step from glibc's powf; the build uses graph() only for whole numbers (HP, poison resistance)."""
+    return f32(math.pow(f32(x),f32(y)))
+
+def _load_pow():
+    try:fn=ctypes.CDLL('libm.so.6').powf
+    except OSError:return _pow_rounded
+    fn.argtypes=[ctypes.c_float,ctypes.c_float];fn.restype=ctypes.c_float
+    return fn
+_pow=_load_pow()
 
 def graph(row,x):
     caps=[row[f'stageMaxVal{i}'] for i in range(5)]
