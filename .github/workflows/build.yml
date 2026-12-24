@@ -14,6 +14,8 @@ permissions:
 
 env:
   MAKEROM_VERSION: "0.18.4"   # the makerom of the production r4 package
+  # devkitPro's official image, tag 20260610 (citro3d 1.7.1-2, which CMakeLists.txt pins).
+  DEVKITARM_IMAGE: devkitpro/devkitarm:20260610@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
 
 jobs:
   build:
@@ -30,13 +32,15 @@ jobs:
       - uses: astral-sh/setup-uv@v6
 
       # ---------------------------------------------------------------- Linux toolchain
+      # devkitPro's servers answer 403 to wget/curl from GitHub's runners, so the toolchain is copied
+      # out of the official Docker image instead of being installed with dkp-pacman.
       - name: devkitPro (Linux)
         if: runner.os == 'Linux'
         run: |
-          wget -q https://apt.devkitpro.org/install-devkitpro-pacman
-          chmod +x ./install-devkitpro-pacman
-          sudo ./install-devkitpro-pacman
-          sudo dkp-pacman -S --noconfirm --needed 3ds-dev
+          docker pull -q "$DEVKITARM_IMAGE"
+          container=$(docker create "$DEVKITARM_IMAGE")
+          sudo docker cp -q "$container:/opt/devkitpro" /opt/devkitpro
+          docker rm "$container" >/dev/null
           sudo apt-get install -y --no-install-recommends cmake build-essential
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
 
@@ -51,6 +55,7 @@ jobs:
       # ---------------------------------------------------------------- Windows toolchain
       # devkitPro packages on the runner's MSYS2 (devkitPro wiki: "devkitPro pacman" on an existing
       # MSYS2). The orchestrator then finds C:\msys64\opt\devkitpro and runs CMake inside MSYS2.
+      # pacman fetches the keyring itself: the server refuses curl here (403) but serves pacman.
       - name: devkitPro (Windows, MSYS2)
         if: runner.os == 'Windows'
         shell: C:\msys64\usr\bin\bash.exe --login -eo pipefail {0}
@@ -60,8 +65,7 @@ jobs:
         run: |
           pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
           pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
-          curl -fsSL -o /tmp/devkitpro-keyring.pkg.tar.zst https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
-          pacman -U --noconfirm /tmp/devkitpro-keyring.pkg.tar.zst
+          pacman -U --noconfirm https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
           printf '\n[dkp-libs]\nServer = https://pkg.devkitpro.org/packages\n\n[dkp-windows]\nServer = https://pkg.devkitpro.org/packages/windows/$arch/\n' >> /etc/pacman.conf
           pacman -Sy --noconfirm
           pacman -S --noconfirm --needed 3ds-dev cmake make
