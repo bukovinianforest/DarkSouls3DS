@@ -57,7 +57,48 @@ jobs:
       # ---------------------------------------------------------------- Windows toolchain
       # devkitPro packages on the runner's MSYS2 (devkitPro wiki: "devkitPro pacman" on an existing
       # MSYS2). The orchestrator then finds C:\msys64\opt\devkitpro and runs CMake inside MSYS2.
-      # pacman fetches the keyring itself: the server refuses curl here (403) but serves pacman.
+      # devkitPro refuses curl from the runners (403) and sometimes pacman too, depending on the runner,
+      # so the signed packages are downloaded once and then come from the Actions cache. Raise the
+      # number in the key to pick up newer packages.
+      - name: devkitPro package cache (Windows)
+        if: runner.os == 'Windows'
+        id: dkp-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\dkp-packages
+          key: dkp-packages-windows-1
+
+      - name: Download devkitPro packages (Windows, MSYS2)
+        if: runner.os == 'Windows' && steps.dkp-cache.outputs.cache-hit != 'true'
+        shell: C:\msys64\usr\bin\bash.exe --login -eo pipefail {0}
+        env:
+          MSYSTEM: MSYS
+          CHERE_INVOKING: "1"
+        run: |
+          retry() {
+            for wait in 15 45 0; do
+              "$@" && return 0
+              sleep "$wait"
+            done
+            echo "::error::devkitPro refused this runner. Re-run the job: another runner usually gets through."
+            return 1
+          }
+          pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
+          pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
+          retry pacman -U --noconfirm https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
+          cp /etc/pacman.conf /tmp/dkp.conf
+          printf '\n[dkp-libs]\nServer = https://pkg.devkitpro.org/packages\n\n[dkp-windows]\nServer = https://pkg.devkitpro.org/packages/windows/$arch/\n' >> /tmp/dkp.conf
+          mkdir -p /c/dkp-packages
+          retry pacman --config /tmp/dkp.conf -Sy --noconfirm
+          retry pacman --config /tmp/dkp.conf --cachedir /c/dkp-packages -Sw --noconfirm 3ds-dev
+
+      - name: Save devkitPro package cache (Windows)
+        if: runner.os == 'Windows' && steps.dkp-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\dkp-packages
+          key: dkp-packages-windows-1
+
       - name: devkitPro (Windows, MSYS2)
         if: runner.os == 'Windows'
         shell: C:\msys64\usr\bin\bash.exe --login -eo pipefail {0}
@@ -65,12 +106,9 @@ jobs:
           MSYSTEM: MSYS
           CHERE_INVOKING: "1"
         run: |
-          pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
-          pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
-          pacman -U --noconfirm https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
-          printf '\n[dkp-libs]\nServer = https://pkg.devkitpro.org/packages\n\n[dkp-windows]\nServer = https://pkg.devkitpro.org/packages/windows/$arch/\n' >> /etc/pacman.conf
           pacman -Sy --noconfirm
-          pacman -S --noconfirm --needed 3ds-dev cmake make
+          pacman -S --noconfirm --needed cmake make
+          find /c/dkp-packages -name '*.pkg.tar.*' ! -name '*.sig' -print0 | xargs -0 pacman -U --noconfirm --needed
 
       - name: makerom (Windows)
         if: runner.os == 'Windows'
