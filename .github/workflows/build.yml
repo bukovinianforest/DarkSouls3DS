@@ -14,8 +14,9 @@ permissions:
 
 env:
   MAKEROM_VERSION: "0.18.4"   # the makerom of the production r4 package
-  # devkitPro's official image, tag 20260610 (citro3d 1.7.1-2, which CMakeLists.txt pins).
-  DEVKITARM_IMAGE: devkitpro/devkitarm:20260610@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
+  # devkitPro's official image with exactly the SDK of toolchain.py PRODUCTION_PACKAGES. Newer images
+  # need glibc 2.36, which ubuntu-22.04 does not have.
+  DEVKITARM_IMAGE: devkitpro/devkitarm:20250728@sha256:a8a5fbf5336ba400fd960d20c4c4c370d9a4c56abfc0a4348e40ba9c0071fb5c
 
 jobs:
   build:
