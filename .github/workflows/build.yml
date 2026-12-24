@@ -104,20 +104,13 @@ jobs:
           MSYSTEM: MSYS
           CHERE_INVOKING: "1"
         run: |
-          retry() {
-            for wait in 15 45 0; do
-              "$@" && return 0
-              sleep "$wait"
-            done
-            echo "::error::devkitPro refused this runner. Re-run the job: another runner usually gets through."
-            return 1
-          }
+          trap 'echo "::error::Downloading the devkitPro packages failed. If the log shows 403, re-run the job: the server refuses some runners, not all."' ERR
           mkdir -p /c/dkp-packages
-          retry pacman --cachedir /c/dkp-packages -U --noconfirm https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
+          pacman --cachedir /c/dkp-packages -U --noconfirm https://pkg.devkitpro.org/devkitpro-keyring.pkg.tar.zst
           cp /etc/pacman.conf /tmp/dkp.conf
           printf '\n[dkp-libs]\nServer = https://pkg.devkitpro.org/packages\n\n[dkp-windows]\nServer = https://pkg.devkitpro.org/packages/windows/$arch/\n' >> /tmp/dkp.conf
-          retry pacman --config /tmp/dkp.conf -Sy --noconfirm
-          retry pacman --config /tmp/dkp.conf --cachedir /c/dkp-packages -Sw --noconfirm 3ds-dev
+          pacman --config /tmp/dkp.conf -Sy --noconfirm
+          pacman --config /tmp/dkp.conf --cachedir /c/dkp-packages -Sw --noconfirm 3ds-dev
 
       - name: Save devkitPro package cache (Windows)
         if: runner.os == 'Windows' && steps.dkp-cache.outputs.cache-hit != 'true'
