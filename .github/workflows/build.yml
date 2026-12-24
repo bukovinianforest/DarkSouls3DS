@@ -37,9 +37,10 @@ jobs:
       - name: devkitPro (Linux)
         if: runner.os == 'Linux'
         run: |
+          set -o pipefail
           docker pull -q "$DEVKITARM_IMAGE"
           container=$(docker create "$DEVKITARM_IMAGE")
-          sudo docker cp -q "$container:/opt/devkitpro" /opt/devkitpro
+          docker cp "$container:/opt/devkitpro" - | sudo tar -x -C /opt
           docker rm "$container" >/dev/null
           sudo apt-get install -y --no-install-recommends cmake build-essential
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
