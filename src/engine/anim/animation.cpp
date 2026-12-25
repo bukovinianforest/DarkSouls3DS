@@ -30,6 +30,11 @@ inline bool activeAt(const dsf::TaeEvent& e, float duration, float t) {
     return reachable(e, duration) && effStart(e) <= t && t < effEnd(e, duration);
 }
 
+// Over before the clip time `first`, or beginning after `last`: active at neither.
+inline bool outside(const dsf::TaeEvent& e, float first, float last) {
+    return e.start > last || (e.end <= first && isFinite(e.end));
+}
+
 constexpr uint32_t kMaxWraps = 2;  // full loops delivered per update; whole extra periods are skipped
 
 inline uint32_t clipEvents(const dsf::CharAnim& a) { return a.event_count < kMaxClipEvents ? a.event_count : kMaxClipEvents; }
@@ -68,33 +73,6 @@ struct AnimationSystem::Model {
     Skeleton skel;
     Boundary* bounds = nullptr;      // per clip, sorted by (position, order, event)
     uint32_t* clip_first = nullptr;  // anim_count + 1 offsets into `bounds`
-    void* block = nullptr;
-};
-
-struct AnimationSystem::Instance {
-    uint16_t gen = 1;
-    bool live = false;
-    int16_t model = -1;
-    AnimState st = AnimState::Stopped;
-    int16_t clip = -1;
-    bool loop = false;
-    float speed = 1.0f;
-    float time = 0.0f;
-    // crossfade source: a clip that keeps moving silently, or a frozen pose (fade during a fade)
-    int16_t from_clip = -1;
-    bool from_loop = false;
-    bool from_frozen = false;
-    float from_time = 0.0f, from_speed = 0.0f;
-    float fade_elapsed = 0.0f, fade_len = 0.0f;  // fade_len 0 = no crossfade
-    // level of detail
-    int8_t forced_lod = -1;
-    uint8_t lod = 0;
-    bool pose_valid = false;
-    bool dirty = true;   // state changed since the last sample
-    bool stale = false;  // samples skipped while invisible
-    Mat34* model_m = nullptr;
-    Mat34* skin = nullptr;
-    LocalTq* frozen = nullptr;
     void* block = nullptr;
 };
 
@@ -313,14 +291,6 @@ AnimHandle AnimationSystem::handleOf(uint32_t slot) const {
     return handle_slots::handleOf<AnimHandle>(slots_, slot);
 }
 
-AnimationSystem::Instance* AnimationSystem::get(AnimHandle h) {
-    return const_cast<Instance*>(static_cast<const AnimationSystem*>(this)->get(h));
-}
-
-const AnimationSystem::Instance* AnimationSystem::get(AnimHandle h) const {
-    return handle_slots::find(static_cast<const Instance*>(slots_), cfg_.max_instances, h);
-}
-
 AnimHandle AnimationSystem::create(int model) {
     if (!modelValid(model)) return AnimHandle();
     const Skeleton& s = models_[model].skel;
@@ -351,8 +321,6 @@ void AnimationSystem::destroy(AnimHandle h) {
     handle_slots::release(*in);
     stats_.instances--;
 }
-
-bool AnimationSystem::valid(AnimHandle h) const { return get(h) != nullptr; }
 
 int AnimationSystem::modelOf(AnimHandle h) const {
     const Instance* in = get(h);
@@ -477,13 +445,26 @@ void AnimationSystem::advanceMain(uint32_t slot, float d) {
         }
         return;
     }
+    // The first boundary after clip time `t`: a long clip has dozens before the present one.
+    const auto after = [&](float t) {
+        uint32_t lo = 0;
+        for (uint32_t n = nb; n;) {
+            const uint32_t half = n >> 1;
+            if (B[lo + half].pos <= t) {
+                lo += half + 1;
+                n -= half + 1;
+            } else {
+                n = half;
+            }
+        }
+        return lo;
+    };
     if (!in.loop) {
         float T1 = T0 + d;
         bool finish = !(T1 < D);
         if (finish) T1 = D;
-        for (uint32_t i = 0; i < nb; i++) {
+        for (uint32_t i = after(T0); i < nb; i++) {
             const Boundary& b = B[i];
-            if (b.pos <= T0) continue;
             if (b.pos > T1) break;
             if (b.event == kClipLevel) emit(b, AnimEventKind::ClipFinished, 0, 1);  // only reached when finishing
             else emit(b, AnimEventKind(b.kind), 0, 1);
@@ -497,16 +478,21 @@ void AnimationSystem::advanceMain(uint32_t slot, float d) {
     // Crossing tests use the same float comparisons as activeAt() on the stored clip time, so the
     // delivered state always matches activeEvents().
     double t1 = double(T0) + double(d);
+    float tf = float(t1);
+    if (t1 < double(D) && tf < D) {  // nearly every step: within the loop
+        for (uint32_t i = after(T0); i < nb && B[i].pos <= tf; i++) emit(B[i], AnimEventKind(B[i].kind), 0, 1);
+        in.time = tf;
+        return;
+    }
     double wraps = std::floor(t1 / double(D));
-    float tf = float(t1 - wraps * double(D));
+    tf = float(t1 - wraps * double(D));
     if (!(tf >= 0.0f)) tf = 0.0f;
     if (!(tf < D)) {
         tf = 0.0f;
         wraps += 1.0;
     }
     if (wraps < 1.0) {
-        for (uint32_t i = 0; i < nb && B[i].pos <= tf; i++)
-            if (B[i].pos > T0) emit(B[i], AnimEventKind(B[i].kind), 0, 1);
+        for (uint32_t i = after(T0); i < nb && B[i].pos <= tf; i++) emit(B[i], AnimEventKind(B[i].kind), 0, 1);
         in.time = tf;
         return;
     }
@@ -614,8 +600,10 @@ bool AnimationSystem::seek(AnimHandle h, float time) {
     if (in->st != AnimState::Stopped) {
         uint32_t slot = handle_slots::slotOf(h.id);
         const dsf::TaeEvent* evs = characterClipEvents(c, uint32_t(in->clip));
+        const float first = t < in->time ? t : in->time, last = t < in->time ? in->time : t;
         for (int pass = 0; pass < 2; pass++)  // all Ends first, then all Begins
             for (uint32_t k = 0; k < clipEvents(a); k++) {
+                if (outside(evs[k], first, last)) continue;  // most of a long clip's events
                 bool was = activeAt(evs[k], a.duration, in->time), now = activeAt(evs[k], a.duration, t);
                 if (was == now || (pass == 0) != was) continue;
                 AnimEvent e;
@@ -645,33 +633,11 @@ bool AnimationSystem::setLoop(AnimHandle h, bool loop) {
     return true;
 }
 
-AnimState AnimationSystem::state(AnimHandle h) const {
-    const Instance* in = get(h);
-    return in ? in->st : AnimState::Invalid;
-}
-
-int AnimationSystem::clip(AnimHandle h) const {
-    const Instance* in = get(h);
-    return in ? in->clip : -1;
-}
-
-float AnimationSystem::time(AnimHandle h) const {
-    const Instance* in = get(h);
-    return in ? in->time : 0.0f;
-}
-
 float AnimationSystem::normalizedTime(AnimHandle h) const {
     const Instance* in = get(h);
     if (!in || in->clip < 0) return 0.0f;
     float d = models_[in->model].data->anims[in->clip].duration;
     return d > 0 ? in->time / d : 0.0f;
-}
-
-bool AnimationSystem::finished(AnimHandle h) const { return state(h) == AnimState::Finished; }
-
-float AnimationSystem::speed(AnimHandle h) const {
-    const Instance* in = get(h);
-    return in ? in->speed : 0.0f;
 }
 
 bool AnimationSystem::looping(AnimHandle h) const {
@@ -686,8 +652,7 @@ bool AnimationSystem::fading(AnimHandle h) const {
 
 // --- level of detail ----------------------------------------------------------------------------
 
-uint8_t AnimationSystem::autoLod(const Instance& in, bool visible, float px) const {
-    if (!visible) return 3;
+uint8_t AnimationSystem::autoLod(const Instance& in, float px) const {
     if (!isFinite(px) || px < 0) px = 0;
     const AnimLodConfig& L = cfg_.lod;
     float stay = 1.0f - L.hysteresis, enter = 1.0f + L.hysteresis;
@@ -695,11 +660,6 @@ uint8_t AnimationSystem::autoLod(const Instance& in, bool visible, float px) con
     float t0 = L.lod0_px * (cur == 3 ? 1.0f : (cur == 0 ? stay : enter));
     float t1 = L.lod1_px * (cur == 3 ? 1.0f : (cur <= 1 ? stay : enter));
     return px >= t0 ? 0 : (px >= t1 ? 1 : 2);
-}
-
-void AnimationSystem::setLodInput(AnimHandle h, bool visible, float projected_px) {
-    Instance* in = get(h);
-    if (in) in->lod = autoLod(*in, visible, projected_px);
 }
 
 void AnimationSystem::setForcedLod(AnimHandle h, int lod) {

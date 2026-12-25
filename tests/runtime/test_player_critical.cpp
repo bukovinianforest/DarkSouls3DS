@@ -88,7 +88,11 @@ public:
                 check(!victim.parried_clip,"ineligible or late window cannot parry");
                 check(!startPlayerRiposte(&A,r.player,202000,1401000,persistent.progression.stats(),m.col_query,r.gameplayCollision()),"failed parry cannot admit riposte");
             } else {
-                check(victim.parried_clip==9930,"actual source parry contact starts receiving9930");
+                check(victim.parried_clip==2100,"a parried character plays 2100 (native received type 5)");
+                check(!startPlayerBackstab(&A,r.player,202000,1401000,persistent.progression.stats(),m.col_query,r.gameplayCollision()),"a parried character takes no backstab");
+                check(A.anim.seek(handle,1.9f),"after the riposte window of the clip");
+                check(!startPlayerRiposte(&A,r.player,202000,1401000,persistent.progression.stats(),m.col_query,r.gameplayCollision()),"the riposte window ends before the clip");
+                check(A.anim.seek(handle,.3f),"inside the riposte window");
                 check(startPlayerRiposte(&A,r.player,202000,1401000,persistent.progression.stats(),m.col_query,r.gameplayCollision()),"successful source parry admits frontal riposte");
                 check(r.player.actionClipId()==233201 && A.critical.active(),"paired source riposte clips active");
                 const unsigned before=A.hits;

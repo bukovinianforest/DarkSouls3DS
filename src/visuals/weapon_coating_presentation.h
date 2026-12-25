@@ -1,6 +1,7 @@
 #pragma once
 #include "weapon_coating_source_tables.h"
 #include "gameplay/progression/player_effects.h"
+#include "gameplay/progression/equipment_upgrade.h"
 #include "engine/math3d.h"
 
 namespace ds::visuals {
@@ -14,7 +15,7 @@ struct CoatingFrame {
 inline CoatingFrame coatingPresentation(const gameplay::PlayerEffects::Coating& effect,const Mat34& weapon) {
     CoatingFrame frame;
     const auto* item=gameplay::coating_source::item(effect.goods);
-    const auto* anchors=weapon_fx_source::anchors(effect.weapon);
+    const auto* anchors=weapon_fx_source::anchors(gameplay::weaponBase(effect.weapon));
     if(!item || !anchors || !isFinite(effect.remaining))return frame;
     frame.goods=effect.goods;frame.age=std::fmax(0.f,item->duration-effect.remaining);
     for(unsigned i=0;i<anchors->count && i<CoatingFrame::kCapacity;++i) {

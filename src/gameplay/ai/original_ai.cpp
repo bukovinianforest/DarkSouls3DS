@@ -34,7 +34,7 @@ bool validInput(const OriginalAiInput& in) {
        !std::isfinite(in.health_ratio)||!std::isfinite(in.player_health_ratio)||!std::isfinite(in.target_angle)||in.region_count>8 ||
        (in.distance_xz_known&&!std::isfinite(in.distance_xz)))return false;
     if(in.positions_valid) {
-        for(const Vec3* p:{&in.feet,&in.player,&in.home})if(!std::isfinite(p->x)||!std::isfinite(p->y)||!std::isfinite(p->z))return false;
+        for(const Vec3* p:{&in.feet,&in.player,&in.home,&in.host,&in.friend_feet})if(!std::isfinite(p->x)||!std::isfinite(p->y)||!std::isfinite(p->z))return false;
         if(!std::isfinite(in.yaw)||!std::isfinite(in.player_yaw))return false;
     }
     return true;
@@ -57,8 +57,10 @@ struct OriginalAi::Impl {
         OriginalGoalPlan plan{};
         const OriginalThink* profile=nullptr;
         const OriginalBinding* binding=nullptr;
+        const OriginalGoal* child=nullptr; // the script goal inside the battle goal that is being asked
         uint32_t event_target=0;
         bool dashing=false;
+        uint8_t magic=0; // the spell slot of the next cast
         struct Observation {uint8_t type=0;int target=0;uint32_t region=0;float direction=0,angle=0,distance=0;bool inside=false;} observation[32];
     };
     Actor* actors=nullptr;
@@ -66,7 +68,15 @@ struct OriginalAi::Impl {
     OriginalAiData source_data;
     bool data_loaded=false;
     char data_map[32]{};
-    struct Cache {uint32_t offset=0;int ref=-1;uint32_t record=0;} cache[kModuleLimit];
+    struct Cache {
+        uint32_t offset=0;int ref=-1;uint32_t record=0;
+        bool constants=false; // sharedConstants: its globals live in shared_env, not in each actor's environment
+        bool shared=false;    // and are there already
+    } cache[kModuleLimit];
+    // The source's tables of numbers (GOAL_*, AI_*: about 630 globals of every actor) exist once, in shared_env.
+    // An actor's environment falls back to it, and shared_env to globalIndex; a script's own write stays its own.
+    int shared_env=-1,environment_meta=-1;
+    uint32_t sharing=0;
     struct Symbol {const char* name=nullptr;uint16_t module=0;} symbols[kSymbolLimit];
     uint32_t symbol_count=0;
     char prepared_map[32]{};
@@ -91,7 +101,7 @@ struct OriginalAi::Impl {
     int allowance()const {return budget_kb?budget_kb:64;}
     void boundGarbageGrowth(bool collect,int allowance_kb) {
         // Lua 5.0 normally doubles its post-collection threshold. The retained
-        // source prototypes/environments occupy about 3.5 MiB in Burg; that
+        // source prototypes/environments occupy about 2.3 MiB in Burg; that
         // default permits as much garbage again on a nearly full Old 3DS normal
         // heap. Collect when asked or when garbage above the heap that survived
         // the last collection reached the allowance, then re-arm the existing
@@ -123,20 +133,29 @@ struct OriginalAi::Impl {
         auto* s=self(l);lua_pushvalue(l,2);lua_pushlightuserdata(l,s);lua_pushvalue(l,2);
         lua_pushcclosure(l,native,2);lua_pushvalue(l,-1);lua_insert(l,-3);lua_rawset(l,1);return 1;
     }
+    static constexpr uint32_t kScriptGoals=10000;  // from here on goals are of the maps' scripts, below native or common
+    static void goalKey(char (&key)[24],uint32_t id) {std::snprintf(key,sizeof(key),"#goal%lu",(unsigned long)id);}
     static int registration(lua_State* l) {
         auto* s=self(l);
         if(s->active && lua_isnumber(l,1) && uint32_t(lua_tonumber(l,1))==s->active->goal) {
             const char* p=luaL_checkstring(l,2);
             if(std::strlen(p)>=sizeof(s->active->prefix))return luaL_error(l,"AI goal name too long");
             std::strcpy(s->active->prefix,p);
+        } else if(s->active && s->active->env>=0 && lua_isnumber(l,1) && lua_tonumber(l,1)>=kScriptGoals && lua_isstring(l,2)) {
+            // A goal of its own inside the battle goal: its functions are found by this name when it is queued.
+            char key[24];goalKey(key,uint32_t(lua_tonumber(l,1)));
+            lua_getref(l,s->active->env);lua_pushstring(l,key);lua_pushvalue(l,2);lua_rawset(l,-3);lua_pop(l,1);
         }
         return 0;
     }
     static int registrationHint(lua_State*) {return 0;} // engine scheduling hints; adapter owns scheduling
     static void budget(lua_State* l,lua_Debug*) {luaL_error(l,"AI instruction budget exceeded");}
+    static constexpr int kFriend=10;   // TARGET_FRI_0
     bool targetPoint(const Actor& a,int target,const OriginalAiInput& in,Vec3& p)const {
         if(in.positions_valid) {
             if(target==-1){p=in.feet;return true;}
+            if(target==21&&in.escort){p=in.host;return true;}
+            if(target==kFriend){p=in.friend_feet;return in.friend_known;}
             if(target==0||target==21){p=in.player;return true;}
             if(target==100||target==111){p=in.home;return true;}
         }
@@ -149,10 +168,19 @@ struct OriginalAi::Impl {
             Vec3 p;if(!targetPoint(a,o.target,a.in,p))return false;
             return source_data.contains(o.region,p,value);
         }
+        if(o.type==2 && o.target==kFriend) {
+            Vec3 p;value=targetPoint(a,kFriend,a.in,p) && a.in.friend_distance<=o.distance;
+            if(value) {
+                const Vec3 to=p-a.in.feet;
+                const float angle=std::remainder(std::atan2(to.x,to.z)-a.in.yaw,6.28318530718f);
+                value=std::fabs(std::remainder(angle-o.direction,6.28318530718f))<=o.angle*0.00872664626f;
+            }
+            return true;
+        }
         if(o.type==2) {
             value=a.in.distance<=o.distance && std::fabs(std::remainder(a.in.target_angle-o.direction,6.28318530718f))<=o.angle*0.00872664626f;return true;
         }
-        if(o.type==3 && i<3){value=a.in.observe[i];return true;}
+        if(o.type==3){value=((a.in.observe_mask>>i)&1) || (i<3 && a.in.observe[i]);return true;}
         return false;
     }
     int owner(const char* name)const {
@@ -183,6 +211,11 @@ struct OriginalAi::Impl {
         if(module>=0 && s->active && !s->active->loaded[module]) {
             if(!s->module(uint32_t(module),false))return luaL_error(l,"AI module dependency: %s",s->error);
         }
+        // `l`'s first argument is shared_env; the module above wrote into the actor's environment or into it.
+        if(s->active && s->active->env>=0) {
+            lua_getref(l,s->active->env);lua_pushvalue(l,2);lua_rawget(l,-2);
+            if(!lua_isnil(l,-1))return 1;
+        }
         lua_pushvalue(l,2);lua_rawget(l,1);return 1;
     }
     static int native(lua_State* l) {
@@ -196,13 +229,18 @@ struct OriginalAi::Impl {
         auto slot=[&](){const int i=luaL_checkint(l,2);if(i<0||i>=16)luaL_error(l,"AI state slot out of bounds");return i;};
         if(!std::strcmp(method,"GetRandam_Int") || !std::strcmp(method,"GetRandam_Float")) {
             const double lo=number(2),hi=number(3);
-            if(!std::isfinite(lo)||!std::isfinite(hi)||hi<lo||hi-lo>10000000)return luaL_error(l,"invalid AI random interval");
+            const bool whole=!std::strcmp(method,"GetRandam_Int");
+            if(!std::isfinite(lo)||!std::isfinite(hi)||(hi<lo&&!whole)||std::fabs(hi-lo)>10000000)return luaL_error(l,"invalid AI random interval");
             a->rng=a->rng*1664525u+1013904223u;
             const uint32_t r=a->rng>>8;
+            // Native 0x5B1CD0: lo+int((hi-lo+1)*random), so an empty interval (odds that add up to 0) gives its lower end.
+            if(hi<lo)return push(lo+std::trunc((hi-lo+1)*(double(r)/16777216.0)));
             return push(!std::strcmp(method,"GetRandam_Int") ? lo+r%uint32_t(hi-lo+1) : lo+(hi-lo)*(double(r)/16777215.0));
         }
         if(!std::strcmp(method,"GetDist")) {
             const int target=luaL_checkint(l,2);
+            if(target==21&&a->in.escort)return push(a->in.host_distance);
+            if(target==kFriend&&a->in.friend_known)return push(a->in.friend_distance);
             if(target!=0) {
                 Vec3 p;if(!s->targetPoint(*a,target,a->in,p)||!a->in.positions_valid)return luaL_error(l,"unsupported AI distance target");
                 return push(length(p-a->in.feet));
@@ -222,7 +260,10 @@ struct OriginalAi::Impl {
             if(target!=-1&&target!=0)return luaL_error(l,"unsupported HP target");
             return push(target==0?a->in.player_health_ratio:a->in.health_ratio);
         }
-        if(!std::strcmp(method,"GetEventRequest"))return push(a->in.event_request);
+        if(!std::strcmp(method,"GetEventRequest")) {
+            const int slot=lua_isnumber(l,2)?int(lua_tonumber(l,2)):0;
+            return push(slot>=0 && slot<int(a->in.event_request.size())?a->in.event_request[slot]:0);
+        }
         if(!std::strcmp(method,"GetPartsDmg")) {
             const int part=luaL_checkint(l,2);
             if(part<0 || part>=8 || !(a->in.known_parts&(1u<<part)))return luaL_error(l,"source part state unavailable");
@@ -241,9 +282,24 @@ struct OriginalAi::Impl {
         if(!std::strcmp(method,"GetBattleGoalId"))return push(a->goal);
         if(!std::strcmp(method,"GetSubGoalNum"))return push((a->plan.cleared?0:a->in.subgoal_count)+a->plan.count);
         if(!std::strcmp(method,"GetLastSubGoalResult"))return push(a->in.last_goal_result);
+        if(goal && a->child && !std::strcmp(method,"GetLife"))return push(a->child->life);
+        if(goal && a->child && !std::strcmp(method,"GetParam")) {
+            const int i=luaL_checkint(l,2);const auto& g=*a->child;
+            if(i<0||i>=g.count||(g.nil_mask>>i&1)){lua_pushnil(l);return 1;}
+            return g.boolean_mask>>i&1?boolean(g.params[i]!=0):push(g.params[i]);
+        }
         if(!std::strcmp(method,"IsExistParam"))return boolean(false); // battle-root has no explicit parameters
         if(!std::strcmp(method,"GetParam")){lua_pushnil(l);return 1;}
         if(!std::strcmp(method,"IsTargetGuard"))return boolean(a->in.target_guarding);
+        if(!std::strcmp(method,"ChangeEquipMagic")) {
+            const int choice=luaL_checkint(l,2);
+            if(choice<0||choice>6)return luaL_error(l,"AI spell slot out of bounds");
+            a->magic=uint8_t(choice);return 0;
+        }
+        if(!std::strcmp(method,"ChangeEquipItem"))return 0; // using it (NPC_ATK_Item) is what the port refuses
+        if(!std::strcmp(method,"GetMp"))return push(0);      // CharaInitParam.baseMp of every character
+        // No poison, toxin or curse reaches a character of this port.
+        if(!std::strcmp(method,"HasSpecialEffectAttribute"))return boolean(false);
         if(!std::strcmp(method,"IsBothHandMode")) {
             const int target=lua_gettop(l)>1?luaL_checkint(l,2):-1;
             if(!a->in.equipment_valid||(target!=-1&&target!=0))return luaL_error(l,"AI equipment state unavailable");
@@ -259,12 +315,32 @@ struct OriginalAi::Impl {
             return push(a->binding->category_right);
         }
         if(!std::strcmp(method,"HasSpecialEffectId")) {
-            if(luaL_checkint(l,2)!=-1||!a->binding)return luaL_error(l,"source status effects unavailable");
-            const int id=luaL_checkint(l,3);
+            const int target=luaL_checkint(l,2),id=luaL_checkint(l,3);
+            // Of the one it fights: what its clips and the script gave it. The player gets none of the effects asked for.
+            if(target==0)return boolean(a->in.target_effects.has(uint32_t(id)));
+            if(target!=-1||!a->binding)return luaL_error(l,"source status effects unavailable");
             for(uint32_t effect:a->in.effect_group)if(effect && effect==uint32_t(id))
                 return boolean(effect==a->in.active_group_effect);
+            for(uint32_t i=0;i<a->in.stance_count;++i)if(a->in.stances[i].effect==uint32_t(id))
+                return boolean(uint32_t(id)==a->in.stance||(a->in.stances[i].flags&dsf::kStanceWet)); // it carries that one, asleep or not
             for(int effect:a->binding->effects)if(effect>0&&effect==id)return boolean(true);
+            return boolean(a->in.effects.has(uint32_t(id)));
+        }
+        // Native 0x5B31E0 -> 0x403D30: it carries the effect, and the effect does nothing now. Here only the effects of a
+        // wet floor (SpEffectParam.stateInfo 122, 0x408430) fall asleep; every other one is awake, so its owner fights on.
+        if(!std::strcmp(method,"IsSleepSpecialEffectId")) {
+            if(luaL_checkint(l,2)!=-1)return luaL_error(l,"source status effects unavailable");
+            const uint32_t id=uint32_t(luaL_checkint(l,3));
+            for(uint32_t i=0;i<a->in.stance_count;++i)if(a->in.stances[i].effect==id&&(a->in.stances[i].flags&dsf::kStanceWet))
+                return boolean(id!=a->in.stance);
             return boolean(false);
+        }
+        if(!std::strcmp(method,"PrintText"))return 0;        // 0x5B3F80: text for the developers
+        if(!std::strcmp(method,"KickLuaCall"))return 0;      // 0x5B1360 wakes proxy:LuaCall listeners; no map script has one
+        if(!std::strcmp(method,"GetDist_Point")) {           // 0x5B2DF0: from its own body to the point, -1 without one
+            Vec3 p;
+            if(!a->in.positions_valid||!s->targetPoint(*a,luaL_checkint(l,2),a->in,p))return push(-1);
+            return push(length(p-a->in.feet)-(a->binding&&a->binding->radius>0?a->binding->radius:0));
         }
         if(!std::strcmp(method,"IsRideEdgeFlag")||!std::strcmp(method,"IsRideLargeSpaceFlag")) {
             const int target=luaL_checkint(l,2),index=target==0?1:0;
@@ -278,6 +354,7 @@ struct OriginalAi::Impl {
             const int target=luaL_checkint(l,2),dir=luaL_checkint(l,3);const float width=number(4);
             if(dir<0||dir>4||width<0||width>360)return luaL_error(l,"unsupported directional target test");
             float angle=a->in.target_angle;
+            if(target==kFriend && !a->in.friend_known)return boolean(false);
             if(target!=0) {
                 Vec3 point;
                 if(!a->in.positions_valid||!s->targetPoint(*a,target,a->in,point))
@@ -361,7 +438,8 @@ struct OriginalAi::Impl {
         if(!std::strcmp(method,"AddObserveChrDmySphere") || !std::strcmp(method,"AddObserveRegion")) {
             const int i=luaL_checkint(l,2);if(i<0||i>=32)return luaL_error(l,"AI observation capacity exceeded");
             auto& o=a->observation[i];o.type=!std::strcmp(method,"AddObserveRegion")?1:3;
-            o.target=luaL_checkint(l,3);o.region=uint32_t(number(4));
+            o.target=luaL_checkint(l,3);o.region=uint32_t(number(4)); // the region, or the owner's dummy
+            if(o.type==3)o.distance=number(5);
             return 0;
         }
         if(!std::strcmp(method,"AddObserveArea")) {
@@ -439,6 +517,10 @@ struct OriginalAi::Impl {
         lua_newtable(l);s->goal_table=lua_topointer(l,-1);
         lua_newtable(l);lua_pushstring(l,"__index");lua_pushlightuserdata(l,s);lua_pushcclosure(l,missing,1);lua_settable(l,-3);lua_setmetatable(l,-2);
         lua_setglobal(l,"__native_goal");
+        lua_newtable(l);
+        lua_newtable(l);lua_pushstring(l,"__index");lua_pushlightuserdata(l,s);lua_pushcclosure(l,globalIndex,1);lua_settable(l,-3);lua_setmetatable(l,-2);
+        lua_newtable(l);lua_pushstring(l,"__index");lua_pushvalue(l,-3);lua_settable(l,-3);
+        s->environment_meta=luaL_ref(l,LUA_REGISTRYINDEX);s->shared_env=luaL_ref(l,LUA_REGISTRYINDEX);
         return 0;
     }
     bool status(int code) {
@@ -471,8 +553,7 @@ struct OriginalAi::Impl {
             return 0;
         }
         lua_newtable(l);lua_pushstring(l,"_G");lua_pushvalue(l,-2);lua_rawset(l,-3);
-        lua_newtable(l);lua_pushstring(l,"__index");lua_pushlightuserdata(l,s);lua_pushcclosure(l,globalIndex,1);
-        lua_settable(l,-3);lua_setmetatable(l,-2);s->active->env=luaL_ref(l,LUA_REGISTRYINDEX);return 0;
+        lua_getref(l,s->environment_meta);lua_setmetatable(l,-2);s->active->env=luaL_ref(l,LUA_REGISTRYINDEX);return 0;
     }
     static void exported(void* user,const char* name,int written) {
         auto* s=static_cast<Impl*>(user);if(!written)return;
@@ -503,6 +584,49 @@ struct OriginalAi::Impl {
         if(own_budget)lua_sethook(L,nullptr,0,0);
         return status(code);
     }
+    // Whether a module's globals may live in shared_env, where an actor that never ran the module sees them too:
+    // it only sets numbers, and any other module that exports one of its names sets the same number, so running
+    // that name's owner on the first read (globalIndex) would give the actor nothing else.
+    struct Constant {const char* name;lua_Number value;bool found=false;};
+    static void lastValue(void* user,const char* name,lua_Number value) {
+        auto& c=*static_cast<Constant*>(user);if(!std::strcmp(c.name,name)){c.value=value;c.found=true;}
+    }
+    struct SharedCheck {Impl* self;uint32_t module;bool ok=true;};
+    static void sameEverywhere(void* user,const char* name,lua_Number) {
+        auto& check=*static_cast<SharedCheck*>(user);auto* s=check.self;
+        if(!check.ok)return;
+        Constant own{name,0};
+        const auto end=s->symbols+s->symbol_count;
+        auto first=std::lower_bound(s->symbols,end,name,[](const Symbol& a,const char* n){return std::strcmp(a.name,n)<0;});
+        for(;first!=end&&!std::strcmp(first->name,name);++first) {
+            if(first->module==check.module)continue;
+            if(!own.found){lua_getref(s->L,s->cache[check.module].ref);ds_lua_visit_constants(s->L,-1,lastValue,&own);lua_pop(s->L,1);}
+            Constant other{name,0};
+            lua_getref(s->L,s->cache[first->module].ref);ds_lua_visit_constants(s->L,-1,lastValue,&other);lua_pop(s->L,1);
+            if(!other.found||other.value!=own.value){check.ok=false;return;}
+        }
+    }
+    bool sharedConstants(uint32_t i) {
+        SharedCheck check{this,i};lua_getref(L,cache[i].ref);
+        const bool constants=ds_lua_visit_constants(L,-1,sameEverywhere,&check);lua_pop(L,1);
+        return constants&&check.ok;
+    }
+    // Running such a module for the active actor: the numbers go to shared_env the first time, and whatever the
+    // actor has under those names goes, as the module's assignments would have replaced it.
+    static void assignConstant(void* user,const char* name,lua_Number value) {
+        auto* s=static_cast<Impl*>(user);lua_State* l=s->L;
+        lua_pushstring(l,name);
+        if(!s->cache[s->sharing].shared){lua_pushvalue(l,-1);lua_pushnumber(l,value);lua_rawset(l,2);}
+        lua_pushvalue(l,-1);lua_rawget(l,3);
+        const bool own=!lua_isnil(l,-1);lua_pop(l,1);
+        if(own){lua_pushnil(l);lua_rawset(l,3);}else lua_pop(l,1);
+    }
+    static int shareProtected(lua_State* l) {
+        auto* s=static_cast<Impl*>(lua_touserdata(l,1));
+        lua_getref(l,s->shared_env);lua_getref(l,s->active->env);lua_getref(l,s->cache[s->sharing].ref);
+        ds_lua_visit_constants(l,4,assignConstant,s);s->cache[s->sharing].shared=true;return 0;
+    }
+    bool share(uint32_t i){sharing=i;return status(lua_cpcall(L,shareProtected,this));}
     struct Dependencies {Impl* self;bool ok=true;};
     static void dependency(void* ptr,const char* name,int written) {
         auto& d=*static_cast<Dependencies*>(ptr);if(!d.ok||written)return;
@@ -513,7 +637,7 @@ struct OriginalAi::Impl {
         if(!active||i>=cache_count)return false;
         if(active->loaded[i])return true;
         active->loaded[i]=1;
-        if(!execute(cache[i].ref,active->env,prewarm)){active->loaded[i]=0;return false;}
+        if(!(cache[i].constants?share(i):execute(cache[i].ref,active->env,prewarm))){active->loaded[i]=0;return false;}
         if(prewarm) {
             Dependencies deps{this};lua_getref(L,cache[i].ref);
             ds_lua_visit_globals(L,-1,1,dependency,&deps);lua_pop(L,1);
@@ -545,7 +669,7 @@ bool OriginalAi::load(const char* path,uint32_t actor_capacity) {
     shutdown();error_[0]=0;impl_=new(std::nothrow) Impl;
     auto fail=[&](const char* e){std::snprintf(error_,sizeof(error_),"%s",e);shutdown();return false;};
     if(!impl_)return fail("AI runtime allocation failed");
-    if(!actor_capacity || actor_capacity>96)return fail("AI actor capacity outside 1..96");
+    if(!actor_capacity || actor_capacity>kMaxActorCapacity)return fail("AI actor capacity outside its limit");
     impl_->actors=new(std::nothrow) Impl::Actor[actor_capacity];
     if(!impl_->actors)return fail("AI actor roster allocation failed");
     impl_->actor_capacity=actor_capacity;
@@ -597,7 +721,7 @@ int OriginalAi::attach(const char* map,uint32_t entity,uint32_t goal,uint32_t th
     char name[64];std::snprintf(name,sizeof(name),"%06lu_battle.lua",(unsigned long)goal);
     int script=s->find(map,name);if(script<0)script=s->find("aiCommon",name);
     if(script<0){std::snprintf(error_,sizeof(error_),"source goal %lu absent in %s",(unsigned long)goal,map);return -1;}
-    // Each actor owns globals, numeric slots, timers and RNG. Common bytecode prototypes are shared.
+    // Each actor owns globals, numeric slots, timers and RNG. Bytecode prototypes and tables of numbers are shared.
     a.script=uint32_t(script);
     if(!s->environment(a)){std::snprintf(error_,sizeof(error_),"%s",s->error[0]?s->error:"source goal registration missing");a={};return -1;}
     s->boundGarbageGrowth(true,s->allowance());
@@ -636,6 +760,7 @@ bool OriginalAi::prepareMap(const char* map) {
         // exports module by module, and owner deliberately prefers the last tie.
         return order<0 || (!order && a.module<b.module);
     });
+    for(uint32_t i=0;i<s->cache_count;++i)s->cache[i].constants=s->sharedConstants(i);
     std::strcpy(s->prepared_map,map);return true;
 }
 void OriginalAi::reset(int actor) {
@@ -644,9 +769,13 @@ void OriginalAi::reset(int actor) {
     auto& a=impl_->actors[actor];std::memset(a.numbers,0,sizeof(a.numbers));std::memset(a.timers,0,sizeof(a.timers));a.rng=a.seed;a.plan={};
     std::memset(a.goal_numbers,0,sizeof(a.goal_numbers));std::memset(a.goal_timers,0,sizeof(a.goal_timers));
     for(auto& o:a.observation)o={};
-    a.event_target=0;a.dashing=false;
+    a.event_target=0;a.dashing=false;a.magic=0;
     if(a.dirty&&!impl_->environment(a))std::snprintf(error_,sizeof(error_),"AI reset failed: %.170s",impl_->error);
-    impl_->boundGarbageGrowth(true,impl_->allowance());
+    // With a garbage budget the collection waits for it here too: a respawn resets every enemy in one frame.
+    impl_->boundGarbageGrowth(!impl_->budget_kb,impl_->allowance());
+}
+uint8_t OriginalAi::magicSlot(int actor)const {
+    return impl_ && actor>=0 && uint32_t(actor)<impl_->actor_count?impl_->actors[actor].magic:0;
 }
 void OriginalAi::release(int actor) {
     if(!impl_||actor<0||uint32_t(actor)>=impl_->actor_count)return;
@@ -659,6 +788,17 @@ bool OriginalAi::released(int actor)const {
 }
 void OriginalAi::collect(){if(impl_&&impl_->L)impl_->boundGarbageGrowth(true,impl_->allowance());}
 bool OriginalAi::decide(int actor,const OriginalAiInput& in,OriginalGoalPlan& out,bool interrupt) {
+    return ask(actor,in,nullptr,interrupt?"Interupt":"Activate",out);
+}
+bool OriginalAi::expand(int actor,const OriginalAiInput& in,const OriginalGoal& goal,OriginalGoalPlan& out) {
+    return goal.id>=Impl::kScriptGoals && ask(actor,in,&goal,"Activate",out);
+}
+int OriginalAi::childFailed(int actor,OriginalAiInput in,const OriginalGoal& goal) {
+    OriginalGoalPlan plan;in.last_goal_result=-1;
+    return ask(actor,in,&goal,"Update",plan)?plan.action:-1;
+}
+bool OriginalAi::ask(int actor,const OriginalAiInput& in,const OriginalGoal* child,const char* what,OriginalGoalPlan& out) {
+    const bool interrupt=what[0]=='I';
     out={};
     error_[0]=0;
     if(!impl_||actor<0||uint32_t(actor)>=impl_->actor_count){std::strcpy(error_,"invalid AI actor");return false;}
@@ -667,20 +807,32 @@ bool OriginalAi::decide(int actor,const OriginalAiInput& in,OriginalGoalPlan& ou
     if(!a.usable){std::strcpy(error_,"AI actor environment unavailable after reset");return false;}
     const auto saved=a;a.dirty=true;
     a.in=in;a.plan={};s->active=&a;
-    const int top=lua_gettop(s->L);char name[128];std::snprintf(name,sizeof(name),"%s_%s",a.prefix,interrupt?"Interupt":"Activate");
+    const int top=lua_gettop(s->L);char name[128];const char* prefix=a.prefix;
+    if(child) {
+        char key[24];Impl::goalKey(key,child->id);
+        lua_getref(s->L,a.env);lua_pushstring(s->L,key);lua_rawget(s->L,-2);
+        prefix=lua_isstring(s->L,-1)?lua_tostring(s->L,-1):"";  // the environment keeps the string alive
+        lua_pop(s->L,2);
+    }
+    a.child=child;std::snprintf(name,sizeof(name),"%s_%s",prefix,what);
     lua_getref(s->L,a.env);lua_pushstring(s->L,name);lua_gettable(s->L,-2);lua_remove(s->L,-2);
-    if(!lua_isfunction(s->L,-1)){lua_settop(s->L,top);s->active=nullptr;std::snprintf(error_,sizeof(error_),"source entrypoint missing: %s",name);return false;}
+    if(!lua_isfunction(s->L,-1)){lua_settop(s->L,top);s->active=nullptr;a.child=nullptr;std::snprintf(error_,sizeof(error_),"source entrypoint missing: %s",name);return false;}
     lua_getglobal(s->L,"__native_ai");lua_getglobal(s->L,"__native_goal");
     lua_sethook(s->L,Impl::budget,LUA_MASKCOUNT,200000);
     const bool ok=s->status(lua_pcall(s->L,2,1,0));
-    if(ok&&interrupt)a.plan.handled=lua_toboolean(s->L,-1)||a.plan.count||a.plan.cleared||a.plan.replan;
-    lua_sethook(s->L,nullptr,0,0);lua_settop(s->L,top);s->active=nullptr;
+    // The original hands a script's own error on and rolls nothing back (KB gameplay_semantics 230): the sub-goals it
+    // made before stay. A gap of the port (a native it lacks, the instruction budget) still drops the decision.
+    const bool kept=!ok && std::strstr(s->error,"attempt to ");
+    if((ok||kept)&&interrupt)a.plan.handled=(ok&&lua_toboolean(s->L,-1))||a.plan.count||a.plan.cleared||a.plan.replan;
+    if(ok&&what[0]=='U')a.plan.action=int(lua_tonumber(s->L,-1));  // GOAL_RESULT_Failed -1, Continue 0, Success 1
+    lua_sethook(s->L,nullptr,0,0);lua_settop(s->L,top);s->active=nullptr;a.child=nullptr;
     // Protected source decisions are sparse lifecycle boundaries, not a
     // per-frame GC hook. With two live Hollow/nav owners, Old3DS normal heap
     // once ran out before a 64 KiB garbage threshold, so without a budget the
     // call scratch is reclaimed here; keep source state/RNG/GOALs.
     s->afterSourceCall();
-    if(!ok){a=saved;a.dirty=true;std::snprintf(error_,sizeof(error_),"entity %lu: %.150s",(unsigned long)a.entity,s->error);return false;}
+    if(kept)++script_errors_;
+    else if(!ok){a=saved;a.dirty=true;std::snprintf(error_,sizeof(error_),"entity %lu: %.150s",(unsigned long)a.entity,s->error);return false;}
     out=a.plan;return true;
 }
 bool OriginalAi::onIf(int actor,const OriginalAiInput& in,int code,OriginalGoalPlan& out) {
@@ -702,6 +854,12 @@ bool OriginalAi::onIf(int actor,const OriginalAiInput& in,int code,OriginalGoalP
 bool OriginalAi::point(int actor,int target,const OriginalAiInput& in,Vec3& out,uint32_t event_target)const {
     if(impl_ && target==102 && event_target)return impl_->source_data.point(event_target,out);
     return impl_&&actor>=0&&uint32_t(actor)<impl_->actor_count&&impl_->targetPoint(impl_->actors[actor],target,in,out);
+}
+bool OriginalAi::observedSphere(int actor,unsigned slot,uint32_t* dummy,float* radius)const {
+    if(!impl_ || actor<0 || uint32_t(actor)>=impl_->actor_count || slot>=32)return false;
+    const auto& o=impl_->actors[actor].observation[slot];
+    if(o.type!=3)return false;
+    *dummy=o.region;*radius=o.distance;return true;
 }
 uint32_t OriginalAi::observe(int actor,const OriginalAiInput& in) {
     if(!impl_||actor<0||uint32_t(actor)>=impl_->actor_count||!validInput(in))return 0;

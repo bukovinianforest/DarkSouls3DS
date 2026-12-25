@@ -1,6 +1,8 @@
+#include "bonfire_ui.h"
 #include "game_runtime.h"
 #include "app/input_devices.h"
 #include "gameplay/character/bomb_source_tables.h"
+#include "gameplay/progression/player_status.h"
 namespace ds::runtime {
 using namespace ds::app;
 
@@ -64,6 +66,14 @@ bool GameRuntime::pollInput(Frame& frame_state) {
     if(avatar_ready && defense_humanity!=persistent_.progression.humanity()) {
         auto settings=player.combatSettings();applyKnightArmor(persistent_.progression,&settings);
         player.setCombatSettings(settings);defense_humanity=persistent_.progression.humanity();
+        applyResistances(persistent_.progression,persistent_.player_.effects()); // curse resistance follows humanity
+    }
+    // A curse caught or lifted: SpEffect 71 halves the maximum and the current HP keeps its share (bCurrHPIndependeMaxHP 0).
+    if(const uint8_t cursed=persistent_.progression.flag(bonfire_source::kCurseFlag);avatar_ready && applied_curse!=cursed && player.health()>0) {
+        const float share=player.health()/player.maxHealth();
+        refreshPlayerStats(true);applied_curse=cursed;
+        const float change=player.maxHealth()*share-player.health();
+        if(change>0)player.heal(change);
     }
     // --- update -------------------------------------------------------------------------
     frame_state.t0= ticks();
@@ -802,7 +812,10 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                 if(action.type==ds::ui::UIActionType::DialogueChoice || action.type==ds::ui::UIActionType::DialogueCancel) {
                     const bool yes=action.type==ds::ui::UIActionType::DialogueChoice && action.slot==0;
                     homeward_confirmation_=false;ui.clearDialogue();
-                    if(yes && !beginConsumable(homeward_confirmation_goods_,true))ui.postMessage("Cannot return now",2.0f,true);
+                    const int hand=homeward_spell_;homeward_spell_=-1;
+                    if(yes && !(hand>=0?beginSpellCast(uint8_t(hand),true):beginConsumable(homeward_confirmation_goods_,true)))
+                        ui.postMessage(homeward_confirmation_goods_==homeward_source::kGoods || homeward_confirmation_goods_==darksign_source::kGoods?
+                                       "Cannot return now":"Cannot use item now",2.0f,true);
                 }
                 continue;
             }
@@ -823,7 +836,41 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                 } else session.adjust(Attribute(action.slot),action.type==ds::ui::UIActionType::LevelIncrease?1:-1);
                 ui.setLevelUp(ds::ui::levelUpPreview(session,persistent_.progression,
                     persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand,player.health()));
-                ui.setDialogue(ds::ui::bonfireDialogue(map_.bonfire_menu,persistent_.progression));
+                showBonfireMenu(ui,map_.bonfire_menu,persistent_.progression);
+                continue;
+            }
+            if(action.type==ds::ui::UIActionType::ServiceMove || action.type==ds::ui::UIActionType::ServicePick ||
+               action.type==ds::ui::UIActionType::ServiceBack) {
+                auto& menu=map_.bonfire_menu;
+                if(!menu.active())continue;
+                if(action.type==ds::ui::UIActionType::ServiceMove) {
+                    const int page=ds::ui::ServiceSnapshot::kRows;
+                    menu.move(action.slot==ds::ui::kServiceUp?-1:action.slot==ds::ui::kServiceDown?1:action.slot==ds::ui::kServicePageUp?-page:page,
+                              persistent_.progression);
+                } else if(action.type==ds::ui::UIActionType::ServicePick) {
+                    const auto& shown=ui.model().service;
+                    // A tap on another row selects it first, as in the other menus.
+                    if(action.slot!=shown.cursor)menu.setCursor(shown.first+action.slot);
+                    else {
+                        const auto stage=menu.stage();
+                        const auto result=menu.pick(persistent_.progression,&player);
+                        if(stage==BonfireMenu::Stage::Attuning) {
+                            logf("attunement result=%u spells=%u slots=%u/%u",unsigned(menu.attuneResult()),persistent_.progression.spellCount(),
+                                 persistent_.progression.usedSpellSlots(),persistent_.progression.attunementSlots());
+                            if(menu.attuneResult()==ProgressionState::AttuneResult::Attuned ||
+                               menu.attuneResult()==ProgressionState::AttuneResult::Removed)saveProgression(false);
+                        } else logf("bonfire menu entity=%lu row=%u stage=%u result=%u",(unsigned long)menu.bonfire(),menu.cursor(),
+                                    unsigned(menu.stage()),unsigned(result));
+                    }
+                } else menu.back(&player);
+                showBonfireMenu(ui,menu,persistent_.progression);
+                continue;
+            }
+            if(map_.bonfire_menu.stage()==BonfireMenu::Stage::Improving && (action.type==ds::ui::UIActionType::DialogueAdvance ||
+               action.type==ds::ui::UIActionType::DialogueChoice || action.type==ds::ui::UIActionType::DialogueCancel)) {
+                const bool yes=action.type==ds::ui::UIActionType::DialogueChoice && action.slot==0;
+                if(map_.bonfire_menu.improving().answer(yes,persistent_.progression))equipmentImproved();
+                showBonfireMenu(ui,map_.bonfire_menu,persistent_.progression);
                 continue;
             }
             if(map_.bonfire_menu.active() && (action.type==ds::ui::UIActionType::DialogueAdvance ||
@@ -837,7 +884,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                         unsigned(persistent_.progression.bonfireLevel(bonfire)),(unsigned long)persistent_.progression.quantity(201),
                         (unsigned long)persistent_.progression.estusCapacity());
                 } else map_.bonfire_menu.back(&player);
-                ui.setDialogue(ds::ui::bonfireDialogue(map_.bonfire_menu,persistent_.progression));
+                showBonfireMenu(ui,map_.bonfire_menu,persistent_.progression);
                 continue;
             }
             if (action.type == ds::ui::UIActionType::DialogueAdvance ||
@@ -905,8 +952,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                     ui.clearDialogue();
                 }
             } else if (action.type == ds::ui::UIActionType::UseItem && action.item.space == ds::ui::ItemSpace::Goods &&
-                (action.item.id == 201 || action.item.id == status_source::kMossGoods || action.item.id==homeward_source::kGoods || action.item.id==darksign_source::kGoods ||
-                 player_source::resourceItem(action.item.id) || bomb_source::item(action.item.id) || coating_source::item(action.item.id))) {
+                ProgressionState::quickItemSupported(action.item.id)) {
                 if (beginConsumable(action.item.id)) {
                     ui.closeMenu();
                 } else ui.postMessage(persistent_.progression.quantity(action.item.id) ? "Cannot use item now" : "No item remaining", 1.5f, true);
@@ -922,10 +968,16 @@ bool GameRuntime::pollInput(Frame& frame_state) {
             } else if (action.type==ds::ui::UIActionType::SelectAmmo && action.item.space==ds::ui::ItemSpace::Weapon &&
                        !bow_use.active() && (player.state()==CharacterState::Idle || player.moving()) &&
                        persistent_.progression.selectAmmo(action.item.id)) {
-                const auto* ammo=bow_source::ammo(persistent_.progression.ammo());
-                ui.postMessage(ammo->name,1.5f);
-                logf("player ammo selected id=%lu quantity=%lu",(unsigned long)ammo->id,
-                     (unsigned long)persistent_.progression.quantity(ItemKind::Weapon,ammo->id));
+                ui.postItemMessage(action.item," selected",1.5f);
+                logf("player ammo selected id=%lu quantity=%lu",(unsigned long)action.item.id,
+                     (unsigned long)persistent_.progression.quantity(ItemKind::Weapon,action.item.id));
+            } else if(action.type==ds::ui::UIActionType::CycleSpell && !spell_use.active()) {
+                // The original switches spells with D-pad up; here the bottom-screen spell row does it.
+                if(persistent_.progression.cycleSpell()) {
+                    ui.postItemNotice(ds::ui::goods(persistent_.progression.selectedSpell()),persistent_.progression.selectedSpellUses(),1.5f);
+                    logf("spell selected id=%lu uses=%u",(unsigned long)persistent_.progression.selectedSpell(),
+                         unsigned(persistent_.progression.selectedSpellUses()));
+                }
             } else if ((action.type==ds::ui::UIActionType::EquipItem || action.type==ds::ui::UIActionType::UnequipItem ||
                         action.type==ds::ui::UIActionType::ActivateHandSlot) && changePlayerEquipment(action)) {
                 ui.postMessage("Equipment updated",1.5f);
@@ -1203,13 +1255,13 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         } else {
             ui.closeMenu();
             consoleClear();
-            if (!game_mode || (cfg.ui && !ui_ready))
+            if (!playersFilm() && (!game_mode || (cfg.ui && !ui_ready)))
                 printOverlayStatic(diagnostic_mode, map_.diagnostic_actor_ready);
         }
         ui_previous_active = ui_now_active;
     }
     ui_active = ui_now_active;
-    frame_state.console_hud_active= !ui_active && (!game_mode || (cfg.ui && !ui_ready));
+    frame_state.console_hud_active= !ui_active && !playersFilm() && (!game_mode || (cfg.ui && !ui_ready));
     const bool blocked=paused || ui.menuOpen() || ui.dialogueActive() || !avatar_ready ||
         player.health()<=0 || (map_.cameras.active() && map_.cameras.active()!=map_.bow_camera);
     if(blocked!=device_context_blocked_){

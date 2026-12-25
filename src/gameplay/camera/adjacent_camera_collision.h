@@ -38,6 +38,7 @@ public:
     bool groundSupport(const Vec3& origin,float distance,float radius,SurfaceHit* hit) const override {
         return active_ && active_->groundSupport(origin,distance,radius,hit);
     }
+    void prepare(const Vec3& lo,const Vec3& hi) const override { if(active_)active_->prepare(lo,hi); }
     uint32_t residentBytes() const { return data_.size + (loaded()?data_.triangle_count*4:0); }
     const CollisionData& data() const { return data_; }
     const Contacts& contacts() const { return contacts_; }

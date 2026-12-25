@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+CROSSBOW_MUZZLES = (45, 46, 55, 56)  # TAE2 of a46/a84/a85/a129: R_Weapon 45 and 55, L_Weapon 46 and 56
 CLASS_PRESETS = {"knight": 3001, "warrior": 3000, "wanderer": 3002, "thief": 3003}
 DEFAULT_PLAYER = ("class", 3001)  # the default playable character is the DSR Knight
 ARMOR_SLOTS = ("equip_Helm", "equip_Armer", "equip_Gaunt", "equip_Leg")
@@ -42,6 +43,24 @@ PLAYER_ARMOR = ((390000,0),(391000,1),(392000,2),(393000,3),
                 (210000,32),(211000,33),(212000,34),(213000,35),
                 (360000,43),(361000,44),(362000,45),(363000,46),
                 (300000,47),(301000,48),(302000,49),(303000,50))
+# Armor pieces kept out of c0000 (its 64-bit display mask is full): each is a mesh-only pack
+# chars/c0000/ar_<id>.dsa (armor_packs.py) drawn with the player's skin while equipped. The body groups
+# still answer to them through the piece table (player_body.header). The caster
+# classes' starting armor (CharaInitParam 3006-3008; the Cleric's helm 900000 is the source's bare-head
+# placeholder, worn as an empty slot like the Deprived's 900000-903000).
+_FIRST_PACK_ARMOR = (220000, 221000, 222000, 223000,   # Sorcerer
+                     230000, 231000, 232000, 233000,   # Pyromancer
+                     311000, 312000, 313000)           # Cleric (no helm)
+# Every other EquipParamProtector set (id / 10000) the game hands out: helm 0, chest 1, hands 2, legs 3.
+# No lot, shop, starting class or event gives the sets 37 and 65.
+# equipment_loadout.check_armor compares the list with the PARAM rows.
+UNOBTAINABLE_ARMOR_SETS = (37, 65)
+_PARTIAL_ARMOR_SETS = {19: (0,), 48: (0, 1, 3), 50: (0, 1, 3), 52: (0, 1, 3), 56: (0,), 57: (0,), 58: (0,), 59: (0,),
+                       60: (0,), 61: (0,), 62: (0,), 63: (0,), 71: (0,), 72: (0,)}
+ARMOR_SETS = tuple(n for n in range(1, 73) if n not in (3, 26, 43) + UNOBTAINABLE_ARMOR_SETS)
+PLAYER_PACK_ARMOR = _FIRST_PACK_ARMOR + tuple(
+    family * 10000 + piece * 1000 for family in ARMOR_SETS for piece in _PARTIAL_ARMOR_SETS.get(family, (0, 1, 2, 3))
+    if family * 10000 + piece * 1000 not in _FIRST_PACK_ARMOR + tuple(ident for ident, _ in PLAYER_ARMOR))
 CATEGORY_PREFIX = {5: "HD", 2: "BD", 1: "AM", 6: "LG"}          # EquipParamProtector.equipModelCategory
 # idle, walks, run, rolls (forward / back / sides), stagger, jump (take-off, air, landing), door pushes
 # (ObjActParam playerAnimId: 7110 cell door, 7120 double door); 7410 is the source
@@ -89,17 +108,17 @@ PLAYER_ANIMS = tuple(dict.fromkeys(PLAYER_ANIMS + PLAYER_CLASS_ANIMS))
 # Weapon-class packs (stage 1): every clip of an enabled class's pack groups (its motion group and the
 # special groups of its weapons, weapon_class_source.pack_groups) leaves c0000.dsa for
 # chars/c0000/wp_aNN.dsa (weapon_packs.convert_weapon_pack). c0000 keeps the common clips: groups
-# a00..a1x, the bow (a44), shields (a48) and the Target Shield parry (a91), which configurePlayerHands
+# a00..a1x, the bow (a44), shields (a47, a48) and the Target Shield parry (a91), which configurePlayerHands
 # and the item, guard, ladder and event systems use. Class clips the runtime needs at startup (233100,
 # 234000..234310) move as well; the runtime reads them from the resident pack.
-from .gameplay.weapon_class_source import ENABLED_GROUPS as _ENABLED_GROUPS, pack_groups as _pack_groups
-from .weapon_packs import SHIELD_GROUP as _SHIELD_GROUP
+from .gameplay.weapon_class_source import (ENABLED_GROUPS as _ENABLED_GROUPS, SHIELD_GROUPS as _SHIELD_GROUPS,
+                                           pack_groups as _pack_groups, packs as _packs)
 
 
 def pack_clip_groups(enabled) -> frozenset[int]:
-    """Clip groups that leave c0000 for the packs of the `enabled` classes. The shield pack (a48) holds
-    meshes only (weapon_packs.pack_clip_ids), so the shield groups (a48, a91) always stay in c0000."""
-    return frozenset(g for e in enabled if e != _SHIELD_GROUP for g in _pack_groups(e))
+    """Clip groups that leave c0000 for the packs of the `enabled` classes. The shield packs hold no
+    a47/a48/a91 clip (weapon_packs.pack_clip_ids), so the shield groups always stay in c0000."""
+    return frozenset(g for p in _packs(enabled) if p not in _SHIELD_GROUPS for g in _pack_groups(p))
 
 
 PACK_GROUPS = pack_clip_groups(_ENABLED_GROUPS)
@@ -209,7 +228,8 @@ def armor_parts(rows: dict, armor_ids, parts_dir: Path) -> tuple[list[str], set[
         flags = {k for k in range(48) if int(row.get(f"invisibleFlag{k:02d}", 0))}
         hidden |= flags
         names.append(name)
-        report.append({"armor": int(aid), "part": name, "hides": sorted(flags)})
+        report.append({"armor": int(aid), "slot": tuple(CATEGORY_PREFIX.values()).index(prefix) + 1, "part": name,
+                       "hides": sorted(flags)})
     return names, hidden, report
 
 
@@ -352,7 +372,7 @@ def convert_player(game_root: Path, tables: dict, spec: tuple, out_dir: Path, te
                 current=full;binders.event_sources[ident]=current;continue
             binders.animation_sources[ident]=hkx if hkx is not None else current
             break
-    binders.extra_dummy_refs = (1,2,5,17,230,231,246,131)
+    binders.extra_dummy_refs = (1,2,5,17,230,231,246,131,3,7,8,120,132) + CROSSBOW_MUZZLES  # 3/7/8/120/132: spell cast points
     # The bow FLVER is dynamic in its own four-bone frame. Those limb/string
     # animations are not in c0000: bake its source rest mesh rigidly into the
     # selected hand frame, rather than weighting weapon-local vertices as if
@@ -364,20 +384,22 @@ def convert_player(game_root: Path, tables: dict, spec: tuple, out_dir: Path, te
                                  for r in held_report}
     if variable_loadout:
         for a, (_, bit) in zip(report, PLAYER_ARMOR): a["bit"] = bit
-        body_rows, body_groups = body_bindings(binders.parts, report, game_root / "parts")
+        _, _, pack_report = armor_parts(tables["EquipParamProtector"].rows, PLAYER_PACK_ARMOR, game_root / "parts")
+        body_rows, body_groups = body_bindings(binders.parts, report + pack_report, game_root / "parts")
         validate_display_allocation(choices, body_groups, len(report))
         binders.mesh_display_bits = {f"{x['part']}:{x['mesh']}":x['bit'] for x in body_rows}
         binders.part_display_bits.update({a['part']:a['bit'] for a in report})
         import json
         out_dir.mkdir(parents=True, exist_ok=True)  # a fresh conversion has no chars/c0000 yet
-        (out_dir/'c0000-visibility.json').write_text(json.dumps(dict(armor=report,groups=body_groups,meshes=body_rows),indent=2)+'\n')
+        (out_dir/'c0000-visibility.json').write_text(json.dumps(dict(armor=report,pack_armor=pack_report,groups=body_groups,meshes=body_rows),indent=2)+'\n')
     else:
         # Keep the pre-existing fixed-outfit conversion contract for other
         # CLI class/armor previews. This checkpoint only admits Knight gear.
         binders.part_display_bits.update({name:HUMAN_DISPLAY_BIT for name in BASE_PARTS})
         binders.part_display_bits.update({name:HOLLOW_DISPLAY_BIT for name in HOLLOW_BASE_PARTS})
     r = CH.convert_character(None, MODEL, [], out_dir, tex_conv, profile, tuple(anim_ids), binders=binders,
-                             hidden_parts=set() if variable_loadout else hidden, min_texture_px=PLAYER_MIN_TEXTURE_PX)
+                             hidden_parts=set() if variable_loadout else hidden, min_texture_px=PLAYER_MIN_TEXTURE_PX,
+                             detail="full" if preview_only else "own")  # the creator shows the face from 1 m
     for mesh, reason in r.stats['skipped_meshes']:
         if str(mesh).split(':')[0] in naked:
             raise ValueError(f"required unequipped body mesh {mesh}: {reason}")
@@ -386,7 +408,8 @@ def convert_player(game_root: Path, tables: dict, spec: tuple, out_dir: Path, te
         from .gameplay.critical_resources import bind_alignment_dummy
         path=out_dir/(MODEL+'.dsa')
         data=path.read_bytes();flver=FLVER.from_bytes(binders.flver)
-        for reference in (230,231,246,131):data=bind_alignment_dummy(data,flver,reference)
+        # 131 (parry) and 132 (cast point of magic anim type 8, clips 6407/6507) hang on the static root.
+        for reference in (230,231,246,131,132,228,245):data=bind_alignment_dummy(data,flver,reference)
         path.write_bytes(data)
     if face:r.stats["facegen"] = face_report
     r.stats["armor"] = report

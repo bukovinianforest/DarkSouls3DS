@@ -249,6 +249,15 @@ static void player_resources() {
         CHECK(pickup.awardLot(treasure.lot)==ProgressionState::LotResult::AlreadyAwarded &&
               pickup.quantity(400)==0 && pickup.souls()==200);
     }
+    // The Peculiar Doll (row 1) needs the second-visit flag and is awarded once.
+    {
+        const auto& doll=player_source::kMapTreasures[1];
+        CHECK(doll.lot==1810080 && doll.goods==384 && doll.after!=0);
+        ProgressionState d;CHECK(d.quantity(384)==0);
+        CHECK(d.awardLot(doll.lot)==ProgressionState::LotResult::Awarded);
+        CHECK(d.quantity(384)==1);
+        CHECK(d.awardLot(doll.lot)==ProgressionState::LotResult::AlreadyAwarded && d.quantity(384)==1);
+    }
     // Reconstruct the previous envelope (v1/PGR3) exactly, with its own checksum.
     // v1 contains only header12 + checkpoint21 + PGR3 header12 + inventory/flags.
     // Subtracting a fixed latest-envelope tail stopped being valid when loot,
@@ -286,7 +295,7 @@ static void player_resources() {
     CHECK(pool.spawn(combat,shooter,{0,1,0},{1,0,0},arrow));
     CHECK(pool.spawn(combat,shooter,{0,1,0},{1,0,0},arrow));
     CHECK(pool.spawn(combat,shooter,{0,1,0},{1,0,0},arrow));
-    CHECK(!pool.spawn(combat,shooter,{0,1,0},{1,0,0},arrow)); // three independent projectile channels
+    CHECK(pool.spawn(combat,shooter,{0,1,0},{1,0,0},arrow) && pool.activeCount()==4); // as many as the pool holds
     pool.reset(combat);CHECK(pool.activeCount()==0);
     combat.setEnabled(shooter,false);CHECK(!pool.spawn(combat,shooter,{0,1,0},{1,0,0},arrow));
     NpcAttackSettings group_settings;group_settings.attack_count=1;group_settings.attack_seconds[0]=1;

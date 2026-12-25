@@ -304,8 +304,9 @@ void compositeRejectsOtherSkeleton() {
     }
     const CharacterData* null_part[1] = {nullptr};
     CCHECK(comp.build(base.c(), null_part, 1) == LoadError::BadReference);
-    const CharacterData* many[4] = {&base.c(), &base.c(), &base.c(), &base.c()};
-    CCHECK(comp.build(base.c(), many, 4) == LoadError::BadReference);
+    const CharacterData* many[CompositeCharacter::kMaxParts + 1];
+    for (const CharacterData*& part : many) part = &base.c();
+    CCHECK(comp.build(base.c(), many, CompositeCharacter::kMaxParts + 1) == LoadError::BadReference);
 }
 
 void compositeSkipsIdenticalDuplicate() {

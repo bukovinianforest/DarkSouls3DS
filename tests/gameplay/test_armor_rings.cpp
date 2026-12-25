@@ -76,7 +76,7 @@ static void rules(const char* save,const char* bundle) {
     }
     CHECK(p.quantity(ItemKind::Protector,391000)==qty && p.quantity(ItemKind::Accessory,111)==1 && p.quantity(ItemKind::Accessory,147)==1);
     CHECK(p.stats()==inventory.stats && p.souls()==inventory.souls);
-    CHECK(p.add(inventoryKey(ItemKind::Protector,161000),1));CHECK(!p.equip(EquipmentSlot::Chest,161000));
+    CHECK(p.add(inventoryKey(ItemKind::Protector,371000),1));CHECK(!p.equip(EquipmentSlot::Chest,371000)); // no lot, shop or class gives it
     CHECK(p.add(inventoryKey(ItemKind::Accessory,126),1));CHECK(p.equip(EquipmentSlot::Ring1,126));
     CHECK(ds::ui::gameItemCatalog().find({ds::ui::ItemSpace::Ring,126})->caps & ds::ui::kCapEquip);
     CHECK(p.equip(EquipmentSlot::Ring1,111));

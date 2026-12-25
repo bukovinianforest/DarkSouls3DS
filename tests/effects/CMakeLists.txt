@@ -15,11 +15,12 @@ target_include_directories(fog_vertex_tests PRIVATE ${SRC})
 add_executable(treasure_state_tests test_treasure_state.cpp
     ${SRC}/gameplay/progression/progression_state.cpp ${SRC}/gameplay/progression/asylum_events.cpp)
 target_include_directories(treasure_state_tests PRIVATE ${SRC})
-add_executable(surface_draw_tests test_surface_draw.cpp ${SRC}/visuals/surface_effects.cpp
+add_executable(surface_draw_tests test_surface_draw.cpp ${SRC}/visuals/surface_effects.cpp ${SRC}/visuals/contact_shadow.cpp
     ${SRC}/visuals/treasure_visuals.cpp ${SRC}/visuals/treasure_vertices.cpp
     ${SRC}/visuals/fog_gate_visuals.cpp ${SRC}/visuals/fog_gate.cpp
     ${SRC}/visuals/bomb_visuals.cpp ${SRC}/visuals/bomb_fx_file.cpp
-    ${SRC}/visuals/water_file.cpp ${SRC}/engine/renderer/fog_curve.cpp
+    ${SRC}/visuals/water_file.cpp ${SRC}/visuals/map_effects_file.cpp ${SRC}/visuals/map_effects.cpp
+    ${SRC}/engine/renderer/fog_curve.cpp
     ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(surface_draw_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../renderer_gpu/gpu_spy ${SRC})
 foreach(target treasure_state_tests surface_draw_tests fog_vertex_tests)

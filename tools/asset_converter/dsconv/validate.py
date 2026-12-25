@@ -93,6 +93,8 @@ def validate_scene_bytes(data: bytes, texture_dir: Path | None = None) -> dict:
             errors.append(f"material {i}: lightmap type without lightmap")
         if m[3] == F.MAT_LIGHTMAP_BLEND2 and m[2] == F.NO_TEXTURE:
             errors.append(f"material {i}: blend2 type without second diffuse")
+        if m[7] & ~(F.SWAY_AXES - 1 | F.SWAY_MOVES | F.SWAY_VERTICAL) or (m[7] and not m[7] & F.SWAY_MOVES):
+            errors.append(f"material {i}: unknown sway {m[7]:#x}")
     checks.append("material references")
 
     total_tris = 0
@@ -168,6 +170,8 @@ def validate_scene_bytes(data: bytes, texture_dir: Path | None = None) -> dict:
                     tol = scale * 1.01 + 1e-4
                     if np.any(pos < amin - tol) or np.any(pos > amax + tol):
                         errors.append(f"batch {bi}: dequantised vertices outside chunk AABB")
+                    if (lod or not materials[mat][7]) and icount and int(idx.max()) < vcount and (q[idx, 5] >> 8).any():
+                        errors.append(f"batch {bi}: sway of vertices that stand still")
                     vertices_checked += vcount
                     chunk_tris += icount // 3
                 if chunk_tris != expect:
@@ -221,7 +225,7 @@ def validate_collision_bytes(data: bytes, env_count: int | None = None) -> dict:
         errors.append("collision part env index out of range")
     known = (F.COLL_PART_OBJECT | F.COLL_PART_DOOR | F.COLL_PART_BREAKABLE | F.COLL_PART_NO_CAMERA |
              F.COLL_PART_ZONE_ONLY)
-    if c.version >= 2: known |= F.COLL_PART_SOURCE_FILTER | 0xff00
+    if c.version >= 2: known |= F.COLL_PART_SOURCE_FILTER | 0xff00 | F.COLL_PART_NEIGHBOUR | F.COLL_PART_OTHER_ZONE
     if any(p[-1] & ~known for p in parts):
         errors.append("collision part flags unknown")
     if any((p[-1] & F.COLL_PART_DOOR) and not (p[-1] & F.COLL_PART_OBJECT) for p in parts):
@@ -461,7 +465,7 @@ def _validate_combat(c, nb: int) -> list[str]:
     """Optional combat data (CMB1, DMY1, ATK1, BDV1; see combat_data.py)."""
     errors = []
 
-    def finite(vals, lim=100.0):
+    def finite(vals, lim=200.0):  # character.cpp kMaxReach
         return all(math.isfinite(v) and abs(v) < lim for v in vals)
 
     try:
@@ -502,6 +506,27 @@ def _validate_combat(c, nb: int) -> list[str]:
     return errors
 
 
+def _validate_levels(c, batches: list[tuple], vdat: bytes, vbytes: int, bones: int) -> list[str]:
+    """The optional lighter surfaces (LOD1) and the spheres round what every bone carries (BSP1)."""
+    errors, levels = [], c.section("LOD1", F.CHAR_LEVEL, required=False)
+    if "LOD1" in c.sections and (not batches or len(levels) % len(batches)):
+        return [f"{len(levels)} level records for {len(batches)} batches"]
+    last = 0.0
+    for i, (offset, count, stray) in enumerate(levels):
+        if offset % 4 or offset < vbytes or offset + count * 2 > len(vdat) or count % 3:
+            errors.append(f"level record {i}: range invalid")
+        elif count and int(np.frombuffer(vdat, "<u2", count, offset).max()) >= batches[i % len(batches)][3]:
+            errors.append(f"level record {i}: index out of range")
+        first = i % len(batches) == 0
+        if not np.isfinite(stray) or stray < last or not first and stray != last:
+            errors.append(f"level record {i}: stray {stray}")
+        last = stray
+    spheres = c.section("BSP1", F.CHAR_BONE_SPHERE, required=False)
+    if "BSP1" in c.sections and (len(spheres) != bones or not np.isfinite(np.array(spheres)).all()):
+        errors.append("bone spheres: count or values")
+    return errors
+
+
 def validate_character_bytes(data: bytes, texture_dir: Path | None = None) -> dict:
     """Same rules as the runtime character loader, plus data sanity (weights, quaternions)."""
     errors: list[str] = []
@@ -525,6 +550,8 @@ def validate_character_bytes(data: bytes, texture_dir: Path | None = None) -> di
     nb, ntr, vbytes = info[1], info[2], info[16]
     if len(bones) != nb:
         errors.append("bone count mismatch")
+    if ntr > nb:  # the runtime refuses the file (parseCharacter)
+        errors.append(f"{ntr} tracks for {nb} bones")
     for i, b in enumerate(bones):
         if b[0] >= i:
             errors.append(f"bone {i}: parent {b[0]} does not precede it")
@@ -540,10 +567,13 @@ def validate_character_bytes(data: bytes, texture_dir: Path | None = None) -> di
         if not np.isfinite(m[8]) or m[8] < 0:
             errors.append(f"material {i}: invalid character diffuse gain")
     if texture_dir is not None:
+        folders = [texture_dir]
+        if texture_dir.name == "c0000" and len(texture_dir.parents) > 3 and texture_dir.parents[2].name == "maps":
+            folders.append(texture_dir.parents[3] / "chars" / "c0000")     # shared_player: a map's c0000 wears these
         for i, t in enumerate(textures):
-            p = texture_dir / f"{_cstr(t[0])}.t3x"
-            if not p.exists():
-                errors.append(f"texture {i}: missing {p.name}")
+            name = f"{_cstr(t[0])}.t3x"
+            if not any((folder / name).exists() for folder in folders):
+                errors.append(f"texture {i}: missing {name}")
     if vbytes > len(vdat) or vbytes % 16:
         errors.append("vertex_bytes invalid")
     tris = 0
@@ -560,7 +590,7 @@ def validate_character_bytes(data: bytes, texture_dir: Path | None = None) -> di
             errors.append(f"batch {i}: ranges invalid")
             continue
         idx = np.frombuffer(vdat, "<u2", icount, ioff)
-        if int(idx.max()) >= vcount:
+        if int(idx.max(initial=0)) >= vcount:
             errors.append(f"batch {i}: index out of range")
         v = np.frombuffer(vdat, dtype=[("pos", "<i2", 4), ("nrm", "i1", 4), ("bi", "u1", 4), ("bw", "u1", 4),
                                        ("uv", "<i2", 2)], count=vcount, offset=voff)
@@ -569,11 +599,19 @@ def validate_character_bytes(data: bytes, texture_dir: Path | None = None) -> di
         if np.any(v["bw"].astype(int).sum(1) != 255):
             errors.append(f"batch {i}: weights do not sum to 255")
         tris += icount // 3
+    try:
+        errors.extend(_validate_levels(c, batches, vdat, vbytes, nb))
+    except F.FormatError as ex:
+        errors.append(f"levels: {ex}")
     if nkeys * F.ANIM_KEY.size != len(keys_raw):
         errors.append("KEYS size")
     keys = np.frombuffer(keys_raw, dtype=[("q", "<i2", 4), ("t", "<i2", 3), ("pad", "<i2")])
     for i, a in enumerate(anims):
         _id, nf, _fl, fps, dur, tscale, koff, ev0, evn = a[:9]
+        if _fl & F.ANIM_EXTERNAL:  # its keys are c0000.dsa's
+            if nf < 1 or ev0 + evn > len(events) or not (fps > 0 and dur >= 0 and tscale > 0):
+                errors.append(f"anim {i}: external clip invalid")
+            continue
         if nf < 1 or koff % F.ANIM_KEY.size or koff + nf * ntr * F.ANIM_KEY.size > len(keys_raw):
             errors.append(f"anim {i}: key range invalid")
             continue
@@ -670,11 +708,18 @@ def validate_ambience_bytes(data: bytes) -> dict:
         emitters = c.section("AEMT", F.AMBIENT_EMITTER)
         streams = c.section("ASTR", F.AMBIENT_STREAM)
         ctx = c.section("ACTX", F.AMBIENT_CONTEXT)
+        entities = c.section("AENT", struct.Struct("<i"), required=False)
+        places = c.section("APLC", F.AMBIENT_PLACE, required=False)
     except (F.FormatError, KeyError, ValueError) as ex:
         return {"errors": [f"sections: {ex}"], "stats": {}}
     n_em, n_st, block_frames, _rate, n_ctx = info[:5]
     if (n_em, n_st, n_ctx) != (len(emitters), len(streams), len(ctx)) or block_frames == 0:
         errors.append("AINF counts differ from the sections")
+    if entities and len(entities) != len(emitters):
+        errors.append("AENT does not name every emitter")
+    for i, p in enumerate(places):
+        if not (0 <= p[5] < 1000 and 0 < p[6] < 1000 and 0 <= p[7] <= 1 and all(abs(x) < 1e5 for x in p[2:5])):
+            errors.append(f"place {i}: position / radius / distance / gain out of range")
     for i, e in enumerate(emitters):
         stream, shape = e[1], e[2]
         half, vol, mind, maxd = e[7:10], e[19], e[20], e[21]

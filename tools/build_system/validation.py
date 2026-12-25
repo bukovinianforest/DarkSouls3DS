@@ -204,8 +204,13 @@ def verify_zip_against_tree(zip_path: Path, tree_root: Path, prefix: str) -> dic
 
 def check_contract(asset_root: Path, contract: dict) -> dict:
     """Required production paths exist and are non-empty; optional reference hash comparison."""
-    missing = [p for p in contract.get("required", []) if not (asset_root / p).is_file()
-               or (asset_root / p).stat().st_size == 0]
+    def present(path: str) -> bool:
+        parts = path.split("/")
+        # The player's files lie in the map's folder or once for all maps (dsconv.shared_player).
+        shared = "/".join(parts[2:]) if parts[0] == "maps" and parts[2:4] == ["chars", "c0000"] else path
+        return any((asset_root / p).is_file() and (asset_root / p).stat().st_size for p in (path, shared))
+
+    missing = [p for p in contract.get("required", []) if not present(p)]
     maps = sorted(p.name for p in (asset_root / "maps").iterdir() if p.is_dir()) if (asset_root / "maps").is_dir() else []
     missing_maps = sorted(set(contract.get("maps", [])) - set(maps))
     status = "PASS" if not missing and not missing_maps else "FAIL"

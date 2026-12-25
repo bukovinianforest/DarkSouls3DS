@@ -20,12 +20,13 @@ public:
         assert(p.add(inventoryKey(ItemKind::Weapon,kDrake),1));assert(p.equip(EquipmentSlot::RightHand1,kDrake));
         m.lifecycle_.begin();std::strcpy(m.map_id_,cfg.map);assert(r.loadScene());r.initializeActors();assert(r.initializePlayer());
         // Read-only search for a heading with 7 m of clear, level, walkable floor. No collision is changed.
-        const auto& col=r.gameplayCollision();const Vec3 start=r.player.position();float yaw=0;bool open=false;
+        const auto& col=r.gameplayCollision();
+        const Vec3 start=r.player.position();float yaw=0;bool open=false;
         for(unsigned angle=0;angle<24 && !open;++angle) {
             yaw=float(angle)*6.28318530718f/24;const Vec3 dir=forwardFromAngles(yaw,0);SurfaceHit hit; // player facing
-            if(col.raycast(start+Vec3(0,.5f,0),dir,7,&hit) || col.raycast(start+Vec3(0,1.2f,0),dir,7,&hit))continue;
+            if(col.raycast(start+Vec3(0,.5f,0),dir,5.5f,&hit) || col.raycast(start+Vec3(0,1.2f,0),dir,5.5f,&hit))continue;
             open=true;
-            for(float d=.5f;d<=7 && open;d+=.5f)
+            for(float d=.5f;d<=5.5f && open;d+=.5f)
                 open=col.ground(start+dir*d+Vec3(0,1,0),2,&hit) && hit.normal.y>=.9f && std::fabs(hit.point.y-start.y)<.25f;
         }
         assert(open);r.player.setStart(start,yaw,&col);

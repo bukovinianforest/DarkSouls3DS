@@ -29,6 +29,7 @@ private:
 class SoulItemUse {
 public:
     struct Result { bool consumed=false; uint32_t goods=0, souls=0, humanity=0; float healed=0; };
+    // clip: 7501 (souls, Humanity) or 7570 (a Fire Keeper Soul); without the second its goods are refused.
     bool configure(const CharacterController::ActionClip& clip, float consume_time);
     bool begin(CharacterController& player, const ProgressionState& inventory, uint32_t goods);
     uint32_t update(float dt, CharacterController& player, ProgressionState& inventory);
@@ -36,10 +37,11 @@ public:
     void cancel() { active_ = consumed_ = false; elapsed_ = 0; goods_ = 0; }
     bool active() const { return active_; }
 private:
-    CharacterController::ActionClip clip_{};
-    float consume_time_ = 0, elapsed_ = 0;
+    CharacterController::ActionClip clips_[2]{};
+    float consume_time_[2]{}, elapsed_ = 0;
     uint32_t goods_ = 0;
-    bool ready_ = false, active_ = false, consumed_ = false;
+    unsigned index_ = 0;
+    bool ready_[2]{}, active_ = false, consumed_ = false;
 };
 
 // One latched action for source effect items. The controller owns the copied
@@ -61,6 +63,15 @@ private:
     uint8_t target_slot_=0;
 };
 bool consumePurpleMoss(ProgressionState& inventory,PlayerEffects& effects,uint32_t goods);
+// The instant part of an effect on the player (HP, cleared ailments) and the start of its timed part;
+// power: the catalyst's spell power for a spell, 1 for a good. Returns the HP restored.
+// Purging Stone and Resist Curse: beside the build-up they end the curse itself (their item texts; the native rule that
+// removes SpEffect 71 was not found).
+void liftCurse(const effect_source::Effect& effect,ProgressionState& progression);
+float applySelfEffect(const effect_source::Effect& effect,float power,CharacterController& player,PlayerEffects& effects,uint32_t left_item=0);
+// One use of an effect_source good: debits it and applies the effect, or changes nothing.
+bool consumeEffectGoods(ProgressionState& inventory,PlayerEffects& effects,CharacterController& player,
+                        uint32_t goods,float* healed=nullptr);
 bool consumeWeaponResin(ProgressionState& inventory,PlayerEffects& effects,uint32_t goods,
                         uint32_t weapon,unsigned slot);
 
@@ -87,29 +98,41 @@ private:
     bool ready_[kStyles]{},active_=false,pending_=false,released_=false;
 };
 
-// ESD machine 1 states 65 -> 66 -> 67. Uses the same fixed-step action clock as
-// consumables, with no separate skeletal player or inventory. Captures the supported
-// ammo selection so UI changes cannot redirect a drawn shot.
+// A bow or crossbow in use, by the stance of its launcher (bow_source::Stance, chr/c0000 ESD machine 1). A bow is
+// drawn, held while the button is held, and released; a crossbow shoots and reloads in one go. The shots leave at
+// their TAE2 times: the caller launches each one and takes the ammunition.
 class BowUse {
 public:
-    enum class Phase : uint8_t { Idle, Draw, Hold, Fire, Empty };
-    bool configure(const CharacterController::ActionClip* clips, bool under_stats);
+    enum class Phase : uint8_t { Idle, Draw, Hold, Fire, Reload, Empty };
+    enum class Hand : uint8_t { Both, Right, Left };  // index into Launcher::stance
+    static constexpr unsigned kClips=5;               // draw, hold, fire, reload, empty; the stance may lack hold or reload
+    static void clipIds(const bow_source::Stance& stance, bool under_stats, uint32_t (&ids)[kClips]);
+    // `clips` as clipIds() lists them, the firing and the reload clip with their source windows.
+    bool configure(const bow_source::Launcher& launcher, Hand hand, bool under_stats, const CharacterController::ActionClip* clips);
     bool begin(CharacterController& player, const ProgressionState& inventory, float yaw);
     void update(float dt, bool held, CharacterController& player, const ProgressionState& inventory);
-    bool takeShot(const CharacterController& player, const ProgressionState& inventory);
-    void cancel() { phase_=Phase::Idle; elapsed_=0; emitted_=false;ammo_=0; }
+    // The next shot that is due, once each while there is ammunition: call until it returns null.
+    const bow_source::Shot* takeShot(const CharacterController& player, const ProgressionState& inventory);
+    void cancel() { phase_=Phase::Idle; elapsed_=0; emitted_=0; ammo_=0; }
     bool active() const { return phase_!=Phase::Idle; }
     Phase phase() const { return phase_; }
-    bool ready() const { return ready_; }
+    bool ready() const { return launcher_!=nullptr; }
+    const bow_source::Launcher* launcher() const { return launcher_; }
+    Hand hand() const { return hand_; }
+    bool underStats() const { return under_stats_; }
     uint32_t ammo() const { return ammo_; }
 private:
     bool start(Phase phase, CharacterController& player);
-    unsigned index() const;
-    CharacterController::ActionClip clips_[5]{}; // draw, hold, fire, under-stat fire, empty
+    bool wielded(const ProgressionState& inventory) const;
+    const CharacterController::ActionClip& clip() const { return clips_[unsigned(phase_)-1]; }
+    CharacterController::ActionClip clips_[kClips]{};
+    const bow_source::Launcher* launcher_=nullptr;
+    Hand hand_=Hand::Both;
     Phase phase_=Phase::Idle;
+    uint8_t emitted_=0;
     float elapsed_=0;
     uint32_t ammo_=0;
-    bool ready_=false,under_stats_=false,emitted_=false;
+    bool under_stats_=false;
 };
 
 // A bloodstain cannot be used from another floor or through a wall.

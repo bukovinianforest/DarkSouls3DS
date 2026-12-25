@@ -19,7 +19,7 @@ void vertex(SurfaceVertex& v,Vec3 p,const uint8_t c[4],float u,float w){v.positi
 bool BombVisuals::init(const char* dir) {
     char path[512];snprintf(path,sizeof(path),"%s/bombs.bfx",dir);
     const auto error=loadBombFx(path,&data_);if(error!=LoadError::None){printf("bomb visuals unavailable: data error=%u\n",unsigned(error));return false;}
-    vertex_capacity_=data_.max_vertices*BombPresentation::kCapacity+data_.header->prop_vertices*(gameplay::ProjectilePool::kCapacity+1);
+    vertex_capacity_=data_.max_vertices*BombPresentation::kCapacity+data_.header->prop_vertices*(BombPresentation::kCapacity+1);
     vertices_=static_cast<SurfaceVertex*>(linearAlloc(vertex_capacity_*sizeof(SurfaceVertex)));
     if(!vertices_){shutdown();return false;}
     for(unsigned i=0;i<8;++i) {
@@ -48,8 +48,9 @@ void BombVisuals::build(const gameplay::ProjectilePool& pool,const Mat4& view,co
                 }
             };
             if(hand && variant>=0 && variant<2 && action_time>=h.held_start && action_time<h.held_end){const Mat34 attached=mul34(*hand,h.dummy);prop({},&attached,variant);}
-            for(unsigned i=0;i<gameplay::ProjectilePool::kCapacity;++i){const auto& s=pool.shots()[i];const int v=BombPresentation::bombVariant(s.spec.source_bullet);
-                if(s.active && !s.detonated && v>=0)prop(s.position,nullptr,v);}
+            unsigned flying=0;
+            for(unsigned i=0;i<gameplay::ProjectilePool::kCapacity && flying<BombPresentation::kCapacity;++i){const auto& s=pool.shots()[i];const int v=BombPresentation::bombVariant(s.spec.source_bullet);
+                if(s.active && !s.detonated && v>=0){prop(s.position,nullptr,v);++flying;}}
         }
         for(const auto& instance:state_.instances) {
             if(instance.variant<0)continue;

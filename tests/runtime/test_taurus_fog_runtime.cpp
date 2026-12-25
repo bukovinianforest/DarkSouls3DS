@@ -1,6 +1,7 @@
 // Production map/player/interaction/progression paths; offline placements and completion are
 // HOST fixtures, never HID/native victory evidence.
 #include "runtime/game_runtime.h"
+#include "runtime/actor_integration.h"
 #include "gameplay/boss/taurus_encounter.h"
 #include "gameplay/boss/taurus_passage_source.h"
 #include <cassert>
@@ -48,6 +49,7 @@ public:
         bool inside=false;assert(m.actors.original_ai.data()->contains(1012898,r.player.position(),inside)&&inside);
         // Opposite facing remains a source-line refusal even inside the region.
         assert(!m.actors.taurus_fog_hint);
+        for(unsigned i=0;i<30;++i){RuntimeFrame f{};f.dt=1.f/60;f.frame_ms=1000.f/60;assert(r.updatePlayer(f));} // the people's script sets its saved flags
         const auto revision=p.revision();const auto feet=r.player.position();
         for(unsigned i=0;i<3;++i){press(KEY_A);assert(r.player.actionClipId()!=7410);assert(p.revision()==revision);assert(length(r.player.position()-feet)==0);}
         place(source_anchor,1.71523821f);
@@ -55,10 +57,10 @@ public:
         const auto advance=[&](unsigned count){for(unsigned i=0;i<count;++i){RuntimeFrame f{};f.dt=1.f/60;f.frame_ms=1000.f/60;r.frame=++tick;assert(r.updatePlayer(f));assert(r.player.grounded());}};
         if(!completed) {
             press(0);assert(m.actors.taurus_fog_hint);
-            auto& data=m.actors.models[m.actors.player_model].data;
-            const auto count=data.anim_count;data.anim_count=0;
+            auto& data=const_cast<CharacterData&>(playerView(&m.actors)); // the weapon pack view since 4ac9a03
+            auto& base=m.actors.models[m.actors.player_model].data;const auto count=data.anim_count,base_count=base.anim_count;data.anim_count=base.anim_count=0;
             press(0);assert(!m.actors.taurus_fog_hint);press(KEY_A);assert(!m.player_passage.active());
-            data.anim_count=count;
+            data.anim_count=count;if(&base!=&data)base.anim_count=base_count;
             const int anim=animationIndex(data,7410);assert(anim>=0);
             CharacterController::ActionClip clip;assert(actionClip(data,7410,&clip));assert(sourceActionWindows(data,unsigned(anim),&clip));
             assert(GroundedActionPassage::supports(taurus_fog_source::kEntry,data,unsigned(anim),clip));
@@ -87,7 +89,7 @@ public:
             r.paused=true;const auto paused=r.player.position();const auto time=r.player.stateTime();advance(6);
             assert(length(r.player.position()-paused)==0&&r.player.stateTime()==time&&m.player_passage.exempt());r.paused=false;
             auto& effects=persistent.player_.effects();auto poison=effects.snapshot();
-            poison.poison_effect=5251;poison.poison_remaining=100;poison.poison_tick_wait=0;
+            poison.ailments[0].effect=5251;poison.ailments[0].remaining=100;poison.ailments[0].tick_wait=0;
             assert(effects.restore(poison));advance(1);
             assert(r.player.state()==CharacterState::Dead&&r.player.health()==0&&!m.player_passage.active());
             assert(separated());

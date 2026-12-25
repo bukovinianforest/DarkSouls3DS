@@ -10,6 +10,7 @@
 #include "engine/anim/character.h"
 #include "engine/combat/combat_world.h"
 #include "engine/combat/character_volumes.h"
+#include "engine/collision/collision_geometry.h"
 
 using namespace ds;
 
@@ -53,9 +54,135 @@ void test_combat_world_wide() {
     KCHECK(again == near && cw.sweep(s, a1, b1, a0, b0, 0.12f) == 1);  // the reused slot is a new target
 }
 
+// Swings beside the channels of an attacker: a volley of bullets in the air while it strikes on.
+void test_combat_world_free_swings() {
+    CombatWorld cw;
+    KCHECK(cw.init(100, 16));
+    const int shooter = cw.add(CombatantDesc{0.35f, 1.7f, 1}, Vec3(0, 0, 5));
+    const int other = cw.add(CombatantDesc{0.35f, 1.7f, 1}, Vec3(3, 0, 5));
+    for (int i = 0; i < 70; i++) cw.add(CombatantDesc{0.35f, 1.7f, 0}, Vec3(20.0f + float(i), 0, 0));
+    const int target = cw.add(CombatantDesc{0.35f, 1.7f, 0}, Vec3(0, 0, 0));
+    KCHECK(target > 64);  // the upper word of a target set
+    const Vec3 from(0, 1, 2), to(0, 1, 0);
+    HitEvent e[16];
+    // As many as there are, none of which ends another or a channel's swing; each hits the target once.
+    int blade[CombatWorld::kSwingChannels], bolt[CombatWorld::kFreeSwings];
+    for (int c = 0; c < CombatWorld::kSwingChannels; c++) blade[c] = cw.beginSwing(shooter, c);
+    for (int i = 0; i < CombatWorld::kFreeSwings; i++) {
+        bolt[i] = cw.beginFreeSwing(i % 2 ? shooter : other);
+        KCHECK(bolt[i] >= 0 && cw.swingActive(bolt[i]));
+        for (int k = 0; k < i; k++) KCHECK(bolt[k] != bolt[i]);
+    }
+    KCHECK(cw.beginFreeSwing(shooter) == -1);
+    for (int i = 0; i < CombatWorld::kFreeSwings; i++) {
+        KCHECK(cw.sweep(bolt[i], from, from, to, to, 0.1f, 1, i) == 1 && cw.sweep(bolt[i], from, from, to, to, 0.1f, 1, i) == 0);
+        KCHECK(cw.takeHits(e, 16) == 1 && e[0].tag == i && e[0].swing == bolt[i] && e[0].target == target);
+        KCHECK(e[0].attacker == (i % 2 ? shooter : other));
+    }
+    for (int c = 0; c < CombatWorld::kSwingChannels; c++)
+        KCHECK(cw.swingActive(blade[c]) && cw.sweep(blade[c], from, from, to, to, 0.1f) == 1);
+    KCHECK(cw.takeHits(e, 16) == uint32_t(CombatWorld::kSwingChannels) && e[0].tag == -1);
+    KCHECK(!cw.reservePair(bolt[1], target) && cw.reservePair(blade[0], target));  // no backstab by an arrow
+    cw.releasePair(blade[0], target);
+    // A place is free again after endSwing; the id of the one before stays dead.
+    cw.endSwing(bolt[7]);
+    KCHECK(!cw.swingActive(bolt[7]) && cw.sweep(bolt[7], from, from, to, to, 0.1f) == 0);
+    const int next = cw.beginFreeSwing(shooter);
+    KCHECK(next >= 0 && next != bolt[7] && !cw.swingActive(bolt[7]) && cw.sweep(next, from, from, to, to, 0.1f) == 1);
+    // A new target in the slot of one that left can be hit; the swings of a shooter that left are over.
+    cw.remove(target);
+    KCHECK(cw.sweep(next, from, from, to, to, 0.1f) == 0);
+    KCHECK(cw.add(CombatantDesc{0.35f, 1.7f, 0}, Vec3(0, 0, 0)) == target && cw.sweep(next, from, from, to, to, 0.1f) == 1);
+    cw.remove(shooter);
+    int left = 0;
+    for (int i = 0; i < CombatWorld::kFreeSwings; i++) left += cw.swingActive(bolt[i]);
+    KCHECK(!cw.swingActive(next) && left == CombatWorld::kFreeSwings / 2 && cw.beginFreeSwing(other) >= 0);
+    cw.takeHits(e, 16);
+    // Who can be hit follows what happens to a combatant: off, on again, gone.
+    const int s = cw.beginSwing(other);
+    cw.setEnabled(target, false);
+    KCHECK(cw.sweep(s, from, from, to, to, 0.1f) == 0);
+    cw.setEnabled(target, true);
+    KCHECK(cw.sweep(s, from, from, to, to, 0.1f) == 1);
+    KCHECK(cw.init(8, 8) && cw.beginFreeSwing(0) == -1 && !cw.swingActive(bolt[0]));
+    printf("combat: %d swings beside the channels, one hit each, with the tag of their sweep\n", CombatWorld::kFreeSwings);
+}
+
+// Bodies without parts: every sweep must report exactly the hits of a brute-force narrow phase
+// (same substep poses, same closest-approach test), also for targets at the edge of reach.
+// Guards the conservative broad phase for capsule-only targets.
+void test_combat_world_capsule_broad_phase() {
+    uint32_t seed = 12345;
+    auto rnd = [&seed](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * float(seed >> 8) * (1.0f / 16777216.0f);
+    };
+    int mismatches = 0, hits = 0, edge_cases = 0;
+    for (int round = 0; round < 300; round++) {
+        CombatWorld cw;
+        KCHECK(cw.init(CombatWorld::kMaxCombatants, CombatWorld::kMaxCombatants));
+        const int attacker = cw.add(CombatantDesc{0.4f, 1.8f, 0}, Vec3(0, 0, 0));
+        const float radius = rnd(0.0f, 2.0f);
+        const int substeps = 1 + int(rnd(0.0f, 7.999f));
+        const Vec3 a0(rnd(-6, 6), rnd(-1, 4), rnd(-6, 6)), b0 = a0 + Vec3(rnd(-2, 2), rnd(-2, 2), rnd(-2, 2));
+        const Vec3 a1 = a0 + Vec3(rnd(-4, 4), rnd(-1, 1), rnd(-4, 4)), b1 = a1 + Vec3(rnd(-2, 2), rnd(-2, 2), rnd(-2, 2));
+        struct Target { int id; CombatantDesc desc; Vec3 feet; };
+        std::vector<Target> targets;
+        for (int i = 0; i < 60; i++) {
+            const float body_radius = rnd(0.2f, 1.5f);
+            const CombatantDesc desc{body_radius, 2.0f * body_radius + rnd(0.0f, 4.0f), 1};
+            Vec3 feet(rnd(-14, 14), rnd(-4, 4), rnd(-14, 14));
+            if (i % 3 == 0) {
+                // Place the capsule axis at the edge of reach from the final blade pose's midpoint.
+                const Vec3 c = (a1 + b1) * 0.5f;
+                const float edge = radius + desc.radius + rnd(-1e-4f, 1e-4f);
+                const float angle = rnd(0.0f, 6.2831853f);
+                feet = Vec3(c.x + edge * std::cos(angle), c.y - desc.radius - rnd(0.0f, desc.height - 2 * desc.radius),
+                            c.z + edge * std::sin(angle));
+                edge_cases++;
+            }
+            const int id = cw.add(desc, feet);
+            if (id >= 0) targets.push_back({id, desc, feet});
+        }
+        const int s = cw.beginSwing(attacker, 0);
+        KCHECK(s >= 0);
+        const uint32_t added = cw.sweep(s, a0, b0, a1, b1, radius, substeps);
+        HitEvent events[CombatWorld::kMaxCombatants];
+        const uint32_t n = cw.takeHits(events, CombatWorld::kMaxCombatants);
+        KCHECK(n == added);
+        // Reference: the narrow phase of sweepImpl for a capsule-only target, without any broad phase.
+        uint32_t expected = 0;
+        for (const Target& t : targets) {
+            const Vec3 p(t.feet.x, t.feet.y + t.desc.radius, t.feet.z);
+            const Vec3 q(t.feet.x, t.feet.y + t.desc.height - t.desc.radius, t.feet.z);
+            bool hit = false;
+            Vec3 point;
+            for (int k = 1; k <= substeps && !hit; k++) {
+                const float u = float(k) / float(substeps);
+                const Vec3 a = a0 + (a1 - a0) * u, b = b0 + (b1 - b0) * u;
+                Vec3 cb, ct;
+                const float reach = radius + t.desc.radius;
+                if (geom::closestSegSeg(a, b, p, q, &cb, &ct) > reach * reach) continue;
+                hit = true;
+                point = (cb + ct) * 0.5f;
+            }
+            if (!hit) continue;
+            const HitEvent* e = nullptr;
+            for (uint32_t i = 0; i < n; i++)
+                if (events[i].target == t.id) e = &events[i];
+            if (!e || e->part != -1 || std::memcmp(&e->point, &point, sizeof(point)) != 0) mismatches++;
+            expected++;
+        }
+        if (expected != n) mismatches++;
+        hits += int(n);
+    }
+    KCHECK(mismatches == 0);
+    KCHECK(hits > 50 && edge_cases > 1000);  // the rounds exercise both hits and the reach boundary
+}
+
 void test_combat_world() {
     CombatWorld cw;
-    KCHECK(!cw.init(0) && !cw.init(129) && cw.init(8, 4));
+    KCHECK(!cw.init(0) && !cw.init(CombatWorld::kMaxCombatants + 1) && cw.init(8, 4));
     KCHECK(cw.add(CombatantDesc{0.0f, 1.7f, 0}, Vec3(0, 0, 0)) == -1);   // no radius
     KCHECK(cw.add(CombatantDesc{0.5f, 0.8f, 0}, Vec3(0, 0, 0)) == -1);   // shorter than its caps
     const int player = cw.add(CombatantDesc{0.32f, 1.65f, 0}, Vec3(0, 0, 0));
@@ -182,14 +309,23 @@ void test_real_blade(const std::string& map) {
     int light = -1;
     for (uint32_t i = 0; i < c.anim_count; i++)
         if (c.anims[i].id == 233000) light = int(i);
-    KCHECK(light >= 0);
-    if (light >= 0) {
+    KCHECK(light < 0);  // the weapon classes' clips live in packs of their own (wp_a23.dsa) since the weapon system
+    {
+        const std::string pack = std::string(path).substr(0, std::string(path).rfind('/')) + "/wp_a23.dsa";
+        CharacterData w;
+        KCHECK(loadCharacter(pack.c_str(), &w) == LoadError::None);
+        CharacterData& c = w;
+        for (uint32_t i = 0; i < c.anim_count; i++)
+            if (c.anims[i].id == 233000) light = int(i);
+        KCHECK(light >= 0);
+        if (light < 0) return;
         int windows = 0;
         for (uint32_t k = 0; k < c.anims[light].event_count; k++) {
             const dsf::TaeEvent& e = c.events[c.anims[light].first_event + k];
             if (e.type == 1) windows += std::fabs(e.start - 0.533f) < 0.02f && std::fabs(e.end - 0.667f) < 0.02f;
         }
         KCHECK(windows == 1);
+        freeCharacter(&w);
     }
     test_real_guard_clips(c);
     dsf::FileHeader h;
@@ -226,6 +362,8 @@ void test_real_blade(const std::string& map) {
 void runCombatTests(const char* gameplay_map, int* checks, int* failures) {
     test_combat_world();
     test_combat_world_wide();
+    test_combat_world_free_swings();
+    test_combat_world_capsule_broad_phase();
     test_npc_window_timing();
     if (gameplay_map) test_real_blade(gameplay_map);
     *checks += g_checks;

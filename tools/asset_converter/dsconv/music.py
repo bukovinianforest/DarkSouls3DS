@@ -11,6 +11,7 @@ import numpy as np
 
 from . import ambience as AM
 from . import sound as SD
+from .gamedir import map_file
 
 
 def resolve_music(msb, sound_dir: Path, fev_names: list[str], entity: int):
@@ -22,7 +23,7 @@ def resolve_music(msb, sound_dir: Path, fev_names: list[str], entity: int):
     matches = []
     for project in fev_names:
         path = sound_dir / f"{project}.fev"
-        if not path.exists():
+        if not path.exists() or name.encode() not in path.read_bytes():
             continue
         pr = SD.read_fev(path.read_bytes())
         if name in pr.events:
@@ -63,3 +64,45 @@ def build_music(msb, sound_dir: Path, fev_names: list[str], out_path: Path,
                   source_loop_end_inclusive=sample.loop_end, intro_samples=first, loop_samples=end-first,
                   source_hashes=hashes, playback="stream 0 once, then stream 1 loops; stereo, no spatial attenuation")
     return report
+
+
+def map_projects(map_id: str) -> list[str]:
+    area = map_id[1:3]
+    projects = [f"frpg_sm{area}", f"frpg_m{area}", "frpg_main"]
+    return projects + ["fdlc_sm12", "fdlc_m12", "fdlc_main"] if area == "12" else projects
+
+
+def build_map_music(msb, sound_dir: Path, map_id: str, map_dir: Path, cache_dir: Path | None = None) -> dict:
+    """One `music_<entity>.dsb` for every scripted track of a map (EMEVD 2010[03] switches them by entity)."""
+    tracks, missing = {}, {}
+    for old in map_dir.glob("music_*.dsb"):
+        old.unlink()
+    for entity in sorted(int(e.entity_id) for e in msb.sounds if int(e.sound_type) == 6 and int(e.entity_id) > 0):
+        try:
+            tracks[entity] = build_music(msb, sound_dir, map_projects(map_id), map_dir / f"music_{entity}.dsb",
+                                         cache_dir, entity)
+        except ValueError as error:
+            missing[entity] = str(error)
+    return {"map": map_id, "tracks": tracks, "missing": missing}
+
+
+def main() -> int:
+    import argparse
+    import json
+
+    from soulstruct.darksouls1r.maps import MSB
+
+    parser = argparse.ArgumentParser(description=build_map_music.__doc__)
+    parser.add_argument("--game-dir", type=Path, required=True)
+    parser.add_argument("--map", required=True)
+    parser.add_argument("--map-dir", type=Path, required=True)
+    parser.add_argument("--cache", type=Path)
+    args = parser.parse_args()
+    msb = MSB.from_path(args.game_dir / map_file(args.map))
+    report = build_map_music(msb, args.game_dir / "sound", args.map, args.map_dir, args.cache)
+    print(json.dumps({"map": args.map, "tracks": sorted(report["tracks"]), "missing": report["missing"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

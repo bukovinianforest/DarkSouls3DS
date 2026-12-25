@@ -4,7 +4,10 @@
 namespace ds::gameplay {
 // Keeps saves outside immutable asset versions. Test profiles retain their own namespace.
 bool asylumSavePath(const char* data_root, const char* override_directory, char* out, size_t capacity);
-enum class SaveMigration { Existing, NewGame, Migrated, Recovered, Ambiguous, Corrupt, IoError };
+// NewerVersion: the slot's primary, .bak or .tmp was written by a newer build; nothing loads,
+// recovers, archives or writes there (AsylumSaveCodec::checkSlotVersion).
+// Development: AsylumSaveCodec::unknownDevelopmentFile; kept like a corrupt one.
+enum class SaveMigration { Existing, NewGame, Migrated, Recovered, Ambiguous, Corrupt, IoError, NewerVersion, Development };
 // Startup only. Scans the profile's legacy assets/* directories when necessary. Different valid
 // saves are ambiguous (never guess from mtime). Migration copies a backup and leaves every source.
 SaveMigration prepareAsylumSave(const char* data_root, const char* destination, AsylumSaveData* loaded,
@@ -18,4 +21,6 @@ bool archiveAsylumSave(const char* destination, char* archive=nullptr, size_t ca
 // Final creation confirmation only: stage/read back before archiving the current save.
 bool commitCreatedSave(const char* destination, const AsylumSaveData& candidate);
 const char* saveMigrationName(SaveMigration result);
+// What the player reads when the slot's progress cannot be continued; null when it can, or when there is none.
+const char* saveRefusalText(SaveMigration result);
 } // namespace ds::gameplay

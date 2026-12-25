@@ -1,22 +1,12 @@
 #pragma once
+#include "people_source.h"
 #include "humanoid_source_tables.h"
 #include "crestfallen_source_tables.h"
 #include "solaire_source_tables.h"
 
 namespace ds::gameplay {
-// Actor-qualified PC attack rows: two straight swords share AtkParam_PC IDs
-// but have different reinforcement/scaling. Never look up total AR by ID alone.
-struct HumanoidProfile {
-    const CharacterStats* stats;
-    unsigned humanity,stamina;
-    float regen_add,regen_scale;
-    const float *shield_guard,*sword_guard;
-    float shield_stability,sword_stability;
-    const combat_source::Armor* armor;unsigned armor_count;
-    const combat_source::NpcAttack* attacks;unsigned attack_count;
-    uint32_t sword_model;
-};
 inline const HumanoidProfile* humanoidProfile(uint32_t entity) {
+    if(const auto* p=people::profile(entity))return p; // a human of the loaded roster
     if(entity==6001) {
         using namespace solaire_source;
         static const HumanoidProfile p{&kSolaireStats,kHumanity,kStamina,kRegenAdd,1,

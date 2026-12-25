@@ -30,7 +30,7 @@ public:
     if(ui.leveling.pending[3]>ui.leveling.base[3] && ui.leveling.pending[4]>ui.leveling.base[4])press(out,ds::ui::hid::kA);
     else if(ui.level_cursor!=attribute)press(out,ui.level_cursor<attribute?ds::ui::hid::kDDown:ds::ui::hid::kDUp);
     else press(out,ds::ui::hid::kDRight);
-   } else if(bonfire_menu->stage()==Stage::Actions)press(out,ui.dialogue.selected_choice==2?ds::ui::hid::kA:ds::ui::hid::kDDown);
+   } else if(bonfire_menu->stage()==Stage::Actions)press(out,bonfire_menu->cursor()==0?ds::ui::hid::kA:ds::ui::hid::kDUp);
    else if(bonfire_menu->stage()==Stage::Closed && ready) {
     if(bonfire_hint)press(out,ds::ui::hid::kA);
     else {auto direction=bonfire_position-feet;direction.y=0;const float n=length(direction);if(n>.1f)out.direction=direction*(std::fmin(1.f,n*2)/n);}

@@ -78,6 +78,26 @@ texel density (px/m), texture caps, simplification error, LOD distance — see
 
 Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSouls3DS.cia`.
 
+## What's new (2026-12-26, most of the journey)
+
+- **Areas:** the way from the Undead Asylum now goes through 14 areas: Firelink Shrine, the Undead Burg and
+  Parish, the lower Burg, the Depths, Blighttown, the Great Hollow and Ash Lake, Darkroot, Sen's Fortress,
+  Anor Londo, the Painted World, New Londo with the Abyss, the Catacombs and the Tomb of the Giants, plus
+  the Firelink Altar. The new maps run from the game's own event scripts, placements and tables.
+- **Bosses:** 15 fights, from the Asylum Demon to the Four Kings, Pinwheel and Nito.
+- **Systems:** nearly all weapons and armour with upgrades, wear and repair; 52 spells; bows, crossbows and
+  whips; people with talks, shops and covenants; chests, mimics, traps, lifts, warping; reactions to blows
+  by strength and side.
+- **Closed for now:** the Duke's Archives, the Demon Ruins and Lost Izalith, the Kiln, the Artorias of the
+  Abyss areas and the endings. The game says so at the way there. Most cutscenes are not shown, and five
+  rings and five consumables have no effect yet.
+- **Convert your game again:** older SD data does not work with this version. `build.sh` with your game
+  folder makes the whole bundle; expect a few hours, about 28 GB of free space on the PC and 2 GB on the
+  SD card. Saves of older versions open, but not the other way round: back up `3ds/af02/saves`.
+
+Checked with host tests and in an emulator. The new areas have not been played on a console yet, and nobody
+has walked the whole way in one go.
+
 ## What's new (2026-12-16, player feedback)
 
 - **Movement:** the Circle Pad speed now follows the tilt in every direction, so diagonals and worn
@@ -95,8 +115,8 @@ Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSou
 - **Character creation:** name, class and gift. The face and hair pages are gone (their preview
   was blurred and only one male head exists); the defaults are kept.
 - **New 3DS:** the game asks for 804 MHz and the L2 cache. Nothing changes on an Old 3DS.
-- **Asset bundle:** `build.sh` with your game folder builds the whole SD bundle from scratch
-  (about 25 minutes), including the Bell of Awakening cutscene video, which comes pre-rendered with
+- **Asset bundle:** `build.sh` with your game folder builds the whole SD bundle from scratch,
+  including the Bell of Awakening cutscene video, which comes pre-rendered with
   the repository (`data/cinematics/s100100.dsv`). Details: [asset recipe](docs/ASSET_RECIPE.md).
 
 None of this has been tested on a console yet.

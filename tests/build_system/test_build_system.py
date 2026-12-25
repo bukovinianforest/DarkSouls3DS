@@ -5,6 +5,7 @@ no devkitPro, no converter packages and no game files are needed, so they run on
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -355,6 +356,31 @@ def test_recipe_overlays_gaps_and_resume(tmp_path: Path) -> None:
     assert changed.reused == ["a", "b"]
 
 
+def test_shared_player_step_moves_the_common_files_and_leaves_no_empty_folder(tmp_path: Path) -> None:
+    from build_system import recipe_steps
+    from build_system.asset_recipe import Step
+
+    def player(ctx) -> None:  # noqa: ANN001
+        for map_id in recipe_steps.MAPS:
+            folder = ctx.map_overlay(map_id)
+            write(folder / "scene.dsm", b"scene")
+            write(folder / "chars" / "c0000" / "ar_10000.dsa", b"armour")
+            write(folder / "chars" / "c0000" / "c0000.dsa", b"lever" if map_id == recipe_steps.BURG else b"player")
+    step = next(s for s in recipe_steps.production_steps() if s.name == "shared-player")
+    dataset = _recipe(tmp_path, [Step("player", 7, player), step], resume=False).run()
+    files = {p.relative_to(dataset).as_posix(): p.read_bytes() for p in dataset.rglob("*") if p.is_file() and p.name != "scene.dsm"}
+    # The class creator reads the armour packs in the shared folder only (character_creator_3ds.cpp).
+    assert files == {"chars/c0000/ar_10000.dsa": b"armour", "chars/c0000/c0000.dsa": b"player",
+                     f"maps/{recipe_steps.BURG}/chars/c0000/c0000.dsa": b"lever"}
+    # The game takes any chars/c0000 of a map for the map's own player (loadActors).
+    assert not (dataset / "maps" / recipe_steps.FIRELINK / "chars").exists()
+    assert (dataset / "maps" / recipe_steps.FIRELINK / "scene.dsm").is_file()
+    contract = {"required": [f"maps/{recipe_steps.FIRELINK}/chars/c0000/ar_10000.dsa"], "maps": list(recipe_steps.MAPS)}
+    assert validation.check_contract(dataset, contract)["status"] == "PASS"
+    contract["required"].append(f"maps/{recipe_steps.FIRELINK}/chars/c2500/ar_10000.dsa")
+    assert validation.check_contract(dataset, contract)["missing_count"] == 1
+
+
 def test_recipe_skips_superseded_steps(tmp_path: Path) -> None:
     from build_system.asset_recipe import Step
     steps = [Step("old", 5, _write_step("maps/m/p.txt", "old"), superseded_by="new"),
@@ -416,6 +442,37 @@ def test_player_base_leaves_the_drake_sword_dummy_to_its_step() -> None:
     assert names.index("player-base") < names.index("drake-sword")
 
 
+def test_player_base_appends_the_spell_cast_dummies() -> None:
+    from build_system.ports.player_base import CAST_DUMMIES
+    header = (ROOT / "src/gameplay/character/magic_source_tables.h").read_text(encoding="utf-8")
+    table = header.split("kCastClips[]={", 1)[1].split("};", 1)[0]
+    named = {int(row.split(",")[6]) for row in table.split("{")[1:]}
+    # every cast dummy is bound in c0000 (dummy 1, the right hand, comes with the Drake Sword step)
+    assert named - {1} == set(CAST_DUMMIES)
+    player = (ROOT / "tools/asset_converter/dsconv/player.py").read_text(encoding="utf-8")
+    refs = player.split("binders.extra_dummy_refs = (", 1)[1].split(")", 1)[0]
+    assert set(CAST_DUMMIES) <= {int(r) for r in refs.split(",")}
+    # 132 has no attach bone (source attach -1, parent = the static parry root): the sound-dummy path
+    # skips it, so it must go through bind_alignment_dummy like 131.
+    aligned = player.split("for reference in (", 1)[1].split(")", 1)[0]
+    assert {131, 132} <= {int(r) for r in aligned.split(",")}
+
+
+def test_player_base_keeps_the_points_crossbows_shoot_from(monkeypatch) -> None:
+    # asset_checks refuses a player model without them.
+    monkeypatch.syspath_prepend(ROOT / "tools" / "asset_converter")
+    from build_system.ports.player_base import CAST_DUMMIES, kept_dummies
+    from dsconv.player import CROSSBOW_MUZZLES
+    recorded = [2, 230, 231, 246, 131]
+    kept = kept_dummies(recorded)
+    assert kept[:len(recorded) + len(CAST_DUMMIES) + len(CROSSBOW_MUZZLES)] == (*recorded, *CAST_DUMMIES, *CROSSBOW_MUZZLES)
+    assert len(set(kept)) == len(kept)
+    # Every point a grab or a critical holds the player by, a mimic's too (critical_source_tables.h).
+    player = (ROOT / "tools/asset_converter/dsconv/player.py").read_text(encoding="utf-8")
+    aligned = {int(r) for r in player.split("for reference in (", 1)[1].split(")", 1)[0].split(",")}
+    assert {228, 245} <= aligned <= set(kept)
+
+
 def test_crow_return_splices_its_rows_into_the_tracked_visibility_table() -> None:
     from build_system.ports.crow_return import ROW, splice_visibility
     tracked = (ROOT / "src/gameplay/cutscene/crow_transfer_source.h").read_text(encoding="utf-8")
@@ -441,12 +498,148 @@ def test_sound_record_lists_production_order_and_ids_only() -> None:
         assert all(re.fullmatch(r"frpg_[a-z0-9]+", f) for f in entry["fevs"])
     names = [s.name for s in production_steps()]
     assert names.index("crow-transfer") < names.index("sound-banks") < names.index("crow-return") < names.index("sound-additions")
-    assert names[-3:] == ["sound-additions", "gargoyle-sounds", "breakables"]   # breakables binds the final scene/collision CRCs: last
+    # breakables binds the final scene and collision, so none of the steps after it writes one; the models, props and event
+    # scripts name the sounds of a map; the steps before the last read the player in the maps' own folders.
+    start = names.index("sound-additions")
+    assert names[start:start + 9] == ["sound-additions", "gargoyle-sounds", "breakables", "story-objects", "people", "bounce-clips", "map-sounds",
+                                      "items", "shared-player"]
+    # The story objects of Firelink come after the breakables that bind the scene, before the events and the seams that read them.
+    assert names.index("breakables") < names.index("story-objects") < names.index("people") < names.index("map-seams")
     # The gargoyle bank step is keyed on its module, so editing it reruns that step.
     from build_system.recipe_steps import _file_digest
     from build_system.asset_recipe import CONVERTER
     step = next(s for s in production_steps() if s.name == "gargoyle-sounds")
     assert step.params["port"] == _file_digest(CONVERTER / "dsconv" / "gameplay" / "gargoyle_sounds.py")
+
+
+def test_out_of_view_step_adds_its_tables_and_leaves_the_rest(tmp_path):
+    from build_system import recipe_steps
+    from build_system.asset_recipe import StepContext
+
+    dataset, root = tmp_path / "dataset", tmp_path / "step"
+    for map_id in recipe_steps.MAPS:
+        folder = dataset / "maps" / map_id
+        folder.mkdir(parents=True)
+        for name in ("scene.dsm", "collision.dsc", "wall.t3x"):
+            (folder / name).write_bytes(f"{map_id} {name}".encode())
+
+    class Context(StepContext):
+        def module(self, module, *args, what=None, cwd=None):
+            maps = Path(args[args.index("--maps-dir") + 1])
+            for folder in sorted(maps.iterdir()):
+                assert (folder / "scene.dsm").read_bytes() == (dataset / "maps" / folder.name / "scene.dsm").read_bytes()
+                (folder / {"dsconv.map_sight": "sight.dss", "dsconv.map_clusters": "clusters.dct"}[module]).write_bytes(b"x")
+            return ""
+
+    step = next(s for s in recipe_steps.production_steps() if s.name == "out-of-view")
+    recipe_steps.out_of_view(Context(step=step, game=tmp_path, python=Path(sys.executable), env={}, tex3ds=tmp_path, jobs=1,
+                                     root=root, overlay=root / "overlay", dataset=dataset, headers=root / "headers", log=None))
+    made = sorted(p.relative_to(root / "overlay").as_posix() for p in (root / "overlay").rglob("*") if p.is_file())
+    assert made == sorted(f"maps/{m}/{n}" for m in recipe_steps.MAPS for n in ("sight.dss", "clusters.dct"))
+    assert not (root / "removed.json").exists()
+
+
+def test_the_other_maps_follow_the_shared_player_and_a_smaller_set_leaves_after_the_seams(tmp_path: Path) -> None:
+    from build_system import recipe_steps as RS
+    from build_system.asset_recipe import Step
+    every = [s.name for s in RS.production_steps() if s.name != "crow-videos"]
+    assert every[every.index("shared-player") + 1:] == [f"world-{m}" for m in RS.DATA_MAPS] + ["map-seams", "out-of-view", "compact-keys"]
+    # Every map is still converted: a border needs both sides.
+    some = [s.name for s in RS.production_steps(cli._maps("m10_00,m15_01")) if s.name != "crow-videos"]
+    assert some == every[:-2] + ["unpublished-maps"] + every[-2:]
+    assert cli._maps("all") == RS.MAPS + RS.DATA_MAPS and cli._maps("none") == RS.MAPS == cli._maps("m10_01")
+    for bad in ("m99", "m1"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            cli._maps(bad)
+    with pytest.raises(BuildError):
+        RS.production_steps(("m99_00_00_00",))
+    # The converter's own list of maps and the game's agree with this one.
+    sys.path.insert(0, str(ROOT / "tools" / "roadmap"))
+    import convert_all
+    assert set(convert_all.HAND_WRITTEN) == set(RS.MAPS)
+    header = (ROOT / "src/gameplay/progression/world_maps.h").read_text(encoding="utf-8")
+    table = header[header.index("kMaps[]"):header.index("};", header.index("kMaps[]"))]
+    assert set(re.findall(r"\"(m\d\d_\d\d_\d\d_\d\d)\",", table)) == set(RS.MAPS + RS.DATA_MAPS)
+
+    def bundle(ctx) -> None:  # noqa: ANN001
+        for map_id in RS.MAPS + RS.DATA_MAPS[:2]:
+            write(ctx.map_overlay(map_id) / "scene.dsm", map_id.encode())
+        write(ctx.overlay / "items" / "catalog.dsi", b"items")
+    step = Step("unpublished-maps", 7, RS.unpublished(RS.MAPS + RS.DATA_MAPS[:1]), reads_bundle=True)
+    dataset = _recipe(tmp_path, [Step("bundle", 7, bundle), step], resume=False).run()
+    assert sorted(p.name for p in (dataset / "maps").iterdir()) == sorted(RS.MAPS + RS.DATA_MAPS[:1])
+    assert (dataset / "items" / "catalog.dsi").is_file()
+
+
+def test_seams_and_compact_keys_take_only_what_they_changed(tmp_path: Path) -> None:
+    from build_system import recipe_steps as RS
+    from build_system.asset_recipe import StepContext
+    dataset, calls = tmp_path / "dataset", []
+    for map_id in ("m10_00_00_00", "m10_03_00_00"):
+        for name in RS.SEAM_FILES[:3]:
+            write(dataset / "maps" / map_id / name, b"old")
+        write(dataset / "maps" / map_id / "chars" / "c2500" / "c2500.dsa", b"long keys")
+    # The moving parts whose travel is in a collision.bvh: without them the step cannot build that file again.
+    moving = [f"objs/{m}/{m}.dsa" for m in re.findall(r'"(o\d+)": \(', re.search(
+        r"^MOVING_PARTS = .*$", (ROOT / "tools/asset_converter/dsconv/breakable_pack.py").read_text(encoding="utf-8"), re.M)[0])]
+    assert len(moving) == 2
+    for name in ("events.dsq", *moving):
+        write(dataset / "maps" / "m10_00_00_00" / name, b"moves")
+    write(dataset / "chars" / "c0000" / "mesh.dsa", b"mesh")
+
+    class Context(StepContext):
+        def module(self, module, *args, what=None, cwd=None):
+            calls.append(module)
+            if module == "dsconv.map_seams":
+                assert Path(args[args.index("--game-dir") + 1]).name == "zone-game"
+                folder = Path(args[args.index("--maps-dir") + 1]) / "m10_00_00_00"
+                assert all((folder / name).read_bytes() == b"moves" for name in ("events.dsq", *moving))
+                (folder / "collision.dsc").write_bytes(b"borrowed")
+                (folder / "seams.dsw").write_bytes(b"seam")
+            elif module == "dsconv.compact_keys":
+                for path in Path(args[0]).rglob("*.dsa"):
+                    write(Path(args[args.index("--out") + 1]) / path.relative_to(args[0]), path.read_bytes().replace(b"long ", b""))
+            return ""
+
+    def made(step) -> list[str]:  # noqa: ANN001
+        root = tmp_path / step.__name__
+        root.mkdir()
+        step(Context(step=RS.Step(step.__name__, 7, step), game=tmp_path, python=Path(sys.executable), env={}, tex3ds=tmp_path, jobs=1,
+                     root=root, overlay=root / "overlay", dataset=dataset, headers=root / "headers", log=None))
+        return sorted(p.relative_to(root / "overlay").as_posix() for p in (root / "overlay").rglob("*") if p.is_file())
+    assert made(RS.map_seams) == ["maps/m10_00_00_00/collision.dsc", "maps/m10_00_00_00/seams.dsw"]
+    assert calls == ["dsconv.map_zones", "dsconv.map_seams"]
+    assert made(RS.compact_keys) == [f"maps/{m}/chars/c2500/c2500.dsa" for m in ("m10_00_00_00", "m10_03_00_00")]
+    assert (dataset / "maps/m10_00_00_00/collision.dsc").read_bytes() == b"old"
+
+
+def test_a_map_may_go_without_a_cluster_table_but_not_without_sight(tmp_path: Path) -> None:
+    # dsconv.map_clusters writes no table for a map that would need too large a one (Oolacile).
+    from build_system import recipe_steps as RS
+    from build_system.asset_recipe import StepContext
+    dataset, maps = tmp_path / "dataset", ("m12_00_00_00", "m12_01_00_00")
+    for map_id in maps:
+        for name in ("scene.dsm", "collision.dsc"):
+            write(dataset / "maps" / map_id / name, b"map")
+
+    def made(case: str, without: tuple[str, str]) -> list[str]:
+        class Context(StepContext):
+            def module(self, module, *args, what=None, cwd=None):
+                name = {"dsconv.map_sight": "sight.dss", "dsconv.map_clusters": "clusters.dct"}[module]
+                for map_id in maps:
+                    if (map_id, name) != without:
+                        write(Path(args[args.index("--maps-dir") + 1]) / map_id / name, b"table")
+                return ""
+        root = tmp_path / case
+        root.mkdir()
+        RS.out_of_view(Context(step=RS.Step("out-of-view", 7, RS.out_of_view), game=tmp_path, python=Path(sys.executable), env={},
+                               tex3ds=tmp_path, jobs=1, root=root, overlay=root / "overlay", dataset=dataset,
+                               headers=root / "headers", log=None))
+        return sorted(p.relative_to(root / "overlay").as_posix() for p in (root / "overlay").rglob("*") if p.is_file())
+    assert made("clusters", ("m12_01_00_00", "clusters.dct")) == [
+        "maps/m12_00_00_00/clusters.dct", "maps/m12_00_00_00/sight.dss", "maps/m12_01_00_00/sight.dss"]
+    with pytest.raises(BuildError, match="sight.dss"):
+        made("sight", ("m12_01_00_00", "sight.dss"))
 
 
 def test_firelink_lift_step_runs_before_the_steps_that_extend_its_output() -> None:
@@ -523,6 +716,15 @@ def test_adjacent_name_pins_hold_hashes_and_names_only() -> None:
         assert re.fullmatch(r"[a-z0-9_]+", row["source"])
 
 
+def test_adjacent_name_pins_keep_names_of_the_contract() -> None:
+    from build_system.recipe_steps import ADJACENT_NAMES
+    contract = (ROOT / "tools/build_system/asset_contract.json").read_text(encoding="utf-8")
+    for map_id, pins in json.loads(ADJACENT_NAMES.read_text(encoding="utf-8"))["names"].items():
+        for row in pins:
+            assert f"maps/{map_id}/textures/{row['name']}.t3x" in contract
+            assert row["name"] != "adj_" + row["sha256"][:24]     # else the pin does nothing
+
+
 def test_merchant_camera_keeps_the_collision_format_its_compiled_crcs_were_taken_from() -> None:
     from build_system.recipe_steps import MERCHANT_CAMERA_COLLISION_VERSION, production_steps
     step = next(s for s in production_steps() if s.name == "merchant-camera")
@@ -567,15 +769,18 @@ def test_far_lod_port_switches_off_only_the_uv_seam_branch(monkeypatch: pytest.M
     from build_system.ports import convert_map
     seen = {}
     stub = types.ModuleType("convert")
-    stub.main = lambda argv: seen.update(argv=argv, seams=geometry._has_uv_seams, cutout=profiles.PROFILES["low"].cutout_min) or 0
+    stub.main = lambda argv: seen.update(argv=argv, seams=geometry._has_uv_seams, cutout=profiles.PROFILES["low"].cutout_min,
+                                         pieces=geometry.FAR_KEEPS_PIECES) or 0
     monkeypatch.setitem(sys.modules, "convert", stub)
     monkeypatch.setattr(geometry, "_has_uv_seams", geometry._has_uv_seams)
+    monkeypatch.setattr(geometry, "FAR_KEEPS_PIECES", geometry.FAR_KEEPS_PIECES)
     monkeypatch.setitem(profiles.PROFILES, "low", profiles.PROFILES["low"])
     original = geometry._has_uv_seams
     assert convert_map.main(["--cutout-min", "0", "--quality", "low", "--map", "m"]) == 0
     assert seen["seams"] is original and seen["cutout"] == 0 and seen["argv"] == ["--map", "m", "--quality", "low"]
+    assert seen["pieces"] is True
     assert convert_map.main(["--cutout-min", "0", "--far-lod-without-uv-seams", "--quality", "low"]) == 0
-    assert seen["seams"] is not original and seen["seams"](None) is False
+    assert seen["seams"] is not original and seen["seams"](None) is False and seen["pieces"] is False
 
 # ------------------------------------------------------------------------------- repository hygiene
 def test_build_system_sources_have_no_private_paths() -> None:

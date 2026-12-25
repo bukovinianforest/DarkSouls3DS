@@ -12,13 +12,16 @@
 #include "gameplay/core/player_collision_layers.h"
 #include "gameplay/core/object_barriers.h"
 #include "gameplay/core/grounded_action_passage.h"
+#include "engine/collision/collision_window.h"
 #include "map_lifecycle.h"
+#include "map_seams.h"
 #include "gameplay/camera/adjacent_camera_collision.h"
 #include "gameplay/cutscene/crow_transfer.h"
 #include "gameplay/progression/crow_nest.h"
 #include "lighting/lighting_system.h"
 #include "breakable_debris_cache.h"
 #include "gargoyle_sound_bank.h"
+#include "npc_talk.h"
 namespace ds::runtime {
 class GameRuntime;
 class MapSession {
@@ -37,8 +40,11 @@ private:
     // Map modules (runtime/maps) are runtime implementation with the same access as GameRuntime.
     friend class AsylumModule;
     friend class BurgSeamModule;
+    friend class TalkModule;
     friend class BurgModule;
     friend class FirelinkModule;
+    friend class ScriptedModule;
+    friend class ScriptedMap;
     void releaseRemoObjects();
     Renderer& renderer_;
     char map_id_[16]{};
@@ -49,6 +55,9 @@ private:
     void releaseSurfaces();
     void closeMusic();
     void closeAmbience();
+    void startSoundPlaces(float ambience_master,uint32_t sample_block);
+    bool switchSound(int32_t entity,bool on);
+    bool ambientSound(int32_t entity) const;
     void closeSound();
     void releaseCinematics();
     void releaseActors();
@@ -62,6 +71,7 @@ private:
     void unbindRenderer();
     FirelinkEvents firelink_events{};
     MapFallTriggers fall_triggers{};
+    MapSeams seams{};                      // the walkable borders with neighbouring maps (seams.dsw)
     PlayerCollisionLayers player_collision_layers{};
     ObjectBarriers fog_barriers{}; // borrowed world; cleared before world/data release
     ObjectBarriers gargoyle_barriers{}; // Bell Gargoyle walls (Burg), same lifetime as fog_barriers
@@ -86,7 +96,12 @@ private:
         uint32_t broken=0;              // props broken on the map: saved and this visit
         int32_t treasure_record[3]={-1,-1,-1};  // record of breakable_treasure::kHidden[i]'s prop, -1 none
         bool on=false, debris=false, skin_logged=false, sound_logged=false;
+        // The props of the map's event script stand behind the table's own: the script hides and restores them, and
+        // nothing about them is saved. merged: the records of both, in place of the file's.
+        dsf::BreakableRecord* merged=nullptr;
+        uint32_t scripted_first=0xFFFFFFFFu;
     } breakables;
+    const char* script_hint=nullptr;    // prompt of the map's event script (maps/scripted_module.h)
     AsylumEventCoordinator asylum_events{};
     BurgAlleyEvent burg_alley{};
     struct ParishGate {
@@ -124,6 +139,7 @@ private:
     bool source_object_hint=false;
     int burg_ambush_actor=-1,burg_ambush_door=-1;
     bool burg_ambush_ready=false;
+    uint8_t zone_tick=0;              // spaces the floor queries of GameRuntime::updateZoneSide
     char map_dir[160]{};
     char scene_path[192]{};
     char coll_path[192]{};
@@ -150,7 +166,10 @@ private:
     int oscar_wall_collision_part{};
     int cp1_collision_part{};
     CollisionBvh coll_bvh{};
+    SightMask sight;               // sight.dss, optional: the walls nobody sees through
     CollisionQuery col_query{};
+    CollisionWindow player_window{},camera_window{}; // over coll_bvh: around the player's body, and from the head to the eye
+    bool floor_effects=false;               // some floor slows or poisons (ailment_source::floor)
     NavMesh navmesh{};
     NavQuery nav_query{};
     LadderSet ladders{};
@@ -204,6 +223,11 @@ private:
     AmbienceData ambience{};
     Ndsp3dsStreamer streamer{};
     AmbienceSystem amb{};
+    SoundPlaces sound_places{};  // after `audio`, whose voices its loops use
+    // Sounds (MSB entities) the event script has switched off. It starts before the sounds are loaded: switchSound.
+    static constexpr uint32_t kSilentSounds=16;
+    int32_t silent_sounds[kSilentSounds]{};
+    uint32_t silent_sound_count=0;
     // Burg roof wind (MSB sound 1013801): its `ambience` emitter, -1 when not found (nothing gated).
     int32_t roof_wind_emitter=-1;
     AmbienceData boss_music_data{};
@@ -212,6 +236,9 @@ private:
     AmbienceData gargoyle_music_data{};
     uint8_t music_track=0;
     bool music_switch_failed=false;  // a failed switch is not retried in this map session
+    // Maps that run their own event script: the MSB sound entity it wants to hear now, the one the streamer holds and
+    // the last one that could not be opened (music_<entity>.dsb); 0: none.
+    int32_t script_music=0,script_track=0,script_music_failed=0;
     Ndsp3dsStreamer music_streamer{};
     gameplay::BossMusic boss_music{};
     Vec3 starting_treasure_pos{};
@@ -230,10 +257,14 @@ private:
     bool solaire_hint=false;
     gameplay::Merchant merchant{gameplay::female_merchant_profile::kProfile};
     bool merchant_hint=false, merchant_ready=false;
+    NpcTalk npc_talk{};
+    bool talk_hint=false;
+    float talk_distance=1e9f;                             // m to the nearest speaker of the map
     LightingData light_data{};
     ds::visuals::SurfaceEffects surfaces{};
     bool surfaces_ready{};
     LightingSystem lighting{};
     bool lighting_on{};
+    uint8_t light_slot{},light_loaded{};   // the set the script asks for, the one in use (lighting_1.dsl)
 };
 }

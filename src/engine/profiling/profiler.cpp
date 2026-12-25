@@ -81,7 +81,8 @@ bool Profiler::startCsv(const char* path) {
           "flush_ms,x,y,z,phase,point,overlay_ms,anim_ms,chars_visible,char_triangles,anim_sampled,wq_kb,w_fs_ms,"
           "amb_read_ms,ai_ms,boss_ms,character_ms,combat_ms,audio_ms,ambience_ms,boss_hp,boss_state,boss_clip,"
           "ui_update_ms,ui_upper_ms,ui_lower_ms,ui_lower_drawn,vram_free_kb,brk_broken,debris_piles,debris_pieces_awake,"
-          "debris_ms,render_scale,upscale_mode,scale_changes,upscale_cpu_ms,drs_sample\n",
+          "debris_ms,render_scale,upscale_mode,scale_changes,upscale_cpu_ms,drs_sample,"
+          "visible_cells,resident_cells,coverage_kb,budget_kb\n",
           csv_);
     head_ = count_ = 0;
     rows_written_ = rows_dropped_ = 0;
@@ -92,7 +93,7 @@ void Profiler::writeRows(uint32_t max_rows) {
     uint32_t end = count_ - head_ > max_rows ? head_ + max_rows : count_;
     for (uint32_t i = head_; i < end; i++) {
         const FrameSample& s = ring_[i];
-        fprintf(csv_, "%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.2f,%.2f,%.2f,%.2f,%lu,%lu,%.2f,%.3f,%lu,%lu,%lu,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%lu,%lu,%.3f,%.3f,%.3f,%lu,%lu,%lu,%lu,%lu,%.3f,%.3f,%lu,%lu,%.3f,%lu\n",
+        fprintf(csv_, "%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.2f,%.2f,%.2f,%.2f,%lu,%lu,%.2f,%.3f,%lu,%lu,%lu,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%lu,%lu,%.3f,%.3f,%.3f,%lu,%lu,%lu,%lu,%lu,%.3f,%.3f,%lu,%lu,%.3f,%lu,%lu,%lu,%lu,%lu\n",
                 (unsigned long)s.frame, s.frame_ms > 0 ? 1000.0f / s.frame_ms : 0.0f, s.frame_ms, s.update_ms,
                 s.stream_ms, s.cull_ms, s.submit_ms, s.wait_ms, s.gpu_ms, s.cmdbuf, (unsigned long)s.draw_calls,
                 (unsigned long)s.triangles, (unsigned long)s.vertices, (unsigned long)s.visible_chunks,
@@ -106,7 +107,8 @@ void Profiler::writeRows(uint32_t max_rows) {
                 (unsigned long)s.ui_lower_drawn, (unsigned long)s.vram_free_kb, (unsigned long)s.brk_broken,
                 (unsigned long)s.debris_piles, (unsigned long)s.debris_pieces_awake, s.debris_ms,
                 s.render_scale, (unsigned long)s.upscale_mode, (unsigned long)s.scale_changes, s.upscale_cpu_ms,
-                (unsigned long)s.drs_sample);
+                (unsigned long)s.drs_sample, (unsigned long)s.visible_cells, (unsigned long)s.resident_cells,
+                (unsigned long)s.coverage_kb, (unsigned long)s.budget_kb);
     }
     rows_written_ += end - head_;
     head_ = end;

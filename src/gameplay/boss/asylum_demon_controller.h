@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../engine/math3d.h"
+#include "../ai/original_ai_effects.h"
 
 #include <cstdint>
 
@@ -36,17 +37,26 @@ struct AsylumDemonInput {
     int player_attack_serial = -1; // existing CombatWorld swing id; one decision per attack, not frame
     bool backstep_available = false;
     // Source SpinStep clips besides the 701 backstep: bit0 702, bit1 703, bit2 711, bit3 712, bit4 713.
-    uint8_t step_clips = 0;
+    uint16_t step_clips = 0;
     bool movement_blocked = false;
     bool source_regions_valid = false;
     bool balcony_clips_available = false;
     uint8_t regions = 0;
     float health_ratio=1;
     bool run_available=false;
+    bool sides_available=false;          // it has the walks backwards and to both sides (201-203)
     bool observe_dummy_extra=false,source_home_known=false;
     Vec3 source_home;
-    int source_event_request=0;
+    AiRequests source_event_request{};
     uint8_t known_parts=0,broken_parts=0;
+    uint32_t observe_mask=0; // OriginalAiInput::observe_mask
+    bool friend_known=false; // OriginalAiInput::friend_*
+    Vec3 friend_feet;
+    float friend_distance=0;
+    // Its animation sets and effects, and the effects of the one it fights (OriginalAiInput).
+    const dsf::EncounterStance* stances=nullptr;
+    uint32_t stance_count=0,stance=0;
+    OriginalAiEffects effects,target_effects;
 };
 
 enum class AsylumSourceAction:uint8_t {Attack,Move,Wait,Turn,Step,Side,Leave};
@@ -79,6 +89,7 @@ struct AsylumAttackPlan {
     uint32_t source_goals[3] = {};
     float attack_lifetime[3] = {};
     bool track_target=false;
+    bool face_target=false;     // a Move to a point that keeps its face to the enemy (ApproachTarget's turn target)
     bool source_life_success=false;
     float turn_tolerance=0.05f; // legacy fallback; original Turn decodes degrees
     float attack_turn_seconds[3] = {};
@@ -116,13 +127,17 @@ public:
     AsylumDemonState state() const { return state_; }
     float hp() const { return hp_; }
     float maxHp() const { return profile_.hp; }
+    // SpEffect maxHpRate: the share of its health stays.
+    void scaleHealth(float rate) { if(rate>0){profile_.hp*=rate;hp_*=rate;} }
+    // An effect that mends it (SpEffectParam.changeHpRate below 0). Never wakes the dead.
+    void heal(float hp) { if(active() && hp_>0 && hp>0)hp_=hp_+hp<profile_.hp?hp_+hp:profile_.hp; }
     bool configureSource(const SourceBossProfile& p) {
         if(active() || !(p.hp>0) || !(p.turn_rate>0) ||
            !(p.point_body_radius>=0) || !std::isfinite(p.point_body_radius))return false;
         profile_=p;hp_=p.hp;return true;
     }
     bool sourceMovementTarget(const Vec3& player,Vec3* target) const {
-        if(state_!=AsylumDemonState::SourceAction || !plan_.original || plan_.kind!=AsylumSourceAction::Move || !target)return false;
+        if(state_!=AsylumDemonState::SourceAction || !plan_.original || plan_.kind!=AsylumSourceAction::Move || plan_.face_target || !target)return false;
         *target=plan_.track_target?player:plan_.destination;return true;
     }
     uint32_t sourceGoal()const{return plan_.original?plan_.source_goals[combo_index_]:0;}
@@ -148,7 +163,7 @@ public:
         enter(AsylumDemonState::Idle);return true;
     }
     void replanSource() {
-        if(!profile_.source_only || !active())return;
+        if(!profile_.source_only || !active() || hp_<=0)return;    // a script may ask it of a dying boss (c3320)
         plan_={};combo_index_=0;source_goal_time_=0;attack_hit_=false;
         enter(AsylumDemonState::Idle);
     }
@@ -157,7 +172,7 @@ public:
     AsylumDemonCommand update(const AsylumDemonInput& in);
     // Incoming damage is existing player gameplay damage, not raw AtkParam. Returns true exactly once
     // when the death sequence starts.
-    bool takeDamage(float damage);
+    bool takeDamage(float damage, float least = 0); // `least`: the health it cannot lose
     // Source lethal-world contact, independent of combat guard/invulnerability.
     // Begins the existing death lifecycle once; does not award rewards directly.
     bool killByEnvironment();

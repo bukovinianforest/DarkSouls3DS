@@ -18,12 +18,13 @@ enum class SkinFont : uint8_t;
 
 // Sprite and SkinText refer to the UiSkin the renderer was given (UiRenderer3ds::setSkin): a list
 // built with one skin must be replayed with the same one.
-enum class DrawOp : uint8_t { Rect, Frame, Text, Icon, Sprite, SkinText };
+enum class DrawOp : uint8_t { Rect, Frame, Text, Icon, Sprite, SkinText, ItemPicture };
 
 struct DrawCmd {
     DrawOp op = DrawOp::Rect;
     uint8_t scale = 1;     // Text: glyph scale (1 = 8x8 cells); SkinText: SkinFont
-    uint16_t icon = 0;     // Icon: UiIcon id (0 or not in the atlas: fallback symbol); Sprite: skin sprite index
+    uint16_t icon = 0;     // Icon: UiIcon id (0 or not in the atlas: fallback symbol); Sprite: skin sprite index;
+                           // ItemPicture: gameplay::item_catalog picture
     char symbol = '?';     // Icon: fallback character
     int16_t x = 0, y = 0, w = 0, h = 0;
     uint32_t color = 0;
@@ -37,6 +38,7 @@ enum class HitKind : uint8_t {
     PopupBackground, DialogueAction, QuitGame, QuitChoice,
     SwapHand,  // dashboard hand button: index 0 right hand, 1 left hand
     SystemRow, OptionPrev, OptionNext,  // index: SystemRow
+    ServiceRow, ServiceBack,            // index: visible row
 };
 
 struct HitRegion {
@@ -72,6 +74,8 @@ public:
     // A skin sprite (UiSkin::spriteIndex / iconSprite) stretched to w x h, multiplied by `tint`.
     // A negative index draws nothing.
     void sprite(int x, int y, int w, int h, int index, uint32_t tint);
+    // A picture of the item catalogue (itemPictureIndex) stretched to w x h; the renderer reads it when first drawn.
+    void itemPicture(int x, int y, int w, int h, int index, uint32_t tint);
     // Text in the skin's font, at most max_width pixels; longer text ends in "..". Returns the width
     // drawn. skinTextRight aligns the end at `right`, skinTextCentered centres it in [x, x + w).
     int skinText(const UiSkin& skin, SkinFont font, int x, int y, const char* s, uint32_t color,

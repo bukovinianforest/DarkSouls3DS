@@ -29,8 +29,10 @@ public:
     void shutdown();
     bool valid() const { return data_ != nullptr; }
 
-    // Nearest hit along origin + dir * t, 0 <= t <= max_t. `dir` must be normalised.
-    bool raycast(const Vec3& origin, const Vec3& dir, float max_t, RayHit* hit) const;
+    // Nearest hit along origin + dir * t, 0 <= t <= max_t. `dir` must be normalised. Parts for which the
+    // optional `skip` returns true are passed through.
+    bool raycast(const Vec3& origin, const Vec3& dir, float max_t, RayHit* hit,
+                 bool (*skip)(const dsf::CollPart& part) = nullptr) const;
     // Convenience: straight down from `origin`.
     bool raycastDown(const Vec3& origin, float max_t, RayHit* hit) const;
     // Pushes a sphere out of all triangles it penetrates. Returns the number of contacts resolved.
@@ -77,10 +79,32 @@ public:
     bool coversVerticalTravel(const CollisionBvh& bvh,uint32_t part,float low,float high) const;
     // Up to kMaxVerticalParts parts move independently. bindVerticalPart: true if already bound; false if
     // all slots are taken or the part lacks kCollPartDoor. setVerticalOffset: false for an unbound part.
-    static constexpr uint32_t kMaxVerticalParts = 4;
+    static constexpr uint32_t kMaxVerticalParts = 32;
     bool bindVerticalPart(uint32_t part);
     bool setVerticalOffset(uint32_t part, float y);
     float verticalOffset(uint32_t part) const;  // 0 for an unbound part
+    // A bound part that also turns, as one piece, about the upright axis through (x, z): every vertex goes from its
+    // loaded place v to (x, z) + R * (v - (x, z)) with R = [cosine sine; -sine cosine], and up by y. The grids and the
+    // BVH go on listing it where it was loaded, and CollisionQuery looks for it there; raycast, raycastDown and
+    // resolveSphere of this class do not see it away from that place. Cost: one pass over its vertices. setVerticalOffset
+    // turns it back. False: unbound, or kMaxTurned others are turned.
+    static constexpr uint32_t kMaxTurned = 2;
+    struct Turned {
+        uint32_t part = 0;
+        float x = 0, z = 0, sine = 0, cosine = 1, y = 0;
+        float radius = 0, low = 0, high = 0;  // about the axis, and its heights now
+        // The box of the loaded place that holds everything the part has in the box lo..hi now. False: nothing.
+        bool loadedBox(Vec3* lo, Vec3* hi) const;
+        Vec3 loadedWay(const Vec3& d) const { return Vec3(cosine * d.x - sine * d.z, d.y, sine * d.x + cosine * d.z); }
+    };
+    bool setPartTurn(uint32_t part, float x, float z, float sine, float cosine, float y);
+    uint32_t turnedCount() const { return turned_count_; }
+    const Turned& turned(uint32_t i) const { return turned_[i]; }
+    int turnedSlot(uint32_t part) const {  // index of turned(), -1: it is not turned
+        for (uint32_t i = 0; i < turned_count_; ++i)
+            if (turned_[i].part == part) return int(i);
+        return -1;
+    }
 
 private:
     bool cellRange(float min_x, float min_z, float max_x, float max_z, int* x0, int* z0, int* x1, int* z1) const;
@@ -92,9 +116,11 @@ private:
 
     const CollisionData* data_ = nullptr;
     int verticalSlot(uint32_t part) const;  // -1 if the part is not bound
-    uint32_t vertical_parts_[kMaxVerticalParts] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
-    float vertical_offsets_[kMaxVerticalParts] = {0, 0, 0, 0};
+    uint32_t vertical_parts_[kMaxVerticalParts] = {};  // [0, vertical_count_)
+    float vertical_offsets_[kMaxVerticalParts] = {};
     uint32_t vertical_count_ = 0;
+    Turned turned_[kMaxTurned];
+    uint32_t turned_count_ = 0;
     // Switched-off parts: original vertices of the part's range (nullptr while enabled).
     float** disabled_ = nullptr;
     float** prepared_ = nullptr;  // unused backups; never interpreted as disabled geometry

@@ -1,5 +1,6 @@
 #include "engine/renderer/fog_curve.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ds {
@@ -70,6 +71,15 @@ float fogEdgeDepthFactor(float fovy_deg, float aspect) {
     if (!(fovy_deg > 1.0f && fovy_deg < 170.0f) || !(aspect > 0.0f)) return 1.0f;
     const float t = std::tan(fovy_deg * (3.14159265358979f / 360.0f));
     return 1.0f / std::sqrt(1.0f + t * t * (1.0f + aspect * aspect));
+}
+
+float fogVisibilityAt(const float visibility[kFogLutEntries], float z, float znear, float zfar, FogDepthMode mode) {
+    z = std::fmin(std::fmax(z, znear), zfar);
+    const float depth = mode == FogDepthMode::Linear ? (zfar - z) / (zfar - znear)   // fogLutDepth turned round
+                                                     : (zfar * znear / z - znear) / (zfar - znear);
+    const float at = std::fmin(std::fmax(depth, 0.0f), 1.0f) * float(kFogLutEntries - 1);
+    const int i = std::min(int(at), kFogLutEntries - 2);
+    return visibility[i] + (visibility[i + 1] - visibility[i]) * (at - float(i));
 }
 
 void fogLutArray(const float v[kFogLutEntries], float data[256]) {

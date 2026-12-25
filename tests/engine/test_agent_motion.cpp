@@ -101,7 +101,8 @@ float walkPair(const NavMesh& nav, const CollisionQuery& col, Walker& a, Walker&
 
 // Corridor x 0..12, z 0..4: collision floor at y 0 with the navmesh 0.2 m below it (as on the real
 // map), a 0.3 m riser at x 10 the navmesh ignores, a door (part 1) across the corridor at x 8, and a
-// wall along z 4 for x < 8. The navmesh's z 0 edge is open.
+// wall along z 4 for x < 8. The navmesh's z 0 edge is open. `yard`: more floor without a navmesh outside that edge,
+// 5 m of it for x < 4, behind a gap of 1.5 m for x 4..8, and a roof 3 m up for x > 8.
 struct Corridor {
     coltest::TestWorld w;
     CollisionWorld world;
@@ -109,8 +110,13 @@ struct Corridor {
     NavMesh nav;
     bool ok = false;
 
-    Corridor() {
+    explicit Corridor(bool yard = false) {
         w.quad(Vec3(-1, 0, -1), Vec3(-1, 0, 5), Vec3(13, 0, 5), Vec3(13, 0, -1), 0);  // floor
+        if (yard) {
+            w.quad(Vec3(-1, 0, -6), Vec3(-1, 0, -1), Vec3(4, 0, -1), Vec3(4, 0, -6), 0);
+            w.quad(Vec3(4, 0, -6), Vec3(4, 0, -2.5f), Vec3(8, 0, -2.5f), Vec3(8, 0, -6), 0);
+            w.quad(Vec3(8, 3, -6), Vec3(8, 3, 0), Vec3(13, 3, 0), Vec3(13, 3, -6), 0);
+        }
         w.box(Vec3(10, 0, -1), Vec3(13, 0.3f, 5), 0);                                 // riser
         w.box(Vec3(0, 0, 4), Vec3(8, 2.5f, 4.2f), 0);                                 // wall
         w.box(Vec3(8, 0, -1), Vec3(8.1f, 2.2f, 5), 1);                                // door
@@ -214,8 +220,90 @@ void test_arguments_and_locate(Corridor& c) {
     MCHECK(!ds::gameplay::locateHollowGoal(c.nav,Vec3(3,0.44f,-0.49f),f,&r));
     MCHECK(!ds::gameplay::locateHollowGoal(c.nav,Vec3(NAN,0,0),f,&r));
     MCHECK(!ds::gameplay::locateHollowGoal(no_nav,Vec3(3,0,2),f,&r));
+    // A point of a script beside the floor: the nearest place on it, but none too far away.
+    MCHECK(!ds::gameplay::locateHollowGoal(c.nav,Vec3(3,1,-5),f,&r) && !ds::gameplay::locateHollowGoal(c.nav,Vec3(3,1,-5),f,&r,3));
+    MCHECK(ds::gameplay::locateHollowGoal(c.nav,Vec3(3,1,-5),f,&r,16) && std::fabs(r.point.pos.z)<.01f && std::fabs(r.point.pos.x-3)<.01f);
     MCHECK(strcmp(navLocateString(NavLocate::Nearest), "nearest") == 0 &&
            strcmp(navMoveResultString(NavMoveResult::OffMesh), "off-mesh") == 0);
+}
+
+// An enemy that stands off the navmesh finds its way onto it over its own floor, and only over that.
+void test_far_start() {
+    using namespace ds::gameplay;
+    Corridor c(true);
+    MCHECK(c.ok);
+    EngineWorldCollision world;
+    MCHECK(world.bind(&c.col));
+    const NavFilter f;
+    NavLocateResult r;
+    // Near the mesh: what locateOnNavmesh says, as before.
+    MCHECK(locateHollowStart(c.nav, world, Vec3(3, 0, 2), f, &r) && r.how == NavLocate::Below && std::fabs(r.distance - 0.2f) < 1e-4f);
+    MCHECK(locateHollowStart(c.nav, world, Vec3(3, 0, -0.5f), f, &r) && r.how == NavLocate::Nearest);
+    // Farther off: the nearest triangle, up to the reach.
+    for (const float z : {-0.9f, -3.0f, -5.5f}) {
+        MCHECK(locateHollowStart(c.nav, world, Vec3(3, 0, z), f, &r));
+        MCHECK(r.how == NavLocate::Nearest && std::fabs(r.point.pos.x - 3) < 0.01f && std::fabs(r.point.pos.z) < 0.01f);
+    }
+    MCHECK(!locateHollowStart(c.nav, world, Vec3(-0.9f, 0, -5.99f), f, &r));  // out of reach
+    MCHECK(!locateHollowStart(c.nav, world, Vec3(3, 0, 4.9f), f, &r));        // the wall lies between
+    MCHECK(!locateHollowStart(c.nav, world, Vec3(6, 0, -3), f, &r));          // no floor on the way
+    MCHECK(!locateHollowStart(c.nav, world, Vec3(11, 3, -1), f, &r));         // another storey: its floor ends above
+    MCHECK(!locateHollowStart(c.nav, world, Vec3(11, 3, 0), f, &r));          // and straight above the mesh
+    MCHECK(!locateHollowStart(c.nav, world, Vec3(3, 1.6f, -3), f, &r));       // in the air
+    MCHECK(!locateHollowStart(c.nav, world, Vec3(NAN, 0, 0), f, &r));
+
+    // The way leads to that point first, also when its next corner lies elsewhere, and then on.
+    MCHECK(locateHollowStart(c.nav, world, Vec3(3, 0, -3), f, &r));
+    Walker a;
+    a.feet = Vec3(3, 0, -3);
+    a.path = makePath({r.point.pos, Vec3(6, -0.2f, 1), Vec3(6, -0.2f, 3)});
+    NavPath near = a.path;
+    beginHollowPathAt(a.feet, &a.path);
+    MCHECK(a.path.point_count == 4 && a.path.points[0].z == -3 && distXZ(a.path.points[1], r.point.pos) < 1e-6f &&
+           a.path.points[3].z == 3 && a.path.segments[0].type == NavTransition::Walk);
+    float side = 0;
+    for (int i = 0; i < 200 && !a.done; i++) {
+        MCHECK(step(c.nav, c.col, a, f));
+        if (a.feet.z < -0.05f) side = std::fmax(side, std::fabs(a.feet.x - 3));
+        MCHECK(std::fabs(a.feet.y) < 0.02f);
+    }
+    MCHECK(a.done && a.off_mesh == 0 && a.blocked == 0 && side < 0.05f && distXZ(a.feet, Vec3(6, 0, 3)) <= 0.46f);
+    beginHollowPathAt(near.points[0] + Vec3(0.5f, 0, 0), &near);  // a near start stays as it was
+    MCHECK(near.point_count == 3);
+    {  // off a ledge: over the roof to its very edge, then the fall is its owner's business
+        NavAgentSettings falling;
+        falling.falls = true;
+        for (const bool falls : {true, false}) {
+            Walker b;
+            b.feet = Vec3(11, 3, -4);
+            b.path = makePath({{11, 2.8f, -4}, {8.05f, 2.8f, -4}, {7.5f, -0.2f, -4}, {5, -0.2f, -4}});
+            b.path.segments[1].type = NavTransition::Drop;
+            float lowest = 3;
+            for (int i = 0; i < 100 && b.last.result != NavMoveResult::Falls && !b.done; i++) {
+                MCHECK(step(c.nav, c.col, b, f, nullptr, 0, falls ? falling : NavAgentSettings()));
+                if (b.feet.x > 8) lowest = std::fmin(lowest, b.feet.y);
+            }
+            MCHECK(falls == (b.last.result == NavMoveResult::Falls));
+            if (falls) MCHECK(b.feet.x < 8 && b.feet.x > 7.7f && std::fabs(b.feet.y - 3) < 1e-3f && lowest > 2.99f && !b.last.on_ground);
+            else MCHECK(b.done && std::fabs(b.feet.y) < 0.02f);  // as before: down along the path
+        }
+        // A drop whose floor goes on down without a break is walked, and so is a kerb.
+        Walker b;
+        b.feet = Vec3(10.6f, 0.3f, 2);
+        b.path = makePath({{10.6f, -0.2f, 2}, {9.8f, -0.2f, 2}, {9.2f, -0.2f, 2}});
+        b.path.segments[0].type = NavTransition::Drop;
+        for (int i = 0; i < 60 && !b.done; i++) {
+            step(c.nav, c.col, b, f, nullptr, 0, falling);
+            MCHECK(b.last.result != NavMoveResult::Falls);
+        }
+        MCHECK(b.done && std::fabs(b.feet.y) < 1e-3f);
+    }
+    NavPath full;
+    full.point_count = NavPath::kMaxPoints;
+    beginHollowPathAt(Vec3(5, 0, 5), &full);
+    beginHollowPathAt(Vec3(5, 0, 5), nullptr);
+    MCHECK(full.point_count == NavPath::kMaxPoints);
+    c.world.shutdown();
 }
 
 void test_walking(Corridor& c) {
@@ -272,6 +360,22 @@ void test_walking(Corridor& c) {
         }
         MCHECK(!b.done && furthest <= 3.9f + 1e-3f &&
                (b.last.result == NavMoveResult::Blocked || b.last.result == NavMoveResult::OffMesh));
+    }
+    {  // along_walls finds no way where none leads on: before the closed door and before the corridor's side it stays
+        for (const bool door : {true, false}) {
+            NavAgentSettings settings;
+            settings.along_walls = true;
+            const Vec3 from = door ? Vec3(7.7f, 0, 2) : Vec3(4, 0, 3.7f), to = door ? Vec3(11, -0.2f, 2) : Vec3(4, -0.2f, 6);
+            const NavPath path = makePath({{from.x, -0.2f, from.z}, {to.x, to.y, to.z}});
+            Vec3 feet = from;
+            for (int i = 0; i < 100; i++) {
+                NavMoveOutput out;
+                MCHECK(stepAlongPath(c.nav, c.col, path, 1, feet, kRun, kDt, f, nullptr, 0, settings, &out));
+                feet = out.feet;
+            }
+            MCHECK(door ? feet.x < 7.9f : feet.z < 3.95f);
+            MCHECK(distXZ(feet, from) < 0.5f);
+        }
     }
     {  // the open edge: the agent stops on it (OffMesh), not beyond nav_slack
         Walker a;
@@ -909,6 +1013,7 @@ void runAgentMotionTests(const char* gameplay_map, int* checks, int* failures) {
             test_corridor_groups(c);
         }
         c.world.shutdown();
+        test_far_start();
     }
     if (gameplay_map) {
         RealMap m(gameplay_map);

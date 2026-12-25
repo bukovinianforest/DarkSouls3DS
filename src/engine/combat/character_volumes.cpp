@@ -17,18 +17,6 @@ Vec3 apply(const Mat34& m, const float p[3]) {
                 m.m[2][0] * p[0] + m.m[2][1] * p[1] + m.m[2][2] * p[2] + m.m[2][3]);
 }
 
-// p is in model space of the bind pose: world * bone model * inverse bind * p (like a vertex)
-bool place(const CharacterData& c, const PoseSource& pose, const Mat34& world, uint32_t bone, const float p[3],
-           Vec3* out) {
-    Mat34 model, ib;
-    if (bone >= c.bone_count || !pose.bone(int(bone), &model)) return false;
-    memcpy(ib.m, c.bones[bone].inv_bind, sizeof(ib.m));
-    const Vec3 m = apply(mul34(model, ib), p);
-    const float v[3] = {m.x, m.y, m.z};
-    *out = apply(world, v);
-    return true;
-}
-
 // Sample only a dummy's ancestor chain with the existing animation kernels. No heap,
 // full second skeleton, renderer mutation or animation-clock advancement during contact tests.
 bool sampledDummy(const CharacterData& c,const ClipSample& sample,int index,const Mat34& world,Vec3* out) {
@@ -76,6 +64,18 @@ uint32_t judgeOf(const dsf::TaeEvent& e) {
 
 }  // namespace
 
+// p is in model space of the bind pose: world * bone model * inverse bind * p (like a vertex)
+bool bindPointWorld(const CharacterData& c, const PoseSource& pose, const Mat34& world, uint32_t bone, const float p[3],
+                    Vec3* out) {
+    Mat34 model, ib;
+    if (bone >= c.bone_count || !pose.bone(int(bone), &model)) return false;
+    memcpy(ib.m, c.bones[bone].inv_bind, sizeof(ib.m));
+    const Vec3 m = apply(mul34(model, ib), p);
+    const float v[3] = {m.x, m.y, m.z};
+    *out = apply(world, v);
+    return true;
+}
+
 bool PoseSource::bone(int b, Mat34* out) const {
     if (model) {
         *out = model[b];
@@ -95,7 +95,7 @@ bool trackVolumeBones(AnimationSystem& anim, int anim_model, const CharacterData
 bool dummyWorldPosition(const CharacterData& c, uint32_t index, const PoseSource& pose, const Mat34& world, Vec3* out) {
     if (index >= c.dummy_count) return false;
     const dsf::CharDummy& d = c.dummies[index];
-    return place(c, pose, world, d.bone, d.pos, out);
+    return bindPointWorld(c, pose, world, d.bone, d.pos, out);
 }
 
 uint32_t attackVolumes(const CharacterData& c, const dsf::CharAttack& attack, const PoseSource& pose,
@@ -116,7 +116,7 @@ uint32_t bodyVolumes(const CharacterData& c, const PoseSource& pose, const Mat34
     uint32_t n = 0;
     for (uint32_t i = 0; i < c.body_volume_count && n < max; i++) {
         const dsf::CharHitVolume& v = c.body_volumes[i];
-        if (!place(c, pose, world, v.bone, v.a, &out[n].a) || !place(c, pose, world, v.bone, v.b, &out[n].b))
+        if (!bindPointWorld(c, pose, world, v.bone, v.a, &out[n].a) || !bindPointWorld(c, pose, world, v.bone, v.b, &out[n].b))
             return 0;  // all or none: HitEvent::part must stay the BDV1 index
         out[n].radius = v.radius;
         n++;
@@ -136,10 +136,8 @@ void TaeAttackDriver::close(CombatWorld& cw, uint32_t i) {
     windows_[i] = windows_[--window_count_];
 }
 
-void TaeAttackDriver::endAll(CombatWorld& cw) {
+void TaeAttackDriver::closeAll(CombatWorld& cw) {
     while (window_count_) close(cw, window_count_ - 1);
-    prev_valid_ = false;
-    prev_clip_ = -1;
 }
 
 const dsf::CharAttack* TaeAttackDriver::attackOfSwing(int swing) const {
@@ -181,12 +179,13 @@ uint32_t TaeAttackDriver::update(CombatWorld& cw, int attacker, const CharacterD
         }
         const uint32_t slot = tracked++;
         const uint32_t judge = judgeOf(e);
-        const dsf::CharAttack* attack = findAttack(c, judge);
+        const bool muted = judge < 1000 && (muted_ >> (judge / 100) & 1);
+        const dsf::CharAttack* attack = muted ? nullptr : findAttack(c, judge);
         cur_n[slot] = attack ? attackVolumes(c, *attack, pose, world, cur[slot]) : 0;
         Window* w = nullptr;
         for (uint32_t i = 0; i < window_count_; i++)
             if (windows_[i].clip == clip && windows_[i].event == int(k)) w = &windows_[i];
-        if (!(e.start <= t1 && e.end > t0 && e.end > e.start)) {  // the window misses this frame
+        if (muted || !(e.start <= t1 && e.end > t0 && e.end > e.start)) {  // the window misses this frame
             if (w) close(cw, uint32_t(w - windows_));               // (it ended while no frame ran)
             continue;
         }
@@ -214,8 +213,11 @@ uint32_t TaeAttackDriver::update(CombatWorld& cw, int attacker, const CharacterD
                 else w->swing = cw.beginSwing(attacker, w->channel);
             }
         }
+        for (uint32_t v = 0; v < cur_n[slot]; v++) {
+            w->from[v] = v < w->volume_count ? w->volumes[v] : cur[slot][v];
+            w->volumes[v] = cur[slot][v];
+        }
         w->volume_count = cur_n[slot];
-        for (uint32_t v = 0; v < cur_n[slot]; v++) w->volumes[v] = cur[slot][v];
         if (w->swing >= 0) {
             const bool from_prev=same && prev_count_[slot]==cur_n[slot];
             const float begin=std::fmax(t0,e.start);

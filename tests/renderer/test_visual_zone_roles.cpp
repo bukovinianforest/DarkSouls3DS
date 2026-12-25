@@ -5,6 +5,28 @@
 using namespace ds;
 static int checks=0,failures=0;
 #define CHECK(x) do{++checks;if(!(x)){++failures;printf("FAIL %d %s\n",__LINE__,#x);}}while(0)
+// The triangle tree and the world's grid give the same part over points of a whole converted map (runtime_view.cpp asks
+// the tree on the maps without a hand-written module).
+static void sameOverMap(const std::string& folder,const char* map) {
+ CollisionData data;CollisionBvh bvh;CollisionWorld world;CollisionQuery query;CollisionQueryConfig config;config.broad_phase=CollisionBroadPhase::Bvh;
+ if(loadCollision((folder+"/collision.dsc").c_str(),&data)!=LoadError::None)return;
+ if(loadCollisionBvh((folder+"/collision.bvh").c_str(),data,&bvh)==LoadError::None) {
+  config.bvh=&bvh;CHECK(world.init(&data) && query.init(&world,config));
+  unsigned seed=1,asked=0,other=0,found=0;
+  const auto random=[&]{seed=seed*1103515245u+12345u;return float((seed>>16)&32767)/32767.f;};
+  for(int i=0;i<4000;++i) {
+   const auto& t=data.triangles[uint32_t(random()*float(data.triangle_count-1))];
+   const float* a=data.vertices+3*size_t(t.v[0]),*b=data.vertices+3*size_t(t.v[1]);const float k=random();
+   const Vec3 at(a[0]+(b[0]-a[0])*k+(random()-.5f),a[1]+(b[1]-a[1])*k+random()*3,a[2]+(b[2]-a[2])*k+(random()-.5f));
+   const int grid=visuals::visualPartBelow(world,at),tree=visuals::visualPartBelow(query,data,at);
+   ++asked;found+=grid>=0;other+=grid!=tree;
+  }
+  printf("%s tree against grid: %u points, %u over a zone, %u different\n",map,asked,found,other);
+  CHECK(other==0);
+  query.shutdown();world.shutdown();
+ }
+ freeCollisionBvh(&bvh);freeCollision(&data);
+}
 int main(int argc,char**argv){
  dsf::CollPart p{};
  for(unsigned f=0;f<256;++f){p.flags=dsf::kCollPartSourceFilter|(f<<8);p.display_groups[0]=0;
@@ -21,8 +43,16 @@ int main(int argc,char**argv){
  parts[0].display_groups[0]=8;CHECK(visuals::visualPartBelow(w,{0,2,0})==0);
  parts[0].flags=4|(9<<8);CHECK(visuals::visualPartBelow(w,{0,2,0})==1); // nonempty water also overlay
  parts[1].display_groups[0]=0;CHECK(visuals::visualPartBelow(w,{0,2,0})==-1);
+ // Water lying on its floor to the millimetre (m10_00 h7100B0 over h0050B0): the floor, not the storey below it.
+ parts[1].display_groups[0]=2;for(int v:{1,4,7})vertices[v]=.0005f;
+ CHECK(visuals::visualPartBelow(w,{0,2,0})==1);
+ for(int v:{1,4,7})vertices[v]=0;
+ CHECK(visuals::visualPartBelow(w,{0,2,0})==1);
  w.shutdown();CHECK(visuals::visualPartBelow(w,{0,2,0})==-1);
  if(argc==2){
+  for(const char* map:{"m10_00_00_00","m10_03_00_00","m11_00_00_00","m12_00_00_00","m12_00_00_01","m12_01_00_00","m13_00_00_00","m13_01_00_00","m13_02_00_00",
+                       "m14_00_00_00","m14_01_00_00","m15_00_00_00","m15_01_00_00","m16_00_00_00","m17_00_00_00","m18_00_00_00"})
+   sameOverMap(std::string(argv[1])+"/maps/"+map,map);
   struct Case{const char* map;Vec3 feet;const char* expected;};
   const Case cases[]={
    {"m18_01_00_00",{3.8490f,199.8937f,57.3900f},nullptr},

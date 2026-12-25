@@ -8,7 +8,7 @@ SRC = ROOT / "src"
 
 def test_entrypoint_delegates_to_app():
     main = (SRC / "main.cpp").read_text()
-    assert re.findall(r'#include "([^"]+)"', main) == ["app/game_app.h"]
+    assert re.findall(r'#include "([^"]+)"', main) == ["app/game_app.h", "engine/platform/linear_memory_observer.h"]
     assert "return app.run();" in main
     for forbidden in ("while (", "CombatWorld", "AsylumEventCoordinator", "loadActors", "Scene scene"):
         assert forbidden not in main
@@ -96,7 +96,7 @@ def test_crow_transition_reclaims_geometry_before_loading_pose_cache():
     failure = begin.split("if(!ready)", 1)[1].split("return false;", 1)[0]
     assert failure.index("map_.crow_transfer.shutdown(") < failure.index("preloadMap();")
     finish = source.split("void GameRuntime::finishCrowTransfer", 1)[1].split("void GameRuntime::drawCrowTransfer", 1)[0]
-    assert "map_.scfg.geometry_budget=gameplay_geometry_budget;" in finish
+    assert "map_.scfg.geometry_budget=gameplayGeometryBudget();" in finish
     preload = (SRC / "runtime/runtime_preload.cpp").read_text()
     reservation_guard = preload.split("if ((diagnostic_mode", 1)[1].split("{", 1)[0]
     assert "map_.crow_transfer.active()" in reservation_guard
@@ -104,8 +104,8 @@ def test_crow_transition_reclaims_geometry_before_loading_pose_cache():
 
 def test_music_ducking_tracks_finite_voice_not_dialogue_ui_focus():
     source = (SRC / "runtime/runtime_audio.cpp").read_text()
-    assert source.index("map_.dialogue_voice.update();") < source.index("map_.boss_music.setDialogueActive(")
-    assert "const bool voiced_line = map_.dialogue_voice.voice() != 0;" in source
+    assert source.index("persistent_.finite_audio.update();") < source.index("map_.boss_music.setDialogueActive(")
+    assert "const bool voiced_line = persistent_.finite_audio.voice() != 0;" in source
     assert source.index("map_.boss_music.setDialogueActive(") < source.index("map_.boss_music.update(")
 
 
@@ -140,3 +140,19 @@ def test_residency_driver_uses_existing_post_hid_movement_consumer():
     consumer=source.index('cfg.dev_burg_input>=4?development_.burg_combat_input.direction',poll)
     assert producer<intent<poll<consumer
     assert source.index('if(input.exit)',producer)<source.index('if (!diagnostic_mode && (frame_state.down & KEY_START)')
+
+
+def test_what_glows_is_drawn_after_the_see_through_surfaces_of_the_map():
+    """Neither writes depth: a dirt layer on the wall behind a flame would cover the flame.
+
+    The map's module comes first: an effect its script has put out is drawn no more in the same frame."""
+    source=(SRC/"runtime/runtime_render.cpp").read_text()
+    eye=source.split("void GameRuntime::renderEye(",1)[1]
+    order=["prepareVisuals(","SceneDrawPass::Opaque","surfaces.drawShadows(","renderer.drawCharacter(","surfaces.drawWater(","SceneDrawPass::Transparent",
+           "surfaces.drawBonfires(","surfaces.drawEffects(","surfaces.drawProjectiles(","surfaces.drawBombs(","surfaces.drawTreasures(",
+           "surfaces.drawGates("]
+    at=[eye.index(call) for call in order]
+    assert at==sorted(at)
+    assert eye.count("SceneDrawPass::Transparent")==1
+    # One function draws both eyes, the second from the vertices of the first (setReplay): the order cannot differ.
+    assert source.count("surfaces.drawEffects(")==1 and eye.index("surfaces.setReplay(!primary)")<at[0]

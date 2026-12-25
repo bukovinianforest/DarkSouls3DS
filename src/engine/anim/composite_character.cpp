@@ -215,6 +215,7 @@ LoadError CompositeCharacter::build(const CharacterData& base, const CharacterDa
     }
     v.clip_keys = clip_keys;
     v.compact_clips = compact;
+    v.clip_channels = nullptr;  // the clips are bound already
     v.borrowed_clip_keys = borrowed;
     v.release_clip_keys = nullptr;
     v.keys = n ? clip_keys[0] : nullptr;  // non-null: the clips have keys (segmented characters do the same)

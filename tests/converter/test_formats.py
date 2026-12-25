@@ -101,6 +101,12 @@ def _cells(data):
     return c, c.section("CELL", F.CELL)
 
 
+def _seal(data):
+    hdr = list(F.FILE_HEADER.unpack_from(data, 0))
+    hdr[7] = zlib.crc32(bytes(data[F.FILE_HEADER.size:hdr[6]])) & 0xFFFFFFFF
+    F.FILE_HEADER.pack_into(data, 0, *hdr)
+
+
 def test_blob_corruption_is_reported(fixture_dir):
     data = bytearray((fixture_dir / "scene.dsm").read_bytes())
     _, cells = _cells(bytes(data))
@@ -123,9 +129,7 @@ def test_out_of_range_index_is_reported(fixture_dir):
     rec = list(cell)
     rec[7 + b0[2]] = zlib.crc32(blob) & 0xFFFFFFFF
     F.CELL.pack_into(data, c.sections["CELL"][0], *rec)
-    hdr = list(F.FILE_HEADER.unpack_from(data, 0))
-    hdr[7] = zlib.crc32(bytes(data[F.FILE_HEADER.size:hdr[6]])) & 0xFFFFFFFF
-    F.FILE_HEADER.pack_into(data, 0, *hdr)
+    _seal(data)
     errors = validate_scene_bytes(bytes(data))["errors"]
     assert any("index" in e for e in errors), errors
 
@@ -215,3 +219,20 @@ def test_bvh_mismatch_and_corruption_are_reported(fixture_dir):
     future = bytearray(bvh)
     struct.pack_into("<H", future, 4, F.BVH_VERSION + 1)
     assert any("version" in e for e in validate_bvh_bytes(bytes(future), dsc)["errors"])
+
+
+def test_a_swaying_vertex_needs_a_swaying_material(fixture_dir):
+    """The fourth byte of a normal moves the vertex of a plant and is 0 everywhere else (docs/FORMAT.md, "Plants")."""
+    data = bytearray((fixture_dir / "scene.dsm").read_bytes())
+    c, cells = _cells(bytes(data))
+    batches, materials, chunk = c.section("BTCH", F.BATCH), c.section("MATL", F.MATERIAL), c.section("CHNK", F.CHUNK)[0]
+    b = batches[chunk[17]]                               # the first near batch
+    for v in range(b[4]):
+        data[cells[chunk[16]][3] + b[3] + v * F.VERTEX_STRIDE[b[1]] + 11] = 9
+    assert any("sway of vertices" in e for e in validate_scene_bytes(bytes(data))["errors"])
+    at = c.sections["MATL"][0] + b[0] * F.MATERIAL.size
+    for word, known in ((F.SWAY_MOVES | F.SWAY_VERTICAL | 7, True), (0x40, False), (3, False)):
+        F.MATERIAL.pack_into(data, at, *materials[b[0]][:7], word, *materials[b[0]][8:])
+        _seal(data)
+        errors = validate_scene_bytes(bytes(data))["errors"]
+        assert any("sway" in e for e in errors) != known, errors

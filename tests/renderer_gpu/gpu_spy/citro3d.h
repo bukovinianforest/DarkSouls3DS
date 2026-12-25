@@ -15,7 +15,8 @@ GPU_RB_RGBA8,GPU_REPLACE,GPU_SHORT,GPU_SRC_ALPHA,GPU_TEVOP_RGB_SRC_ALPHA,GPU_TEV
 GPU_TEVSCALE_1=40,GPU_TEVSCALE_2,GPU_TEVSCALE_4,GPU_TEXTURE0,GPU_TEXTURE1,GPU_TEXTURE2,GPU_TRIANGLES,
 GPU_TRIANGLE_STRIP,GPU_UNSIGNED_BYTE,GPU_VERTEX_SHADER,GPU_WRITE_ALL,GPU_WRITE_COLOR,GPU_ZERO,
 C3D_RGB,C3D_Alpha,C3D_Both,C3D_CLEAR_ALL,C3D_DEFAULT_CMDBUF_SIZE,C3D_FRAME_SYNCDRAW,C3D_UNSIGNED_SHORT,
-GPU_ETC1A4,GPU_FLOAT,GPU_DOT3_RGB,GPU_ADD
+GPU_ETC1A4,GPU_FLOAT,GPU_DOT3_RGB,GPU_ADD,
+GPU_CONSTANT_ALPHA,GPU_ONE_MINUS_CONSTANT_ALPHA,GPU_GEQUAL,GPU_WRITE_DEPTH
 };
 using C3D_DEPTHTYPE=int;constexpr float C3D_AspectRatioTop=400.f/240;
 struct C3D_Tex {void* data=nullptr;uint16_t width=0,height=0;uint32_t size=0;uint8_t maxLevel=0;int filter=GPU_LINEAR,fmt=GPU_RGBA8;};
@@ -31,7 +32,7 @@ struct State {
     C3D_TexEnv env[6];float uniform[32][4]{};C3D_FogLut fog;
     uint32_t fog_color=0;int fog_mode=GPU_NO_FOG,cutoff=127,cull=GPU_CULL_BACK_CCW;
     bool alpha=false;int filter[3]{GPU_LINEAR,GPU_LINEAR,GPU_LINEAR};
-    int blend[6]{};
+    int blend[6]{};uint32_t blend_color=0;
     bool depth=false;int depth_function=0,depth_write=0;
 };
 inline State state;inline C3D_Tex* bound[3]{};inline std::vector<State> draws;
@@ -43,7 +44,7 @@ inline bool model_texenv_flush=false,texenv_dirty[6]{};
 inline C3D_TexEnv uploaded_env[6];
 inline State drawState(){State s=state;if(model_texenv_flush)for(int i=0;i<6;++i){
     if(texenv_dirty[i])uploaded_env[i]=state.env[i];texenv_dirty[i]=false;s.env[i]=uploaded_env[i];}return s;}
-inline int location(const char* s){static const char* names[]={"mvp","uvScale","shR","shG","shB","keyDirection","keyColor","dqScale","dqOffset","bones","flow"};for(int i=0;i<11;++i)if(!std::strcmp(s,names[i]))return i;return -1;}
+inline int location(const char* s){static const char* names[]={"mvp","uvScale","shR","shG","shB","keyDirection","keyColor","dqScale","dqOffset","bones","flow","sway","lampAt","lampScale","lampColor"};for(int i=0;i<15;++i)if(!std::strcmp(s,names[i]))return i;return -1;}
 }
 inline bool C3D_TexInit(C3D_Tex* t,unsigned w,unsigned h,int fmt){if(++texture_mock::calls==texture_mock::fail_at)return false;t->fmt=fmt;t->size=w*h*(fmt==GPU_ETC1A4?1:4);t->data=std::calloc(t->size,1);if(!t->data)return false;t->width=w;t->height=h;texture_mock::live.insert(t->data);return true;}
 inline void C3D_TexDelete(C3D_Tex* t){if(t->data){assert(texture_mock::live.erase(t->data)==1);std::free(t->data);t->data=nullptr;}}
@@ -74,6 +75,11 @@ inline void C3D_FrameSplit(int flags){
     const u32 words=(gpuCmdBufOffset+2+3)&~3u;gpuCmdBuf+=words;gpuCmdBufSize-=words;gpuCmdBufOffset=0;
 }
 inline void C3D_FrameDrawOn(C3D_RenderTarget*){}
+// The clock of the screens, for Renderer's frame pacing: these suites leave it off (Renderer::setFrameRate is not called).
+inline unsigned C3D_FrameCounter(int){return 0;}
+inline void C3D_FrameSync(){}
+inline void C3D_FrameRate(float){}
+inline float C3D_GetDrawingTime(){return 0;}
 inline DVLB_s* DVLB_ParseFile(u32*,size_t){return new DVLB_s;}
 inline void DVLB_Free(DVLB_s* p){delete p;}
 inline void shaderProgramInit(shaderProgram_s* p){p->vertexShader=p;}
@@ -88,7 +94,8 @@ inline void C3D_TexEnvFunc(C3D_TexEnv* e,int mode,int f){for(int m=0;m<2;++m)if(
 inline void C3D_TexEnvScale(C3D_TexEnv* e,int,int s){e->scale=s;}
 inline void C3D_TexEnvColor(C3D_TexEnv* e,u32 c){e->color=c;}
 template<class... T>inline void C3D_TexEnvOpRgb(T...){}
-inline void C3D_FVUnifSet(int,int loc,float x,float y,float z,float w){if(loc>=0){float a[]={x,y,z,w};std::memcpy(spy::state.uniform[loc],a,sizeof(a));}}
+namespace spy {inline unsigned uniform_writes[32]{};inline bool log_uniforms=false;}
+inline void C3D_FVUnifSet(int,int loc,float x,float y,float z,float w){if(loc>=0){float a[]={x,y,z,w};++spy::uniform_writes[loc];if(spy::log_uniforms)std::printf("%zu %d %a %a %a %a\n",spy::draws.size(),loc,double(x),double(y),double(z),double(w));std::memcpy(spy::state.uniform[loc],a,sizeof(a));}}
 inline void C3D_FVUnifMtx4x4(int,int,const C3D_Mtx*){}
 inline C3D_FVec* C3D_FVUnifWritePtr(int,int,int){static C3D_FVec rows[256];return rows;}
 inline C3D_AttrInfo* C3D_GetAttrInfo(){static C3D_AttrInfo i;return &i;}
@@ -102,6 +109,7 @@ template<class... T>inline void C3D_FixedAttribSet(T...){}
 inline void C3D_DepthTest(bool enabled,int function,int write){spy::state.depth=enabled;spy::state.depth_function=function;spy::state.depth_write=write;}
 template<class... T>inline void C3D_DepthMap(T...){}
 inline void C3D_AlphaBlend(int a,int b,int c,int d,int e,int f){const int v[]={a,b,c,d,e,f};std::memcpy(spy::state.blend,v,sizeof(v));}
+inline void C3D_BlendingColor(u32 c){spy::state.blend_color=c;}
 inline void C3D_AlphaTest(bool on,int,int cutoff){spy::state.alpha=on;spy::state.cutoff=cutoff;}
 inline void C3D_CullFace(int c){spy::state.cull=c;}
 inline void C3D_FogGasMode(int f,int,bool){spy::state.fog_mode=f;}

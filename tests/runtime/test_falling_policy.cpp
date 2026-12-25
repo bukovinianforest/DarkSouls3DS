@@ -1,8 +1,10 @@
 #include "gameplay/character/action_windows.h"
 #include <cassert>
 #include <cstdio>
+#include <filesystem>
 #include <limits>
 #include <initializer_list>
+#include <string>
 #include "gameplay/core/fixed_step.h"
 using namespace ds;using namespace ds::gameplay;
 struct Plane : WorldCollision {
@@ -35,6 +37,29 @@ void controllerAdmission(){
     CharacterController cancel;cancel.setStart({0,8,0},0,&world);assert(cancel.startFallingAction(start,air,land,0));assert(cancel.cancelAction(233800));assert(!cancel.fallingAction());
     auto bad=air;bad.stamina_cost=1;assert(!cancel.startFallingAction(start,bad,land,0));
 }
+// The falling clips of every weapon class pack beside the given file, held in one hand and in both: the flag 50 windows of
+// each one count, and nothing else does.
+unsigned everyWeaponClass(const std::filesystem::path& dir){
+    unsigned clips=0,classes=0,two_hands=0;
+    for(const auto& file:std::filesystem::directory_iterator(dir)){
+        const std::string name=file.path().filename().string();if(name.rfind("wp_a",0)!=0||file.path().extension()!=".dsa")continue;
+        CharacterData c;assert(loadCharacter(file.path().c_str(),&c)==LoadError::None);const unsigned before=clips;
+        for(uint32_t i=0;i<c.anim_count;++i){const auto& a=c.anims[i];const uint32_t action=a.id%10000;
+            if(action!=3800&&action!=3801&&action!=3810&&action!=4800&&action!=4801&&action!=4810)continue;
+            bool found=false;
+            for(unsigned k=0;k<a.event_count;++k){const auto& e=c.events[a.first_event+k];int32_t flag=0;
+                if(e.type!=0||e.param_size<4)continue;std::memcpy(&flag,e.params,4);if(flag!=50)continue;found=true;
+                if(!sourceFallingBodySeparationDisabled(c,a.id,e.start)){std::printf("%s clip %u: the player is pushed\n",name.c_str(),unsigned(a.id));assert(false);}
+                assert(sourceFallingBodySeparationDisabled(c,a.id,std::nextafter(e.end,e.start)));
+            }
+            assert(!sourceFallingBodySeparationDisabled(c,a.id,-1)&&!sourceFallingBodySeparationDisabled(c,a.id,a.duration+1));
+            clips+=found;two_hands+=found&&action>=4000;
+        }
+        classes+=clips!=before;freeCharacter(&c);
+    }
+    std::printf("falling clips with flag 50: %u in %u weapon classes, %u of them in both hands\n",clips,classes,two_hands);
+    assert(clips&&two_hands);return clips;
+}
 int main(int argc,char**argv){
     if(argc!=2)return 2;CharacterData c;assert(loadCharacter(argv[1],&c)==LoadError::None);
     for(uint32_t id:{233800u,233801u,233810u}){
@@ -51,5 +76,6 @@ int main(int argc,char**argv){
     for(uint32_t id:{233000u,233400u,233201u,485100u,690u,233900u,999999u})
         assert(!sourceFallingBodySeparationDisabled(c,id,0));
     CharacterData empty;assert(!sourceFallingBodySeparationDisabled(empty,233800,0));freeCharacter(&c);controllerAdmission();
-    std::puts("source falling body policy: actual three clips, half-open50 windows, unrelated attacks and missing resources PASS");
+    everyWeaponClass(std::filesystem::path(argv[1]).parent_path());
+    std::puts("source falling body policy: half-open50 windows, every weapon class, unrelated attacks and missing resources PASS");
 }

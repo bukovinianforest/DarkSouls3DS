@@ -9,15 +9,24 @@
 #include "fog_gate_visuals.h"
 #include "treasure_visuals.h"
 #include "contact_shadow.h"
+#include "map_effects.h"
+#include "gameplay/character/soul_mass.h"
 #include "gameplay/combat/projectiles.h"
+#include <algorithm>
 
 namespace ds::visuals {
+// The view depth from which nothing shows: past the fog wall everything has the fog's colour, as the backdrop does,
+// and a light that only adds has none left.
+inline float fogEnd(const RenderSettings& s) {
+    const bool wall=s.fog && s.distance_fog && s.fog_wall && s.fog_depth==FogDepthMode::Linear;
+    return wall ? std::min(s.zfar,fogCompleteDepth(s.fog_far,s.znear,s.zfar)) : s.zfar;
+}
 struct SurfaceFrameInfo {
     uint32_t shadow_candidates=0,shadow_casters=0,shadow_ground_misses=0,shadow_rejected_sectors=0;
-    uint32_t shadow_vertices=0,water_patches=0;
+    uint32_t shadow_vertices=0,water_patches=0,water_lit=0;
     uint32_t shadow_queries=0,shadow_clipped_rays=0;
     uint32_t shadow_receiver_overflows=0;
-    uint32_t bonfire_quads=0;
+    uint32_t bonfire_quads=0,effects_shown=0;
     Vec3 first_shadow_ground;
     float first_shadow_alpha=0;
 };
@@ -41,7 +50,11 @@ public:
     void drawBonfires(const dsl::FlameRecord* flames,uint32_t count,uint32_t lit_mask,
                       const Mat4& view,const VisParams& visibility,const RenderSettings& settings,
                       const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats);
-    void drawProjectiles(const gameplay::ProjectilePool& pool,const Mat4& view,const RenderSettings& settings,
+    // The effects the map places (MapEffects), after everything they glow over.
+    void drawEffects(const Mat4& view,const VisParams& visibility,const RenderSettings& settings,
+                     const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats);
+    MapEffects& effects(){return effects_;}
+    void drawProjectiles(const gameplay::ProjectilePool& pool,const gameplay::SoulMasses& masses,const Mat4& view,const RenderSettings& settings,
                          const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats);
     BombVisuals& bombs(){return bombs_;}
     bool gatesReady()const{return gates_.ready();}
@@ -63,13 +76,19 @@ public:
 private:
     void setup(const Mat4& view,const RenderSettings& settings,const FogOverride* fog,
                const float fog_color[3],C3D_Tex* dummy);
+    static const float* fogTable(const RenderSettings& settings,const FogOverride* fog,const float fog_color[3],
+                                 float out[kFogLutEntries]);
     DVLB_s* dvlb_=nullptr;
     shaderProgram_s program_{};
     int mvp_=-1,flow_=-1,uv_scale_=-1;
     BombVisuals bombs_;
+    MapEffects effects_;
     FogGateVisuals gates_;
     TreasureVisuals treasures_;
     WaterData water_;
+    struct WaterRange { uint32_t first=0,count=0;bool lit=false;Vec3 eye; };
+    WaterRange water_ranges_[kMaxWaterPatches];
+    float water_sh_[3][4]={};                            // the environment the lit vertices were made with
     LoadError water_error_=LoadError::FileNotFound;
     C3D_Tex normal_{};
     C3D_Tex flame_{};
@@ -82,9 +101,12 @@ private:
     SurfaceVertex* shadows_=nullptr;
     ContactShadowScratch* shadow_scratch_=nullptr;
     C3D_FogLut fog_lut_;
+    const FogOverride* fog_lut_source_=nullptr;          // what fog_lut_ was made from, since advance
+    bool fog_lut_ready_=false;
     float clock_=0;
     SurfaceFrameInfo frame_{};
     bool replay_=false;
     uint32_t shadow_used_=0,projectile_used_=0,flame_used_=0;  // built since advance, for replay
+    bool bombs_shown_=false,treasures_shown_=false;            // the first eye had any to draw
 };
 } // namespace ds::visuals

@@ -31,21 +31,6 @@ struct CharacterWorld::Model {
     char name[16] = {};
 };
 
-struct CharacterWorld::Instance {
-    uint16_t gen = 1;
-    bool live = false;
-    bool user_visible = true;
-    bool on_screen = false;
-    int16_t model = -1;
-    AnimHandle anim;
-    const Mat34* external_skin = nullptr;
-    CharTransform xf;
-    uint32_t disp_mask = 0;
-    uint32_t draw_groups[4] = {};
-    float distance = 0.0f;
-    char name[32] = {};
-};
-
 uint32_t CharacterWorld::memoryBytes() const {
     return (slots_?sizeof(Instance)*max_instances_:0)+(models_?sizeof(Model)*max_models_:0);
 }
@@ -127,14 +112,6 @@ CharHandle CharacterWorld::handleOf(uint32_t slot) const {
     return handle_slots::handleOf<CharHandle>(slots_, slot);
 }
 
-CharacterWorld::Instance* CharacterWorld::get(CharHandle h) {
-    return const_cast<Instance*>(static_cast<const CharacterWorld*>(this)->get(h));
-}
-
-const CharacterWorld::Instance* CharacterWorld::get(CharHandle h) const {
-    return handle_slots::find(static_cast<const Instance*>(slots_), max_instances_, h);
-}
-
 CharHandle CharacterWorld::create(int model, const CharTransform& t) {
     if (!modelValid(model)) return CharHandle();
     for (uint32_t i = 0; i < max_instances_; i++) {
@@ -147,6 +124,7 @@ CharHandle CharacterWorld::create(int model, const CharTransform& t) {
         in.anim = a;
         live_++;
         CharHandle h = handleOf(i);
+        anim_->setOwner(a, h.id);
         if (!setTransform(h, t)) in.xf = CharTransform();  // invalid input -> identity at the origin
         return h;
     }
@@ -254,6 +232,13 @@ bool CharacterWorld::setDrawGroups(CharHandle h, const uint32_t groups[4]) {
     return true;
 }
 
+bool CharacterWorld::setOccluded(CharHandle h, bool occluded) {
+    Instance* in = get(h);
+    if (!in) return false;
+    in->occluded = occluded;
+    return true;
+}
+
 bool CharacterWorld::setName(CharHandle h, const char* name) {
     Instance* in = get(h);
     if (!in) return false;
@@ -266,38 +251,22 @@ int CharacterWorld::model(CharHandle h) const {
     return in ? in->model : -1;
 }
 
-AnimHandle CharacterWorld::animation(CharHandle h) const {
-    const Instance* in = get(h);
-    return in ? in->anim : AnimHandle();
-}
-
-bool CharacterWorld::visible(CharHandle h) const {
-    const Instance* in = get(h);
-    return in && in->user_visible;
-}
-
-bool CharacterWorld::onScreen(CharHandle h) const {
-    const Instance* in = get(h);
-    return in && in->on_screen;
-}
-
-float CharacterWorld::distance(CharHandle h) const {
-    const Instance* in = get(h);
-    return in ? in->distance : 0.0f;
-}
-
 const char* CharacterWorld::name(CharHandle h) const {
     const Instance* in = get(h);
     return in ? in->name : "";
 }
 
+void CharacterWorld::boundsOf(const Instance& in, float mn[3], float mx[3]) const {
+    float r = models_[in.model].data->info->radius * in.xf.scale;
+    const Vec3& p = in.xf.position;
+    mn[0] = p.x - r; mn[1] = p.y - r; mn[2] = p.z - r;
+    mx[0] = p.x + r; mx[1] = p.y + r; mx[2] = p.z + r;
+}
+
 bool CharacterWorld::worldBounds(CharHandle h, float mn[3], float mx[3]) const {
     const Instance* in = get(h);
     if (!in) return false;
-    float r = models_[in->model].data->info->radius * in->xf.scale;
-    const Vec3& p = in->xf.position;
-    mn[0] = p.x - r; mn[1] = p.y - r; mn[2] = p.z - r;
-    mx[0] = p.x + r; mx[1] = p.y + r; mx[2] = p.z + r;
+    boundsOf(*in, mn, mx);
     return true;
 }
 
@@ -315,18 +284,23 @@ uint32_t CharacterWorld::updateVisibility(const CharView& v) {
     for (uint32_t i = 0; i < max_instances_; i++) {
         Instance& in = slots_[i];
         if (!in.live) continue;
-        float mn[3], mx[3];
-        worldBounds(handleOf(i), mn, mx);
-        float r = (mx[0] - mn[0]) * 0.5f;
         in.distance = length(in.xf.position - v.eye);
         const uint32_t* g = in.draw_groups;
-        bool groups = !v.use_draw_groups || !(g[0] | g[1] | g[2] | g[3]) ||
-                      ((g[0] & v.draw_groups[0]) | (g[1] & v.draw_groups[1]) | (g[2] & v.draw_groups[2]) |
-                       (g[3] & v.draw_groups[3]));
-        in.on_screen = in.user_visible && groups && in.distance - r < v.draw_distance && v.frustum.intersectsAabb(mn, mx);
-        float px = 2.0f * r * v.px_per_unit / (in.distance > 0.1f ? in.distance : 0.1f);
-        anim_->setLodInput(in.anim, in.on_screen, px);
-        n += in.on_screen ? 1 : 0;
+        bool seen = in.user_visible && !in.occluded &&
+                    (!v.use_draw_groups || !(g[0] | g[1] | g[2] | g[3]) ||
+                     ((g[0] & v.draw_groups[0]) | (g[1] & v.draw_groups[1]) | (g[2] & v.draw_groups[2]) |
+                      (g[3] & v.draw_groups[3])));
+        float px = 0.0f;
+        if (seen) {
+            float mn[3], mx[3];
+            boundsOf(in, mn, mx);
+            float r = (mx[0] - mn[0]) * 0.5f;
+            seen = in.distance - r < v.draw_distance && v.frustum.intersectsAabb(mn, mx);
+            if (seen) px = 2.0f * r * v.px_per_unit / (in.distance > 0.1f ? in.distance : 0.1f);
+        }
+        in.on_screen = seen;
+        anim_->setLodInput(in.anim, seen, px);
+        n += seen ? 1 : 0;
     }
     return n;
 }
@@ -344,6 +318,7 @@ uint32_t CharacterWorld::buildDrawList(CharDrawItem* out, uint32_t max) const {
         out[n].skin = skin;
         out[n].disp_mask = in.disp_mask;
         out[n].distance = in.distance;
+        out[n].anim = in.anim;
         n++;
     }
     return n;

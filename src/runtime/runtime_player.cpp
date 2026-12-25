@@ -11,13 +11,14 @@ void GameRuntime::refreshPlayerStats(bool equipment_change) {
         logf("weapon coating cleared after right-hand equipment change weapon=%lu slot=%u",
              (unsigned long)state.weapon(),state.activeHand(false));
     player.setResourceMaximums(equippedMaxHealth(state),equippedMaxStamina(state),equipment_change);
-    persistent_.player_.effects().setPoisonResistance(equippedPoisonResistance(state));
+    applyResistances(state,persistent_.player_.effects());
     auto combat=player.combatSettings();
-    applyKnightGuard(state.shield(),&combat,state.stats());
+    applyKnightGuard(state.shield(),&combat,state.stats(),false,state.wearFactor(ItemKind::Weapon,state.shield()));
     applyKnightResources(state,&combat);
     applyKnightArmor(state,&combat,player.health()/player.maxHealth());player.setCombatSettings(combat);
+    applyPlayerBuffSettings();
     const auto inputs=equippedActionInputs(state);
-    bindPlayerEvades(&map_.actors,player,inputs,equippedWeightClass(state));
+    bindPlayerEvades(&map_.actors,player,inputs,playerRollClass());
     bindPlayerReactionWindows(&map_.actors,player,inputs,state.shield());
     if(map_.actors.player_hands)applyPlayerHandMode();
     configurePlayerItems();
@@ -27,6 +28,52 @@ void GameRuntime::refreshPlayerStats(bool equipment_change) {
          state.stats().get(Attribute::Strength),state.stats().get(Attribute::Dexterity));
 }
 
+void GameRuntime::applyPlayerBuffSettings() {
+    const auto& effects=persistent_.player_.effects();
+    const auto* effect=effects.activeEffect();
+    player_buff_serial_=effects.buffSerial();
+    map_.actors.player_attack_rate=effect?effect->attack:1.f;
+    // applyKnightResources writes the recovery the effect adds to.
+    auto combat=player.combatSettings();
+    applyKnightResources(persistent_.progression,&combat);
+    combat.noise=equippedNoise(persistent_.progression);combat.sight=equippedSight(persistent_.progression);
+    applyPlayerBuff(effect,&combat);
+    player.setCombatSettings(combat);
+    map_.actors.player_silence=effects.silence();
+    if((effects.ward()!=nullptr)!=player_warded_ && map_.actors.player_hands)applyPlayerHandMode();
+    if(effect)logf("player effect active source=%lu effect=%lu attack=%.2f cut=%.2f/%.2f/%.2f/%.2f stamina=%.1f sight=%.2f noise=%.2f",
+        (unsigned long)effect->source,(unsigned long)effect->effect,effect->attack,effect->cut[0],effect->cut[1],
+        effect->cut[2],effect->cut[3],effect->stamina,combat.sight,combat.noise);
+}
+
+// What the blows of this frame have worn. The numbers an item gives change only with its state.
+void GameRuntime::applyWear() {
+    auto& state=persistent_.progression;auto& changed=map_.actors.wear_changed;
+    const auto contacts=player.takeWearContacts();
+    const uint32_t guard=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand?state.weapon():state.shield();
+    for(unsigned i=0;i<unsigned(contacts.guard)+contacts.broken;++i)changed|=uint8_t(state.wearWeapon(guard,i>=contacts.guard));
+    for(unsigned i=0;i<contacts.body;++i)changed|=uint8_t(state.wearArmor()<<1);
+    if(!changed)return;
+    refreshPlayerStats();
+    using durability::State;
+    State weapon=State::Intact,armor=State::Intact;
+    for(const uint32_t id:{state.weapon(),state.shield()})weapon=std::max(weapon,state.wearState(ItemKind::Weapon,id));
+    for(unsigned slot=4;slot<8;++slot)armor=std::max(armor,state.wearState(ItemKind::Protector,state.equipped(EquipmentSlot(slot))));
+    logf("equipment wear: changed=%u weapon=%u armour=%u RH=%u LH=%u",unsigned(changed),unsigned(weapon),unsigned(armor),
+         unsigned(state.wear(ItemKind::Weapon,state.weapon()).points),unsigned(state.wear(ItemKind::Weapon,state.shield()).points));
+    // The original's HUD says as much when a state gets worse.
+    if(ui_ready)ui.postMessage(changed&1?(weapon==State::Broken?"Weapon broken":"Weapon at risk"):
+                               armor==State::Broken?"Armor broken":"Armor at risk",3.f,true);
+    changed=0;
+}
+
+void GameRuntime::equipmentImproved() {
+    requestPlayerWeaponPacks(&map_.actors,persistent_.progression);
+    refreshPlayerStats(true);
+    logf("equipment improved: RH=%lu LH=%lu souls=%lu",(unsigned long)persistent_.progression.weapon(),
+         (unsigned long)persistent_.progression.shield(),(unsigned long)persistent_.progression.souls());
+    saveProgression(true);
+}
 bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction& action) {
     using ds::ui::UIActionType;using ds::ui::ItemSpace;
     const unsigned slot=action.slot;const bool activate=action.type==UIActionType::ActivateHandSlot;
@@ -34,25 +81,31 @@ bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction& action) {
     if(slot>=10 || (activate && slot>=4) || !player_equipment_masks || map_.actors.player_model<0 ||
        (player.state()!=CharacterState::Idle && !player.moving()) || player.health()<=0 || !player.grounded() ||
        player.guarding() || map_.actors.critical.active() || map_.actors.attack.parry ||
-       persistent_.player_.hands().running() || estus_use.active() || soul_item_use.active() || bomb_use.active() || effect_item_use.active() || bow_use.active())return false;
+       persistent_.player_.hands().running() || estus_use.active() || soul_item_use.active() || bomb_use.active() || spell_use.active() || effect_item_use.active() || bow_use.active())return false;
     if(!activate && id && action.item.space!=(slot<4?ItemSpace::Weapon:slot<8?ItemSpace::Armor:ItemSpace::Ring))return false;
     const auto& data=playerView(&map_.actors);
     if(slot<4 && !playerEquipmentPresent(&map_.actors,activate?persistent_.progression.equipped(EquipmentSlot(slot)):id,slot>=2))return false;
     if(slot>=4 && slot<8 && id) {
-        const int bit=creation_source::armorBit(id);
+        const int bit=creation_source::armorBit(protectorBase(id));
         bool present=false;for(unsigned i=0;i<data.material_count;++i)present|=bit>=0 && data.materials[i].reserved==bit+1;
+        // Pack armor is not in c0000: its ar_<id>.dsa must be on the card.
+        if(bit<0 && player_body_source::packArmor(id))present=playerArmorPackAvailable(&map_.actors,id);
         if(!present)return false;
     }
     if(activate?!persistent_.progression.activateHand(slot>=2,slot%2):!persistent_.progression.equip(EquipmentSlot(slot),id))return false;
     // A new class streams in (update/commit); its attacks are refused until it is in the view.
     requestPlayerWeaponPacks(&map_.actors,persistent_.progression);
+    if(slot>=4 && slot<8) {
+        uint32_t armor[4];for(unsigned i=0;i<4;++i)armor[i]=persistent_.progression.equipped(EquipmentSlot(i+4));
+        syncPlayerArmorPacks(&map_.actors,&renderer,armor);
+    }
     // A left attack waiting for Y belongs to the item that was in hand: drop it with the queue.
     combat_input.clear();left_chord.reset();
     // Preserve the authoritative stance for compatible straight swords and for
     // inactive/offhand slot changes. Empty hands and non-sword families have no
     // supported RightTwoHand action family and return to the source 1H owner.
     const auto* next_weapon=supportedEquipment(persistent_.progression.weapon());
-    if(slot<4 && !supportedMelee(next_weapon))persistent_.player_.hands().reset();
+    if(slot<4 && !twoHandStance(next_weapon))persistent_.player_.hands().reset();
     refreshPlayerStats(true);
     logf("loadout transaction slot=%u action=%u item=%lu RH=%lu/%lu active=%u LH=%lu/%lu active=%u armor=%lu,%lu,%lu,%lu rings=%lu,%lu weight=%.3f max=%.3f roll=%u HP=%.6f/%.6f SP=%.6f/%.6f poise=%.3f defense=%.3f",
         slot,unsigned(action.type),(unsigned long)id,(unsigned long)persistent_.progression.equipped(EquipmentSlot::RightHand1),(unsigned long)persistent_.progression.equipped(EquipmentSlot::RightHand2),persistent_.progression.activeHand(false),
@@ -63,21 +116,52 @@ bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction& action) {
     return true;
 }
 
-// The budget is the one a residency wake reads per update during play (96 KiB of keys): the a23
-// pack's 2.2 MB of keys stream in about 23 updates plus the core block's, under a second at 30 FPS,
-// inside the owner's 1-2 s for a class change.
+// The keys lie compact in the file (dsconv.compact_keys), so a step reads and copies little: the largest packs'
+// 600-700 KB of keys stream in about 20 updates, under a second at 30 FPS, without a frame that stops the game.
 void GameRuntime::streamWeaponPacks() {
     if(!map_.actors.weapon_packs_active)return;
     requestPlayerWeaponPacks(&map_.actors,persistent_.progression);
     map_.actors.weapon_packs.update(kWeaponPackStepBytes);
 }
 
+// Spell casts: the cast clips of magic_source::kCastClips (TAE64 cue) and the failed casts. They live
+// in the catalyst pack wp_a41, so they are ready only while it is in the player's view: configured at
+// every stats refresh and again whenever a commit changes the view (the pack streams in after equip).
+void GameRuntime::configurePlayerSpells() {
+    if(map_.actors.player_model<0)return;
+    const auto& c=playerView(&map_.actors);
+    spell_use.clear();unsigned cast_ready=0;
+    const auto take=[&](uint32_t id) {
+        CharacterController::ActionClip clip;const int index=id && !spell_use.holds(id)?animationIndex(c,id):-1;
+        if(index>=0 && actionClip(c,id,&clip) &&
+           sourceActionWindows(c,unsigned(index),&clip,equippedActionInputs(persistent_.progression),true) && spell_use.configure(clip))++cast_ready;
+    };
+    for(uint32_t id:magic_source::kFailedClips)take(id);
+    // One pack is in the view, the one of the selected spell's motion.
+    const auto* chosen=magic_source::spell(persistent_.progression.selectedSpell());
+    for(const auto& cast:magic_source::kCastClips)if(chosen && cast.motion==chosen->motion)for(uint32_t id:{cast.wind,cast.clip,cast.release})take(id);
+    logf("spell cast animations ready=%u spell=%lu right=%u left=%u",cast_ready,(unsigned long)(chosen?chosen->id:0),
+         unsigned(chosen && spell_use.ready(chosen->id,1)),unsigned(chosen && spell_use.ready(chosen->id,0)));
+}
+
 void GameRuntime::commitWeaponPacks() {
-    // AnimationState holds clip ids, not view indices: nothing of it re-resolves.
-    commitPlayerWeaponPacks(&map_.actors,&player);
+    // AnimationState holds clip ids, not view indices: nothing of it re-resolves. A cast in progress
+    // keeps its clip: the catalyst pack leaves the view only after the catalyst is unequipped, which
+    // changePlayerEquipment refuses while spell_use is active, and the spell's pack is not requested then.
+    if(!spell_use.active())requestPlayerCastPack(&map_.actors,persistent_.progression);
+    requestPlayerRollPack(&map_.actors,persistent_.progression);
+    if(commitPlayerWeaponPacks(&map_.actors,&player))spell_clips_changed_=rolls_changed_=true;
+    if(rolls_changed_ && player.state()!=CharacterState::Rolling) {
+        rolls_changed_=false;
+        const unsigned rolls=playerRollClass();
+        if(rolls==kNimbleRollClass)bindPlayerEvades(&map_.actors,player,equippedActionInputs(persistent_.progression),rolls);
+    }
+    if(spell_clips_changed_ && !spell_use.active()){configurePlayerSpells();spell_clips_changed_=false;}
     // The meshes of the equipped pack items whose packs entered the view (drawn from this frame on);
     // copies no longer drawn (pack left the view, item unequipped) are freed after beginFrame.
-    syncPlayerWeaponPackGpu(&map_.actors,&renderer,persistent_.progression.weapon(),persistent_.progression.shield());
+    syncPlayerWeaponPackGpu(&map_.actors,&renderer,persistent_.progression.weapon(),persistent_.progression.shield(),true);
+    syncPlayerWeaponRigs(&map_.actors,&renderer,persistent_.progression.weapon(),persistent_.progression.shield());
+    syncPlayerDisguise(&map_.actors,&renderer,map_.map_dir,persistent_.player_.effects().disguised());
 }
 
 bool GameRuntime::configurePlayerHands() {
@@ -95,33 +179,57 @@ bool GameRuntime::configurePlayerHands() {
         if(animationIndex(c,id)<0){logf("player locomotion required animation missing clip=%lu",(unsigned long)id);return false;}
     auto& hands=persistent_.player_.hands();
     if(!hands.ready() && !hands.configure(duration[0],duration[1],duration[2],duration[3]))return false;
-    uint32_t missing=0;
-    if(!bindSourceLocomotion(c,player,equippedWeightClass(persistent_.progression),hands.mode()==HumanoidWeaponMode::RightTwoHand,&missing)) {
-        logf("player locomotion source binding failed clip=%lu",(unsigned long)missing);return false;
-    }
+    if(!bindPlayerLocomotion())return false;
     map_.actors.player_hands=&hands;applyPlayerHandMode();
     logf("player hands ready mode=%u transitions=91/30/40/86 base=0/10",unsigned(hands.mode()));return true;
+}
+
+bool GameRuntime::bindPlayerLocomotion() {
+    const auto& state=persistent_.progression;
+    const bool two=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
+    player_movement_=persistent_.player_.effects().movement();
+    bool dry=player_movement_!=PlayerEffects::Movement::DeepWater;
+    for(uint32_t ring:ailment_source::kDryRings)dry|=wearsRing(state,ring);
+    const bool iron=player_movement_==PlayerEffects::Movement::Iron;
+    const unsigned weight=iron?kOverloadedClass:equippedWeightClass(state)+(player_movement_==PlayerEffects::Movement::Walk?locomotion_source::kWalkOnly:
+                                                      dry?0:locomotion_source::kDeepWater);
+    if(iron!=iron_feet_){iron_feet_=iron;bindPlayerEvades(&map_.actors,player,equippedActionInputs(state),playerRollClass());}
+    uint32_t missing=0;
+    const bool bound=bindSourceLocomotion(playerView(&map_.actors),player,weight,two,&missing);
+    logf("player locomotion source class=%u hand=%u bound=%u missing=%lu sprint_interval=%.3f",weight,unsigned(two),unsigned(bound),(unsigned long)missing,locomotion_source::kSprintInterval);
+    return bound;
+}
+
+const ailment_source::Floor* GameRuntime::playerFloor() {
+    if(!map_.floor_effects || !player.grounded())return nullptr;
+    const Vec3 feet=player.position();CollisionHit hit;
+    // The floor of the map itself: on an object or a lift above it the feet are not in the swamp.
+    // What the player walks on: the planes that carry only sounds or zones lie over most of Blighttown's swamp.
+    CollisionFilter solid;solid.accept=PlayerCollisionLayers::accept;solid.user=&map_.player_collision_layers;
+    if(!map_.col_query.raycast(feet+Vec3(0,.5f,0),Vec3(0,-1,0),.8f,solid,&hit))return nullptr;
+    return ailment_source::floor(hit.surface.material);
 }
 
 void GameRuntime::applyPlayerHandMode() {
     const bool two=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
     const auto& state=persistent_.progression;auto settings=player.combatSettings();
-    applyKnightGuard(two?state.weapon():state.shield(),&settings,state.stats(),two);player.setCombatSettings(settings);
+    applyKnightGuard(two?state.weapon():state.shield(),&settings,state.stats(),two,
+                     state.wearFactor(ItemKind::Weapon,two?state.weapon():state.shield()));
+    const auto* ward=two?nullptr:persistent_.player_.effects().ward();
+    applyWard(ward,&settings);player_warded_=ward!=nullptr;
+    player.setCombatSettings(settings);
     auto clips=player_animation.clips();
     clips.idle=two?100000:0;clips.walk=two?100200:200;clips.run=two?100500:500;
     clips.walk_back=two?100201:201;clips.walk_left=two?100202:202;clips.walk_right=two?100203:203;
     const auto* equipment=supportedEquipment(two?state.weapon():state.shield());
     const unsigned motion=equipment?equipment->guard_motion:0;
-    clips.guard_start=equipment && equipment->can_guard ? 100+motion*2:0;
-    clips.guard=equipment && equipment->can_guard ? 1+motion*2:0;
+    const bool guards=two?twoHandGuard(equipment):equipment && equipment->can_guard;
+    clips.guard_start=guards ? 100+motion*2:0;
+    clips.guard=guards ? 1+motion*2:0;
     if(map_.actors.player_model>=0){const auto& c=playerView(&map_.actors);
         const int i=animationIndex(c,clips.guard_start);if(i>=0)clips.guard_start_seconds=c.anims[i].duration;
         bindPlayerReactionWindows(&map_.actors,player,equippedActionInputs(state),two?state.weapon():state.shield());}
-    if(map_.actors.player_model>=0) {
-        uint32_t missing=0;
-        const bool bound=bindSourceLocomotion(playerView(&map_.actors),player,equippedWeightClass(state),two,&missing);
-        logf("player locomotion source class=%u hand=%u bound=%u missing=%lu sprint_interval=%.3f",equippedWeightClass(state),unsigned(two),unsigned(bound),(unsigned long)missing,locomotion_source::kSprintInterval);
-    }
+    if(map_.actors.player_model>=0)bindPlayerLocomotion();
     player_animation.setClips(clips);
     logf("player hand mode=%u effective_STR=%u weapon=%lu shield_owned=%lu guard_motion=%u equip_weight_unchanged=1",
         unsigned(two),unsigned(two?state.stats().get(Attribute::Strength)*moveset_source::kTwoHandStrength:state.stats().get(Attribute::Strength)),
@@ -130,7 +238,7 @@ void GameRuntime::applyPlayerHandMode() {
 
 bool GameRuntime::startPlayerHandSwitch() {
     auto& hands=persistent_.player_.hands();const auto* w=supportedEquipment(persistent_.progression.weapon());
-    if(!hands.ready() || hands.running() || !supportedMelee(w) || !player.grounded())return false;
+    if(!hands.ready() || hands.running() || !twoHandStance(w) || !player.grounded())return false;
     const uint32_t id=hands.mode()==HumanoidWeaponMode::OneHand?91u:40u;
     const auto& c=playerView(&map_.actors);const int i=animationIndex(c,id);
     CharacterController::ActionClip clip;
@@ -211,6 +319,10 @@ void GameRuntime::configurePlayerItems() {
     const bool soul_ready = actionClip(c,player_source::kSoulClip,&soul_clip) &&
         std::fabs(consume_time-player_source::kSoulConsumeTime)<1e-5f &&
         soul_item_use.configure(soul_clip,consume_time);
+    CharacterController::ActionClip keeper_clip;
+    const bool keeper_ready=actionClip(c,player_source::kKeeperSoulClip,&keeper_clip) &&
+        soul_item_use.configure(keeper_clip,player_source::kKeeperSoulConsumeTime);
+    if(!keeper_ready)logf("Fire Keeper Soul animation %lu missing: its goods stay unusable",(unsigned long)player_source::kKeeperSoulClip);
     logf("soul item source animation ready=%u; goods=%lu clip=%lu TAE65=%.6f reward=%lu",
          unsigned(soul_ready),(unsigned long)player_source::kSoulGoods,(unsigned long)player_source::kSoulClip,
          consume_time,(unsigned long)player_source::kSoulReward);
@@ -235,38 +347,57 @@ void GameRuntime::configurePlayerItems() {
         else logf("Thrown goods source action ready=%u clip=%lu TAE65=%.6f dummy%lu=%u",unsigned(bomb_ready),
                   (unsigned long)source.clip,cue,(unsigned long)source.dummy,unsigned(dummy));
     }
-    CharacterController::ActionClip bow_clips[5];
-    const uint32_t bow_ids[]={bow_source::kDraw,bow_source::kHold,bow_source::kFire,bow_source::kWeakFire,bow_source::kEmpty};
-    bool bow_ready=true;
-    for(unsigned i=0;i<5;++i)bow_ready=actionClip(c,bow_ids[i],&bow_clips[i]) && bow_ready;
-    for(unsigned i:{2u,3u}) {
-        const int index=animationIndex(c,bow_ids[i]);
-        bow_ready=index>=0 && sourceActionWindows(c,unsigned(index),&bow_clips[i],equippedActionInputs(persistent_.progression)) && bow_ready;
-    }
-    for(uint32_t id:{bow_source::kFire,bow_source::kWeakFire}) {
-        const int ai=animationIndex(c,id);unsigned found=0;
-        const dsf::TaeEvent* fire_events=ai>=0?characterClipEvents(c,uint32_t(ai)):nullptr;
-        if(fire_events)for(uint32_t i=0;i<c.anims[ai].event_count;++i) {
-            const auto& e=fire_events[i];
-            int32_t words[4];memcpy(words,e.params,sizeof(words));
-            if(e.type==2 && e.start==0 && words[0]==2 && words[1]==30 && words[2]==300 && words[3]==0)++found;
-        }
-        bow_ready=bow_ready && found==1;
-    }
-    const auto* bow=supportedEquipment(bow_source::kWeapon);
-    const bool under_stats=!bow || unsigned(persistent_.progression.stats().get(Attribute::Strength))*3/2<bow->required_strength || persistent_.progression.stats().get(Attribute::Dexterity)<bow->required_dexterity;
-    bow_ready=bow_ready && bow_use.configure(bow_clips,under_stats);
-    bool muzzle_ready=false;
-    for(uint32_t i=0;i<c.dummy_count;++i)muzzle_ready|=c.dummies[i].ref_id==bow_source::kMuzzle;
-    if(!muzzle_ready)bow_use=BowUse{};
-    logf("player bow source phases ready=%u under_stats=%u muzzle_dummy2=%u; ammo behavior 101000300 -> Bullet500, native current stat curve",
-         unsigned(bow_ready && muzzle_ready),unsigned(under_stats),unsigned(muzzle_ready));
+    configurePlayerSpells();
+}
 
+// The launcher of that hand with its clips, just before it is drawn: they live in its class pack, which streams in
+// after the weapon is equipped. Returns null, or why it cannot fire.
+const char* GameRuntime::prepareLauncher(bool left) {
+    const auto& p=persistent_.progression;
+    const uint32_t item=left?p.shield():p.weapon();
+    const auto* launcher=rangedWeapon(item);const auto* equipment=supportedEquipment(item);
+    if(!launcher || !equipment || map_.actors.player_model<0)return "launcher";
+    const bool both=!left && (launcher->bow || persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
+    const auto hand=left?BowUse::Hand::Left:both?BowUse::Hand::Both:BowUse::Hand::Right;
+    const auto& stance=launcher->stance[unsigned(hand)];
+    if(!stance.fire)return "stance";
+    if(const char* refusal=playerWeaponRefusal(&map_.actors,item))return refusal;
+    const auto& c=playerView(&map_.actors);
+    const bool under_stats=!meetsRequirements(*equipment,p.stats(),both);
+    uint32_t ids[BowUse::kClips];BowUse::clipIds(stance,under_stats,ids);
+    CharacterController::ActionClip clips[BowUse::kClips];
+    for(unsigned i=0;i<BowUse::kClips;++i) {
+        if(!ids[i])continue;
+        const int index=animationIndex(c,ids[i]);
+        if(index<0 || !actionClip(c,ids[i],&clips[i]))return "weapon-pack-clips";
+        // Shooting and reloading end where their TAE0 windows let the next action in; a crossbow's shot has none.
+        if((i==2 || i==3) && !sourceActionWindows(c,unsigned(index),&clips[i],equippedActionInputs(p),true))return "source-windows";
+    }
+    return bow_use.configure(*launcher,hand,under_stats,clips)?nullptr:"configure";
+}
+
+void GameRuntime::drawLauncher(bool left,float yaw) {
+    auto& p=persistent_.progression;
+    const char* refusal=prepareLauncher(left);
+    if(refusal) {
+        logf("player launcher refused reason=%s item=%lu left=%u",refusal,(unsigned long)(left?p.shield():p.weapon()),unsigned(left));
+        if(ui_ready)ui.postMessage(weaponPackRefusal(refusal)?weaponPackRefusalMessage(refusal):"Weapon animation assets missing",1.5f,true);
+        return;
+    }
+    const auto kind=bow_use.launcher()->ammo;
+    if(!bow_use.begin(player,p,yaw)) {
+        if(ui_ready)ui.postMessage("Cannot shoot now",1.5f,true);
+        return;
+    }
+    const uint32_t left_over=p.quantity(ItemKind::Weapon,p.ammo(kind));
+    logf("player bow draw phase=%u ammo=%lu id=%lu hand=%u under_stats=%u",unsigned(bow_use.phase()),(unsigned long)left_over,
+         (unsigned long)p.ammo(kind),unsigned(bow_use.hand()),unsigned(bow_use.underStats()));
+    if(ui_ready && !left_over)ui.postMessage(kind==bow_source::AmmoKind::Bolt?"No bolts of the chosen kind":"No arrows of the chosen kind",1.5f,true);
 }
 
 visuals::CoatingFrame GameRuntime::playerCoatingFrame() {
     const auto& effect=persistent_.player_.effects().coating();const auto& a=map_.actors;
-    if(!effect.goods || player.health()<=0 || a.player_model<0 || !a.scratch_model)return {};
+    if(!effect.goods || coating_source::item(effect.goods)->hidden || player.health()<=0 || a.player_model<0 || !a.scratch_model)return {};
     const auto& cd=playerView(&a);const int blade=playerWeaponBlade(cd,effect.weapon);
     Mat34 bone;const PoseSource pose{nullptr,{},a.scratch_model};
     if(blade<0 || !pose.bone(cd.hit_volumes[blade].bone,&bone))return {};
@@ -274,15 +405,72 @@ visuals::CoatingFrame GameRuntime::playerCoatingFrame() {
     return visuals::coatingPresentation(effect,mul34(transformMatrix(t),bone));
 }
 
+unsigned GameRuntime::playerRollClass()const {
+    return persistent_.player_.effects().movement()==PlayerEffects::Movement::Iron?kOverloadedClass:equippedRollClass(persistent_.progression);
+}
+
+bool GameRuntime::beginSpellCast(uint8_t hand,bool confirmed) {
+    if (estus_use.active() || soul_item_use.active() || bomb_use.active() || spell_use.active() || effect_item_use.active() || bow_use.active() ||
+        player.health()<=0 || ui.menuOpen() || ui.dialogueActive()) return false;
+    auto& p=persistent_.progression;
+    const uint32_t id=p.selectedSpell();const auto* spell=magic_source::spell(id);
+    if(!spell){if(ui_ready)ui.postMessage("No spell attuned",1.5f,true);return false;}
+    if(!catalystCasts(hand?p.weapon():p.shield(),spell->school)) {
+        if(ui_ready)ui.postMessage("This catalyst cannot cast that spell",1.5f,true);return false;
+    }
+    const auto& effects=persistent_.player_.effects();
+    // Vow of Silence binds its caster too: the cast fails (native 0x404310).
+    const bool failed=p.selectedSpellUses()==0 || (effects.silence()>0 && spell->school!=magic_source::kMiracle);
+    if(spell->kind==magic_source::kReturn && !failed) {
+        const uint32_t destination=homewardDestination(p);
+        if(!maps_ || !destination || persistent_.crow_return_arrival_ || persistent_.homeward_arrival_) {
+            if(ui_ready)ui.postMessage("Cannot return now",2.0f,true);
+            return false;
+        }
+        if(!confirmed && spell_use.ready(id,hand)) {
+            if(!confirmConsumable(homeward_source::kGoods,"Return to the last bonfire?"))return false;
+            homeward_spell_=int8_t(hand);return true;
+        }
+    }
+    if(!failed && ((spell->kind==magic_source::kSelf && !effects.canApply(id)) ||
+                   (spell->kind==magic_source::kWeaponBuff && !effects.canCoat(id,p.weapon(),p.activeHand(false))))) {
+        if(ui_ready)ui.postMessage(spell->kind==magic_source::kSelf || effects.coating().goods?"An effect is already active":
+                                   "This weapon cannot be enchanted",1.5f,true);
+        return false;
+    }
+    if(!spell_use.begin(player,id,hand,failed,castSkill(p.stats()))) {
+        if(ui_ready && !spell_use.ready(id,hand)) {
+            const uint8_t pack=map_.actors.cast_pack;
+            ui.postMessage(pack && !map_.actors.weapon_packs.ready(pack)?"Spell not ready":"Spell animation assets missing",1.5f,true);
+        }
+        return false;
+    }
+    logf("spell cast begin id=%lu hand=%u failed=%u uses=%u",(unsigned long)id,unsigned(hand),unsigned(failed),unsigned(p.selectedSpellUses()));
+    return true;
+}
+
+bool GameRuntime::confirmConsumable(uint32_t goods,const char* text) {
+    if(!ui_ready || ui.dialogueActive() || homeward_confirmation_)return false;
+    ds::ui::DialogueSnapshot dialog;dialog.active=true;dialog.choice_count=2;dialog.selected_choice=1;
+    const auto* info=ui.model().catalog?ui.model().catalog->find(ds::ui::goods(goods)):nullptr;
+    std::snprintf(dialog.speaker,sizeof(dialog.speaker),"%s",info && info->name?info->name:"");
+    std::snprintf(dialog.text,sizeof(dialog.text),"%s",text);
+    std::snprintf(dialog.choices[0],sizeof(dialog.choices[0]),"Yes");
+    std::snprintf(dialog.choices[1],sizeof(dialog.choices[1]),"No");
+    homeward_confirmation_=true;homeward_spell_=-1;homeward_confirmation_goods_=goods;ui.closeMenu();ui.setDialogue(dialog);return true;
+}
+
 bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
-    if (estus_use.active() || soul_item_use.active() || bomb_use.active() || effect_item_use.active() || bow_use.active()) return false;
-    const auto* resin=coating_source::item(goods);
+    if (estus_use.active() || soul_item_use.active() || bomb_use.active() || spell_use.active() || effect_item_use.active() || bow_use.active()) return false;
+    const auto* resin=coating_source::resin(goods);
+    const auto* effect=effect_source::goods(goods);
     // Darksign shares Homeward Bone's use clip, commit and destination (darksign_source.h).
     const bool darksign=goods==darksign_source::kGoods;
     const bool homeward=goods==homeward_source::kGoods || darksign;
-    if(goods==status_source::kMossGoods || resin || homeward) {
+    const bool powder=goods==durability::kPowder;
+    if(goods==status_source::kMossGoods || resin || homeward || effect || powder) {
         if(map_.actors.player_model<0)return false;
-        const uint32_t weapon=homeward?homewardDestination(persistent_.progression):resin?persistent_.progression.weapon():0;
+        const uint32_t weapon=homeward?homewardDestination(persistent_.progression):resin || powder?persistent_.progression.weapon():0;
         const unsigned slot=resin?persistent_.progression.activeHand(false):0;
         if(homeward && (!weapon || !persistent_.progression.has(goods) || !maps_ ||
             persistent_.crow_return_arrival_ || persistent_.homeward_arrival_ ||
@@ -291,8 +479,9 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
             !maps_->returnAvailable(world_maps::name(world_maps::checkpointMap(weapon)),weapon)))return false;
         if(resin && (!persistent_.player_.effects().canCoat(goods,weapon,slot) ||
                      persistent_.player_.hands().running()))return false;
-        const uint32_t clip_id=homeward?homeward_source::kClip:resin?coating_source::kClip:status_source::kMossClip;
-        const float commit_time=homeward?homeward_source::kCommit:resin?coating_source::kCommit:status_source::kMossCommit;
+        if(effect && !persistent_.player_.effects().canApply(goods))return false;
+        const uint32_t clip_id=powder?durability::kPowderClip:homeward?homeward_source::kClip:resin?coating_source::kClip:effect?effect->clip:status_source::kMossClip;
+        const float commit_time=powder?durability::kPowderCommit:homeward?homeward_source::kCommit:resin?coating_source::kCommit:effect?effect->commit:status_source::kMossCommit;
         const auto& data=playerView(&map_.actors);
         const int anim=animationIndex(data,clip_id);
         CharacterController::ActionClip clip;unsigned commits=0;float at=-1;
@@ -304,21 +493,20 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
             if(event.type==65 && event.param_size>=4){std::memcpy(&dummy,event.params,4);if(dummy==1){++commits;at=event.start;}}
         }
         if(commits!=1 || std::fabs(at-commit_time)>1e-5f)return false;
-        if(homeward && !confirmed) {
-            if(!ui_ready || ui.dialogueActive() || homeward_confirmation_)return false;
-            ds::ui::DialogueSnapshot dialog;dialog.active=true;dialog.choice_count=2;dialog.selected_choice=1;
-            std::snprintf(dialog.speaker,sizeof(dialog.speaker),darksign?"Darksign":"Homeward Bone");
-            std::snprintf(dialog.text,sizeof(dialog.text),darksign?"Return to the last bonfire? All souls and Humanity will be lost.":
-                          "Use this bone to return?");
-            std::snprintf(dialog.choices[0],sizeof(dialog.choices[0]),"Yes");
-            std::snprintf(dialog.choices[1],sizeof(dialog.choices[1]),"No");
-            homeward_confirmation_=true;homeward_confirmation_goods_=goods;ui.closeMenu();ui.setDialogue(dialog);return true;
-        }
+        if(homeward && !confirmed)return confirmConsumable(goods,darksign?"Return to the last bonfire? All souls and Humanity will be lost.":
+                                                          "Use this bone to return?");
         const bool started=effect_item_use.begin(player,persistent_.progression,goods,clip,at,weapon,slot);
         if(started)logf("effect item started goods=%lu quantity=%lu clip=%lu TAE65=%.9f target=%lu slot=%u",
             (unsigned long)goods,(unsigned long)persistent_.progression.quantity(goods),(unsigned long)clip.clip_id,at,
             (unsigned long)weapon,slot);
         return started;
+    }
+    const auto* resource=player_source::resourceItem(goods);
+    if(resource && resource->confirm && !confirmed) {
+        if(!persistent_.progression.canConsumeResourceItem(goods) || !player.grounded() || player.guarding() ||
+           (player.state()!=CharacterState::Idle && !player.moving() && !player.canTransition(CharacterController::ActionClip::Item)))return false;
+        return confirmConsumable(goods,resource->souls?"This soul can also be kept for its power. Use it for its souls?":
+                                 "This soul can also strengthen the Estus Flask. Use it for its Humanity?");
     }
     const bool started = goods == 201 ? estus_use.begin(player,persistent_.progression) :
         bomb_source::item(goods) ? bomb_use.begin(player,persistent_.progression,goods) :
@@ -334,20 +522,22 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
 
 bool GameRuntime::commitHomeward(uint32_t destination,uint32_t goods) {
     const bool darksign=goods==darksign_source::kGoods;
-    if(!darksign && goods!=homeward_source::kGoods)return false;
+    const auto* spell=magic_source::spell(goods);
+    const bool miracle=spell && spell->kind==magic_source::kReturn;
+    if(!darksign && !miracle && goods!=homeward_source::kGoods)return false;
     if(!maps_ || persistent_.crow_return_arrival_ || persistent_.homeward_arrival_ ||
        !destination || destination!=homewardDestination(persistent_.progression) || player.health()<=0 ||
-       player.state()!=CharacterState::Acting || player.actionClipId()!=homeward_source::kClip)return false;
+       (!miracle && (player.state()!=CharacterState::Acting || player.actionClipId()!=homeward_source::kClip)))return false;
     // Prepare the bounded inventory value first. A failed request publishes no
     // debit. After publication the loader owns rollback, with no automatic refund.
     auto next=persistent_.progression;
     // Homeward Bone is consumed; the Darksign is kept (isConsume 0) and clears souls and Humanity.
     if(darksign){if(!next.has(goods))return false;next.clearSoulsAndHumanity();}
-    if((!darksign && !next.consume(homeward_source::kGoods)) ||
+    if((miracle?next.selectedSpell()!=goods || !next.selectedSpellUses() || !next.consumeSpellUse():!darksign && !next.consume(homeward_source::kGoods)) ||
        !maps_->requestReturn(world_maps::name(world_maps::checkpointMap(destination)),destination,
                              player.position(),player.yaw()))return false;
     persistent_.progression=next;
-    player.cancelAction(homeward_source::kClip);effect_item_use.cancel();combat_input.clear();
+    player.cancelAction(miracle?player.actionClipId():homeward_source::kClip);effect_item_use.cancel();spell_use.cancel();combat_input.clear();
     saveProgression(true); // seal the debit before suppressing provisional map saves
     persistent_.map_transfer_before_=persistent_.progression;
     persistent_.homeward_arrival_=destination;
@@ -355,6 +545,23 @@ bool GameRuntime::commitHomeward(uint32_t destination,uint32_t goods) {
     logf("Homeward committed goods=%lu destination=%lu remaining=%lu souls=%lu humanity=%lu; transfer queued",
         (unsigned long)goods,(unsigned long)destination,(unsigned long)next.quantity(goods),
         (unsigned long)next.souls(),(unsigned long)next.humanity());
+    return true;
+}
+
+bool GameRuntime::commitWarp(uint32_t bonfire) {
+    const uint32_t destination=BonfireController::spawnFor(bonfire);
+    if(!maps_ || persistent_.crow_return_arrival_ || persistent_.homeward_arrival_ || !destination || player.health()<=0 ||
+       !maps_->requestReturn(world_maps::name(world_maps::checkpointMap(destination)),destination,player.position(),player.yaw())) {
+        logf("warp to bonfire %lu refused",(unsigned long)bonfire);return false;
+    }
+    player.cancelAction(warp_source::kClip); // whoever still plays a clip cannot be placed on the other map
+    combat_input.clear();
+    saveProgression(true);
+    persistent_.map_transfer_before_=persistent_.progression;
+    persistent_.homeward_arrival_=destination;persistent_.warp_arrival_=true;
+    releaseLock(LockLoss::Reset);
+    logf("warp to bonfire %lu, place %lu; respawn point stays %lu",(unsigned long)bonfire,(unsigned long)destination,
+         (unsigned long)active_respawn_entity);
     return true;
 }
 

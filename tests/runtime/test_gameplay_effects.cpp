@@ -61,7 +61,7 @@ public:
         { RuntimeFrame frame;r.map_module_.get().prepareVisuals(r,frame);
           assert(!frame.fog_gates.instances[0].enabled&&!frame.fog_gates.instances[1].enabled);
           r.map_module_.bind(world_maps::Burg);r.map_module_.get().prepareVisuals(r,frame);
-          assert(frame.fog_gates.count==2&&frame.fog_gates.instances[0].entity==1011891&&frame.fog_gates.instances[1].entity==1011893);
+          assert(frame.fog_gates.count==4&&frame.fog_gates.instances[0].entity==1011891&&frame.fog_gates.instances[1].entity==1011893);
           assert(frame.fog_gates.instances[0].enabled&&frame.fog_gates.instances[1].enabled);
           p.setFlag(11010901);r.map_module_.get().prepareVisuals(r,frame);
           assert(!frame.fog_gates.instances[0].enabled&&!frame.fog_gates.instances[1].enabled);

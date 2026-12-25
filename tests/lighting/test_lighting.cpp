@@ -765,6 +765,54 @@ static void testSystemPointLights() {
     }
 }
 
+// Cast Light: the lamp of the floor's point light row, at the caster's side.
+static void withLamp(fixture::Lighting& x) {
+    x.zones[0].src_point = 4;
+    x.zones[1].src_point = 9;
+    x.lamps = {fixture::point(0, 0, 0, 0.8f, 1.0f, 5.0f)};
+    x.lamps[0].src_row = 4 + dsl::kLampRow;
+    x.points.clear();
+}
+static void testSystemLamp() {
+    Fixture fx(withLamp);
+    fx.sys.update(0, 0.1f);
+    const float dark = fx.light(Vec3(0, 1, 0)).sh[0][3];
+    const Vec3 at(0, 1, 0);
+    fx.sys.setLamp(&at);
+    CHECK(fx.sys.lampLit());
+    CHECK(near(fx.light(Vec3(0, 1, 0)).sh[0][3], dark + 0.25f * 0.8f));  // the constant of a clamped cosine; fade 1 up to a metre
+    const float side = fx.light(Vec3(3, 1, 0)).sh[0][3];
+    CHECK(side > dark && side < dark + 0.25f * 0.8f);
+    CHECK(near(fx.light(Vec3(6, 1, 0)).sh[0][3], dark));
+    fx.sys.setLamp(nullptr);
+    CHECK(!fx.sys.lampLit() && near(fx.light(Vec3(0, 1, 0)).sh[0][3], dark));
+    // A floor whose lamp the file does not hold, and a file without lamps.
+    fx.sys.update(1, 0.1f);
+    fx.sys.setLamp(&at);
+    CHECK(!fx.sys.lampLit());
+    Fixture none;
+    none.sys.update(0, 0.1f);
+    none.sys.setLamp(&at);
+    CHECK(!none.sys.lampLit());
+    CHECK(parseEdited([](fixture::Lighting& x) { withLamp(x); x.lamps[0].fade_end = -1; }) == LoadError::BadReference);
+}
+
+// A second set of lights: what the lightmaps are multiplied by, one value per drawn part.
+static void withTints(fixture::Lighting& x) {
+    x.world = {x.zones[0], x.zones[0]};
+    std::snprintf(x.world[1].part_name, sizeof(x.world[1].part_name), "m0001B0_0000");
+    x.tints = {0xFF808080u, 0xFF907030u};
+}
+static void testSystemTints() {
+    Fixture fx(withTints);
+    CHECK(fx.sys.worldTint(fx.sys.worldZone("m0001B0_0000")) == 0xFF907030u && fx.sys.worldTint(nullptr) == 0);
+    fx.sys.setEnabled(false);
+    CHECK(fx.sys.worldTint(fx.data.world_zones + 1) == 0);
+    Fixture first([](fixture::Lighting& x) { withTints(x); x.tints.clear(); });
+    CHECK(first.sys.worldZone("m0001B0_0000") && first.sys.worldTint(first.data.world_zones + 1) == 0);
+    CHECK(parseEdited([](fixture::Lighting& x) { withTints(x); x.tints.pop_back(); }) == LoadError::BadSectionTable);
+}
+
 static void testSystemSwitches() {
     {
         Fixture fx;
@@ -1000,7 +1048,7 @@ static void testRealMap(const char* dsl_path, const char* dsc_path) {
         sys.init(&d, collPartName, &coll, coll.part_count, cfg);
         sys.update(part, 0.0f);
         const dsl::LightZone* z = sys.zone(sys.currentZone());
-        CHECK(pv.expect_lighting ? (z && z->char_light != dsl::kNoRecord) : (!z || z->char_light == dsl::kNoRecord));
+        CHECK(z && z->char_light != dsl::kNoRecord);  // since 1af9f55 the floor under a water/exit overlay gives the light
         printf("  view %-9s part %-8s light %d fog %d world fog %s;", pv.id, part >= 0 ? coll.parts[part].name : "-",
                z ? z->src_light : -1, z ? z->src_fog : -1, sys.worldFog() ? "source" : "renderer");
         for (int c = 0; c < pv.char_count; c++) {
@@ -1017,7 +1065,8 @@ static void testRealMap(const char* dsl_path, const char* dsc_path) {
             const Vec3 centre(hint.x, (grounded ? floor : hint.y) + (boss ? 2.5f : 0.9f), hint.z);
             const float dist = length(centre - eye);
             RayHit block;
-            const bool seen = dist > 0.5f && !world.raycast(eye, (centre - eye) * (1.0f / dist), dist, &block);
+            const bool seen = dist > 0.5f && !world.raycast(eye, (centre - eye) * (1.0f / dist), dist, &block,
+                [](const dsf::CollPart& q) { return (q.flags & dsf::kCollPartBreakable) != 0; });  // pillars are props since 2cd841f
             CHECK(seen);
             if (!seen) fprintf(stderr, "  view %s: %s hidden from the camera by %s at %.2f m\n", pv.id, vc.model,
                                block.part < coll.part_count ? coll.parts[block.part].name : "-", block.t);
@@ -1054,6 +1103,8 @@ int main(int argc, char** argv) {
     testSystemZones();
     testSystemInterruptedBlend();
     testSystemPointLights();
+    testSystemLamp();
+    testSystemTints();
     testSystemSwitches();
     testSystemLifecycle();
     testSystemDeterminism();

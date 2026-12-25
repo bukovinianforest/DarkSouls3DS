@@ -140,3 +140,59 @@ def test_batches_of_a_chunk_share_vertex_groups():
     i0 = np.frombuffer(ch.batches[0].index_bytes, "<u2")
     i1 = np.frombuffer(ch.batches[1].index_bytes, "<u2")
     assert i0.max() < i1.min()
+
+
+def _chunk_bytes(ch, lod):
+    batches = ch.batches if lod == 0 else ch.lod1_batches
+    groups = {id(b.group) if b.group is not None else id(b): len(_vbytes(b)) for b in batches}
+    return sum(groups.values()) + sum(len(b.index_bytes) for b in batches)
+
+
+def test_chunk_cap_splits_without_changing_triangles():
+    m = _grid_mesh(60)
+    m.triangles_lod1 = m.triangles[::2]
+    whole = G.build_cells([m], 1e6)[0].chunks
+    assert len(whole) == 1
+    cap = max(_chunk_bytes(whole[0], 0), _chunk_bytes(whole[0], 1)) // 3
+    chunks = G.build_cells([m], 1e6, max_chunk_bytes=cap)[0].chunks
+    assert len(chunks) > 3 and all(_chunk_bytes(ch, lod) <= cap for ch in chunks for lod in (0, 1))
+    assert sum(ch.triangles for ch in chunks) == len(m.triangles)
+    assert sum(ch.lod1_triangles for ch in chunks) == len(m.triangles_lod1)
+    assert {(ch.part, tuple(ch.draw_groups), ch.category) for ch in chunks} == \
+        {(whole[0].part, tuple(whole[0].draw_groups), whole[0].category)}
+
+    def soup(chunks_):  # grid coordinates are whole metres: rounding undoes the quantisation
+        out = []
+        for ch in chunks_:
+            for b in ch.batches:
+                pos, idx, _ = _decode(b, ch)
+                out += [tuple(sorted(tuple(np.round(p).astype(int)) for p in pos[t])) for t in idx]
+        return sorted(out)
+    assert soup(chunks) == soup(whole)
+
+
+def test_chunk_cap_leaves_smaller_chunks_alone():
+    m = _grid_mesh(40)
+    a, b = G.build_cells([m], 16.0), G.build_cells([m], 16.0, max_chunk_bytes=1 << 20)
+    assert [[x.index_bytes for ch in c.chunks for x in ch.batches] for c in a] == \
+        [[x.index_bytes for ch in c.chunks for x in ch.batches] for c in b]
+
+
+def test_few_triangles_of_a_material_join_the_neighbouring_draw():
+    floor = _grid_mesh(9, material=0)                                       # cell (0, 0)
+    beyond = _grid_mesh(9, material=0, offset=(17, 0, 0))                   # cell (1, 0): a draw of its own
+    wall = _grid_mesh(9, material=1, offset=(2, 1, 2))                      # cell (0, 0)
+    scrap = _grid_mesh(2, material=1, offset=(17, 1, 2))                    # 2 triangles of the wall in cell (1, 0)
+    glass = _grid_mesh(9, material=2, offset=(2, 2, 2))
+    shard = _grid_mesh(2, material=2, offset=(17, 2, 2))                    # blended: stays where it is sorted
+    far = _grid_mesh(2, material=1, offset=(60, 1, 2))                      # no neighbour draws it
+    meshes = [floor, beyond, wall, scrap, glass, shard, far]
+
+    def draws(cells):
+        return {(c.gx, b.material): b.index_count if hasattr(b, "index_count") else len(b.index_bytes) // 2
+                for c in cells for ch in c.chunks for b in ch.batches}
+    apart, together = draws(G.build_cells(meshes, 16.0)), draws(G.build_cells(meshes, 16.0, 0, 32, lambda m: m != 2))
+    assert (1, 1) in apart and (1, 1) not in together and together[0, 1] == apart[0, 1] + apart[1, 1]
+    assert {k: v for k, v in apart.items() if k not in ((0, 1), (1, 1))} == {k: v for k, v in together.items() if k != (0, 1)}
+    chunk = next(ch for c in G.build_cells(meshes, 16.0, 0, 32) for ch in c.chunks if c.gx == 0)
+    assert chunk.aabb_max[0] == 18

@@ -6,18 +6,18 @@ add_link_options(-fsanitize=address,undefined)
 add_subdirectory(../../third_party/lua50 lua50)
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 add_executable(bridge_combat_tests test_bridge_combat.cpp ${SRC}/gameplay/ai/original_ai.cpp
-    ${SRC}/gameplay/ai/original_ai_data.cpp ${SRC}/gameplay/ai/original_hollow.cpp
+    ${SRC}/gameplay/ai/original_ai_data.cpp ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp
     ${SRC}/gameplay/ai/hollow_ai.cpp ${SRC}/engine/assets/scene_file.cpp ${SRC}/engine/anim/character.cpp)
 target_include_directories(bridge_combat_tests PRIVATE ${SRC})
 target_link_libraries(bridge_combat_tests PRIVATE ds_lua50)
 add_executable(crossbow_variant_tests test_crossbow_variant.cpp ${SRC}/gameplay/ai/original_ai.cpp
-    ${SRC}/gameplay/ai/original_ai_data.cpp ${SRC}/gameplay/ai/original_hollow.cpp
+    ${SRC}/gameplay/ai/original_ai_data.cpp ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp
     ${SRC}/gameplay/ai/hollow_ai.cpp ${SRC}/engine/assets/scene_file.cpp ${SRC}/engine/anim/character.cpp)
 target_include_directories(crossbow_variant_tests PRIVATE ${SRC})
 target_link_libraries(crossbow_variant_tests PRIVATE ds_lua50)
 add_executable(original_ai_tests test_original_ai.cpp ${SRC}/engine/combat/combat_world.cpp ${SRC}/gameplay/ai/original_ai.cpp
     ${SRC}/gameplay/ai/original_ai_data.cpp
-    ${SRC}/gameplay/ai/hollow_ai.cpp ${SRC}/gameplay/ai/original_hollow.cpp
+    ${SRC}/gameplay/ai/hollow_ai.cpp ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp
     ${SRC}/gameplay/ai/original_boss.cpp ${SRC}/gameplay/boss/asylum_demon_controller.cpp
     ${SRC}/gameplay/combat/npc_attack.cpp
     ${SRC}/engine/assets/scene_file.cpp)
@@ -25,12 +25,12 @@ target_include_directories(original_ai_tests PRIVATE ${SRC})
 target_link_libraries(original_ai_tests PRIVATE ds_lua50)
 add_executable(rc31_black_knight_tests test_rc31_black_knight.cpp
     ${SRC}/gameplay/ai/original_ai.cpp ${SRC}/gameplay/ai/original_ai_data.cpp
-    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/ai/hollow_ai.cpp ${SRC}/engine/assets/scene_file.cpp)
+    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp ${SRC}/gameplay/ai/hollow_ai.cpp ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(rc31_black_knight_tests PRIVATE ${SRC})
 target_link_libraries(rc31_black_knight_tests PRIVATE ds_lua50)
 add_executable(bk_plan_retention_tests test_bk_plan_retention.cpp
     ${SRC}/gameplay/ai/original_ai.cpp ${SRC}/gameplay/ai/original_ai_data.cpp
-    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
+    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
     ${SRC}/gameplay/ai/original_ai_world.cpp ${SRC}/gameplay/combat/npc_attack.cpp
     ${SRC}/gameplay/core/world_collision.cpp ${SRC}/engine/assets/scene_file.cpp
     ${SRC}/engine/collision/collision_world.cpp ${SRC}/engine/collision/collision_query.cpp
@@ -41,7 +41,7 @@ target_include_directories(bk_plan_retention_tests PRIVATE ${SRC})
 target_link_libraries(bk_plan_retention_tests PRIVATE ds_lua50)
 add_executable(original_ai_facing_tests test_attack_facing.cpp
     ${SRC}/gameplay/ai/original_ai.cpp ${SRC}/gameplay/ai/original_ai_data.cpp
-    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
+    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
     ${SRC}/gameplay/combat/npc_attack.cpp ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(original_ai_facing_tests PRIVATE ${SRC})
 target_link_libraries(original_ai_facing_tests PRIVATE ds_lua50)
@@ -49,7 +49,7 @@ add_executable(original_ai_audit audit_source.cpp ${SRC}/gameplay/ai/original_ai
 target_include_directories(original_ai_audit PRIVATE ${SRC})
 target_link_libraries(original_ai_audit PRIVATE ds_lua50)
 add_executable(original_ai_data_tests test_source_data.cpp ${SRC}/gameplay/ai/original_ai.cpp
-    ${SRC}/gameplay/ai/original_ai_data.cpp ${SRC}/gameplay/ai/original_hollow.cpp
+    ${SRC}/gameplay/ai/original_ai_data.cpp ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp
     ${SRC}/gameplay/ai/hollow_ai.cpp ${SRC}/gameplay/ai/original_boss.cpp
     ${SRC}/gameplay/boss/asylum_demon_controller.cpp ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(original_ai_data_tests PRIVATE ${SRC})
@@ -62,21 +62,21 @@ target_link_libraries(bonfire_lua_probe PRIVATE ds_lua50)
 add_executable(combat_pressure_tests test_combat_pressure.cpp
     ${SRC}/gameplay/ai/original_boss.cpp ${SRC}/gameplay/boss/asylum_demon_controller.cpp
     ${SRC}/gameplay/ai/original_ai.cpp ${SRC}/gameplay/ai/original_ai_data.cpp
-    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
+    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
     ${SRC}/gameplay/combat/npc_attack.cpp ${SRC}/engine/assets/scene_file.cpp
     ${SRC}/engine/anim/character.cpp)
 target_include_directories(combat_pressure_tests PRIVATE ${SRC})
 target_link_libraries(combat_pressure_tests PRIVATE ds_lua50)
 add_executable(original_goal_lifetime_tests test_goal_lifetimes.cpp
     ${SRC}/gameplay/ai/original_ai.cpp ${SRC}/gameplay/ai/original_ai_data.cpp
-    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
+    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
     ${SRC}/gameplay/ai/original_boss.cpp ${SRC}/gameplay/boss/asylum_demon_controller.cpp
     ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(original_goal_lifetime_tests PRIVATE ${SRC})
 target_link_libraries(original_goal_lifetime_tests PRIVATE ds_lua50)
 add_executable(burg_combat_tests test_burg_combat.cpp
     ${SRC}/gameplay/ai/original_ai.cpp ${SRC}/gameplay/ai/original_ai_data.cpp
-    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
+    ${SRC}/gameplay/ai/original_hollow.cpp ${SRC}/gameplay/combat/people_source.cpp ${SRC}/gameplay/ai/hollow_ai.cpp
     ${SRC}/gameplay/combat/npc_attack.cpp ${SRC}/gameplay/character/character_controller.cpp
     ${SRC}/gameplay/progression/progression_state.cpp ${SRC}/gameplay/progression/asylum_events.cpp
     ${SRC}/engine/assets/scene_file.cpp ${SRC}/engine/anim/character.cpp

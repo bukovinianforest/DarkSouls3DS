@@ -74,8 +74,9 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         updateActorResidency(&map_.actors, &renderer, player.position(), false);
         afterActorResidency(true);
         uint64_t subsystem_start = ticks();
+        updateHelpers(&map_.actors, player, gameplayCollision(), frame_state.combat_dt);
         updateHollowAi(&map_.actors, player, frame_state.combat_dt, frame, map_.navmesh, map_.nav_query, map_.col_query, gameplayCollision(),
-                       estus_use.active()||soul_item_use.active()||bomb_use.active()||effect_item_use.active());
+                       estus_use.active()||soul_item_use.active()||bomb_use.active() || spell_use.active() ||effect_item_use.active());
         updateNpcAttacks(&map_.actors, player, frame_state.combat_dt, gameplayCollision());
         frame_state.ai_ms = msSince(subsystem_start);
         logSlowAiFrame(&map_.actors, frame, frame_state.ai_ms);
@@ -112,7 +113,7 @@ void GameRuntime::updateCombat(Frame& frame_state) {
             input.movement_blocked = map_.actors.asylum_boss_blocked;
             input.player_attacking = map_.actors.attack.swing>=0 && player.actionClipId()==map_.actors.attack.clip;
             input.player_attack_serial = map_.actors.attack.serial();
-            input.player_using_item = estus_use.active() || soul_item_use.active() || bomb_use.active() || effect_item_use.active();
+            input.player_using_item = estus_use.active() || soul_item_use.active() || bomb_use.active() || spell_use.active() || effect_item_use.active();
             const Vec3 sight_start=input.boss_feet+Vec3(0,2.5f,0);
             const Vec3 sight_delta=input.player_feet+Vec3(0,1.0f,0)-sight_start;
             const float sight_length=length(sight_delta);
@@ -288,7 +289,7 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         const uint64_t subsystem_start = ticks();
         queuePlayerSounds(&map_.actors, player.position());
         map_.actors.combat.setPosition(map_.actors.player_combat, player.position());
-        updateNpcAttackMotion(&map_.actors,player,map_.navmesh,map_.col_query);
+        updateNpcAttackMotion(&map_.actors,player,map_.navmesh,map_.col_query,frame_state.combat_dt);
         // Restore the display/attachment pose only when contact sampling
         // borrowed the existing scratch; no extra work outside active windows.
         if(updatePlayerAttack(&map_.actors, player))
@@ -298,13 +299,20 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         emitPlayerArrow(&map_.actors,bow_use,player,persistent_.progression,map_.col_query,bow_aim.active() || lock.locked(),
                         bow_aim.active()?bow_aim.target():lock.targetFeet()+Vec3(0,0.9f,0),
                         bow_aim.active()?&precision_eye:nullptr);
-        emitPlayerBomb(&map_.actors,bomb_use,player,persistent_.progression,map_.col_query,lock.locked(),lock.targetFeet()+Vec3(0,.9f,0));
+        emitPlayerBomb(&map_.actors,bomb_use,player,persistent_.progression,map_.col_query,lock.locked(),lock.targetFeet()+Vec3(0,.9f,0),lock.target());
+        if(emitPlayerSpell(&map_.actors,spell_use,player,persistent_.progression,persistent_.player_.effects(),map_.col_query,
+                           lock.locked(),lock.targetFeet()+Vec3(0,.9f,0),lock.target()))spell_return_=kSpellReturn;
         emitPlayerBullet(&map_.actors,player,map_.col_query);
+        updateSoulMasses(&map_.actors,player,map_.col_query,frame_state.combat_dt);
         updateNpcProjectiles(&map_.actors,player,map_.col_query,frame_state.combat_dt);
         const uint32_t hits_before=map_.actors.hits_taken;
         if(updatePlayerParry(&map_.actors,player,gameplayCollision()))
             updatePlayerPose(&map_.actors,player_animation.request(),player_animation.layer());
         applyHits(&map_.actors, &player, persistent_.progression, gameplayCollision(), frame, &combat_log,&persistent_.player_.effects());
+        applyWear();
+        bindPlayerReaction(&map_.actors,player,equippedActionInputs(persistent_.progression),persistent_.player_.effects().petrified());
+        if(const float power=persistent_.player_.effects().retort(map_.actors.hits_taken-hits_before,frame_state.combat_dt);power>0)
+            emitRetort(&map_.actors,player,power);
         synchronizePlayerPassage(); // separation/rollback precedes the single death receipt
         if(player.state()==CharacterState::Dead ||
            (map_.actors.hits_taken!=hits_before && player.state()==CharacterState::Staggered))combat_input.clear();
@@ -315,6 +323,7 @@ void GameRuntime::updateCombat(Frame& frame_state) {
                 estus_use.cancel();
                 soul_item_use.cancel();
                 bomb_use.cancel();
+                spell_use.cancel();
                 bow_use.cancel();
                 effect_item_use.cancel();
                 const uint32_t lost = persistent_.progression.souls();
@@ -323,7 +332,8 @@ void GameRuntime::updateCombat(Frame& frame_state) {
                 const uint32_t prior_humanity=persistent_.progression.recovery().humanity;
                 const uint32_t prior_map=persistent_.progression.recoveryMap();
                 ProgressionState::DeathResult death_result;
-                beginPlayerDeath(persistent_.progression,last_safe_soul_position,dead_time,&death_result);
+                const bool petrified=persistent_.player_.effects().petrified();
+                beginPlayerDeath(persistent_.progression,last_safe_soul_position,dead_time,&death_result,petrified);
                 persistent_.player_.effects().reset();
                 const bool protected_death=death_result==ProgressionState::DeathResult::Sacrifice;
                 death_presentation.begin(protected_death);
@@ -332,8 +342,8 @@ void GameRuntime::updateCombat(Frame& frame_state) {
                 if(ui_ready){ui.clearDialogue();ui.closeMenu();ui.setDeathPresentation(true,0,protected_death);}
                 if(protected_death && ui_ready)
                     ui.postMessage("Ring broke. Death penalty avoided.",6.0f);
-                combat_log.add("death transaction result=%u ring126_remaining=%lu revision=%lu",
-                    unsigned(death_result),(unsigned long)persistent_.progression.quantity(ItemKind::Accessory,126),
+                combat_log.add("death transaction result=%u petrified=%u cursed=%u ring126_remaining=%lu revision=%lu",
+                    unsigned(death_result),unsigned(petrified),unsigned(persistent_.progression.flag(bonfire_source::kCurseFlag)),(unsigned long)persistent_.progression.quantity(ItemKind::Accessory,126),
                     (unsigned long)persistent_.progression.revision());
                 combat_log.add("bloodstain %s old_map=%lu old_souls=%lu old_Humanity=%lu new_map=%lu new_souls=%lu new_Humanity=%lu human=%u revision=%lu",
                     protected_death?"retained":death_result==ProgressionState::DeathResult::Bloodstain?"replaced":"rejected",

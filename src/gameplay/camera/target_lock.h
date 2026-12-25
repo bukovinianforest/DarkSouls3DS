@@ -40,7 +40,7 @@ const char* lockLossName(LockLoss loss);
 
 class TargetLock {
 public:
-    static constexpr uint32_t kMaxCandidates = 96;  // every map actor (runtime kMaxActors 88) and the bosses
+    static constexpr uint32_t kMaxCandidates = 190;  // every map actor (runtime kMaxActors) and the bosses
 
     void setSettings(const LockOnSettings& s) { settings_ = s; }
     const LockOnSettings& settings() const { return settings_; }

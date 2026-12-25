@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 #include "../core/world_collision.h"
@@ -16,7 +17,7 @@ struct CombatRules {
 // Example NPC attack rule (no original AI): an NPC stands where it is; when the player comes within
 // `reach` it turns to the player and swings, then waits a cooldown. No chasing.
 struct NpcAttackSettings {
-    static constexpr int kMaxAttacks = 15; // c2793 local attack family 3000..3014
+    static constexpr int kMaxAttacks = 28; // a human with two right-hand weapons in both hand modes (people_source.h)
     float reach = 2.0f;             // m (horizontal) within which it turns and attacks
     float leave_reach = 2.5f;       // m beyond which it stops turning to the player
     float height_range = 1.0f;      // m: the player's feet within this height of its own
@@ -46,6 +47,9 @@ struct NpcState {           // what the rule reads about an NPC each frame
     bool source_attack_facing = false; // use original child-GOAL pre-turn rather than legacy proximity facing
     bool source_recovery = false; // original GOAL queue owns recovery/Wait; no extra demo cooldown
     float attack_turn_remaining = 0, attack_turn_tolerance = 0; // seconds / radians, supplied by the AI clock
+    // It fights somebody else than the player: that one's feet. It takes none of the places around the player.
+    bool own_target = false, target_alive = false;
+    Vec3 target;
 };
 
 // Observational admission result, separate from the requested source action.
@@ -62,7 +66,7 @@ struct NpcCommand {         // what the rule wants this frame
 // attack_count, its cooldowns come from a fixed sequence seeded by its index; reset() restarts both.
 class NpcAttackGroup {
 public:
-    static constexpr int kMaxNpcs = 96;  // every map actor (runtime kMaxActors 88)
+    static constexpr int kMaxNpcs = 180;  // every map actor (runtime kMaxActors)
     bool init(int count, const NpcAttackSettings& settings);  // false: bad count or no attacks
     void reset();
     const NpcAttackSettings& settings() const { return settings_; }
@@ -74,7 +78,17 @@ public:
     bool setAttackCount(int npc,int count);
     float leaveReach(int npc)const{return valid(npc)?npc_[npc].leave_reach:settings_.leave_reach;}
 
-    void update(const NpcState* npcs, const Vec3& player, bool player_alive, float dt, NpcCommand* out);
+    void update(const NpcState* npcs, const Vec3& player, bool player_alive, float dt, NpcCommand* out) {
+        update(nullptr, count_, npcs, player, player_alive, dt, out);
+    }
+    // The same for `n` of them in rising order: npcs[k] and out[k] are those of NPC who[k]. The others rest().
+    void update(const int16_t* who, int n, const NpcState* npcs, const Vec3& player, bool player_alive, float dt,
+                NpcCommand* out);
+    // All that update() does with an Idle NPC that is alive but busy, so that most of a map needs no state.
+    void rest(int npc, bool source_recovery, float dt) {
+        npc_[npc].source_recovery = source_recovery;
+        npc_[npc].time += dt >= 0 && std::isfinite(dt) ? dt : 0;
+    }
     void interrupt(int i);  // the NPC was hit: its swing ends and its cooldown starts
 
     NpcAttackPhase phase(int i) const { return valid(i) ? npc_[i].phase : NpcAttackPhase::Idle; }
@@ -85,13 +99,13 @@ public:
 private:
     struct Npc {
         NpcAttackPhase phase = NpcAttackPhase::Idle;
+        bool source_recovery=false;
         float time = 0, cooldown = 0;
         int attack = -1, next_attack = 0;
         int attack_count=0;
-        float attack_seconds[NpcAttackSettings::kMaxAttacks] = {};
         float reach=0,leave_reach=0,height_range=0;
-        bool source_recovery=false;
         uint32_t rng = 1;
+        float attack_seconds[NpcAttackSettings::kMaxAttacks] = {};
     };
     bool valid(int i) const { return i >= 0 && i < count_; }
     float nextCooldown(Npc& n) const;

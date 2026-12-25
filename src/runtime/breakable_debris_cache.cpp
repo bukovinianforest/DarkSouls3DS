@@ -1,5 +1,6 @@
 #include "breakable_debris_cache.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -109,20 +110,43 @@ bool DebrisCache::pinned(uint16_t model, const DebrisPool& piles) const {
     return false;
 }
 
-int DebrisCache::lruVictim(const DebrisPool& piles, uint32_t skip) const {
+void DebrisCache::measure(const Vec3& player, const BreakableSystem& breakables) {
+    for (uint32_t m = 0; m < table_->model_count; ++m) entries_[m].distance = kFar;
+    for (uint32_t i = 0; i < table_->record_count; ++i) {
+        const dsf::BreakableRecord& rec = table_->records[i];
+        if (rec.debris_model == dsf::kNoDebrisModel || rec.debris_model >= table_->model_count) continue;
+        if (breakables.broken(i)) continue;
+        const float dx = rec.position[0] - player.x, dy = rec.position[1] - player.y, dz = rec.position[2] - player.z;
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > kRadius * kRadius) continue;
+        const float d = std::sqrt(d2);
+        if (d < entries_[rec.debris_model].distance) entries_[rec.debris_model].distance = d;
+    }
+}
+
+bool DebrisCache::givesWay(uint32_t m, uint32_t newcomer, const DebrisPool& piles) const {
+    return m != newcomer && entries_[m].state == State::Resident && !pinned(uint16_t(m), piles) &&
+           entries_[m].distance > entries_[newcomer].distance + kSwapMargin;
+}
+
+int DebrisCache::victim(const DebrisPool& piles, uint32_t newcomer) const {
     int best = -1;
     for (uint32_t m = 0; m < table_->model_count; ++m) {
-        if (m == skip || entries_[m].state != State::Resident || pinned(uint16_t(m), piles)) continue;
-        if (best < 0 || entries_[m].last_used < entries_[best].last_used) best = int(m);
+        if (!givesWay(m, newcomer, piles)) continue;
+        const Entry& e = entries_[m];
+        if (best < 0 || e.distance > entries_[best].distance ||
+            (e.distance == entries_[best].distance && e.last_used < entries_[best].last_used)) best = int(m);
     }
     return best;
 }
 
-uint32_t DebrisCache::unpinnedBytes(const DebrisPool& piles) const {
-    uint32_t sum = 0;
-    for (uint32_t m = 0; m < table_->model_count; ++m)
-        if (entries_[m].state == State::Resident && !pinned(uint16_t(m), piles)) sum += entries_[m].gpu_bytes;
-    return sum;
+uint32_t DebrisCache::need(uint32_t m) const { return entries_[m].real_bytes ? entries_[m].real_bytes : table_->models[m].pack_bytes; }
+
+bool DebrisCache::fits(uint32_t m, const DebrisPool& piles) const {
+    uint32_t stays = 0;
+    for (uint32_t k = 0; k < table_->model_count; ++k)
+        if (entries_[k].state == State::Resident && !givesWay(k, m, piles)) stays += entries_[k].gpu_bytes;
+    return stays + need(m) <= kBudget;
 }
 
 void DebrisCache::evict(uint32_t m, bool then_bad) {
@@ -164,12 +188,12 @@ void DebrisCache::finishRead(const DebrisPool& piles, Renderer* r) {
         return;
     }
     // Make room for the estimate (pack_bytes) just before the upload, so a refused request evicted nothing.
-    while (residentBytes() + dm.pack_bytes > kBudget) {
-        const int v = lruVictim(piles, ~0u);
+    while (residentBytes() + need(m) > kBudget) {
+        const int v = victim(piles, m);
         if (v < 0) break;
         evict(uint32_t(v), false);
     }
-    if (residentBytes() + dm.pack_bytes > kBudget) {  // the rest is pinned: try again later
+    if (residentBytes() + need(m) > kBudget) {  // the rest is pinned or nearer by now: try again later
         dropBlock();
         retry_at_ = now_ + kRetrySeconds;
         return;
@@ -183,32 +207,25 @@ void DebrisCache::finishRead(const DebrisPool& piles, Renderer* r) {
     }
     dropBlock();
     entries_[m].state = State::Resident;
-    entries_[m].gpu_bytes = gpu;
+    entries_[m].gpu_bytes = entries_[m].real_bytes = gpu;
     entries_[m].last_used = ++clock_;
     // The estimate was pack_bytes; the real size is known now. Evict others until the budget holds again.
     while (residentBytes() > kBudget) {
-        const int v = lruVictim(piles, m);
+        const int v = victim(piles, m);
         if (v < 0) break;
         evict(uint32_t(v), false);
     }
-    if (residentBytes() > kBudget) {  // the others are pinned and the newcomer does not fit: never retry it
-        app::logf("debris model=%u too large gpu=%u", unsigned(m), unsigned(gpu));
-        evict(m, true);
+    if (residentBytes() > kBudget) {  // the others stay: it goes, and its real size keeps it from being read for nothing
+        if (gpu > kBudget) app::logf("debris model=%u too large gpu=%u", unsigned(m), unsigned(gpu));
+        evict(m, gpu > kBudget);
     }
 }
 
-void DebrisCache::startRead(const Vec3& player, const BreakableSystem& breakables, const DebrisPool& piles) {
+void DebrisCache::startRead(const DebrisPool& piles) {
     int best = -1;
-    float best_d2 = kRadius * kRadius;
-    for (uint32_t i = 0; i < table_->record_count; ++i) {
-        const dsf::BreakableRecord& rec = table_->records[i];
-        if (rec.debris_model == dsf::kNoDebrisModel || rec.debris_model >= table_->model_count) continue;
-        if (entries_[rec.debris_model].state != State::Absent || breakables.broken(i)) continue;
-        const float dx = rec.position[0] - player.x, dy = rec.position[1] - player.y,
-                    dz = rec.position[2] - player.z;
-        const float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 <= best_d2) { best_d2 = d2; best = int(rec.debris_model); }
-    }
+    for (uint32_t m = 0; m < table_->model_count; ++m)
+        if (entries_[m].state == State::Absent && entries_[m].distance < kFar &&
+            (best < 0 || entries_[m].distance < entries_[best].distance)) best = int(m);
     if (best < 0) return;
     const uint32_t m = uint32_t(best);
     const dsf::DebrisModel& dm = table_->models[m];
@@ -217,7 +234,7 @@ void DebrisCache::startRead(const Vec3& player, const BreakableSystem& breakable
         entries_[m].state = State::Bad;
         return;
     }
-    if (residentBytes() - unpinnedBytes(piles) + dm.pack_bytes > kBudget) return;  // skip this update (nothing evicted)
+    if (!fits(m, piles)) return;  // skip this update (nothing evicted)
     void* mem = g_alloc ? g_alloc(dm.pack_bytes) : malloc(dm.pack_bytes);
     if (!mem) {
         retry_at_ = now_ + kRetrySeconds;
@@ -236,12 +253,13 @@ void DebrisCache::update(const Vec3& player, const BreakableSystem& breakables, 
                          Renderer* r, float dt) {
     if (!table_ || !port_) return;
     if (dt > 0) now_ += dt;
+    measure(player, breakables);
     if (reading_ >= 0) {
         finishRead(piles, r);
         if (reading_ >= 0) return;  // still pending
     }
     if (now_ < retry_at_) return;
-    startRead(player, breakables, piles);
+    startRead(piles);
 }
 
 }  // namespace ds::runtime

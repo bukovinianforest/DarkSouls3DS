@@ -1,8 +1,10 @@
 #include "original_hollow.h"
 #include "common_goal_policy.h"
 #include "crossbow_variant_source.h"
+#include "gameplay/combat/people_source.h"
 #include "gameplay/progression/black_knights.h"
 #include "gameplay/progression/burg_encounters.h"
+#include "gameplay/progression/map_encounters.h"
 #include "gameplay/progression/parish_special_tables.h"
 #include "gameplay/progression/world_maps.h"
 #include <cmath>
@@ -21,6 +23,7 @@ bool oscarMotionBinding(const OriginalBinding* b) {
              b->weapon_right==206003 && b->weapon_left==1472003)); // reviewed DSAP straight swords only
 }
 }
+bool OriginalHollow::humanoid()const { return oscarMotionBinding(binding_) || people::byKey(entity_); }
 bool OriginalHollow::attach(OriginalAi& vm,uint32_t entity,uint32_t goal,uint32_t think,float range,bool admirer,const char* map,const char* part) {
     think_=think;entity_=entity;
     vm_=&vm;actor_=vm.attach(map,entity,goal,think,part);attack_range_=range;failed_=false;
@@ -31,6 +34,12 @@ void OriginalHollow::configure(HollowAiSettings& s) {
     s.source_context=this;s.source_plan=next;s.source_interrupt=interrupt;s.source_reset=reset;s.source_complete=complete;
     s.source_body_radius=-1;
     if(binding_)s.source_body_radius=binding_->radius;
+    // Enemies of the data-driven maps keep a target they no longer see for NpcThinkParam.SightTargetForgetTime (native 0x52C230,
+    // 0x61A0D0: thirtieths of a second, 600 for nearly all).
+    if(const auto* t=map_encounter::byKey(entity_) && vm_->data()?vm_->data()->think(think_):nullptr;t && t->sense[5]>0) {
+        s.lose_target_seconds=t->sense[5]/30;s.as_original=true;
+        s.vertical_range=std::fmax(s.vertical_range,t->sense[0]); // the cone of its eyes limits the height, not a band of metres
+    }
     // Use source pursuit distances only for reviewed map and part bindings.
     const auto* knight=binding_?black_knights::byKey(binding_->entity):nullptr;
     const auto* special=binding_?parish_special::byKey(binding_->entity):nullptr;
@@ -57,7 +66,7 @@ void OriginalHollow::configure(HollowAiSettings& s) {
     }
 }
 void OriginalHollow::reset(void* ptr,bool full) {
-    auto& s=*static_cast<OriginalHollow*>(ptr);s.pending_={};s.cursor_=0;
+    auto& s=*static_cast<OriginalHollow*>(ptr);s.pending_={};s.cursor_=0;s.script_goal_={};s.script_failed_=false;
     s.last_result_=full?0:-1;
     s.awaiting_action_=false;
     s.approach_reach_=s.attack_range_;
@@ -69,7 +78,9 @@ void OriginalHollow::complete(void* ptr,int result) {
     s.last_result_=result;
     // Same conservative child-failure policy as OriginalBoss: a failed movement
     // cannot run its dependent attack or a success-only If callback.
-    if(result<0){s.pending_={};s.cursor_=0;s.awaiting_action_=false;s.approach_reach_=s.attack_range_;}
+    s.script_failed_=result<0 && s.script_goal_.id && s.pending_.count-s.cursor_>=s.script_tail_;
+    if(s.script_failed_)s.awaiting_action_=false;
+    else if(result<0){s.pending_={};s.cursor_=0;s.awaiting_action_=false;s.approach_reach_=s.attack_range_;}
 }
 bool OriginalHollow::next(void* ptr,const HollowAiInput& in,HollowMeleePlan& out) {
     return static_cast<OriginalHollow*>(ptr)->sample(in,out);
@@ -80,19 +91,26 @@ OriginalAiInput OriginalHollow::observation(const HollowAiInput& in)const {
     o.distance_xz=o.distance;o.distance_xz_known=true;
     if(const auto* binding=binding_) {
         float native=0;
-        const float radius=oscarMotionBinding(binding) && in.self_radius>=0 ? in.self_radius : binding->radius;
+        const float radius=humanoid() && in.self_radius>=0 ? in.self_radius : binding->radius;
         if(sourceAttackDistance(d,radius,in.player_radius,native))o.distance=native;
     }
     o.target_angle=std::remainder(std::atan2(d.x,d.z)-in.yaw,6.28318530718f);
     o.health_ratio=in.health_ratio;o.target_guarding=in.player_guarding;
     o.player_health_ratio=in.player_health_ratio;
-    o.friends=in.nearby_friends;o.role=in.attack_role;o.seconds=seconds_;o.admirer=admirer_;
+    o.friends=in.friends();o.role=in.attack_role;o.seconds=seconds_;o.admirer=admirer_;
     o.event_request=in.event_request;
+    o.stances=in.stances;o.stance_count=in.stance_count;o.stance=in.stance;o.target_effects=in.target_effects;
     o.feet=in.feet;o.player=in.player;o.home=in.home;o.yaw=in.yaw;o.player_yaw=in.player_yaw;
     o.positions_valid=true;o.equipment_valid=true;
+    if((o.escort=in.escort)) {
+        const Vec3 to=in.host-in.feet;
+        o.host=in.host;o.host_distance=length(to);
+        if(binding_)sourceAttackDistance(to,humanoid() && in.self_radius>=0?in.self_radius:binding_->radius,in.host_radius,o.host_distance);
+    }
     // Only a source-bound humanoid caller can report a completed hand-mode
     // transition. Legacy NPCs retain their previous one-hand observation.
-    if(oscarMotionBinding(binding_)) {
+    if(humanoid()) {
+        o.weapon_slot[1]=in.weapon_slot;
         o.equipment_valid=in.humanoid_weapon_mode==HumanoidWeaponMode::OneHand ||
                           in.humanoid_weapon_mode==HumanoidWeaponMode::RightTwoHand;
         o.two_handed[0]=in.humanoid_weapon_mode==HumanoidWeaponMode::RightTwoHand;
@@ -103,7 +121,7 @@ OriginalAiInput OriginalHollow::observation(const HollowAiInput& in)const {
         o.effect_group[0]=5401;o.effect_group[1]=5402;o.active_group_effect=in.variant_effect;
     }
     o.can_combo=in.source_combo;o.can_move_cancel=in.source_move_cancel;o.hit_attack=in.attack_hit;
-    o.path_failed=in.navigation_failed;o.battle_state=in.player_alive?2:0;
+    o.path_failed=in.navigation_failed;o.battle_state=in.player_alive && !in.no_target?2:0;
     o.last_goal_result=last_result_;
     o.subgoal_count=pending_.count-cursor_;o.world_context=in.source_world;o.world_query=in.source_query;return o;
 }
@@ -119,13 +137,22 @@ bool OriginalHollow::interrupt(void* ptr,const HollowAiInput& in,uint32_t mask,H
         s.failed_=true;std::snprintf(s.error_,sizeof(s.error_),"%s",s.vm_->error());return false;
     }
     handled=p.handled;
-    if(handled) {++s.interrupt_responses_;s.goal_counters_.received(p);s.pending_=p;s.cursor_=0;s.awaiting_action_=false;
+    if(handled) {++s.interrupt_responses_;s.script_goal_={};s.script_failed_=false;s.goal_counters_.received(p);s.pending_=p;s.cursor_=0;s.awaiting_action_=false;
         s.approach_reach_=s.attack_range_;return s.decode(in,out);}
     return true;
 }
 bool OriginalHollow::sample(const HollowAiInput& in,HollowMeleePlan& out) {
     if(failed_||!vm_||actor_<0)return false;
+    if(script_failed_) {
+        // The script's own goal ends well (the queue goes on behind it) or takes its battle goal with it.
+        script_failed_=false;
+        const bool well=vm_->childFailed(actor_,observation(in),script_goal_)==1;
+        if(well)cursor_=uint8_t(pending_.count-script_tail_);
+        else pending_={},cursor_=0,approach_reach_=attack_range_;
+        last_result_=well?1:-1;script_goal_={};
+    }
     if(cursor_>=pending_.count) {
+        script_goal_={};
         if(!vm_->decide(actor_,observation(in),pending_)){failed_=true;std::snprintf(error_,sizeof(error_),"%s",vm_->error());return false;}
         cursor_=0;activated_=true;++decisions_;
         goal_counters_.received(pending_);
@@ -170,6 +197,18 @@ bool OriginalHollow::conditionals(const HollowAiInput& in) {
     }
     return true;
 }
+// A goal of the map's script inside its battle goal (the crystal lizard's flight and burrow): its goals take its place.
+bool OriginalHollow::scriptGoal(const HollowAiInput& in) {
+    const OriginalGoal goal=pending_.goals[cursor_];OriginalGoalPlan children;
+    if(!vm_->expand(actor_,observation(in),goal,children))return false;
+    const unsigned tail=pending_.count-cursor_-1;
+    if(children.count+tail>24)return false;
+    for(unsigned i=0;i<tail;++i)children.goals[children.count+i]=pending_.goals[cursor_+1+i];
+    children.count=uint8_t(children.count+tail);children.cleared=children.replan=false;children.front_count=0;
+    pending_=children;cursor_=0;script_goal_=goal;script_tail_=uint8_t(tail);
+    goal_counters_.received(pending_);
+    return true;
+}
 bool OriginalHollow::decode(const HollowAiInput& in,HollowMeleePlan& out) {
     const bool ok=decodePlan(in,out);
     if(ok)goal_counters_.decoded+=out.count?out.count:out.source_goal?1:0;
@@ -179,6 +218,7 @@ bool OriginalHollow::decodePlan(const HollowAiInput& in,HollowMeleePlan& out) {
     out={};out.reach=approach_reach_;out.duration=0;
     if(!conditionals(in))return false;
     if(cursor_>=pending_.count)return true; // empty callback: next scheduler tick, no synthetic Wait
+    if(pending_.goals[cursor_].id>=10000 && scriptGoal(in) && cursor_>=pending_.count)return true;
     if(crossbow_variant_source::supports(binding_) && in.variant_action_available) {
         const auto& g=pending_.goals[cursor_];
         if(g.id==2100 && g.count>=3 && !(g.nil_mask&7) && !(g.boolean_mask&7) &&
@@ -188,7 +228,20 @@ bool OriginalHollow::decodePlan(const HollowAiInput& in,HollowMeleePlan& out) {
             out.face_target=false;awaiting_action_=true;return true;
         }
     }
-    if(oscarMotionBinding(binding_)) {
+    const auto* person=people::byKey(entity_);
+    if(person) {
+        // Actions of its equipment. A change of hands or weapons is queued without a target (common_func2.lua).
+        const auto& g=pending_.goals[cursor_];
+        const uint32_t token=g.count && g.params[0]>=0 && g.params[0]<32?uint32_t(g.params[0]):~0u;
+        const bool change=token==people::kSwitchHands || (token>=people::kChangeRight1 && token<=people::kChangeRight2);
+        if(in.action_available && (attack(g.id) || g.id==2250) && (change || token==people::kMagicRight)) {
+            ++cursor_;out.source_goal=g.id;out.duration=g.life;
+            out.tactic=HollowTactic::AnimationAction;out.animation_action=token;
+            out.turn_in_action=!change;
+            awaiting_action_=true;return true;
+        }
+    }
+    if(humanoid()) {
         const auto& g=pending_.goals[cursor_];
         // Original common_func2 NPC_{KATATE,RYOUTE}_Switch queues
         // NonspinningComboAttack(10, NPC_ATK_SwitchWep, TARGET_ENE_0, DIST_None,0).
@@ -202,8 +255,9 @@ bool OriginalHollow::decodePlan(const HollowAiInput& in,HollowMeleePlan& out) {
         // not animations numbered9..18. The reviewed Oscar equipment is class3.
         if((attack(g.id)||g.id==2020) && g.count>=2 && g.params[1]==0) {
             const float token=g.params[0];uint32_t step=0;
-            if(token==9)step=720;else if(token==10)step=721;
-            else if(token==11)step=722;else if(token==12)step=723;
+            const uint32_t roll=person?person->roll:720;
+            if(token==9)step=roll;else if(token==10)step=roll+1;
+            else if(token==11)step=roll+2;else if(token==12)step=roll+3;
             else if(token==18)step=695;
             if(step) {
                 ++cursor_;out.source_goal=g.id;out.duration=g.life;
@@ -214,17 +268,19 @@ bool OriginalHollow::decodePlan(const HollowAiInput& in,HollowMeleePlan& out) {
     if(pending_.goals[cursor_].id==2015) {
         const auto& g=pending_.goals[cursor_];
         out.source_life_success=originalGoalTruthy(g,6); // ApproachTarget_Update: Lua if isLifeSuccessGuard
-        if(g.count>=5 && g.params[1]>=0 && g.params[0]!=0 && vm_->point(actor_,int(g.params[0]),observation(in),out.destination)) {
+        out.around_host=in.escort && g.count && g.params[0]==21;
+        if(g.count>=5 && g.params[1]>=0 && g.params[0]!=0 && !out.around_host && vm_->point(actor_,int(g.params[0]),observation(in),out.destination)) {
             out.tactic=HollowTactic::MovePoint;out.duration=g.life;out.reach=g.params[1];
             out.run=g.params[3]==0;out.guard=g.params[4]>0;out.face_target=g.params[2]==0;
             out.source_goal=g.id;
             ++cursor_;return true;
         }
-        if(g.count<5||g.params[0]!=0||g.params[1]<0) {out.duration=0.5f;out.unsupported_action=g.id;++unsupported_;pending_={};cursor_=0;return true;}
+        if(g.count<5||(g.params[0]!=0&&!out.around_host)||g.params[1]<0) {out.duration=0.5f;out.unsupported_action=g.id;++unsupported_;pending_={};cursor_=0;return true;}
         out.reach=g.params[1];out.guard=g.params[4]>0;
         out.face_target=g.params[2]==0;
         out.movement_defined=true;out.run=g.params[3]==0;out.duration=g.life;++cursor_;
-        out.source_goal=g.id;approach_reach_=out.reach;
+        out.source_goal=g.id;
+        if(!out.around_host)approach_reach_=out.reach;
         out.tactic=HollowTactic::ApproachPlayer;return true;
     }
     while(cursor_<pending_.count && attack(pending_.goals[cursor_].id) && out.count<16) {
@@ -235,7 +291,13 @@ bool OriginalHollow::decodePlan(const HollowAiInput& in,HollowMeleePlan& out) {
         if(out.count && g.id!=2210 && g.id!=2211 && g.id!=2231)break;
         if(g.count<2||g.params[1]!=0)break;
         uint32_t motion=0;
-        if(oscarMotionBinding(binding_)) {
+        if(person) {
+            const auto* resolved=g.params[0]>=0 && g.params[0]<32?people::motion(*person,people::Hand(in.weapon_slot?people::kRightSecond:people::kRight),
+                uint32_t(g.params[0]),in.humanoid_weapon_mode,out.count?out.clips[out.count-1]:in.animation,
+                out.count>0 || (in.attack_active && in.source_combo)):nullptr;
+            if(!resolved)break;
+            motion=resolved->clip;
+        } else if(oscarMotionBinding(binding_)) {
             // This first profile is backed by Oscar's actual equipped sword.
             // Other humanoids/motion categories never acquire it by resemblance.
             if(!std::isfinite(g.params[0]) || g.params[0]<0 || std::floor(g.params[0])!=g.params[0] ||
@@ -276,15 +338,17 @@ bool OriginalHollow::decodePlan(const HollowAiInput& in,HollowMeleePlan& out) {
         awaiting_action_=true;return true;
     }
     if(g.id==2000) {out.tactic=HollowTactic::Wait;return true;}
+    const bool host=in.escort && g.count && g.params[0]==21;
+    out.around_host=host && (g.id==2016 || g.id==2017);
     if(g.id==2001 && g.count && g.params[0]==0) {
         out.tactic=HollowTactic::Turn;
         out.turn_tolerance=sourceTurnTolerance(g.count>1?g.params[1]:0);return true;
     }
-    if(g.id==2016 && g.count>=2 && g.params[0]==0) {
+    if(g.id==2016 && g.count>=2 && (g.params[0]==0 || host)) {
         out.tactic=HollowTactic::Leave;out.reach=g.params[1];
         out.guard=g.count>=5&&g.params[4]>0;out.run=g.count>=4&&g.params[3]==0;return true;
     }
-    if(g.id==2017 && g.count>=3 && g.params[0]==0) {
+    if(g.id==2017 && g.count>=3 && (g.params[0]==0 || host)) {
         out.tactic=HollowTactic::Side;
         out.angle=g.params[2]*0.01745329251994329577f*(originalGoalPositive(g,1)?1:-1);
         out.guard=g.count>=6&&g.params[5]>0;out.run=g.count>=4&&g.params[3]==0;
@@ -298,7 +362,7 @@ bool OriginalHollow::decodePlan(const HollowAiInput& in,HollowMeleePlan& out) {
     // do not run a following If callback that would incorrectly set a heal-success cooldown.
     // Abandon this dependent source queue and expose a bounded unsupported-action wait.
     out.tactic=HollowTactic::Wait;out.duration=0.5f;
-    out.unsupported_action=oscarMotionBinding(binding_) ? g.id : attack(g.id)&&g.count ? uint32_t(g.params[0]) : g.id;++unsupported_;
+    out.unsupported_action=humanoid() ? g.id : attack(g.id)&&g.count ? uint32_t(g.params[0]) : g.id;++unsupported_;
     unsupported_goal_=g.id;unsupported_token_=g.count?g.params[0]:-1;
     pending_={};cursor_=0;awaiting_action_=false;
     return true;

@@ -11,6 +11,7 @@ Breakable table: MSB object order (stable; the runtime keeps one save bit per en
 """
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,10 +27,10 @@ FLAG_CAM_HIT = 4          # ObjectParam.isCamHit             (kBrkCamHit)
 # Entities kept out of the table: the Blacksmith anvil (event-driven, EMEVD 11015090), the Asylum wall o8520
 # (both instances, EMEVD 11810200 drives them) and the event-only Asylum floors o8510/o8511.
 EXCLUDED_ENTITIES = {1011010, 1811210, 1811211}
-EXCLUDED_MODELS = {"o8510", "o8511"}
+# o0100/o0101 are the stone and crystal figures of other players, parked above the map (entities xx01900..07).
+EXCLUDED_MODELS = {"o8510", "o8511", "o0100", "o0101"}
 
-MAP_IDS = {"m10_01_00_00": 1001, "m10_02_00_00": 1002, "m18_01_00_00": 1801}
-AREA_FEV = {1001: "frpg_m10", 1002: "frpg_m10", 1801: "frpg_m18"}
+MAP_IDS = {"m10_01_00_00": 1001, "m10_02_00_00": 1002, "m18_01_00_00": 1801}  # the maps of the recipe
 
 ROLL_JUDGE_ID = 504        # TAE type 307 BehaviorJudgeID of the player's roll
 TAE_PC_BEHAVIOR = 307
@@ -67,10 +68,22 @@ def sound_event_name(model: int) -> str:
     return f"o{model * 100000:09d}"
 
 
+def map_number(name: str) -> int:
+    """World map id of a map name: m10_01_00_00 -> 1001; the second version of a map has the first one's."""
+    if not re.fullmatch(r"m1[0-8]_[0-9]{2}_00_0[0-9]", name):
+        raise ValueError(f"{name} is not a map of the game")
+    return int(name[1:3]) * 100 + int(name[4:6])
+
+
+def area_fev(map_id: int) -> str:
+    """The FMOD event file of the map's area; Oolacile's is the expansion's."""
+    return "fdlc_m12" if map_id == 1201 else f"frpg_m{map_id // 100}"
+
+
 def area_fev_events(game_root: Path, map_id: int) -> frozenset:
     """Event names of the area FMOD event file (sound/frpg_m10.fev, frpg_m18.fev)."""
     from .sound import read_fev
-    return frozenset(read_fev((Path(game_root) / "sound" / f"{AREA_FEV[map_id]}.fev").read_bytes()).events)
+    return frozenset(read_fev((Path(game_root) / "sound" / f"{area_fev(map_id)}.fev").read_bytes()).events)
 
 
 def object_flags(row) -> int:
@@ -89,8 +102,8 @@ def rotation_quaternion(rotate_deg) -> list:
     return [float(v) for v in q]
 
 
-def intact_box(obj_dir: Path, model: str, cache: dict) -> tuple:
-    """(center, half) of the intact <model>.hkx rigid bodies, object-local, runtime basis."""
+def intact_box(obj_dir: Path, model: str, cache: dict) -> tuple | None:
+    """(center, half) of the intact <model>.hkx rigid bodies, object-local, runtime basis; None without that file."""
     if model in cache:
         return cache[model]
     from soulstruct.containers import Binder
@@ -100,7 +113,8 @@ def intact_box(obj_dir: Path, model: str, cache: dict) -> tuple:
     hk = next((e for e in binder.entries
                if e.name.replace("\\", "/").rsplit("/", 1)[-1].lower() == f"{model.lower()}.hkx"), None)
     if hk is None:
-        raise BreakableError(f"{model}: objbnd has no intact physics")
+        cache[model] = None
+        return None
     data = HKX.from_bytes(hk.data).root.namedVariants[0].variant
     points = []
     for system in data.systems:
@@ -117,17 +131,16 @@ def intact_box(obj_dir: Path, model: str, cache: dict) -> tuple:
 
 
 def breakable_table(msb, object_params: dict, map_id: int, *, obj_dir: Path,
-                    area_events=None) -> list[BreakableEntry]:
-    """Breakable MSB objects of one map in MSB object order.
+                    area_events=None, scripted=frozenset()) -> list[BreakableEntry]:
+    """Breakable MSB objects of one map in MSB object order, without the `scripted` parts: the map's event script draws
+    those as objects of their own (events.dsq).
 
     object_params: ObjectParam rows {row id: fields}. obj_dir: the game's obj/ folder (intact physics for
     the box). area_events: event names of the area FEV (None: no sound events)."""
-    if map_id not in AREA_FEV:
-        raise BreakableError(f"unknown map id {map_id}")
     cache: dict = {}
     out = []
     for part in msb.objects:
-        if part.model is None or part.model.name in EXCLUDED_MODELS:
+        if part.model is None or part.model.name in EXCLUDED_MODELS or part.name in scripted:
             continue
         entity = int(getattr(part, "entity_id", -1))
         if entity in EXCLUDED_ENTITIES:
@@ -138,7 +151,10 @@ def breakable_table(msb, object_params: dict, map_id: int, *, obj_dir: Path,
             continue
         if any(abs(float(s) - 1.0) > 1e-4 for s in part.scale):
             raise BreakableError(f"{part.name}: scaled breakable")
-        center, half = intact_box(obj_dir, part.model.name, cache)
+        box = intact_box(obj_dir, part.model.name, cache)
+        if box is None:     # no body: nothing can hit it
+            continue
+        center, half = box
         name = sound_event_name(number)
         out.append(BreakableEntry(
             part_name=part.name, entity_id=entity, model=number, hp=int(row["hp"]), defense=int(row["defense"]),
@@ -264,7 +280,7 @@ def source_tables_text(atk_pc: dict, atk_npc: dict, roll_windows, dummy8, roll_r
           "// Same values as the converter flags (ObjectParam isBreakByPlayerCollide / isChrHit / isCamHit).",
           "constexpr uint8_t kPlayerCollide=1, kChrHit=2, kCamHit=4;"]
     for name, table in (("Pc", atk_pc), ("Npc", atk_npc)):
-        ls.append(f"constexpr AtkObjRow kAtkObj{name}[]={{")
+        ls.append(f"inline constexpr AtkObjRow kAtkObj{name}[]={{")
         rows = sorted(table.items())
         for i in range(0, len(rows), 8):
             ls.append(",".join("{%d,%d}" % r for r in rows[i:i + 8]) + ",")

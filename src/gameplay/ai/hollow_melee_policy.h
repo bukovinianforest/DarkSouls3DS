@@ -17,7 +17,9 @@ struct HollowMeleePlan {
     bool then_side=false,guard=false;
     Vec3 destination;
     bool run=false,face_target=true;
+    bool turn_in_action=false; // keeps facing the target through an animation action (a cast)
     bool movement_defined=false;
+    bool around_host=false; // Approach, Leave and Side keep to a helper's host instead of the target
     bool source_life_success=false; // source child succeeds on lifetime end, not only on reaching its target
     uint32_t step_clip=0, unsupported_action=0, animation_action=0;
     float attack_lifetime[16]{}; // original child-GOAL lifetime; ignored for legacy plans

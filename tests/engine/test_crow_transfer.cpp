@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "person_file.h"
 #include "engine/scene/scene.h"
 #include "engine/anim/character.h"
 #include "gameplay/cutscene/crow_transfer.h"
@@ -21,6 +22,18 @@ unsigned checks=0;
 std::map<void*,size_t> buffers;size_t used=0,peak=0,calls=0,reject_at=SIZE_MAX;bool reject=false;
 void* allocate(size_t n) {if(reject || ++calls>=reject_at)return nullptr;auto* p=std::malloc(n);if(p){buffers[p]=n;used+=n;peak=std::max(peak,used);}return p;}
 void release(void* p) {if(p){CHECK(buffers.count(p));used-=buffers[p];buffers.erase(p);std::free(p);}}
+// A pool like the console's linear one: the first hole that is large enough, no moves.
+std::map<size_t,std::pair<size_t,void*>> blocks;size_t pool=0;
+void* poolAllocate(size_t n) {
+    n=(n+127)&~size_t(127);size_t at=0;
+    for(const auto& b:blocks) {if(b.first-at>=n)break;at=b.first+b.second.first;}
+    if(at+n>pool)return nullptr;
+    void* p=std::malloc(n);blocks[at]={n,p};return p;
+}
+void poolRelease(void* p) {
+    for(auto i=blocks.begin();p && i!=blocks.end();++i)if(i->second.second==p) {blocks.erase(i);std::free(p);return;}
+    CHECK(!p);
+}
 struct Model {CharacterData data{};~Model(){freeCharacter(&data);}void load(fs::path p){CHECK(loadCharacter(p.c_str(),&data)==LoadError::None);}};
 struct Recorder:AudioBackend {
     uint32_t voiceCount() const override{return 16;}
@@ -37,7 +50,7 @@ int main(int argc,char** argv) {
     const auto asylum=assets/"maps/m18_01_00_00", firelink=assets/"maps/m10_02_00_00";
     Model player,crow,crest;
     player.load(asylum/"chars/c0000/c0000.dsa");crow.load(asylum/"cinematics/c3510/c3510.dsa");
-    crest.load(firelink/"chars/n6270/n6270.dsa");CHECK(crow.data.bone_count==235);
+    CHECK(loadPersonFile((firelink/"chars/n6270/n6270.dsa").c_str(),player.data,&crest.data)==LoadError::None);CHECK(crow.data.bone_count==235);
     CameraSystem cameras;CHECK(cameras.init());CrowTransfer scene(allocate,release);
     // Each cut's farthest actor root from the camera and widest field of view (cinematic view range).
     auto shots=[&]{
@@ -99,6 +112,17 @@ int main(int argc,char** argv) {
     CHECK(scene.start(asylum.c_str(),false,&player.data,&crow.data,nullptr,cameras));
     CHECK(!scene.update(NAN,cameras,nullptr));CHECK(scene.time()==0);scene.shutdown(cameras);
     CHECK(used==0);CHECK(buffers.empty());CHECK(peak<14u*1024u*1024u);
+    {   // The order of the loads decides how much memory the scene needs: 13.25 MiB cut by cut, 10.4 with the largest first.
+        CrowTransfer pooled(poolAllocate,poolRelease);const unsigned kept=checks;
+        for(pool=6u<<20;pool<(20u<<20);pool+=128u<<10) {
+            const bool started=pooled.start(asylum.c_str(),false,&player.data,&crow.data,nullptr,cameras);
+            pooled.shutdown(cameras);
+            if(started)break;
+        }
+        std::printf("crow scene: %zu KiB of pool\n",pool>>10);
+        if(pool>(11u<<20) || !blocks.empty()) {std::fprintf(stderr,"%d: pool\n",__LINE__);std::exit(1);}
+        checks=kept;
+    }
     Model nest;nest.load(asylum/"cinematics/o8550/o8550.dsa");
     SceneData world;CHECK(loadScene((asylum/"scene.dsm").c_str(),&world)==LoadError::None);
     std::vector<DrawItem> map_draws(world.chunk_count);unsigned static_nest=0;

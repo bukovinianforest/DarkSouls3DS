@@ -43,6 +43,8 @@ COLL_PART_OBJECT = 1   # CollPart.flags: collision of an MSB object (not the map
 COLL_PART_DOOR = 2     # an object that moves as a whole (door, gate): switchable at runtime
 COLL_PART_BREAKABLE = 8   # intact breakable prop (with COLL_PART_OBJECT): CollisionWorld::removePart
 COLL_PART_NO_CAMERA = 16  # breakable with ObjectParam.isCamHit = 0: skipped by the follow camera
+COLL_PART_NEIGHBOUR = 64  # copied from the neighbour map around a border (dsconv.map_seams)
+COLL_PART_OTHER_ZONE = 128  # floor of the map's other zone, which loads by itself (dsconv.map_zones)
 COLL_PART_ZONE_ONLY = 32  # GroupSwitch plane (source filter 17): only switches visible map groups, solid to no query
 ZONE_ONLY_FILTER = 17
 NO_TEXTURE = 0xFFFF
@@ -58,6 +60,9 @@ CUTSCENE_CAMERA_FOV = struct.Struct("<i3f")
 MAP_INFO = struct.Struct("<16s16s3f3ff3ffI3fffIIf4I")
 TEXTURE_ENTRY = struct.Struct("<32sHHBBBBII")
 MATERIAL = struct.Struct("<3HBBBBHf32s")
+# Its uint16 in a scene is the way the wind moves the material (foliage_sway.py), 0: not at all.
+SWAY_AXES = 8                  # its low bits: a level axis, in eighths of half a turn from +x towards +z of the runtime
+SWAY_MOVES, SWAY_VERTICAL = 0x10, 0x20
 ENV_LIGHT = struct.Struct("<i12f3f")
 CELL = struct.Struct("<hhI2I2I2I2I3f3fIIII")
 CHUNK = struct.Struct("<3f3f3f3f4IIIIHBBI3I")
@@ -75,11 +80,14 @@ NAV_TRIANGLE = struct.Struct("<3H3hHH")
 CHAR_MAGIC = fourcc("DSA1")
 CHAR_VERSION = 1
 CHAR_WEARABLE_VERSION = 2  # Same sections/layout, Material.reserved permits groups 33..64.
+CHAR_COMPACT_KEYS = 0x100  # version bit: clips stored without their constant tracks (dsconv.compact_keys)
 MAX_PALETTE = 28
 SKINNED_STRIDE = 24
 CHAR_INFO = struct.Struct("<8sHH3f3f3f3ffI4I")
 CHAR_BONE = struct.Struct("<hh12f3f4f24s")
 SKIN_BATCH = struct.Struct(f"<HHIIIIf{MAX_PALETTE}H")
+CHAR_LEVEL = struct.Struct("<IIf")             # LOD1, per lighter level and batch: index offset, count, metres it strays
+CHAR_BONE_SPHERE = struct.Struct("<3ff")       # BSP1, per bone: bind-pose sphere round the vertices it moves, radius -1: none
 CHAR_ANIM = struct.Struct("<IHHfffIII16s")
 ANIM_KEY = struct.Struct("<4h3hh")
 TAE_EVENT = struct.Struct("<IffHH16s")
@@ -98,16 +106,101 @@ CHAR_HIT_VOLUME = struct.Struct("<HH3f3ff16s")
 # hitRadius, hitHeight, hitYOffset (m), reserved[4]
 CHAR_COMBAT = struct.Struct("<IIIHHffff4I")
 # DMY1: FLVER dummy reference id, bone it follows, position (runtime model space of the bind pose)
+DUMMY_AHEAD = 0x8000  # id bit: the point one metre along the forward of the dummy with the rest of the id
 CHAR_DUMMY = struct.Struct("<HH3f")
 # ATK1: behaviorJudgeId, BehaviorParam id, ref id, ref type (0 = AtkParam_Npc, 1 = bullet), hit count,
 # dmgLevel, reserved, atkPhys, reserved, reserved; 4 hits: DMY1 index a, b (-1 = sphere at a), radius,
 # hitType, pad[3]
 CHAR_ATTACK = struct.Struct("<IIIBBBBHHI" + "hhfB3x" * 4)
 
+# Enemy placements of a map without a hand-written module (maps/<map>/encounters.dse, see dsm_format.h)
+SEAM_MAGIC = fourcc("DSW1")
+SEAM_VERSION = 1
+MAP_SEAM = struct.Struct("<I6fII")                       # world_maps id, box, first triangle, count
+SEAM_TRIANGLE = struct.Struct("<9f")
+
+ENCOUNTER_MAGIC = fourcc("DSN1")
+ENCOUNTER_VERSION = 1
+ENCOUNTER_NPC = struct.Struct("<16s8si10I15I20f")     # part, model, entity, key .. flags, attack count, clips, floats
+ENCOUNTER_ATTACK = struct.Struct("<I6fBBBB")          # AtkParam_Npc id, damage, stamina, poise, unblockable, attribute, level, reaches a dodging player
+ENCOUNTER_SHOT = struct.Struct("<3I15fI")             # one Bullet row (ENCOUNTER_SHOT_FIELDS)
+ENCOUNTER_SHOT_FIELDS = ("bullet", "attack", "child", "speed", "acceleration", "max_speed", "gravity", "range",
+                         "far_acceleration", "far_gravity", "lifetime", "radius", "launch_pitch", "blast_radius",
+                         "blast_max_radius", "blast_spread", "blast_lifetime", "homing", "penetrate")
+ENCOUNTER_LOT = struct.Struct("<6I")                  # actor key, ItemLotParam id, flag, first slot, slots, rarity
+ENCOUNTER_SLOT = struct.Struct("<5I")                 # category, item, count, weight, flag
+ENCOUNTER_STANCE = struct.Struct("<4I")  # key, effect, clip offset, flags: initial 1, awake only on a wet floor 2
+ENCOUNTER_BOSS = struct.Struct("<3Iif")  # key, defeat flag, souls, name text, degrees per second
+# key, eight attributes (CharaInitParam order of the game's level-up screen), level, humanity, added stamina a second,
+# weapons (right, second right, left, second left), armour (head to legs), spells
+ENCOUNTER_HUMAN = struct.Struct("<I8BHBBf4I4I5I")
+ENCOUNTER_SPEAKER = struct.Struct("<II32s")  # key, talk script, name to show
+# entity, revivals, most alive, least and most at a time, seconds least and most, first ones, places, keys; then the lists
+ENCOUNTER_SPAWNER = struct.Struct("<ii3I2f3I24f32I")
+ENCOUNTER_MUTE = struct.Struct("<3I")        # boss key, effect of the script, hundreds of the attacks it ends
+ENCOUNTER_RATES = struct.Struct("<I14f")     # NpcParam id, then the fields of ENCOUNTER_RATE_FIELDS
+ENCOUNTER_RATE_FIELDS = dict(health=1, stamina=1, attack=4, attack_stamina=1, defense=4, taken=3)
+ENCOUNTER_BEHAVIOR = struct.Struct("<4I")    # BehaviorParam row an event script uses, its AtkParam_Npc row, its Bullet row (one of them 0), bit 0: hurts both sides
+ENCOUNTER_HEAL = struct.Struct("<I3f")       # effect of a clip, share of the maximum health at a time, seconds between, seconds it lasts
+ENCOUNTER_ANCHOR = struct.Struct("<I4f32s")  # a place that speaks: talk script, position, yaw, name to show
+
+# Event script of a map without a hand-written module (maps/<map>/events.dsq, see dsm_format.h)
+EVENT_MAGIC = fourcc("DSQ1")
+EVENT_VERSION = 1
+EVENT_INFO = struct.Struct("<4I")                        # world_maps id, reserved[3]
+EVENT_ROW = struct.Struct("<IIHBB")                      # id, first instruction, count, rest behaviour, condition slots
+EVENT_INSTRUCTION = struct.Struct("<HBBIHBB")            # category, index, argument bytes, argument offset, first parameter, count, pad
+EVENT_PARAMETER = struct.Struct("<4B")                   # write offset, read offset, bytes, pad
+EVENT_START = struct.Struct("<HBBiI")                    # event row, argument bytes, started by the game, slot, argument offset
+EVENT_REGION = struct.Struct("<iI3f2f2f3f")              # entity, shape, position, world XZ of its x axis and z axis, size
+EVENT_REGION_POINT, EVENT_REGION_SPHERE, EVENT_REGION_CYLINDER, EVENT_REGION_BOX = range(4)
+EVENT_OBJECT = struct.Struct("<i16s3f4fhhHHHH")          # entity, part, position, rotation, MSB clip, model row, first dummy, dummies, flags, pad
+EVENT_OBJECT_ACTOR, EVENT_OBJECT_CHEST = 1, 2            # objs/ instance; its body stays solid when it opens
+EVENT_DUMMY = struct.Struct("<i3f3fi")                   # reference id, object-local position and forward, LIFT row it rides (-1)
+EVENT_RIDER_BYTES = 24                                   # DBON, one a DUMY row: name of the bone of the object it moves with, empty: none
+EVENT_CLIP = struct.Struct("<HHfI")                      # model row, clip id, seconds, flags
+EVENT_LIFT = struct.Struct("<IffI16s24s")                # OBJC row, lowest and highest offset, flags, collision part, bone
+EVENT_LIFT_GATE = 1                                      # it blocks only while its bone is in the bind place
+EVENT_LIFT_BELT, EVENT_LIFT_TURNED = 2, 4                # only while its bone is level; upside down (lifts.py)
+EVENT_LIFT_SPINS = 8                                     # it turns with its bone about the upright axis there
+EVENT_CLIP_OPENS = 1                                     # its last pose leaves the place the body blocks
+EVENT_ACT = struct.Struct("<i3I2i3f2i4hi")               # one MSB ObjAct with its ObjActParam row, see EventObjAct
+EVENT_BREAKABLE = struct.Struct("<Ih2B6f")               # OBJC row, hp, defense, breakable flags, box centre and half
+EVENT_LADDER = struct.Struct("<i3f")                     # entity, foot position
+EVENT_SWITCH = struct.Struct("<i16s")                    # entity, map collision part
+EVENT_VFX = struct.Struct("<iI3f2f")                     # entity, FXR id, position, XZ of its forward
+EVENT_TREASURE = struct.Struct("<ii2I3f3fI")            # part entity, OBJC row, item lots, place, shine, flags
+EVENT_TREASURE_HIDDEN, EVENT_TREASURE_CHEST = 1, 2
+EVENT_TRAVEL = struct.Struct("<iI3ff")                  # region, map it lies in, arrival position and player yaw
+EVENT_TEXT = struct.Struct("<iI")                        # message id, offset of its UTF-8 text in TXTD
+
+# Every item and item lot of the game (items/catalog.dsi) and what a menu shows of an item (items/details.dsi)
+ITEM_MAGIC = fourcc("DSI1")
+ITEM_DETAIL_MAGIC = fourcc("DSI2")
+ITEM_VERSION = 1
+ITEM_ROW = struct.Struct("<IIHHBBH")                     # key, name offset, icon and caption row, stack, category, kind, sort
+ITEM_LOT = struct.Struct("<IIHBB")                       # ItemLotParam id, flag, first slot, slots, rarity
+ITEM_LOT_SLOT = struct.Struct("<IIHBB")                  # item key (0: nothing), flag, weight, count, uses item discovery
+ITEM_CAPTION = 128                                       # bytes of one caption, zero filled
+ITEM_ICON = 32                                           # RGBA4 texels, tiled; the picture is its top-left 27 x 30
+
+# Talk scripts: maps/<map>/talk.dtk (src/engine/assets/dsm_format.h, dsconv/gameplay/talk_scripts.py).
+TALK_MAGIC = fourcc("DTK1")
+TALK_VERSION = 2
+TALK_SCRIPT = struct.Struct("<I4H")                      # talk id, first state, states, start state row, pad
+TALK_STATE = struct.Struct("<3H4B")                      # id, first command, first transition, enter, exit, transitions, pad
+TALK_COMMAND = struct.Struct("<BBH")                     # op, arguments, first argument
+TALK_TRANSITION = struct.Struct("<HHI")                  # next state row, code words, first code word
+TALK_LINE = struct.Struct("<IiI")                        # TalkParam row, voice id, text offset
+TALK_TEXT = struct.Struct("<iI")                         # text id, text offset
+TALK_SHOP = struct.Struct("<5IhBB")                      # row, item key, price, flag, trade goods, quantity, trade count, pad
+
 # Sound bank (maps/<map>/sounds.dsb, see dsm_format.h)
 SOUND_MAGIC = fourcc("DSS1")
 SOUND_VERSION = 1
-SOUND_INFO = struct.Struct("<8I")             # events, variants, samples, sample rate, reserved[4]
+SOUND_INFO = struct.Struct("<8I")             # events, variants, samples, sample rate, flags, reserved[3]
+SOUND_BANK_STREAMED = 1                       # samples are read when they are played (audio/sample_cache.h)
+SOUND_SAMPLE_KEEP = 1                         # of a streamed bank: read ahead
 SOUND_EVENT = struct.Struct("<BBHIHHfff")      # type, pad, material (0xFFFF any), id, first/count variants, volume, min/max distance
 SOUND_VARIANT = struct.Struct("<HH")           # sample, weight
 SOUND_SAMPLE = struct.Struct("<IIIHH16hHhhH24s")  # SDAT offset, bytes, PCM samples, rate, flags, coefs, ps, hist1, hist2, pad, name
@@ -119,7 +212,10 @@ AMBIENCE_INFO = struct.Struct("<8I")           # emitters, streams, block frames
 AMBIENT_EMITTER = struct.Struct("<IHBB3f3f9ffff16s")  # sound id, stream, shape, pad, centre, half extents / radius, rotation, volume, min/max distance, name
 AMBIENT_STREAM = struct.Struct("<IIIIHHII16h16h24sI")  # file offset, bytes, samples, blocks, channels, rate, loop start, first context, coefs x2, name, pad
 AMBIENT_CONTEXT = struct.Struct("<HhhH")       # predictor/scale, hist1, hist2, pad (per block and channel)
+AMBIENT_PLACE = struct.Struct("<Ii3f3f")       # object sound id (sounds.dsb), entity, centre, radius, stop distance, gain
 ANIM_LOOPING, ANIM_ROOT_LOCKED = 1, 2
+ANIM_EXTERNAL = 4  # no keys here: those of the clip with this id in c0000.dsa; key_offset is their CRC-32
+ANIM_COMPACT = 8  # CHAR_COMPACT_KEYS: key_offset is a compact block, CKYS has its animated channels
 
 _EXPECTED_SIZES = {
     "FILE_HEADER": (FILE_HEADER, 32), "SECTION_ENTRY": (SECTION_ENTRY, 16), "MAP_INFO": (MAP_INFO, 128),
@@ -128,12 +224,14 @@ _EXPECTED_SIZES = {
     "ENTITY": (ENTITY, 64), "COLLISION_INFO": (COLLISION_INFO, 64), "COLL_TRIANGLE": (COLL_TRIANGLE, 16),
     "COLL_PART": (COLL_PART, 80), "NAV_TRIANGLE": (NAV_TRIANGLE, 16),
     "CHAR_INFO": (CHAR_INFO, 84), "CHAR_BONE": (CHAR_BONE, 104), "SKIN_BATCH": (SKIN_BATCH, 80),
+    "CHAR_LEVEL": (CHAR_LEVEL, 12), "CHAR_BONE_SPHERE": (CHAR_BONE_SPHERE, 16),
     "CHAR_ANIM": (CHAR_ANIM, 48), "ANIM_KEY": (ANIM_KEY, 16), "TAE_EVENT": (TAE_EVENT, 32),
     "CHAR_INSTANCE": (CHAR_INSTANCE, 72), "CHAR_OBJ_ACTION": (CHAR_OBJ_ACTION, 48), "CHAR_HIT_VOLUME": (CHAR_HIT_VOLUME, 48),
     "CHAR_COMBAT": (CHAR_COMBAT, 48), "CHAR_DUMMY": (CHAR_DUMMY, 16), "CHAR_ATTACK": (CHAR_ATTACK, 72),
     "SOUND_INFO": (SOUND_INFO, 32), "SOUND_EVENT": (SOUND_EVENT, 24), "SOUND_VARIANT": (SOUND_VARIANT, 4),
     "SOUND_SAMPLE": (SOUND_SAMPLE, 80), "AMBIENCE_INFO": (AMBIENCE_INFO, 32),
     "AMBIENT_EMITTER": (AMBIENT_EMITTER, 96), "AMBIENT_STREAM": (AMBIENT_STREAM, 120), "AMBIENT_CONTEXT": (AMBIENT_CONTEXT, 8),
+    "AMBIENT_PLACE": (AMBIENT_PLACE, 32),
     "CUTSCENE_CAMERA_HEADER": (CUTSCENE_CAMERA_HEADER, 24), "CUTSCENE_CAMERA_TRACK": (CUTSCENE_CAMERA_TRACK, 32),
     "CUTSCENE_CAMERA_TRANSFORM": (CUTSCENE_CAMERA_TRANSFORM, 64), "CUTSCENE_CAMERA_FOV": (CUTSCENE_CAMERA_FOV, 16),
 }
@@ -143,8 +241,8 @@ for _name, (_s, _size) in _EXPECTED_SIZES.items():
 SEC = {name: fourcc(name) for name in (
     "INFO", "TEXT", "MATL", "ENVL", "CELL", "TREF", "CHNK", "BTCH", "PART", "ENTS",
     "CVTX", "CTRI", "CPRT", "GRDO", "GRDI", "NVTX", "NTRI",
-    "BONE", "SBAT", "VDAT", "ANIM", "KEYS", "EVNT", "INST", "RMIX", "RMOT", "OACT", "HITV", "CMB1", "DMY1", "ATK1", "BDV1",
-    "SINF", "SEVT", "SVAR", "SSMP", "SDAT", "AINF", "AEMT", "ASTR", "ACTX",
+    "BONE", "SBAT", "VDAT", "ANIM", "KEYS", "EVNT", "INST", "RMIX", "RMOT", "OACT", "HITV", "CMB1", "DMY1", "ATK1", "BDV1", "LOD1", "BSP1",
+    "SINF", "SEVT", "SVAR", "SSMP", "SDAT", "AINF", "AEMT", "ASTR", "ACTX", "AENT", "APLC",
 )}
 
 # Material / vertex enums (keep in sync with dsm_format.h)
@@ -383,5 +481,8 @@ def read_character(data: bytes) -> Container:
     """Read supported DSA versions; preserve the version when rewriting metadata."""
     if len(data) < FILE_HEADER.size: raise FormatError('file shorter than header')
     version=FILE_HEADER.unpack_from(data)[1]
+    if version in (CHAR_VERSION|CHAR_COMPACT_KEYS,CHAR_WEARABLE_VERSION|CHAR_COMPACT_KEYS):
+        from .compact_keys import expand
+        return read_character(expand(data))
     if version not in (CHAR_VERSION,CHAR_WEARABLE_VERSION): raise FormatError(f'unsupported character version {version}')
     return read_container(data,CHAR_MAGIC,version)

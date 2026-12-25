@@ -6,14 +6,14 @@
 #include <cstring>
 namespace ds::gameplay::optional_encounter {
 using Npc = burg_encounter::Npc;
-constexpr Npc kNpcs[]={
+inline constexpr Npc kNpcs[]={
 {"c2792_0000","c2792",1010350,1010350u,1,800,{1010350,279000,279000,279000,0,497.000000000f,{128.000000000f,128.000000000f,128.000000000f,128.000000000f,85.000000000f,95.000000000f,106.000000000f},30.000000000f,120.000000000f,true,160.000000000f,40.000000000f,90.000000000f,0.000000000f,false,0,80.000000000f,0.000000000f},8,{3000,3001,3002,3003,3004,3005,3006,3007},0.400000006f,1.700000048f,0.166666672f,1.633333325f},
 };
 struct Firebomb { uint32_t clip,dummy,judge,behavior,bullet,child,attack; float time,speed,acceleration,max_speed,gravity,range,far_acceleration,far_gravity,lifetime,radius,launch_angle,blast_radius,blast_max_radius,blast_spread,blast_lifetime; };
 constexpr Firebomb kFirebomb={3008,1,180,225400180,25400,25402,25400,1.466666698f,10.000000000f,2.000000000f,50.000000000f,10.000000000f,10.000000000f,-2.000000000f,10.000000000f,10.000000000f,0.349999994f,20.000000000f,0.400000006f,1.399999976f,0.600000024f,0.600000024f};
 inline const Npc* byPart(const char* part) { if(part)for(const auto& n:kNpcs)if(!std::strcmp(n.part,part))return &n;return nullptr; }
 inline const Npc* byKey(uint32_t key) { for(const auto& n:kNpcs)if(n.key==key)return &n;return nullptr; }
-constexpr combat_source::NpcAttack kAttacks[]={
+inline constexpr combat_source::NpcAttack kAttacks[]={
 {279000,261.250000000f,66.600000858f,false,0.000000000f,0.000000000f,0.000000000f,4,30.000000000f,2},
 {279001,275.000000000f,66.600000858f,false,0.000000000f,0.000000000f,0.000000000f,4,30.000000000f,2},
 {279002,295.625000000f,66.600000858f,false,0.000000000f,0.000000000f,0.000000000f,3,30.000000000f,2},

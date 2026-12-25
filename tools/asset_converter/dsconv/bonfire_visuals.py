@@ -71,6 +71,7 @@ def convert(game_root: Path, map_id: str, out_dir: Path, tex3ds: Path, cache: Pa
     from .gameplay.sources import Sources
     from .gameplay import event_data as E
     from . import coords, textures as T
+    from .gamedir import map_file
     src=Sources.open(game_root)
     binder=Binder.from_path(src.path('sfx/FRPG_SfxBnd_CommonEffects.ffxbnd.dcx'))
     effect=next(e.data for e in binder.entries if e.name.endswith('f0090000.ffx'))
@@ -91,8 +92,10 @@ def convert(game_root: Path, map_id: str, out_dir: Path, tex3ds: Path, cache: Pa
     job.cache_key=hashlib.sha256(texture.data+b'm64-cell32-v1').hexdigest()
     result=T.Tex3dsConverter(tex3ds,cache,1).convert_all([job],out_dir)[0]
     if result.gpu_bytes!=65536: raise ValueError('unexpected flame texture footprint')
-    msb=MSB.from_path(src.path(f'map/MapStudio/{map_id}.msb'))
-    ev=E.load_script(src,f'event/{map_id}.emevd.dcx',map_id)
+    msb=MSB.from_path(src.path(map_file(map_id)))
+    # m12_00_00_01 has no script of its own; the block's only one registers the same bonfire entity.
+    script=map_id if (Path(game_root)/f'event/{map_id}.emevd.dcx').exists() else f'{map_id[:9]}_00'
+    ev=E.load_script(src,f'event/{script}.emevd.dcx',script)
     bindings={}
     calls=list(ev.event(0).calls)
     if map_id=='m10_01_00_00':
@@ -106,14 +109,16 @@ def convert(game_root: Path, map_id: str, out_dir: Path, tex3ds: Path, cache: Pa
         if obj in bindings and bindings[obj]!=flag: raise ValueError('ambiguous bonfire flag')
         bindings[obj]=flag
     colors=[round(255*c) for c in source['color']]
-    records=[];objects=[]
+    records=[];objects=[];unsupported=[]
     for obj,flag in sorted(bindings.items()):
         part=next(p for p in msb.objects if p.entity_id==obj)
-        if part.model.name!='o0200': raise ValueError('unsupported bonfire model')
+        if part.model.name!='o0200': # the Kiln's o8310: this flame was measured on o0200 only
+            unsupported.append(dict(name=part.name,entity=obj,flag=flag));continue
         pos=tuple(float(x) for x in coords.game_point_to_runtime(part.translate))
         records.append((*pos,obj,flag,.70,1.10,source['lifetime'],8,8,*colors,90000,61617))
         objects.append(dict(name=part.name,entity=obj,flag=flag,position=pos))
     if len(records)>8: raise ValueError('too many bonfire emitters')
     report=dict(source=source,source_files=src.manifest(),effect_sha256=hashlib.sha256(effect).hexdigest(),texture_sha256=hashlib.sha256(texture.data).hexdigest(),objects=objects,
                 policy='one upright additive billboard; 8x8 inferred atlas at source alpha lifetime; quad 0.70x1.10m is port policy; no fabricated local light',gpu_bytes=result.gpu_bytes)
+    if unsupported: report['unsupported_objects']=unsupported
     return records,report

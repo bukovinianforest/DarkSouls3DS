@@ -117,6 +117,19 @@ void HollowAiController::setSourceAnimationFamily(uint32_t offset,bool ranged) {
     for(auto& clip:settings_.melee_clips)clip=0;
 }
 
+void HollowAiController::setSourceClips(uint32_t offset,const uint32_t (&clips)[15]) {
+    settings_.animation_offset=offset;
+    for(unsigned i=0;i<15;++i)settings_.melee_clips[i]=clips[i];
+}
+
+void HollowAiController::replan() {
+    if(!initialized_ || !settings_.source_plan || !melee_pending_)return;
+    if(state_!=HollowAiState::Tactic && state_!=HollowAiState::Approach && state_!=HollowAiState::Chase)return;
+    if(settings_.source_reset)settings_.source_reset(settings_.source_context,false);
+    clearMeleePlan();
+    state_=HollowAiState::Chase;state_time_=0;
+}
+
 bool HollowAiController::beginTactic(const HollowAiInput& in,const HollowMeleePlan& plan) {
     clearMeleePlan();
     if(settings_.source_plan && !plan.count && !plan.source_goal && !plan.unsupported_action && plan.duration==0) {
@@ -126,14 +139,15 @@ bool HollowAiController::beginTactic(const HollowAiInput& in,const HollowMeleePl
         enter(HollowAiState::Chase);state_time_=0;return false;
     }
     melee_plan_=plan;melee_pending_=true;
-    Vec3 away(in.feet.x-in.player.x,0,in.feet.z-in.player.z);
+    const Vec3& centre=plan.around_host?in.host:in.player;
+    Vec3 away(in.feet.x-centre.x,0,in.feet.z-centre.z);
     const float radius=length(away);
     away=radius<0.01f ? Vec3(std::sin(in.yaw),0,std::cos(in.yaw)) : away*(1/radius);
     if(plan.tactic==HollowTactic::MovePoint)melee_destination_=plan.destination;
     else if(plan.tactic==HollowTactic::Side) {
         const float c=std::cos(plan.angle),s=std::sin(plan.angle);
-        melee_destination_=in.player+Vec3(c*away.x+s*away.z,0,-s*away.x+c*away.z)*std::fmax(0.7f,radius);
-    } else melee_destination_=in.player+away*plan.reach;
+        melee_destination_=centre+Vec3(c*away.x+s*away.z,0,-s*away.x+c*away.z)*std::fmax(0.7f,radius);
+    } else melee_destination_=centre+away*plan.reach;
     if(plan.tactic!=HollowTactic::MovePoint)melee_destination_.y=in.feet.y;
     action_pending_=plan.tactic==HollowTactic::AnimationAction;
     enter(action_pending_ ? HollowAiState::Action : plan.tactic==HollowTactic::Step ? HollowAiState::Evade : HollowAiState::Tactic);
@@ -168,42 +182,49 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
     if(melee_pending_)melee_goal_time_+=dt;
     home_ = in.home;
     auto approachReached=[&](const HollowMeleePlan& plan) {
-        float distance=std::sqrt(horizontalDistanceSquared(in.feet,in.player));
+        const Vec3& to=plan.around_host?in.host:in.player;
+        float distance=std::sqrt(horizontalDistanceSquared(in.feet,to));
         // aiCommon ApproachTarget uses the same GetDist as source Attack.
         // Compare bound body surfaces; do not strand small actors at a rounded
         // centre-distance destination or require capsule overlap to finish.
         if(plan.source_goal==2015)
-            sourceAttackDistance(in.player-in.feet,settings_.source_body_radius,in.player_radius,distance);
+            sourceAttackDistance(to-in.feet,settings_.source_body_radius,plan.around_host?in.host_radius:in.player_radius,distance);
         return distance<=plan.reach;
     };
 
+    cautious_=false;
+    if(!in.heard)cautious_walk_=false;
     if (in.dead) markDead();
     if (state_ != HollowAiState::Dead) {
         const float d2 = horizontalDistanceSquared(in.feet, in.player);
         const float distance = std::sqrt(d2);
         const float dy = std::fabs(in.player.y - in.feet.y);
-        const float bearing = std::atan2(in.player.x - in.feet.x, in.player.z - in.feet.z);
-        const float angle = std::fabs(std::remainder(bearing - in.yaw, kTau));
-        const bool in_fov = angle <= (settings_.field_of_view_degrees * (kPi / 360.0f));
+        // The way to the target against its facing: asked for only where nothing cheaper has decided already.
+        const auto bearing = [&] { return std::atan2(in.player.x - in.feet.x, in.player.z - in.feet.z); };
+        const auto angle = [&] { return std::fabs(std::remainder(bearing() - in.yaw, kTau)); };
         const bool engaged = state_ != HollowAiState::Idle && state_ != HollowAiState::ReturnHome &&
                              state_ != HollowAiState::Dead;
         const bool retained = engaged && settings_.retained_target_range > 0 && settings_.retained_home_range > 0 &&
             distance <= settings_.retained_target_range &&
             horizontalDistanceSquared(in.feet, in.home) <= settings_.retained_home_range * settings_.retained_home_range;
-        target_visible_ = in.player_alive && distance <= settings_.detection_range && dy <= settings_.vertical_range && (in_fov || retained) &&
-                          in.line_of_sight;
+        const float sees=in.sight_range>0?in.sight_range:settings_.detection_range;
+        target_visible_ = in.player_alive && in.line_of_sight && distance <= sees && dy <= settings_.vertical_range &&
+                          (retained || angle() <= (settings_.field_of_view_degrees * (kPi / 360.0f)));
+        // Whom a helper fights is chosen by sight already (runtime/helpers.cpp); without anybody it minds its host.
+        if(in.escort)target_visible_=in.player_alive && (in.no_target || in.line_of_sight);
         // CommonAttack already owns TARGET_ENE_0 outside the acquisition cone
         // (see Attack's LOS-gated may_attack below). Do not expire that same
         // target while its committed clip is still executing. Visibility and
         // facing admission remain unchanged; walls still stop memory refresh.
         const bool committed_target = state_==HollowAiState::Attack && in.attack_active &&
             settings_.source_plan && melee_pending_ && melee_plan_.source_attack && !in.staggered &&
-            in.player_alive && in.line_of_sight && distance<=settings_.detection_range && dy<=settings_.vertical_range;
+            in.player_alive && in.line_of_sight && distance<=sees && dy<=settings_.vertical_range;
         if (target_visible_ || committed_target) {
             last_known_player_ = in.player;
             lost_time_ = 0.0f;
         } else {
-            lost_time_ += dt;
+            lost_time_ += in.sight_range>0?dt*kForgetHidden:dt;
+            if(settings_.as_original && engaged && in.player_alive && lost_time_<settings_.lose_target_seconds)last_known_player_=in.player;
         }
 
         const bool attack_edge=in.player_attacking && in.player_attack_serial>=0 && in.player_attack_serial!=previous_player_attack_;
@@ -271,12 +292,20 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
             const unsigned choice=1+roll()%100;const unsigned back=settings_.melee==HollowMeleePolicy::Heavy ? 40u : 30u;
             plan.step_clip=choice<=back ? 701 : choice<=back+(100-back)/2 ? 702 : 703;
             beginTactic(in,plan);
+        } else if (in.heard && !target_visible_ && in.player_alive && (state_==HollowAiState::Idle || state_==HollowAiState::ReturnHome)) {
+            // AI state 1 of the original: a sound and no sight target (common_logic_func.lua, 3 and 2.5 metres).
+            const float gap=horizontalDistanceSquared(in.feet,in.heard_point);
+            cautious_walk_=in.heard>1 && gap>(cautious_walk_?2.5f*2.5f:3.f*3.f);
+            cautious_=true;last_known_player_=in.heard_point;
+            if(state_==HollowAiState::Idle)enter(HollowAiState::ReturnHome); // where it goes once the sound is forgotten
         } else {
             switch (state_) {
                 case HollowAiState::Idle:
                     if (target_visible_) {
                         reaction_time_ = settings_.reaction_delay;
                         enter(HollowAiState::Alert);
+                    } else if (settings_.as_original && horizontalDistanceSquared(in.feet, home_) > kIdleFromNest * kIdleFromNest) {
+                        enter(HollowAiState::ReturnHome); // an event moved its nest
                     }
                     break;
                 case HollowAiState::Alert:
@@ -379,13 +408,13 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                                                                                      in.player_radius,native_distance);
                         success=sourceAttackSuccess(melee_plan_.attack_goals[melee_index_],melee_hit_,
                             distance_known,native_distance,melee_plan_.attack_distance_known&(1u<<melee_index_),
-                            melee_plan_.attack_distance[melee_index_],bearing-in.yaw);
+                            melee_plan_.attack_distance[melee_index_],bearing()-in.yaw);
                     }
                     if(in.attack_finished){attack_completed_=true;melee_result_=!settings_.source_plan||success?1:-1;}
                     // Preserve source ranged successors across floors after
                     // sight/LOS admission; melee keeps its existing1m band.
                     const bool attack_height=std::fabs(in.player.y-in.feet.y)<=
-                        (settings_.ranged && melee_plan_.source_attack?settings_.vertical_range:1.f);
+                        ((settings_.ranged || settings_.as_original) && melee_plan_.source_attack?settings_.vertical_range:1.f);
                     out.source_combo_window=settings_.source_plan && melee_pending_ && in.attack_active &&
                         !in.recovering && (melee_plan_.source_attack || distance<=melee_plan_.reach+1) && attack_height &&
                         sourceComboAttack(melee_plan_.attack_goals[melee_index_]) && in.source_combo && success;
@@ -403,7 +432,7 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                     } else if (in.recovering || (!in.attack_active && state_time_ > 0.0f)) {
                         if((sourceMelee(settings_.melee) || settings_.source_plan) && in.player_alive && !settings_.source_plan) {
                             const uint32_t action=roll(),time=roll(),side=roll();
-                            const auto plan=hollowAfterAttack(settings_.melee,action,time,side,in.nearby_friends);
+                            const auto plan=hollowAfterAttack(settings_.melee,action,time,side,in.friends());
                             if(plan.duration>0)beginTactic(in,plan);
                             else {clearMeleePlan();enter(HollowAiState::Recover);}
                         } else {
@@ -442,7 +471,10 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                         enter(HollowAiState::Alert); // bounded reacquisition after facing the movement direction
                     }
                     break;
-                case HollowAiState::Tactic:
+                case HollowAiState::Tactic: {
+                    const float gap=melee_plan_.around_host?std::sqrt(horizontalDistanceSquared(in.feet,in.host)):distance;
+                    // A helper with nobody to fight stands by its host: its script would ask for the same step every frame.
+                    const bool beside=in.no_target && melee_plan_.around_host && state_time_<.3f;
                     if(!in.player_alive || (melee_plan_.tactic!=HollowTactic::MovePoint && !target_visible_ && lost_time_>=settings_.lose_target_seconds)) {
                         clearMeleePlan();enter(HollowAiState::ReturnHome);
                     } else if(in.navigation_failed && state_time_>0 &&
@@ -458,9 +490,9 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                         else {reaction_time_=settings_.reaction_delay;enter(HollowAiState::Alert);}
                     } else if((melee_plan_.duration>=0 && state_time_>=melee_plan_.duration) ||
                         (melee_plan_.tactic==HollowTactic::MovePoint && length(in.feet-melee_destination_)<=melee_plan_.reach) ||
-                        (melee_plan_.tactic==HollowTactic::ApproachPlayer && approachReached(melee_plan_)) ||
-                        (melee_plan_.tactic==HollowTactic::Turn && angle<=melee_plan_.turn_tolerance) ||
-                        (melee_plan_.tactic==HollowTactic::Leave && distance>=melee_plan_.reach)) {
+                        (melee_plan_.tactic==HollowTactic::ApproachPlayer && approachReached(melee_plan_) && !beside) ||
+                        (melee_plan_.tactic==HollowTactic::Turn && angle()<=melee_plan_.turn_tolerance) ||
+                        (melee_plan_.tactic==HollowTactic::Leave && gap>=melee_plan_.reach)) {
                         if(melee_plan_.then_side) {
                             auto plan=melee_plan_;plan.then_side=false;plan.tactic=HollowTactic::Side;plan.duration=3;
                             beginTactic(in,plan);state_time_=0;
@@ -471,8 +503,8 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                                 (melee_plan_.source_life_success && melee_plan_.duration>=0 && state_time_>=melee_plan_.duration) ||
                                 (melee_plan_.tactic==HollowTactic::MovePoint && length(in.feet-melee_destination_)<=melee_plan_.reach) ||
                                 (melee_plan_.tactic==HollowTactic::ApproachPlayer && approachReached(melee_plan_)) ||
-                                (melee_plan_.tactic==HollowTactic::Turn && angle<=melee_plan_.turn_tolerance) ||
-                                (melee_plan_.tactic==HollowTactic::Leave && distance>=melee_plan_.reach));
+                                (melee_plan_.tactic==HollowTactic::Turn && angle()<=melee_plan_.turn_tolerance) ||
+                                (melee_plan_.tactic==HollowTactic::Leave && gap>=melee_plan_.reach));
                             const bool source=melee_plan_.source_goal!=0;
                             finishMeleePlan(success?1:-1);
                             // Source child completion continues the original queue. Detection's
@@ -482,6 +514,7 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                         }
                     }
                     break;
+                }
                 case HollowAiState::Evade:
                     if(in.evasion_failed || in.evasion_finished || state_time_>=melee_plan_.duration || !in.player_alive) {
                         finishMeleePlan(!in.evasion_failed&&in.evasion_finished&&in.player_alive?1:-1);
@@ -597,6 +630,7 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
             out.evade_clip=melee_plan_.step_clip;out.face_target=true;
             break;
         case HollowAiState::Action:
+            out.face_target=melee_plan_.turn_in_action;
             // No combat-group attack command or target turning during source DisableTurning.
             if(action_pending_) {
                 out.start_action=melee_plan_.animation_action;
@@ -608,6 +642,7 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
             out.unsupported_action=melee_plan_.unsupported_action;
             out.destination=melee_destination_;out.face_target=melee_plan_.face_target;
             out.source_approach=melee_plan_.source_goal==2015 && melee_plan_.tactic==HollowTactic::ApproachPlayer;
+            out.fixed_point=melee_plan_.tactic==HollowTactic::MovePoint;
             out.source_retreat=melee_plan_.source_goal==2016 && melee_plan_.tactic==HollowTactic::Leave;
             if(out.source_approach || out.source_retreat)out.preferred_range=melee_plan_.reach;
             if(melee_plan_.tactic==HollowTactic::ApproachPlayer ||
@@ -615,7 +650,8 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                 // These source GOALs track TARGET_ENE_0, not a point captured at Activate.
                 // Only MovePoint owns a fixed world destination. NavQuery still validates
                 // every requested point and the existing bounded jobs own replanning.
-                Vec3 away(in.feet.x-in.player.x,0,in.feet.z-in.player.z);
+                const Vec3& centre=melee_plan_.around_host?in.host:in.player;
+                Vec3 away(in.feet.x-centre.x,0,in.feet.z-centre.z);
                 const float d=length(away);
                 away=d>0.01f ? away*(1/d) : Vec3(std::sin(in.yaw),0,std::cos(in.yaw));
                 if(melee_plan_.tactic==HollowTactic::Side) {
@@ -623,7 +659,8 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
                     away=Vec3(c*away.x+s*away.z,0,-s*away.x+c*away.z);
                 }
                 const float radius=melee_plan_.tactic==HollowTactic::Side ? std::fmax(0.7f,d) : melee_plan_.reach;
-                out.destination=in.player+away*radius;out.destination.y=in.feet.y;
+                out.destination=centre+away*radius;out.destination.y=in.feet.y;
+                out.around_host=melee_plan_.around_host;
             }
             out.move=melee_plan_.tactic!=HollowTactic::Wait && melee_plan_.tactic!=HollowTactic::Turn &&
                 horizontalDistanceSquared(in.feet,out.destination)>0.01f;
@@ -634,6 +671,10 @@ HollowAiOutput HollowAiController::update(const HollowAiInput& in) {
             out.destination = home_;
             out.move = horizontalDistanceSquared(in.feet, home_) > settings_.home_radius * settings_.home_radius;
             out.run = false;
+            if(cautious_) {
+                out.move=cautious_walk_;out.run=in.heard==3;out.face_target=!cautious_walk_;
+                if(cautious_walk_)out.destination=in.heard_point;
+            }
             break;
         default:
             break;

@@ -41,12 +41,12 @@ int main() {
             assert(ChestLifecycle::collect(source,p)==R::AlreadyAwarded && p.revision()==collected);
             assert(p.snapshot().loot_rng==before.loot_rng);
             AsylumSaveData save;save.progression=p.snapshot();std::vector<uint8_t> bytes(AsylumSaveCodec::kMaxEncodedBytes);
-            const auto size=AsylumSaveCodec::encode(save,bytes.data(),bytes.size());assert(size>0 && bytes[4]==10);
+            const auto size=AsylumSaveCodec::encode(save,bytes.data(),bytes.size());assert(size>0 && bytes[4]==AsylumSaveCodec::kVersion);
             AsylumSaveData decoded;assert(AsylumSaveCodec::decode(bytes.data(),size,&decoded));
             ProgressionState reload;assert(reload.restore(decoded.progression));
             assert(ChestLifecycle::eligible(*object,reload)==WorldObjectPolicy::Result::AlreadyOpen);
             assert(ChestLifecycle::collect(source,reload)==R::AlreadyAwarded);
-            assert(reload.snapshot().version==12);
+            assert(reload.snapshot().version==ProgressionState::Snapshot{}.version);
         }
     }
     const auto& c=world_source::kChests[0];ProgressionState p;p.newGame();assert(p.enterMap(c.map));

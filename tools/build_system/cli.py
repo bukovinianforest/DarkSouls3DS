@@ -33,6 +33,18 @@ STAGES = ["Checking system dependencies", "Checking devkitPro", "Preparing the P
 OUTPUT_MARKER = "build-info.json"
 
 
+def _maps(text: str) -> tuple[str, ...]:
+    from .recipe_steps import DATA_MAPS, MAPS
+    if text in ("all", "none"):
+        return MAPS + (DATA_MAPS if text == "all" else ())
+    wanted = [name.strip() for name in text.split(",") if name.strip()]
+    found = {name: [m for m in MAPS + DATA_MAPS if m.startswith(name)] for name in wanted}
+    unknown = [name for name, maps in found.items() if len(maps) != 1]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"no such map: {', '.join(unknown)}")
+    return tuple(dict.fromkeys(MAPS + tuple(maps[0] for maps in found.values())))
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         prog="build", description="Build DarkSouls3DS (CIA, 3DSX and the SD-card asset bundle) from your own "
@@ -50,6 +62,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--clean", action="store_true", help="delete intermediate files and caches first")
     ap.add_argument("--resume", action="store_true",
                     help="reuse completed steps of an interrupted or earlier build with identical inputs")
+    ap.add_argument("--maps", type=_maps, default="all", metavar="LIST",
+                    help="maps of the bundle besides the Asylum, Firelink and the Burg, comma-separated (m10_00,m15_01), "
+                         "or all (default) or none; the way to a map that is left out is closed in the game")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--assets-only", action="store_true", help="convert and package the asset bundle only")
     mode.add_argument("--runtime-only", action="store_true", help="build CIA and 3DSX only (no game data needed)")
@@ -186,7 +201,7 @@ def run_build(ctx: Context) -> int:
             asset_root = asset_pipeline.synthetic_bundle(ctx)
         else:
             stage_game_dir(ctx)
-            require_free_space(ctx.work, 12 * 2**30, "asset conversion")
+            require_free_space(ctx.work, 26 * 2**30, "asset conversion")
             asset_root = asset_pipeline.build_assets(ctx)  # stages 5-8
         asset_manifest = ctx.work / "bundle" / manifest.MANIFEST_NAME
         assert asset_root is not None

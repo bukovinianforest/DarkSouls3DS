@@ -430,6 +430,28 @@ static void streamed(const char* path,const CharacterData& source) {
         CHECK(!stream.active() && stream.scratchBytes()==0);
         CHECK(stream.keySectionBytes()==section && stream.scratchRequested()==largest);
     }
+    {   // A core block of the caller's own allocator goes back to it, whoever frees the character.
+        static int cores;cores=0;
+        const auto take=[](size_t n)->void*{++cores;auto* p=static_cast<uint8_t*>(std::malloc(n+16));return p?p+16:nullptr;};
+        const auto give=[](void* p){if(p){--cores;std::free(static_cast<uint8_t*>(p)-16);}};
+        for(int end=0;end<3;++end) {
+            SegmentedCharacterStream stream;CharacterData fresh,core;bool done=false;
+            CHECK(stream.begin(path,mallocKeys,std::free,nullptr,mallocScratch,std::free,nullptr,true,take,give)==LoadError::None && cores==1);
+            if(end==0){stream.abort();CHECK(cores==0);continue;}
+            while(!done)CHECK(stream.step(UINT32_MAX,&fresh,&done)==LoadError::None);
+            CHECK(cores==1 && releaseCharacterUploadData(&fresh)==0); // its realloc is not this block's
+            if(end==1)freeCharacter(&fresh);
+            else {
+                CHECK(streamFile(path,&core,true)==LoadError::None && releaseCharacterKeys(&core)>0);
+                CHECK(adoptCharacterKeys(&core,&fresh)==LoadError::None && !fresh.data);
+                freeCharacter(&core);
+            }
+            CHECK(cores==0);
+        }
+        SegmentedCharacterStream refused;
+        CHECK(refused.begin(path,mallocKeys,std::free,nullptr,mallocScratch,std::free,nullptr,true,[](size_t)->void*{return nullptr;},give)==
+              LoadError::OutOfMemory && !refused.active());
+    }
     // Every allocation boundary: core, tables, scratch, each owned clip.
     for(uint32_t failure=0;failure<distinct+6;++failure) {
         CharacterData partial;fail_after=int(failure);
@@ -507,6 +529,24 @@ static void streamed(const char* path,const CharacterData& source) {
     }
     std::printf("Streamed segmented load: clips=%u distinct=%u scratch=%u B key_bytes=%u B, identical to the clone\n",
                 source.anim_count,distinct,largest,key_bytes);
+}
+// A clip whose keys lie in another character's file (kAnimExternal): the loader that takes no donor refuses the file, for
+// nothing could be posed from it; with the donor every key reads as the source's.
+static void externalClips(const char* path,const CharacterData& source) {
+    std::vector<uint8_t> file=fileBytes(path);
+    const uint32_t anims=uint32_t(reinterpret_cast<const uint8_t*>(source.anims)-source.data);
+    dsf::CharAnim a;std::memcpy(&a,file.data()+anims,sizeof(a));
+    a.flags|=dsf::kAnimExternal;
+    a.key_offset=crc32(reinterpret_cast<const uint8_t*>(characterClipKeys(source,0)),size_t(a.frame_count)*source.info->track_count*sizeof(dsf::AnimKey));
+    std::memcpy(file.data()+anims,&a,sizeof(a));resealCrc(file);
+    const std::string name=writeTemp(file);
+    CharacterData plain,alone,bound,donor;
+    CHECK(loadCharacter(name.c_str(),&plain)==LoadError::BadReference && !plain.data && !plain.anims);
+    CHECK(streamFile(name.c_str(),&alone,true)==LoadError::BadReference && !alone.data);
+    CHECK(streamFile(path,&donor,true)==LoadError::None);
+    CHECK(streamFile(name.c_str(),&bound,true,&donor)==LoadError::None);
+    if(bound.data)sameKeys(source,bound);
+    freeCharacter(&plain);freeCharacter(&bound);freeCharacter(&donor);unlink(name.c_str());
 }
 static void uploadLifetime(const CharacterData& source,bool split,int mode) {
     CharacterData data;
@@ -596,7 +636,7 @@ int main(int argc,char**argv) {
      CHECK(empty.view().anim_count==0 && empty.memoryBytes()==0);CHECK(empty.build(synthetic.data,nullptr,0)==LoadError::None);}
     for(int i=1;i<argc;++i){CharacterData data;CHECK(loadCharacter(argv[i],&data)==LoadError::None);if(data.data){
         const bool animated=data.anim_count && data.key_count && data.info->track_count;
-        if(animated){exercise(data,9);allocationFailures(data);segmented(data);borrowedKeys(data);compactKeys(data);compositeCharacter(data);streamed(argv[i],data);}
+        if(animated){exercise(data,9);allocationFailures(data);segmented(data);borrowedKeys(data);compactKeys(data);compositeCharacter(data);streamed(argv[i],data);externalClips(argv[i],data);}
         for(bool split:{false,true})if(!split || animated)for(int mode=0;mode<3;++mode)uploadLifetime(data,split,mode);
         CharacterData invalid=data;invalid.vdat=reinterpret_cast<const uint8_t*>(data.anims);invalid.vdat_size=16;
         CHECK(releaseCharacterUploadData(&invalid)==0 && invalid.vdat_size==16);

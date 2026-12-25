@@ -210,7 +210,7 @@ static void test_truncated_and_garbage() {
     SceneData s;
     CHECK(loadScene(writeTemp(garbage, "garbage.dsm").c_str(), &s) == LoadError::BadMagic);
     CollisionData c;
-    CHECK(loadCollision(writeTemp(garbage, "garbage.dsc").c_str(), &c) == LoadError::BadMagic);
+    CHECK(loadCollision(writeTemp(garbage, "garbage.dsc").c_str(), &c) == LoadError::BadVersion);  // two versions: looked at first
 }
 
 // Every single-byte corruption of the metadata must be rejected or remain internally consistent.

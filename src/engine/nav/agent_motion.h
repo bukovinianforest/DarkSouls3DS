@@ -73,6 +73,9 @@ struct NavAgentSettings {
     float nav_gap = 0.3f;           // or lie on the segment being walked (both ends on the navmesh) this
                                     // close to a polygon: paths cross gaps between linked NVM polygons
     float push_blocked = 0.25f;     // bodies leaving less than this share of the step: separated
+    bool falls = false;             // a Drop segment is walked over the floor and ends in Falls where it stops
+                                    // (off: the path height is followed down)
+    bool along_walls = false;       // a head-on contact that leaves a side is walked along instead of blocking
 };
 
 enum class NavMoveResult : uint8_t {
@@ -82,6 +85,7 @@ enum class NavMoveResult : uint8_t {
     Separated,  // other bodies took the step, or hold it where it is (separated_by): moved little or
                 // nothing
     OffMesh,    // the step would leave the navmesh (the agent being on it): nothing moved
+    Falls,      // `falls`: stepped over the edge of a Drop segment, feet at the height they left it
     Invalid,    // bad arguments or no next waypoint
 };
 const char* navMoveResultString(NavMoveResult r);
@@ -103,7 +107,7 @@ struct NavMoveOutput {
 // (advanced past waypoints already within `arrive`). Walk segments follow the collision floor under
 // the centre (as the player's controller does; stairs with a ramp collision are followed exactly, a
 // sphere slips into the cracks between ramp and treads) and are checked for blocking; Ladder / Drop /
-// Unknown segments follow the path height unchecked.
+// Unknown segments follow the path height unchecked (Drop ones not with `falls`).
 // Same cursor used by stepAlongPath; lets animation select its directional clip
 // before navigation consumes that clip's authored travel distance.
 uint32_t nextPathWaypoint(const NavPath& path,uint32_t waypoint,const Vec3& feet,float arrive);

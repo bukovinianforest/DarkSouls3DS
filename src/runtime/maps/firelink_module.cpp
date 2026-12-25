@@ -14,11 +14,18 @@ void FirelinkModule::worldObjectsRestored(GameRuntime& rt) {
         }
     }
 }
+void FirelinkModule::actorsLoaded(GameRuntime& rt) {
+    placeScript(rt);
+    session(rt).merchant_ready=false;
+    if(!peopled())initializeNpcs(rt);
+    restoreLift(rt, false);
+}
 bool FirelinkModule::enterMap(GameRuntime&, ProgressionState& next) {
     // EMEVD 11020001 explicitly enables 11810000 upon entering Firelink.
     return next.setFlag(11810000) && next.setFlag(11020001);
 }
 bool FirelinkModule::uiAction(GameRuntime& rt, const ds::ui::UIAction& action) {
+    if(peopled())return attach(rt) && talkAction(rt,action);
     return merchantAction(rt,action) || dialogueAction(rt,action);
 }
 void FirelinkModule::initializeNpcs(GameRuntime& rt) {
@@ -101,13 +108,19 @@ bool FirelinkModule::dialogueAction(GameRuntime& rt,const ds::ui::UIAction& acti
     saveProgression(rt,false);return true;
 }
 void FirelinkModule::interaction(GameRuntime& rt,RuntimeFrame& f) {
+    session(rt).firelink_npc_hint=session(rt).firelink_treasure_hint=-1;
+    if(!peopled()){talk(rt,f);return;}
+    if(gamePaused(rt) || !attach(rt))return;
+    updateTalk(rt,f);
+    updateScript(rt,f,busy(rt) || session(rt).actors.door_hint>=0 || session(rt).actors.ladder_hint>=0);
+    if(!session(rt).npc_talk.active() && session(rt).npc_talk.offered()<0)collectTreasure(rt,f);
+}
+void FirelinkModule::talk(GameRuntime& rt,RuntimeFrame& f) {
     auto& map=session(rt);
     auto& persistent=persistentSession(rt);
     auto& player=playerCharacter(rt);
     auto& ui=dualScreen(rt);
     const bool ui_ready=uiReady(rt);
-    auto& combat_input=combatInput(rt);
-    map.firelink_npc_hint=map.firelink_treasure_hint=-1;
     if(merchantInteraction(rt,f))return;
     auto& e=map.firelink_events;
     if(e.talking()) {
@@ -128,6 +141,20 @@ void FirelinkModule::interaction(GameRuntime& rt,RuntimeFrame& f) {
         const auto& anchor=n.interaction;
         if(canInteractAt(player,collision(rt),Vec3(anchor.x,anchor.y,anchor.z))) {map.firelink_npc_hint=int(i);break;}
     }
+    collectTreasure(rt,f);
+    if(!(f.down&KEY_A) || map.actors.door_hint>=0 || map.actors.ladder_hint>=0)return;
+    if(map.firelink_npc_hint>=0 && ui_ready) {
+        if(e.interact(map.firelink_npc_hint,persistent.progression))publishDialogue(rt);
+        else ui.postMessage("Further quest dialogue is not available in this build",3.0f);
+        f.down&=~KEY_A;
+        f.held=0;f.cp.dx=f.cp.dy=0;combatInput(rt).clear();
+    }
+}
+void FirelinkModule::collectTreasure(GameRuntime& rt,RuntimeFrame& f) {
+    auto& map=session(rt);
+    auto& persistent=persistentSession(rt);
+    auto& player=playerCharacter(rt);
+    if(player.state()==CharacterState::Acting || player.state()==CharacterState::Dead || player.state()==CharacterState::Climbing)return;
     float nearest=1e9f;
     for(unsigned i=0;i<sizeof(firelink_source::kTreasures)/sizeof(firelink_source::kTreasures[0]);++i) {
         const auto& t=firelink_source::kTreasures[i];const Vec3 point(t.point.x,t.point.y,t.point.z);
@@ -140,18 +167,13 @@ void FirelinkModule::interaction(GameRuntime& rt,RuntimeFrame& f) {
     if(map.firelink_treasure_hint>=0) {
         const auto& t=firelink_source::kTreasures[map.firelink_treasure_hint];
         const auto result=FirelinkEvents::collect(map.firelink_treasure_hint,persistent.progression);
-        if(result==ProgressionState::LotResult::Awarded && ui_ready) {
+        if(result==ProgressionState::LotResult::Awarded && uiReady(rt)) {
             const ds::ui::ItemSpace spaces[]={ds::ui::ItemSpace::Weapon,ds::ui::ItemSpace::Armor,ds::ui::ItemSpace::Ring,ds::ui::ItemSpace::Goods};
-            ui.postItemNotice({spaces[t.category],t.item},t.count,3.0f);
+            dualScreen(rt).postItemNotice({spaces[t.category],t.item},t.count,3.0f);
         }
         logf("Firelink treasure part=%s lot=%lu flag=%lu item=%lu count=%lu result=%u",t.part,(unsigned long)t.lot,
              (unsigned long)t.flag,(unsigned long)t.item,(unsigned long)t.count,unsigned(result));
         f.down&=~KEY_A;saveProgression(rt,false);
-    } else if(map.firelink_npc_hint>=0 && ui_ready) {
-        if(e.interact(map.firelink_npc_hint,persistent.progression))publishDialogue(rt);
-        else ui.postMessage("Further quest dialogue is not available in this build",3.0f);
-        f.down&=~KEY_A;
-        f.held=0;f.cp.dx=f.cp.dy=0;combat_input.clear();
     }
 }
 void FirelinkModule::initializeMerchant(GameRuntime& rt) {

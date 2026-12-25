@@ -2,8 +2,9 @@
 # Pin the reviewed release archive and public flag layout; fail closed on SDK changes.
 # Re-audit C3D_UpdateUniforms/LoadShaderUniforms/DirtyUniforms before updating these hashes.
 # The world-draw shortcut (src/engine/renderer/citro3d_fast_draw_3ds.cpp, config fast_submit) also
-# reproduces C3D_DrawElements, C3Di_UpdateContext, C3Di_SetTex, C3Di_BufInfoBind and BufInfo_Add of
-# this archive and reads the private context layout: re-audit those too, then run fast_submit=2.
+# reproduces C3D_DrawElements, C3Di_UpdateContext, C3Di_SetTex, C3Di_BufInfoBind, BufInfo_Add,
+# C3Di_AttrInfoBind, C3Di_EffectBind, C3Di_TexEnvBind and the fog and fixed-attribute writes of this
+# archive and reads the private context layout: re-audit those too, then run fast_submit=2.
 function(ds_verify_citro3d_uniform_abi library header)
     file(SHA256 "${library}" library_sha256)
     file(SHA256 "${header}" header_sha256)

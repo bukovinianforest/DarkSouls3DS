@@ -230,7 +230,8 @@ AsylumDemonCommand AsylumDemonController::update(const AsylumDemonInput& in) {
     if(in.target_visible&&item_edge)mask|=1u<<12;
     if(in.target_visible)mask|=combat_events;
     bool source_ok=false,handled=false;
-    if(mask&&source_interrupt_)source_ok=source_interrupt_(source_context_,in,mask,response,handled);
+    // A source actor also watches the regions and areas its goal named (AddObserveRegion, AddObserveArea).
+    if((mask||profile_.source_only)&&source_interrupt_)source_ok=source_interrupt_(source_context_,in,mask,response,handled);
     if(source_ok&&handled){reason=AsylumBossInterrupt::Source;out.interrupt_mask=mask;}
     if (!profile_.source_only && !source_ok && in.backstep_available && in.target_visible && attack_edge) {
         response=asylumInterruptPlan(dist,AsylumBossInterrupt::FindAttack,roll(),100);
@@ -381,7 +382,7 @@ AsylumDemonCommand AsylumDemonController::update(const AsylumDemonInput& in) {
         const bool reached=(move&&(leave?distance>=plan_.approach:distance<=plan_.approach))||(turn&&std::fabs(angle)<=plan_.turn_tolerance);
         // movement_blocked describes the previous root-motion step. Do not apply a
         // stale collision from the interrupted clip to a newly activated Move.
-        const bool blocked=move&&continuing&&(in.clip_id==200||in.clip_id==201||in.clip_id==500)&&in.movement_blocked;
+        const bool blocked=move&&continuing&&((in.clip_id>=200&&in.clip_id<=203)||in.clip_id==500)&&in.movement_blocked;
         const bool expired=plan_.seconds>=0&&timer_>=plan_.seconds;
         if(reached||blocked||expired) {
             finishSourceGoal(out,reached||(!move&&!turn)||(!blocked&&expired&&plan_.source_life_success)?AsylumGoalEvent::Completed:
@@ -389,8 +390,19 @@ AsylumDemonCommand AsylumDemonController::update(const AsylumDemonInput& in) {
             plan_={};enter(AsylumDemonState::Idle);
             if(in.clip_id!=0){out.play_clip=true;out.clip_id=0;out.loop=true;}return out;
         }
-        if(move||turn)out.turn=std::clamp(angle,-profile_.turn_rate*dt,profile_.turn_rate*dt);
-        const uint32_t clip=move?(leave?201:plan_.run&&in.run_available?500:200):0;
+        const bool faces=move&&plan_.face_target&&in.sides_available;
+        const float turned=faces?error:angle;
+        if(move||turn)out.turn=std::clamp(turned,-profile_.turn_rate*dt,profile_.turn_rate*dt);
+        uint32_t clip=move?(leave?201:plan_.run&&in.run_available?500:200):0;
+        if(faces) {
+            // One of the four walks takes it there. It keeps the one it plays until another is clearly better.
+            const float quarter[]={0,3.14159265f,1.57079633f,-1.57079633f};
+            unsigned best=0;
+            for(unsigned k=1;k<4;++k)if(std::fabs(wrapAngle(angle-quarter[k]))<std::fabs(wrapAngle(angle-quarter[best])))best=k;
+            const unsigned now=in.clip_id-200;
+            if(in.clip_id>=200 && now<4 && std::fabs(wrapAngle(angle-quarter[now]))<1.05f)best=now;
+            clip=200+best;
+        }
         if(in.clip_id!=clip){out.play_clip=true;out.clip_id=clip;out.loop=true;}return out;
     }
     if (!plan_.count) return out;
@@ -429,12 +441,12 @@ AsylumDemonCommand AsylumDemonController::update(const AsylumDemonInput& in) {
     }
 }
 
-bool AsylumDemonController::takeDamage(float damage) {
+bool AsylumDemonController::takeDamage(float damage, float least) {
     if (state_ == AsylumDemonState::Inactive ||
         (!profile_.source_only && (state_ == AsylumDemonState::Standby || state_ == AsylumDemonState::Entrance)) ||
         state_ == AsylumDemonState::Dying ||
         state_ == AsylumDemonState::Defeated || !(damage > 0.0f) || !std::isfinite(damage)) return false;
-    hp_ = std::max(0.0f, hp_ - damage);
+    hp_ = std::max(std::min(least, hp_), hp_ - damage);
     damaged_=true;
     if (hp_ > 0.0f) return false;
     plan_ = {}; combo_index_ = 0;

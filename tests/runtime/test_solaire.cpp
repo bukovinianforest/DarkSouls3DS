@@ -115,11 +115,11 @@ int main(int argc,char**argv) {
     assert(d.interact(p)&&d.state()==38);finish(d,p,bank);assert(d.choose(true,p)&&d.state()==37);
     assert(!p.has(100));finish(d,p,bank);assert(d.state()==19&&p.quantity(100)==1&&p.flag(11010591)&&p.flag(50000000));
     assert(p.flag(1001)&&!p.flag(1000));finish(d,p,bank);assert(!d.active()&&p.flag(71010056)&&p.flag(11010590));
-    // Codec10/snapshot12, repeat talk, re-entry and rest preserve the one gift.
+    // Repeat talk, re-entry and rest preserve the one gift.
     AsylumSaveData save;save.progression=p.snapshot();std::vector<uint8_t> bytes(AsylumSaveCodec::kMaxEncodedBytes);
-    const auto count=AsylumSaveCodec::encode(save,bytes.data(),bytes.size());assert(count&&bytes[4]==10);
+    const auto count=AsylumSaveCodec::encode(save,bytes.data(),bytes.size());assert(count&&bytes[4]==AsylumSaveCodec::kVersion);
     AsylumSaveData decoded;assert(AsylumSaveCodec::decode(bytes.data(),count,&decoded));ProgressionState reload;
-    assert(reload.restore(decoded.progression)&&reload.snapshot().version==12);
+    assert(reload.restore(decoded.progression)&&reload.snapshot().version==ProgressionState::Snapshot{}.version);
     assert(SolaireState::initialize(reload));reload.resetEnemyDefeats();assert(reload.quantity(100)==1&&SolaireState::canTalk(reload));
     assert(d.interact(reload)&&d.state()==21);finish(d,reload,bank);assert(reload.quantity(100)==1);
     // Existing state/range and source absences are never overwritten by common50.

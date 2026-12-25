@@ -15,7 +15,7 @@ using namespace ds;using namespace ds::gameplay;
 std::vector<uint8_t> read(const char* path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
 void roundtrip(ProgressionState& p) {
     AsylumSaveData a;a.progression=p.snapshot();uint8_t bytes[AsylumSaveCodec::kMaxEncodedBytes];
-    auto n=AsylumSaveCodec::encode(a,bytes,sizeof(bytes));assert(n&&bytes[4]==12);
+    auto n=AsylumSaveCodec::encode(a,bytes,sizeof(bytes));assert(n&&bytes[4]==AsylumSaveCodec::kVersion);
     AsylumSaveData b;assert(AsylumSaveCodec::decode(bytes,n,&b));ProgressionState q;assert(q.restore(b.progression));
     assert(q.sourceClass()==p.sourceClass()&&q.stats()==p.stats()&&q.hair()==p.hair()&&!strcmp(q.characterName(),p.characterName()));
     assert(q.weapon()==p.weapon()&&q.shield()==p.shield()&&q.souls()==p.souls()&&q.humanity()==p.humanity());
@@ -36,11 +36,15 @@ int main(int argc,char** argv) {
         if(gift.id)assert(p.quantity(gift.kind,gift.id)==gift.count);
         assert(buildCreatedCharacter(d,9,&p));if(gift.id)assert(p.quantity(gift.kind,gift.id)==gift.count);
         const auto* shield=supportedEquipment(p.shield());assert(shield&&shield->required_strength<=p.stats().get(Attribute::Strength));
-        CombatSettings combat;applyKnightGuard(p.shield(),&combat,p.stats());assert(combat.source_guard_requirements_met&&combat.physical_guard_fraction==1.f);
+        CombatSettings combat;applyKnightGuard(p.shield(),&combat,p.stats());assert(combat.source_guard_requirements_met);
+        // Each class shield guards with its source value (the Wanderer's Leather Shield: 85 % physical).
+        assert(combat.physical_guard_fraction>0.f&&combat.physical_guard_fraction<=1.f);
         assert(context_source::parryShield(p.shield()));
         const auto clip=equippedKnightAttackClip(p.weapon(),false,0,false);assert(clip&&equippedKnightAttack(p.weapon(),clip,p.stats()).supported);
         for(const auto& outfit:creation_source::kProfiles)for(unsigned slot=0;slot<4;++slot) {
-            auto id=outfit.armor[slot];if(!p.quantity(ItemKind::Protector,id))assert(p.add(inventoryKey(ItemKind::Protector,id),1));
+            auto id=outfit.armor[slot];
+            if(outfit.armor_bit==creation_source::kPackArmor)continue; // drawn from armor packs, no c0000 bit
+            if(!p.quantity(ItemKind::Protector,id))assert(p.add(inventoryKey(ItemKind::Protector,id),1));
             auto count=p.quantity(ItemKind::Protector,id);assert(p.equip(EquipmentSlot(slot+4),id));
             assert(equipmentDisplayMask(p)&(1ull<<creation_source::armorBit(id)));
             ProgressionState preview=p;assert(preview.equip(EquipmentSlot(slot+4),0));assert(p.equipped(EquipmentSlot(slot+4))==id);
@@ -48,11 +52,14 @@ int main(int argc,char** argv) {
             assert(p.quantity(ItemKind::Protector,id)==count);
         }
         for(bool human:{false,true}) {
-            auto mask=playerAppearanceMask(equipmentDisplayMask(p),human);
-            for(const auto& group:player_body_source::kGroups)assert(bool(mask&(1ull<<group.bit))==(group.hollow!=human && !(mask&group.hidden_by)));
+            const auto worn=equippedArmor(p);auto mask=playerAppearanceMask(equipmentDisplayMask(p),human,worn);
+            for(const auto& group:player_body_source::kGroups) {
+                const bool replaced=group.slot && worn.slots>>(group.slot-1)&1,hidden=group.flag>=0 && worn.hides>>group.flag&1;
+                assert(bool(mask&(1ull<<group.bit))==(group.hollow!=human && !replaced && !hidden));
+            }
         }
         assert(!p.equip(EquipmentSlot::Head,211000));roundtrip(p);
-        auto bad=p.snapshot();bad.source_class=3002;assert(!p.restore(bad));assert(p.sourceClass()==profile.id);
+        auto bad=p.snapshot();bad.source_class=profile.id==3002?3001:3002;assert(!p.restore(bad));assert(p.sourceClass()==profile.id);
         bad=p.snapshot();bad.stats.values[0]=profile.stats[0]-1;assert(!p.restore(bad));
         bad=p.snapshot();bad.stats.level++;assert(!p.restore(bad));
         // Level-up validation uses class minima, not Knight's vitality14/attunement10.
@@ -68,7 +75,8 @@ int main(int argc,char** argv) {
             CharacterDraft d;d.source_class=profile.id;ProgressionState p;assert(buildCreatedCharacter(d,1,&p));
             auto required=equipmentDisplayMask(p)&~kCharacterMaskEnabled;assert((parts&required)==required);
         }
-        for(uint32_t id:{0u,200u,500u,233000u,233300u,1u,100u,485100u}) {bool found=false;for(unsigned i=0;i<data.anim_count;++i)found|=data.anims[i].id==id;assert(found);}
+        // Class attack clips (233000/233300, a23) live in the weapon packs since the slim c0000.
+        for(uint32_t id:{0u,200u,500u,1u,100u,485100u}) {bool found=false;for(unsigned i=0;i<data.anim_count;++i)found|=data.anims[i].id==id;assert(found);}
         CharacterData compact;assert(cloneSegmentedCharacter(data,&compact)==LoadError::None);assert(compact.format_version==2);freeCharacter(&compact);
         // Loader rejects unsupported versions and out-of-domain selectors before use.
         auto raw=read(path);auto* header=reinterpret_cast<dsf::FileHeader*>(raw.data());header->version=3;

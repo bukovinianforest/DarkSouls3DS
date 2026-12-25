@@ -66,7 +66,7 @@ def test_etc1a4_splice_halves_and_layout_checks():
 
 
 def test_cache_key_unchanged_outside_scope():
-    old = hashlib.blake2b("|".join(["n", "h", "8", "8", "True", "True", "medium", "3"]).encode(), digest_size=10).hexdigest()
+    old = hashlib.blake2b("|".join(["n", "h", "8", "8", "True", "True", "medium", "4"]).encode(), digest_size=10).hexdigest()
     assert T.make_cache_key(None, "n", 8, 8, True, True, "medium", "h") == old
     assert T.make_cache_key(None, "n", 8, 8, True, True, "medium", "h", T.EDGE_FILL_POLICY) != old
 

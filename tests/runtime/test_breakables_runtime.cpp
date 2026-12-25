@@ -1,4 +1,4 @@
-// DebrisCache (src/runtime/breakable_debris_cache.cpp) against the host port stand-in: selection, LRU,
+// DebrisCache (src/runtime/breakable_debris_cache.cpp) against the host port stand-in: selection, eviction,
 // the 256 KiB budget, pinning by active piles, block-header rejection and the 2 s allocation retry.
 #include <cstdarg>
 #include <cstdio>
@@ -282,29 +282,46 @@ static void stop_frees_pending_models() {
     CHECK(debris_host::live == 0);
 }
 
-static void real_gpu_size_over_estimate_evicts_after_upload() {
+static void real_gpu_size_over_estimate_is_remembered() {
     // pack_bytes is small but each model really takes 200000 bytes of GPU memory.
     Fixture f({{2000, {300}, 1}, {2000, {300}, 2}});
     debris_host::gpu_bytes_override = 200000;
     f.tick(); f.tick(); f.tick();
     CHECK(f.cache.residentBytes() <= DebrisCache::kBudget);
-    CHECK(f.cache.residentCount() == 1 && f.cache.resident(1) && !f.cache.resident(0));
+    CHECK(f.cache.residentCount() == 1 && f.cache.resident(0) && !f.cache.resident(1));  // the nearer one stays
     CHECK(debris_host::uploads == 2 && debris_host::frees == 1);
+    for (int i = 0; i < 10; ++i) f.tick();
+    CHECK(debris_host::uploads == 2);                 // its real size is known now: not read again for nothing
+    for (int i = 0; i < 4; ++i) f.tick(16.5f);        // model 0 is out of reach: model 1 takes its place
+    CHECK(f.cache.resident(1) && !f.cache.resident(0) && debris_host::uploads == 3);
 }
 
-static void newcomer_too_large_for_pinned_neighbours_is_bad() {
+static void more_props_than_the_budget_do_not_cycle() {
+    // Six models of 100 KB around the player, two fit: the nearest two stay, however long the player stands there.
+    std::vector<Fixture::Spec> specs;
+    for (int i = 0; i < 6; ++i) specs.push_back({100000, {1000}, 1.0f + float(i)});
+    Fixture f(specs);
+    for (int i = 0; i < 100; ++i) f.tick();
+    CHECK(f.cache.resident(0) && f.cache.resident(1) && f.cache.residentCount() == 2);
+    CHECK(debris_host::uploads == 2 && debris_host::requests == 2 && debris_host::frees == 0);
+    for (int i = 0; i < 100; ++i) f.tick(i & 1 ? 0.0f : 1.5f);  // small steps swap nothing
+    CHECK(debris_host::uploads == 2);
+    for (int i = 0; i < 100; ++i) f.tick(8);                      // two metres past the far end: the nearest two again
+    CHECK(f.cache.resident(5) && f.cache.resident(4) && debris_host::uploads == 4);
+}
+
+static void newcomer_too_large_for_pinned_neighbours_waits() {
     Fixture f({{2000, {300}, 1}, {2000, {300}, 2}});
     debris_host::gpu_bytes_override = 200000;
     f.tick(); f.tick();
     CHECK(f.cache.resident(0));
     f.pin(0);
     f.tick(); f.tick();
-    CHECK(f.cache.bad(1) && !f.cache.resident(1) && f.cache.resident(0));
+    CHECK(!f.cache.bad(1) && !f.cache.resident(1) && f.cache.resident(0));
     CHECK(f.cache.residentBytes() == 200000);
-    CHECK(std::strstr(ds::app::g_log, "debris model=1 too large"));
     const uint32_t before = debris_host::requests;
     for (int i = 0; i < 6; ++i) f.tick();
-    CHECK(debris_host::requests == before && debris_host::live == 1);  // never retried, its GPU copy freed
+    CHECK(debris_host::requests == before && debris_host::live == 1);  // not read again, its GPU copy freed
 }
 
 static void failed_read_retries_once_after_two_seconds() {
@@ -364,8 +381,9 @@ static void oversize_pack_is_bad_and_logged() {
 int main() {
     evicted_model_is_freed_only_by_release_pending();
     stop_frees_pending_models();
-    real_gpu_size_over_estimate_evicts_after_upload();
-    newcomer_too_large_for_pinned_neighbours_is_bad();
+    real_gpu_size_over_estimate_is_remembered();
+    more_props_than_the_budget_do_not_cycle();
+    newcomer_too_large_for_pinned_neighbours_waits();
     failed_read_retries_once_after_two_seconds();
     failed_upload_is_bad_at_once();
     refused_request_evicts_nothing_and_retries();

@@ -63,31 +63,24 @@ def dummy_binding(flver):
     return flver.bones[d.attach_bone_index].name,local[:3]
 
 
-def object_point(binders,flver,clip):
-    # Static MSB corpses use their authored default pose. Reuse the same HKX
-    # decoder/transform convention as the character converter, without changing DSA.
-    from soulstruct.havok.fromsoft.darksouls1r import AnimationHKX,SkeletonHKX
-    from .character import _anim_id,mat4
+def bind_point(flver):
+    """Dummy 90 in the bind pose, the object's origin without one (0x318DD2 keeps its matrix on a miss)."""
+    from .character import mat4
+    d=next((d for d in flver.dummies if d.reference_id==90),None)
+    if d is None:return np.zeros(3)
+    p=np.r_[list(d.translate),1.0]
+    if d.parent_bone_index>=0:
+        t,r,s=flver.get_bone_tree().get_bone_armature_space_transforms()[d.parent_bone_index]
+        p=mat4(list(t),r[:,:],list(s))@p
+    return p[:3]
+
+
+def object_point(anibnd,flver,clip,strict=True):
+    # `strict` refuses a pose that moves; else its first frame is taken. Static MSB corpses use their authored default pose.
+    from .posed_objects import clip_poses
     bone,local=dummy_binding(flver)
-    sk=next(e for e in binders.anibnd.entries if 'skeleton' in e.name.lower()).to_binary_file(SkeletonHKX).skeleton
-    bones=sk.bones;names=[b.name for b in bones];ref=sk.get_reference_poses()
-    entry=next(e for e in binders.anibnd.entries if _anim_id(e.name)==clip and e.name.lower().endswith('.hkx'))
-    ac=entry.to_binary_file(AnimationHKX).animation_container
-    ic=ac if ac.is_interleaved else ac.to_interleaved_container()
-    frames=ic.interleaved_data;track=ac.get_track_bone_indices()
-    points=[]
-    for frame in frames:
-        poses=[ref[n] for n in names]
-        for i,t in enumerate(track):
-            if t>=0:poses[t]=frame[i]
-        world={}
-        def matrix(i):
-            if i in world:return world[i]
-            p=poses[i];m=mat4(list(p.translation),p.rotation.to_matrix3()[:,:],list(p.scale))
-            if bones[i].parent is not None:m=matrix(names.index(bones[i].parent.name))@m
-            world[i]=m;return m
-        points.append((matrix(names.index(bone))@np.r_[local,1])[:3])
-    if not np.allclose(points,points[0],atol=1e-5,rtol=0):raise ValueError('animated treasure anchor needs runtime sampling')
+    points=[(pose[bone]@np.r_[local,1])[:3] for pose in clip_poses(anibnd,clip)]
+    if strict and not np.allclose(points,points[0],atol=1e-5,rtol=0):raise ValueError('animated treasure anchor needs runtime sampling')
     return points[0]
 
 
@@ -144,13 +137,13 @@ def convert(game,out,tex3ds,cache,scope,header):
             point=coords.to_runtime_points(np.zeros((1,3)),*coords.msb_matrix(p.translate,p.rotate,p.scale))[0]
             binding='original-missing-dummy-object-transform'
         else:
-            if key not in poses:poses[key]=object_point(binders,flver,clip)
+            if key not in poses:poses[key]=object_point(binders.anibnd,flver,clip)
             if record.get('opened_flag'):
                 from .character import _anim_id
                 for e in binders.anibnd.entries:
                     other=_anim_id(e.name)
                     if other is None or not e.name.lower().endswith('.hkx'):continue
-                    if (model,other) not in poses:poses[model,other]=object_point(binders,flver,other)
+                    if (model,other) not in poses:poses[model,other]=object_point(binders.anibnd,flver,other)
                     if not np.allclose(poses[key],poses[model,other],atol=1e-5,rtol=0):raise ValueError('chest dummy moves across clips')
             linear,translation=coords.msb_matrix(p.translate,p.rotate,p.scale)
             point=coords.to_runtime_points(np.array([poses[key]]),linear,translation)[0]

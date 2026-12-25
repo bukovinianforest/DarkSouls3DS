@@ -54,7 +54,7 @@ void corruptMetadata(const std::string& path) {
  freeScene(&source);
 }
 void exercise(const std::string& root,const char* map,uint32_t cap){
- std::string path=root+"/maps/"+map+"/scene.dsm";lightingDependencies(root+"/maps/"+map+"/lighting.dsl");corruptMetadata(path);Backend b;Scene s;CHECK(s.open(path.c_str(),&b)==LoadError::None);CHECK(s.data().context_count==2);
+ std::string path=root+"/maps/"+map+"/scene.dsm";lightingDependencies(root+"/maps/"+map+"/lighting.dsl");corruptMetadata(path);Backend b;Scene s;CHECK(s.open(path.c_str(),&b)==LoadError::None);CHECK(s.data().context_count==(strcmp(map,"m10_02_00_00")?2u:4u));
  const auto& d=s.data();uint32_t required=s.requiredCoverageBytes();CHECK(required>0 && required<cap);
  VisParams p;p.eye={-104.7f,-31.8f,42.5f};p.draw_distance=80;p.lod1_distance=24;p.category_mask=0xb;memcpy(p.draw_groups,d.contexts[1].active_groups,16);p.frustum.build(p.eye,.5f,-.1f,.96f,400.f/240,.15f,80);
  StreamConfig cfg;cfg.geometry_budget=cap;cfg.visibility=&p;StreamStats st;s.preload(p.eye,cfg,&st);CHECK(s.requiredCoverageReady());CHECK(s.geometryBytes()<=cap);

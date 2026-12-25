@@ -8,6 +8,7 @@
 #include "gameplay/ai/original_boss.h"
 #include "gameplay/character/action_windows.h"
 #include "gameplay/boss/bell_gargoyle_encounter.h"
+#include "gameplay/combat/npc_source.h"
 #include "gameplay/core/fixed_step.h"
 #include <cmath>
 #include <cstdio>
@@ -77,16 +78,16 @@ static void encounter() {
     o = g.update(r, dead);
     CHECK(!o.swap && !r.flag(gs::kSwap) && !r.flag(gs::kBattle));
     // Source numbers carried by the generated tables.
-    CHECK(gs::kHp == 833 && gs::kSecondStartHp == 400 && gs::kSouls == 10000);
+    CHECK(gs::kHp == 833 && gs::kSecondStartHp == 480 && gs::kSouls == 10000);
     CHECK(gs::profile(gs::kFirst) && gs::profile(gs::kSecond) && !gs::profile(gs::kStatue));
     CHECK(gs::attack(535000) && !gs::attack(225000));
     // SpEffect 5490 HP: Standby only, current HP only.
-    AsylumDemonController c; SourceBossProfile sp; sp.hp = gs::kHp; sp.standby = gs::kStandbyClip;
+    AsylumDemonController c; SourceBossProfile sp; sp.hp = sourceNpcVariant(gs::kFirst)->hp; sp.standby = gs::kStandbyClip;
     sp.entrance = gs::kJoinClip; sp.source_only = true;
     CHECK(c.configureSource(sp)); c.reset();
     CHECK(!c.setSourceHp(gs::kSecondStartHp));
-    CHECK(c.enterEncounter() && c.setSourceHp(gs::kSecondStartHp) && c.hp() == 400 && c.maxHp() == 833);
-    CHECK(!c.setSourceHp(900) && !c.setSourceHp(0) && c.hp() == 400);
+    CHECK(c.enterEncounter() && c.setSourceHp(gs::kSecondStartHp) && c.hp() == 480 && c.maxHp() == 999);
+    CHECK(!c.setSourceHp(1000) && !c.setSourceHp(0) && c.hp() == 480);
     CHECK(c.beginEntrance() && !c.setSourceHp(300));
 }
 

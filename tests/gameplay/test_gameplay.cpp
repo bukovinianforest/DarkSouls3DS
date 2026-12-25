@@ -2389,12 +2389,12 @@ static void round_trip_v17() {
     uint8_t* b=state.brokenBits(1801,0x11111111u,&n);CHECK(b&&n==11);b[80>>3]|=uint8_t(1u<<(80&7));
     uint8_t* c=state.brokenBits(1002,0x22222222u,&n);CHECK(c&&n==4);c[24>>3]|=uint8_t(1u<<(24&7));
     AsylumSaveData d=breakable_save_source();d.progression=state.snapshot();
-    CHECK(d.progression.version==17&&AsylumSaveCodec::kVersion==16);
+    CHECK(d.progression.version==ProgressionState::Snapshot{}.version);
     uint8_t buf[AsylumSaveCodec::kMaxEncodedBytes]{};
     const uint32_t size=AsylumSaveCodec::encode(d,buf,sizeof(buf));
-    CHECK(size>0&&buf[4]==16);
+    CHECK(size>0&&buf[4]==AsylumSaveCodec::kVersion);
     AsylumSaveData r{};CHECK(AsylumSaveCodec::decode(buf,size,&r));
-    CHECK(r.progression.version==17);
+    CHECK(r.progression.version==ProgressionState::Snapshot{}.version);
     CHECK(r.progression.broken_hash[0]==0xA1B2C3D4u&&r.progression.broken_hash[1]==0x11111111u&&r.progression.broken_hash[2]==0x22222222u);
     ProgressionState loaded;CHECK(loaded.restore(r.progression));
     a=loaded.brokenBits(1001,0xA1B2C3D4u,&n);CHECK(a&&n==51);
@@ -2410,27 +2410,31 @@ static void v16_save_loads_unbroken() {
     AsylumSaveData r{};
     CHECK(AsylumSaveCodec::decode(kStoredV16Save,sizeof(kStoredV16Save),&r));
     const auto& s=r.progression;
-    CHECK(s.version==17);
+    CHECK(s.version==ProgressionState::Snapshot{}.version);
     for(uint32_t h:s.broken_hash)CHECK(h==0);
     for(uint8_t v:s.broken_m10_01)CHECK(v==0);
     for(uint8_t v:s.broken_m18_01)CHECK(v==0);
     for(uint8_t v:s.broken_m10_02)CHECK(v==0);
     CHECK(s.souls==1234&&s.humanity==3&&s.current_map==1001&&s.recovery_map==1001);
-    CHECK(s.estus_capacity==0&&s.goods_count==0&&s.flags_count==1&&s.flags[0]==11810000&&s.ammo==2000000);
+    CHECK(s.estus_capacity==0&&s.goods_count==0&&s.flags_count==0&&s.ammo==2000000);
     CHECK(!std::strcmp(s.character_name,"Chosen Undead")&&s.source_class==3001&&s.hair==0&&s.face==0);
     CHECK(r.checkpoint_valid&&r.checkpoint_entity==1812960);
     CHECK(r.checkpoint_position.x==1.5f&&r.checkpoint_position.y==2.5f&&r.checkpoint_position.z==-3.5f&&r.checkpoint_yaw==0.25f);
     CHECK(r.player_health==-1.f);
     // The first use of a v16 save stores the real table hash and keeps the (zero) bits.
-    ProgressionState p;CHECK(p.restore(s));uint32_t n=0;
+    ProgressionState p;CHECK(p.restore(s)&&p.flag(11810000));uint32_t n=0;   // its one flag is a map script's: kept by id now
     const uint32_t before=p.revision();
     uint8_t* a=p.brokenBits(1001,0xCAFEF00Du,&n);CHECK(a&&n==51);
     for(unsigned i=0;i<n;++i)CHECK(a[i]==0);
     CHECK(p.snapshot().broken_hash[0]==0xCAFEF00Du&&p.revision()!=before);
-    // Re-encoding the migrated save yields a v17 file that decodes to the same values.
+    // Re-encoding the migrated save yields a current file that decodes to the same values.
     AsylumSaveData d=r;d.progression=p.snapshot();
     uint8_t buf[AsylumSaveCodec::kMaxEncodedBytes]{};
-    const uint32_t size=AsylumSaveCodec::encode(d,buf,sizeof(buf));CHECK(size==sizeof(kStoredV16Save)+78);
+    const uint32_t size=AsylumSaveCodec::encode(d,buf,sizeof(buf));
+    // +2 each: the envelope-17 spell tail (no spells), the envelope-18 count of script flag words; the flag in a word of its own (+4).
+    // Then what the later ones always add:
+    const uint32_t covenants=3+sizeof(ProgressionState::Snapshot::devotion),ailments=21*(ailment_source::kKinds-1)+1,ammo=4*(bow_source::kAmmoKinds-1),kills=2,worn=2;
+    CHECK(size==sizeof(kStoredV16Save)+82+4+covenants+ailments+ammo+kills+worn);
     AsylumSaveData again{};CHECK(AsylumSaveCodec::decode(buf,size,&again));
     CHECK(again.progression.souls==1234&&again.progression.broken_hash[0]==0xCAFEF00Du);
 }
@@ -2462,10 +2466,10 @@ static void max_size_fits() {
     uint8_t buf[AsylumSaveCodec::kMaxEncodedBytes]{};
     const uint32_t base=AsylumSaveCodec::encode(d,buf,sizeof(buf));
     CHECK(base>0&&base<=AsylumSaveCodec::kMaxEncodedBytes);
-    // Worst case of the variable-length parts (goods 8 B, flags 4 B, defeated 4 B, loot 28 B each),
+    // Worst case of the variable-length parts (goods 8 B, flags 4 B, defeated 4 B, loot 28 B, worn items 7 B each),
     // on top of the measured fixed part with every broken bit set.
     const uint32_t worst=base+8u*ProgressionState::kMaxGoods+4u*ProgressionState::kMaxSavedFlags+
-        4u*ProgressionState::kMaxDefeatedEnemies+28u*ProgressionState::kMaxSavedEnemyLoot;
+        4u*ProgressionState::kMaxDefeatedEnemies+28u*ProgressionState::kMaxSavedEnemyLoot+7u*ProgressionState::kMaxWorn;
     CHECK(worst<=AsylumSaveCodec::kMaxEncodedBytes);
     std::printf("save sizes: all-bits base %u, worst case %u of %u\n",base,worst,AsylumSaveCodec::kMaxEncodedBytes);
 }
@@ -2520,8 +2524,8 @@ static void bell_gargoyle_weighted_lots() {
     {
         ProgressionState p; p.newGame(award_seed);
         uint32_t filler = 0;
-        for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) filler = id;
-        CHECK(filler && !p.add(9100500, 1));
+        for (uint32_t id = 9100000; id <= 9100000 + ProgressionState::kMaxGoods && p.add(id, 1); ++id) filler = id;
+        CHECK(filler && !p.add(9200000, 1));
         const auto before = p.snapshot();
         uint32_t item = 777;
         CHECK(p.awardWeightedLot(gls::kDeathLot[0], &item) == LR::Capacity);
@@ -2573,8 +2577,60 @@ static void conditional_parry_cancel() {
     }
 }
 
+// update() of a list of NPCs, with rest() for the quiet ones left out, against update() of all of them.
+static void npc_attack_lists() {
+    constexpr int kNpcs = 24;
+    NpcAttackSettings settings;
+    settings.attack_count = 3;
+    for (int i = 0; i < 3; ++i) settings.attack_seconds[i] = 0.4f + 0.3f * float(i);
+    static NpcAttackGroup all, listed;
+    CHECK(all.init(kNpcs, settings) && listed.init(kNpcs, settings));
+    uint32_t seed = 77;
+    const auto rnd = [&](uint32_t m) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed % m; };
+    NpcState state[kNpcs];
+    int rested = 0, started = 0, different = 0;
+    for (int frame = 0; frame < 4000; ++frame) {
+        const Vec3 player(float(rnd(60)) * 0.1f, 0, float(rnd(60)) * 0.1f);
+        const bool player_alive = frame % 700 < 600;
+        const float dt = frame % 97 == 0 ? NAN : 1.0f / 30;
+        NpcCommand a[kNpcs], b[kNpcs];
+        NpcState some[kNpcs];
+        int16_t who[kNpcs];
+        int n = 0;
+        for (int i = 0; i < kNpcs; ++i) {
+            NpcState& s = state[i];
+            if (rnd(20) == 0) s.feet = Vec3(float(rnd(80)) * 0.1f - 1, float(rnd(3)) * 0.4f, float(rnd(80)) * 0.1f - 1);
+            if (rnd(30) == 0) s.alive = rnd(8) != 0;
+            if (rnd(9) == 0) s.busy = rnd(2);
+            if (rnd(9) == 0) { s.requested_attack = int(rnd(5)) - 1; s.source_attack_facing = rnd(2); s.attack_turn_remaining = float(rnd(10)) * 0.1f; s.attack_turn_tolerance = 0.3f; }
+            if (rnd(9) == 0) { s.combo_continue = rnd(2); s.source_combo_window = rnd(2); s.source_recovery = rnd(2); }
+            if (rnd(40) == 0) { s.own_target = rnd(4) == 0; s.target_alive = rnd(3) != 0; s.target = s.feet + Vec3(1, 0, 0); }
+            if (rnd(50) == 0) { all.interrupt(i); listed.interrupt(i); }
+            if (listed.phase(i) == NpcAttackPhase::Idle && s.alive && s.busy) { listed.rest(i, s.source_recovery, dt); ++rested; continue; }
+            some[n] = s;
+            who[n++] = int16_t(i);
+        }
+        all.update(state, player, player_alive, dt, a);
+        listed.update(who, n, some, player, player_alive, dt, b);
+        for (int k = 0; k < n; ++k) {
+            const NpcCommand &x = a[who[k]], &y = b[k];
+            different += x.start != y.start || x.admission != y.admission || !(x.yaw == y.yaw || (x.yaw != x.yaw && y.yaw != y.yaw));
+            started += y.start >= 0;
+            if (y.yaw == y.yaw) state[who[k]].yaw = y.yaw;
+        }
+        different += all.attackers() != listed.attackers();
+        for (int i = 0; i < kNpcs; ++i) {
+            different += all.phase(i) != listed.phase(i) || all.attack(i) != listed.attack(i) || all.phaseTime(i) != listed.phaseTime(i);
+            if (all.phase(i) == NpcAttackPhase::Idle && state[i].alive && state[i].busy) different += a[i].start != -1;  // it had nothing to say
+        }
+    }
+    CHECK(different == 0);
+    CHECK(rested > 5000 && started > 200);
+}
+
 int main(int argc,char** argv) {
     leveling_regression();
+    npc_attack_lists();
     recovery_input_scenario();
     route_resume_scenario();
     player_resources();

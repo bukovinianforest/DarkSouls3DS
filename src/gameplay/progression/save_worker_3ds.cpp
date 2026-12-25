@@ -9,6 +9,9 @@ ProgressionSaveWorker::~ProgressionSaveWorker() {
     if(!stop())svcExitProcess();
     delete state_;
 }
+// A save holds its encoded bytes twice and three snapshots at once (encode, read-back, decode, validation).
+constexpr size_t kStackBytes=76*1024;
+static_assert(2*AsylumSaveCodec::kMaxEncodedBytes+3*sizeof(AsylumSaveData)+6*1024<=kStackBytes,"save worker stack");
 bool ProgressionSaveWorker::start(const char* path) {
     if(state_)return false;
     state_=new(std::nothrow)State;
@@ -16,7 +19,7 @@ bool ProgressionSaveWorker::start(const char* path) {
     if(!state_->queue.init(path)){delete state_;state_=nullptr;return false;}
     LightEvent_Init(&state_->wake,RESET_ONESHOT);
     s32 priority=0x30;svcGetThreadPriority(&priority,CUR_THREAD_HANDLE);
-    state_->thread=threadCreate(entry,state_,16*1024,priority+2>0x3F?0x3F:priority+2,-2,false);
+    state_->thread=threadCreate(entry,state_,kStackBytes,priority+2>0x3F?0x3F:priority+2,-2,false);
     if(!state_->thread){delete state_;state_=nullptr;return false;}
     return true;
 }

@@ -18,7 +18,7 @@
 using namespace ds;using namespace ds::gameplay;
 namespace runtime_host { extern int character_gpu_live; extern int character_gpu_uploads; extern std::vector<uint8_t> last_character_vdat;
                          extern int character_vertices_live; extern const uint8_t* last_adopted_vertices;
-                         extern const char* fail_character_upload; }
+                         extern const char* fail_character_upload; extern int character_upload_refusals; extern bool no_character_vertices; }
 namespace ds::runtime {
 static int checks=0,failures=0;
 // Cases that could not run on this bundle (no wp_a48.dsa): never a pass. Counted in the summary and,
@@ -225,6 +225,27 @@ public:
         std::printf("PASS leftShieldGuardImmediate\n");
         s.r().shutdown();
     }
+    // An improved weapon of a special pack (Zweihander +5, wp_a95) and a greatshield (wp_a47): both packs are
+    // resident at load, the attack opens with the weapon's own clip and the shield guards with its own clips.
+    static void specialPackAndGreatshield(const char* assets) {
+        constexpr uint32_t kZweihander=351005,kGreatshield=1500000;
+        Session s;open(s,assets,kZweihander,false,kGreatshield);auto& a=s.a();
+        const auto* e=baseEquipment(kZweihander);
+        CHECK(e && e->pack_group==95 && a.weapon_packs.ready(95) && a.weapon_packs.ready(47));
+        CHECK(!playerWeaponRefusal(&a,kZweihander) && !(a.weapon_class_missing[47>>3]>>(47&7)&1u));
+        CHECK(viewHas(s,145) && viewHas(s,146) && viewHas(s,147));
+        press(s,KEY_R);
+        uint32_t opener=0;for(const auto& m:combat_source::playerMotions(e))if(m.logical_clip==3000 && !m.hit)opener=m.clip;
+        CHECK(opener && s.r().player.actionClipId()==opener);
+        settle(s);
+        step(s,KEY_L,KEY_L);for(unsigned i=0;i<2 && !s.r().player.guarding();++i)step(s,0,KEY_L);
+        CHECK(s.r().player.guarding() && a.player_guard_anim>=0);
+        for(unsigned i=0;i<40;++i)step(s,0,KEY_L);
+        CHECK(a.player_guard_layer==3);                       // the greatshield's guard loop, not clip 1
+        step(s,0,0,KEY_L);settle(s);
+        std::printf("PASS specialPackAndGreatshield opener=%lu\n",(unsigned long)opener);
+        s.r().shutdown();
+    }
     // Fix round 1: a saved left weapon is restored to the left slot and its pack is wanted as the
     // left group, resident before the first gameplay frame.
     static void savedLeftWeaponReadyOnFirstFrame(const char* assets) {
@@ -253,6 +274,196 @@ public:
         settle(s);
         std::printf("PASS twoHandIgnoresLeftAttack\n");
         s.r().shutdown();
+    }
+    // Both hands on the weapon and L held: a dagger and a whip block with their own rows (KB gameplay_semantics 66), a
+    // crossbow does not: L is its second trigger (ESD chr/c0000 1:0, conditions 31.6/31.7). A flame in the left slot rests.
+    static void twoHandGuardFollowsTheWeapon(const char* assets) {
+        constexpr uint32_t kWhip=1600000,kCrossbow=1250000,kBolt=2100000;
+        for(const uint32_t weapon:{kDagger,kWhip,kCrossbow}) {
+            Session s;open(s,assets,weapon,false);auto& a=s.a();auto& r=s.r();
+            CHECK(s.persistent.progression.add(inventoryKey(ItemKind::Weapon,kBolt),5));
+            waitReady(s,weaponPackGroup(weapon));settle(s);
+            press(s,KEY_R|KEY_Y);settle(s);
+            CHECK(s.persistent.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
+            bool guarded=false,layer=false;step(s,KEY_L,KEY_L);
+            CHECK(r.bow_use.active()==(weapon==kCrossbow));
+            for(unsigned i=0;i<30;++i){step(s,0,KEY_L);guarded|=r.player.guarding();layer|=a.player_guard_anim>=0;}
+            const bool blocks=weapon!=kCrossbow;const float cut=r.player.combatSettings().physical_guard_fraction;
+            CHECK(guarded==blocks && layer==blocks && cut==(weapon==kDagger?.45f:weapon==kWhip?.3f:0.f));
+            const float hp=r.player.health(),sp=r.player.stamina();
+            HitInfo blow;blow.damage=10;blow.from=r.player.position()+forwardFromAngles(r.player.yaw(),0)*2;
+            const HitResult result=r.player.hit(blow);CHECK((result==HitResult::Blocked)==blocks);
+            std::printf("  weapon=%u guarded=%d cut=%.2f a blow of 10: HP %.2f -> %.2f, SP %.1f -> %.1f\n",unsigned(weapon),int(guarded),cut,hp,r.player.health(),sp,r.player.stamina());
+            if(!blocks) {
+                settle(s);step(s,KEY_L,KEY_L);step(s,KEY_R,KEY_L|KEY_R);
+                CHECK(r.bow_use.active());
+            }
+            step(s,0,0,KEY_L|KEY_R);settle(s);r.shutdown();
+        }
+        constexpr uint32_t kFlame=1330000,kFireball=4000;
+        Session s;open(s,assets,kBroadsword,false);auto& r=s.r();auto& p=s.persistent.progression;
+        CHECK(p.add(inventoryKey(ItemKind::Weapon,kFlame),1) && p.add(kFireball,1) && p.attuneSpells(&kFireball,1) && equipLeft(s,kFlame));
+        waitReady(s,weaponPackGroup(kFlame));for(unsigned i=0;i<120;++i)step(s);
+        settle(s);
+        for(const bool both:{false,true}) {
+            if(both){press(s,KEY_R|KEY_Y);settle(s);CHECK(s.persistent.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);}
+            const unsigned uses=p.selectedSpellUses();
+            step(s,KEY_L,KEY_L);const bool cast=r.spell_use.active();bool guarded=false;
+            for(unsigned i=0;i<90;++i){step(s,0,KEY_L);guarded|=r.player.guarding();} // the wind-up, then the cast
+            step(s,0,0,KEY_L);settle(s);
+            CHECK(cast==!both && guarded==both && p.selectedSpellUses()==uses-(both?0u:1u));
+            std::printf("  Broadsword, flame in the left slot, both=%d: cast=%d guarded=%d uses %u -> %u\n",int(both),int(cast),int(guarded),uses,unsigned(p.selectedSpellUses()));
+        }
+        r.shutdown();
+        std::printf("PASS twoHandGuardFollowsTheWeapon\n");
+    }
+    // One hand, L held, nothing attuned: only a left item with enableGuard raises a guard (PadManipulator, RVA 0x397260, KB
+    // gameplay_semantics 66). A catalyst, a talisman and a flame have it 0 (EquipParamWeapon).
+    static void leftCatalystNeverGuards(const char* assets) {
+        for(const uint32_t left:{1452000u,1300000u,1330000u,1360000u}) {
+            Session s;open(s,assets,kBroadsword,false);auto& r=s.r();const bool shield=left==1452000;
+            if(!shield)CHECK(s.persistent.progression.add(inventoryKey(ItemKind::Weapon,left),1) && equipLeft(s,left));
+            settle(s);step(s,KEY_L,KEY_L);for(unsigned i=0;i<25;++i)step(s,0,KEY_L);
+            CHECK(r.player.guarding()==shield);
+            const float sp=r.player.stamina();
+            HitInfo blow;blow.damage=10;blow.stamina_damage=20;blow.from=r.player.position()+forwardFromAngles(r.player.yaw(),0)*2;
+            const HitResult result=r.player.hit(blow);
+            CHECK(result==(shield?HitResult::Blocked:HitResult::Staggered) && (r.player.stamina()<sp)==shield);
+            step(s,0,0,KEY_L);settle(s);r.shutdown();
+        }
+        std::printf("PASS leftCatalystNeverGuards\n");
+    }
+    // Behind a raised shield a crossbow fires, as the sword strikes (ESD chr/c0000 1:75 23.3 and 1:76 21.3 -> 69).
+    static void crossbowFiresBehindShield(const char* assets) {
+        constexpr uint32_t kCrossbow=1250000,kBolt=2100000;
+        Session s;open(s,assets,kCrossbow,false);auto& r=s.r();auto& p=s.persistent.progression;
+        CHECK(p.add(inventoryKey(ItemKind::Weapon,kBolt),9));waitReady(s,weaponPackGroup(kCrossbow));settle(s);
+        step(s,KEY_L,KEY_L);for(unsigned i=0;i<20;++i)step(s,0,KEY_L);
+        CHECK(r.player.guarding());
+        step(s,KEY_R,KEY_L|KEY_R);CHECK(r.bow_use.active() && r.bow_use.hand()==BowUse::Hand::Right);
+        for(unsigned i=0;i<200 && r.bow_use.active();++i)step(s,0,KEY_L);
+        CHECK(p.quantity(ItemKind::Weapon,kBolt)==8);
+        for(unsigned i=0;i<30 && !r.player.guarding();++i)step(s,0,KEY_L);
+        CHECK(r.player.guarding());                          // the shield is up again
+        step(s,0,0,KEY_L);settle(s);
+        std::printf("PASS crossbowFiresBehindShield bolts=%u\n",unsigned(p.quantity(ItemKind::Weapon,kBolt)));
+        r.shutdown();
+    }
+    // The dashboard's equipment snapshot knows the stance (its control line: tests/ui/test_ui_skin.cpp, launcherControls).
+    static void stanceReachesTheScreen(const char* assets) {
+        Session s;open(s,assets,1250000,false);auto& r=s.r();waitReady(s,weaponPackGroup(1250000));settle(s);
+        CHECK(r.ui.initialize());r.ui_ready=r.ui_active=true;
+        for(const bool both:{false,true,false}) {
+            if((s.persistent.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand)!=both){press(s,KEY_R|KEY_Y);settle(s);}
+            RuntimeFrame f{};f.dt=frame_dt;f.eye=r.player.position()+Vec3(0,1.5f,3);f.view_fov=1;
+            r.updateUi(f);
+            const auto& e=r.ui.model().equipment;CHECK(e.two_hands==both && e.crossbow_right && !e.crossbow_left);
+        }
+        r.ui.shutdown();r.ui_ready=r.ui_active=false;r.shutdown();
+        std::printf("PASS stanceReachesTheScreen\n");
+    }
+    // Caestus and claws have no two-handed stance (EquipParamWeapon bothHandEquipable 0): R+Y leaves them in one hand, and a
+    // change to them ends the stance of the sword before. The Caestus attacks in every case.
+    static void clawsStayInOneHand(const char* assets) {
+        for(const auto& e:combat_source::kEquipment)CHECK(!supportedMelee(&e) || twoHandStance(&e)==equipmentHandRule(e.id)->two_hand);
+        for(const uint32_t claw:{901000u,902000u,903000u}) {
+            Session s;open(s,assets,kBroadsword,false);auto& r=s.r();const auto& hands=s.persistent.player_.hands();
+            CHECK(s.persistent.progression.add(inventoryKey(ItemKind::Weapon,claw),1));
+            press(s,KEY_R|KEY_Y);settle(s);CHECK(hands.mode()==HumanoidWeaponMode::RightTwoHand);
+            CHECK(equip(s,claw));CHECK(hands.mode()==HumanoidWeaponMode::OneHand);
+            waitReady(s,weaponPackGroup(claw));settle(s);
+            for(const bool asked:{false,true}) {
+                if(asked){press(s,KEY_R|KEY_Y);settle(s);}
+                CHECK(hands.mode()==HumanoidWeaponMode::OneHand);
+                if(claw!=901000)continue;
+                press(s,KEY_R);
+                CHECK(!s.a().player_admission && r.player.state()==CharacterState::Acting && r.player.actionClipId()==equippedMotionClip(claw,3000));
+                settle(s);
+            }
+            r.shutdown();
+        }
+        std::printf("PASS clawsStayInOneHand\n");
+    }
+    // A falling attack on somebody: his body does not push the player aside while TAE0 flag 50 of the falling clip is on,
+    // with every weapon class and in both hands. The player falls beside his axis and keeps to the line of the fall.
+    static void fallingAttackKeepsItsLine(const char* assets) {
+        struct Case{uint32_t weapon;bool two;};
+        for(const Case& w:{Case{kBroadsword,false},Case{kBroadsword,true},Case{kDagger,false},Case{kHalberd,false},Case{kHalberd,true}}) {
+            Session s;open(s,assets,w.weapon,false);auto& a=s.a();auto& r=s.r();const auto& col=r.gameplayCollision();
+            waitReady(s,weaponPackGroup(w.weapon));settle(s);
+            if(w.two){press(s,KEY_R|KEY_Y);settle(s);CHECK(s.persistent.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);}
+            int victim=-1;Vec3 feet,start;const Vec3 beside(.3f,0,0);
+            for(int i=0;i<a.actor_count && victim<0;++i) {
+                const Actor& actor=a.actors[i];if(!actor.aliveForGameplay() || actor.combat<0)continue;
+                CharTransform at;SurfaceHit hit;if(!a.world.getTransform(actor.ch,&at))continue;
+                feet=at.position;start=feet+beside+Vec3(0,3.5f,0);
+                if(col.raycast(start,Vec3(0,1,0),2,&hit) || !col.ground(start,4,&hit) || std::fabs(hit.point.y-feet.y)>.1f)continue;
+                bool open_air=true;
+                for(unsigned d=0;d<8;++d)open_air&=!col.raycast(feet+Vec3(0,1.2f,0),forwardFromAngles(float(d)*.785398f,0),1.5f,&hit);
+                if(open_air)victim=i;
+            }
+            CHECK(victim>=0);if(victim<0)return;
+            const float hp=a.actors[victim].health;
+            r.player.setStart(start,0,&col);CHECK(!r.player.grounded());step(s);
+            press(s,KEY_R);CHECK(r.player.fallingAction() && r.player.actionClipId()==equippedMotionClip(w.weapon,w.two?4800:3800));
+            float aside=0;unsigned near=0;
+            for(unsigned i=0;i<90 && r.player.fallingAction() && !r.player.grounded();++i) {
+                const Vec3 gap=r.player.position()-start;
+                CharTransform at;a.world.getTransform(a.actors[victim].ch,&at);
+                const Vec3 to=r.player.position()-at.position;
+                near+=to.y<1.7f && std::sqrt(to.x*to.x+to.z*to.z)<.7f;
+                aside=std::fmax(aside,std::sqrt(gap.x*gap.x+gap.z*gap.z));step(s);
+            }
+            std::printf("  weapon=%u both=%d clip=%u victim=%d pushed aside %.3f m, frames inside the body %u, HP %.1f -> %.1f\n",unsigned(w.weapon),int(w.two),
+                unsigned(equippedMotionClip(w.weapon,w.two?4800:3800)),victim,aside,near,hp,a.actors[victim].health);
+            CHECK(near && aside<.1f);
+            settle(s);r.shutdown();
+        }
+        std::printf("PASS fallingAttackKeepsItsLine\n");
+    }
+    // Y changes the arrows while L aims the bow; with a crossbow L+Y is the left hand's parry and Y alone changes the bolts.
+    static void arrowsChangeWhileAiming(const char* assets) {
+        constexpr uint32_t kBow=1201000,kCrossbow=1250000;
+        for(const uint32_t weapon:{kBow,kCrossbow}) {
+            Session s;open(s,assets,weapon,false);auto& p=s.persistent.progression;
+            for(uint32_t id:{2000000u,2001000u,2100000u,2101000u})CHECK(p.add(inventoryKey(ItemKind::Weapon,id),5));
+            waitReady(s,weaponPackGroup(weapon));settle(s);
+            const uint32_t first=p.ammo();
+            step(s,KEY_L,KEY_L);for(unsigned i=0;i<10;++i)step(s,0,KEY_L);
+            step(s,KEY_Y,KEY_L|KEY_Y);step(s,0,0,KEY_Y);const uint32_t aimed=p.ammo();
+            CHECK((aimed!=first)==(weapon==kBow));
+            step(s,0,0,KEY_L);settle(s);press(s,KEY_Y);
+            CHECK(p.ammo()!=aimed);
+            std::printf("  weapon=%u ammo %u, L+Y %u, Y %u\n",unsigned(weapon),unsigned(first),unsigned(aimed),unsigned(p.ammo()));
+            settle(s);s.r().shutdown();
+        }
+        std::printf("PASS arrowsChangeWhileAiming\n");
+    }
+    // The model of a bending weapon that found no memory: the whip says so, and it is loaded once there is room, without a
+    // change of hands. Between two attempts the wait doubles, as for the class packs, and an attempt without room does not
+    // read the file again.
+    static void whipModelRetriedAndShown(const char* assets) {
+        constexpr uint32_t kWhip=1600000;using W=WeaponPackResidency;
+        Session s;open(s,assets,kBroadsword,false);auto& a=s.a();auto& r=s.r();
+        CHECK(r.ui.initialize());r.ui_ready=true;
+        CHECK(s.persistent.progression.add(inventoryKey(ItemKind::Weapon,kWhip),1));
+        runtime_host::fail_character_upload="c0000";runtime_host::no_character_vertices=true;
+        const int read=runtime_host::character_upload_refusals;
+        CHECK(equip(s,kWhip));waitReady(s,43);settle(s);
+        CHECK(a.weapon_packs.ready(43) && !playerWeaponRefusal(&a,kWhip) && !playerWeaponRig(&a,kWhip,false));
+        press(s,KEY_R);
+        CHECK(r.player.state()!=CharacterState::Acting && a.player_admission && !std::strcmp(a.player_admission,"weapon-pack-memory"));
+        CHECK(!std::strcmp(r.ui.model().message,"Not enough memory"));
+        for(unsigned i=0;i<W::kOomRetryWait*20;++i)step(s);
+        CHECK(!playerWeaponRig(&a,kWhip,false) && a.weapon_rigs[0].wait==W::kOomRetryMaxWait);
+        const int reads=runtime_host::character_upload_refusals-read;CHECK(reads==1);
+        runtime_host::fail_character_upload=nullptr;runtime_host::no_character_vertices=false;
+        unsigned waited=0;for(;waited<=W::kOomRetryMaxWait && !playerWeaponRig(&a,kWhip,false);++waited)step(s);
+        CHECK(playerWeaponRig(&a,kWhip,false) && !a.weapon_rigs[0].wait);
+        settle(s);press(s,KEY_R);
+        CHECK(!a.player_admission && a.attack.weapon==kWhip && r.player.state()==CharacterState::Acting);
+        std::printf("PASS whipModelRetriedAndShown reads_without_room=%d ready_after=%u frames\n",reads,waited);
+        settle(s);r.ui.shutdown();r.ui_ready=false;r.shutdown();
     }
     // Bandit's Knife (baked mesh, a20 clips) in the left hand: L+Y parries with its own row
     // (kParryShields 103000: a20_5100), L attacks with a20_5000.
@@ -430,23 +641,25 @@ public:
         CHECK(expected.supported && !playerMotionRow(kBroadsword,233000,1) && playerMotionRow(kBroadsword,233000,0));
         CHECK(equippedKnightAttack(kBroadsword,233000,stats,false,0).damage==expected.damage);
         CHECK(!equippedKnightAttack(kBroadsword,233000,stats,false,1).supported);
-        // Tripwire: kPlayerMotions hit-1 rows belong to the Halberd only (Task 11, group 38: a38_4300/
-        // 4301/4310), each after its hit-0 row of the same clip. Critical hit-1 rows belong to the
+        // Tripwire: every kPlayerMotions hit-1 row follows a hit-0 row of the same weapon and clip with
+        // another judge; the Halberd (group 38) has exactly a38_4300/4301/4310. Critical hit-1 rows belong to the
         // two-hit criticals only: a33_3400 backstab and a33_3201 riposte (the axes of group 30 since
         // Task 11, the hammers of group 33) and a26_3400 backstab (the Ultra Greatswords of group 26;
         // their a26_3201 riposte is a recorded gap without a row), each paired with its weapon's hit-0
-        // row of the same clip.
+        // row of the same clip. The fist weapons (group 42) strike twice in both: a42_3400 and a42_3201.
         unsigned motion_second=0;
-        for(const auto& m:combat_source::kPlayerMotions) {
+        for(const auto& e:combat_source::kEquipment)for(const auto& m:combat_source::playerMotions(&e)) {
             if(m.hit==0)continue;
-            CHECK(m.hit==1 && m.weapon==kHalberd && (m.clip==384300 || m.clip==384301 || m.clip==384310));
-            CHECK(playerMotionRow(m.weapon,m.clip,0) && &m!=playerMotionRow(m.weapon,m.clip,0));++motion_second;
+            const auto* first=playerMotionRow(e.id,m.clip,0);
+            CHECK(m.hit==1 && first && &m!=first && first->judge!=m.judge);
+            if(e.id!=kHalberd)continue;
+            CHECK(m.clip==384300 || m.clip==384301 || m.clip==384310);++motion_second;
         }
         CHECK(motion_second==3);
         unsigned second_hits=0;
         auto criticalRows=[&](const auto& table) {
             for(const auto& m:table) {
-                const bool two_hit=m.clip==333400 || m.clip==333201 || m.clip==263400;
+                const bool two_hit=m.clip==333400 || m.clip==333201 || m.clip==263400 || m.clip==423400 || m.clip==423201;
                 if(m.hit==1){CHECK(two_hit);++second_hits;continue;}
                 CHECK(m.hit==0);
                 const auto* second=criticalSecondHit(&m);
@@ -636,7 +849,10 @@ public:
         CHECK(playerWeaponPackDraws(&a,kBanditsKnife,shield,draws,WeaponPackResidency::kMaxPacks)==0);
         CHECK(equip(s,kDagger));step(s);
         CHECK(runtime_host::character_gpu_uploads==uploads+1 && runtime_host::character_gpu_live==live+1);
+        // One texture a frame after the vertices: the weapon is drawn once it has all of them.
+        for(unsigned i=0;i<16 && !playerWeaponPackDraws(&a,kDagger,shield,draws,WeaponPackResidency::kMaxPacks);++i)step(s);
         CHECK(playerWeaponPackDraws(&a,kDagger,shield,draws,WeaponPackResidency::kMaxPacks)==1);
+        CHECK(runtime_host::character_gpu_uploads==uploads+1 && runtime_host::character_gpu_live==live+1);
         CHECK(equip(s,kBanditsKnife));step(s);
         CHECK(a.weapon_packs.ready(20));                                      // the knife still uses a20
         CHECK(a.weapon_pack_gpu_pending==1 && runtime_host::character_gpu_live==live+1);
@@ -731,7 +947,8 @@ public:
         }
         CHECK(a.weapon_packs.failed(28) && a.weapon_packs.outOfMemory(28));
         CHECK(attempts.size()==2 || attempts.size()==3);
-        for(size_t i=1;i<attempts.size();++i)CHECK(attempts[i]-attempts[i-1]==(W::kOomRetryWait<<i));
+        // An attempt reads the file's core block in a few updates before it asks for keys.
+        for(size_t i=1;i<attempts.size();++i)CHECK(attempts[i]-attempts[i-1]>=(W::kOomRetryWait<<i) && attempts[i]-attempts[i-1]<=(W::kOomRetryWait<<i)+16);
         // Memory back: the next check retries, a28 loads, and R attacks with it.
         runtime_host::fail_linear_from=0;
         unsigned waited=0;
@@ -780,11 +997,12 @@ public:
         CHECK(highest<=at_load);
         // a28 was refused its scratch block (begin), yet the claim covers its whole KEYS section and scratch.
         const uint32_t need=a.weapon_packs.outOfMemoryNeed(),held=weaponPackLinearHeld(&a);
-        CHECK(need>held_at_load && held==0);
-        CHECK(weaponPackGeometryClaim(&a)==need && r.residency_claim_==others+need);
+        // What stays is the pack of the player's reactions, which every class needs.
+        CHECK(a.reaction_pack && need+held>held_at_load && held>0 && held<held_at_load);
+        CHECK(weaponPackGeometryClaim(&a)==need+held && r.residency_claim_==others+need+held);
         CHECK(r.map_.scfg.geometry_budget==r.gameplayGeometryBudget());
         const uint32_t short_budget=r.map_.scfg.geometry_budget;
-        CHECK(short_budget==at_load+held_at_load-need);
+        CHECK(short_budget==at_load+held_at_load-need-held);
         // Memory back: the retry streams with the claim held (its keys move from the need to the held
         // bytes), a28 loads and the claim settles on what the packs hold.
         runtime_host::fail_linear_from=0;
@@ -863,7 +1081,7 @@ public:
         CHECK(a.weapon_packs_active && a.weapon_packs.loaded(23) && a.player_model>=0);
         if(a.player_model>=0) {
             a.weapon_packs.want(0,0);a.weapon_packs.commit(a.models[a.player_model].data);
-            CHECK(!a.weapon_packs.loaded(23) && !a.weapon_packs.pack(23) && !a.weapon_packs.memory().packs);
+            CHECK(!a.weapon_packs.loaded(23) && !a.weapon_packs.pack(23) && a.weapon_packs.memory().packs==unsigned(a.reaction_pack));
         }
         std::printf("PASS solairePinReleasedOnGpuFailure n6001 upload refused; a23 unpinned and released at the next commit\n");
         s.r().shutdown();
@@ -881,7 +1099,7 @@ public:
         CHECK(equip(s,kScimitar,1));                                  // RH2: not active, nothing wanted
         CHECK(s.persistent.progression.weapon()==kBroadsword);
         for(unsigned i=0;i<3;++i)step(s);
-        CHECK(a.weapon_packs.ready(23) && !a.weapon_packs.loaded(28) && a.weapon_packs.memory().packs==1);
+        CHECK(a.weapon_packs.ready(23) && !a.weapon_packs.loaded(28) && a.weapon_packs.memory().packs==2);
         CHECK(swapHand(s,1));
         CHECK(s.persistent.progression.activeHand(false)==1 && s.persistent.progression.weapon()==kScimitar);
         press(s,KEY_R);
@@ -889,7 +1107,7 @@ public:
         CHECK(a.player_admission && !std::strcmp(a.player_admission,"weapon-pack-loading"));
         unsigned frames=0;for(;frames<300 && !a.weapon_packs.ready(28);++frames)step(s);
         for(unsigned i=0;i<3;++i)step(s);
-        CHECK(a.weapon_packs.ready(28) && !a.weapon_packs.loaded(23) && a.weapon_packs.memory().packs==1);
+        CHECK(a.weapon_packs.ready(28) && !a.weapon_packs.loaded(23) && a.weapon_packs.memory().packs==2);
         settle(s);press(s,KEY_R);
         CHECK(s.r().player.actionClipId()==283000);CHECK(!a.player_admission);
         settle(s);
@@ -906,7 +1124,7 @@ public:
         CHECK(equip(s,kScimitar,1));
         for(unsigned i=0;i<3;++i)step(s);
         const WeaponPackMemory before=a.weapon_packs.memory();
-        CHECK(a.weapon_packs.ready(23) && before.packs==1);
+        CHECK(a.weapon_packs.ready(23) && before.packs==2);  // and the reactions
         CHECK(swapHand(s,1));
         step(s);step(s);                                              // a28 has begun streaming
         CHECK(!a.weapon_packs.ready(28));
@@ -1218,8 +1436,14 @@ public:
         for(int i=0;i<6;++i)sections[i]=payload(types[i],&counts[i]);
         dsf::Material m[2];std::memcpy(&m[0],sections[3].data(),sizeof(dsf::Material));m[1]=m[0];m[0].reserved=1;m[1].reserved=2;
         sections[3].assign(reinterpret_cast<uint8_t*>(m),reinterpret_cast<uint8_t*>(m)+sizeof(m));counts[3]=2;
-        CHECK(counts[4]==2);
-        if(counts[4]==2){dsf::SkinBatch b;std::memcpy(&b,sections[4].data()+sizeof(b),sizeof(b));b.material=1;std::memcpy(sections[4].data()+sizeof(b),&b,sizeof(b));}
+        // One batch per part, whatever the converter made of the source weapon (a lighter model may have a single batch).
+        CHECK(counts[4]>=1);
+        if(counts[4]>=1) {
+            dsf::SkinBatch b[2];std::memcpy(&b[0],sections[4].data(),sizeof(b[0]));
+            std::memcpy(&b[1],sections[4].data()+(counts[4]>1?sizeof(b[0]):0),sizeof(b[1]));
+            b[0].material=0;b[1].material=1;
+            sections[4].assign(reinterpret_cast<uint8_t*>(b),reinterpret_cast<uint8_t*>(b)+sizeof(b));counts[4]=2;
+        }
         for(uint8_t& v:sections[5])v^=vdat_xor;
         std::vector<uint8_t> out(sizeof(h)+10*sizeof(dsf::SectionEntry));
         for(int i=0;i<10;++i) {
@@ -1230,10 +1454,12 @@ public:
         for(int i=6;i<10;++i){dsf::SectionEntry e{types[i],uint32_t(out.size()),0,0};std::memcpy(out.data()+sizeof(h)+i*sizeof(e),&e,sizeof(e));}
         h.section_count=10;h.file_size=h.meta_end=uint32_t(out.size());
         h.meta_crc32=ds::crc32(out.data()+sizeof(h),out.size()-sizeof(h),0);
+        h.version&=~dsf::kCharCompactKeys;   // no clips, so no clip channels either
         std::memcpy(out.data(),&h,sizeof(h));
         return out;
     }
     static bool writeFile(const std::string& path,const std::vector<uint8_t>& bytes) {
+        std::remove(path.c_str());   // the copy holds symlinks: never write through one into the bundle
         FILE* f=std::fopen(path.c_str(),"wb");if(!f)return false;
         const bool ok=std::fwrite(bytes.data(),1,bytes.size(),f)==bytes.size();
         return std::fclose(f)==0 && ok;
@@ -1385,11 +1611,20 @@ int main(int argc,char** argv){
     RUN(leftDaggerAttacks,argv[1]);
     RUN(leftShieldStillGuards,argv[1]);
     RUN(twoHandIgnoresLeftAttack,argv[1]);
+    RUN(twoHandGuardFollowsTheWeapon,argv[1]);
+    RUN(leftCatalystNeverGuards,argv[1]);
+    RUN(crossbowFiresBehindShield,argv[1]);
+    RUN(stanceReachesTheScreen,argv[1]);
+    RUN(clawsStayInOneHand,argv[1]);
+    RUN(fallingAttackKeepsItsLine,argv[1]);
+    RUN(arrowsChangeWhileAiming,argv[1]);
+    RUN(whipModelRetriedAndShown,argv[1]);
     RUN(leftParryWithBanditsKnife,argv[1]);
     RUN(leftWeaponPackWantedAsLeftGroup,argv[1]);
     RUN(leftParryWithLThenY,argv[1]);
     RUN(leftAttackAfterChordWindow,argv[1]);
     RUN(leftShieldGuardImmediate,argv[1]);
+    RUN(specialPackAndGreatshield,argv[1]);
     RUN(savedLeftWeaponReadyOnFirstFrame,argv[1]);
     RUN(swapToOtherClassRequestsPack,argv[1]);
     RUN(rapidDoubleSwapEndsOnOriginalClass,argv[1]);

@@ -21,7 +21,7 @@ static void sourceTables() {
     assert(w && !w->left && w->model==291 && w->display_bit==53 && w->motion==23 && w->special==58);
     assert(w->physical==200 && w->strength_scaling==0 && w->dexterity_scaling==0 && w->required_strength==16);
     for(unsigned i=0;i<7;++i)assert(w->resident_defense[i]==(i==4 || i==5 ? 15.f : 0.f));
-    for(const auto& e:combat_source::kEquipment)if(e.id!=kDrake)for(float d:e.resident_defense)assert(d==0);
+    for(float d:supportedEquipment(kBroadsword)->resident_defense)assert(d==0);
     // Two-handed heavy: a58_4300; its continuations 4301/4310 fully import it.
     assert(equippedKnightAttackClip(kDrake,true,0,false,true)==584300);
     assert(equippedKnightAttackClip(kDrake,true,584300,true,true)==584300);
@@ -70,7 +70,11 @@ static void playerModel(const std::string& bundle,Vec3* out_origin) {
     assert(loadCharacter((bundle+"/maps/m10_01_00_00/chars/c0000/c0000.dsa").c_str(),&c)==LoadError::None);
     int dummy=-1,anim=-1,blade=-1;
     for(uint32_t i=0;i<c.dummy_count;++i)if(c.dummies[i].ref_id==1)dummy=int(i);
-    for(uint32_t i=0;i<c.anim_count;++i)if(c.anims[i].id==584300)anim=int(i);
+    // Since the weapon classes the clip is in the pack of the class (motion group 23); the runtime reads both through one view.
+    CharacterData pack;assert(loadCharacter((bundle+"/maps/m10_01_00_00/chars/c0000/wp_a23.dsa").c_str(),&pack)==LoadError::None);
+    assert(pack.bone_count==c.bone_count);for(uint32_t i=0;i<c.bone_count;++i)assert(!std::strcmp(pack.bones[i].name,c.bones[i].name));
+    CharacterData view=pack;view.dummies=c.dummies;view.dummy_count=c.dummy_count;
+    for(uint32_t i=0;i<pack.anim_count;++i)if(pack.anims[i].id==584300)anim=int(i);
     for(uint32_t i=0;i<c.hit_volume_count;++i)if(!std::strcmp(c.hit_volumes[i].name,"WP_A_0291"))blade=int(i);
     // Player blades are selected by part name (playerWeaponBlade), not by HITV flags.
     assert(dummy>=0 && anim>=0 && blade>=0 && !std::strcmp(c.bones[c.hit_volumes[blade].bone].name,"R_Weapon"));
@@ -78,9 +82,9 @@ static void playerModel(const std::string& bundle,Vec3* out_origin) {
     bool material=false;
     for(uint32_t i=0;i<c.material_count;++i)material|=c.materials[i].reserved==54;
     assert(material);
-    unsigned bullets=0;const auto& a=c.anims[anim];
+    unsigned bullets=0;const auto& a=pack.anims[anim];
     for(uint32_t i=0;i<a.event_count;++i) {
-        const auto& e=c.events[a.first_event+i];int32_t q[3]{};
+        const auto& e=pack.events[a.first_event+i];int32_t q[3]{};
         if(e.type!=2 || e.param_size<12)continue;
         std::memcpy(q,e.params,sizeof(q));++bullets;
         assert(q[0]==1 && q[2]==800 && std::fabs(e.start-1.2333333f)<1e-5f);
@@ -89,13 +93,13 @@ static void playerModel(const std::string& bundle,Vec3* out_origin) {
     Mat34 model[256],skin[256];assert(c.bone_count<=256);
     const PlayerMeleeFrame from{1.2f,{0,0,0},0},to{1.25f,{0,0,0},0};
     Vec3 origin;float yaw=-1;
-    assert(playerDummyAt(c,anim,dummy,1.2333333f,from,to,model,skin,&origin,&yaw) && yaw==0);
-    assert(!playerDummyAt(c,anim,dummy,1.3f,from,to,model,skin,&origin,&yaw));
+    assert(playerDummyAt(view,anim,dummy,1.2333333f,from,to,model,skin,&origin,&yaw) && yaw==0);
+    assert(!playerDummyAt(view,anim,dummy,1.3f,from,to,model,skin,&origin,&yaw));
     // forwardFromAngles(0,0) is -z: the slam brings the blade near the ground ahead.
     std::printf("HOST Drake model PASS: dummy1 on R_Weapon, WP_A_0291 HITV + material bit53, a58_4300 TAE2@1.2333 judge800; "
                 "dummy1 at slam = (%.3f %.3f %.3f) m from the feet\n",origin.x,origin.y,origin.z);
     *out_origin=origin;
-    freeCharacter(&c);
+    freeCharacter(&c);freeCharacter(&pack);
 }
 
 struct Beam { float range=0,time=0;unsigned links=0,steps=0;bool tunnel=false; };

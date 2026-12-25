@@ -6,6 +6,7 @@
 
 #include "../assets/scene_file.h"
 #include "collision_geometry.h"
+#include "collision_window.h"
 #include "collision_world.h"
 #include "../core/finite.h"
 
@@ -50,6 +51,17 @@ inline void finishTri(TriVerts* v) {
     v->n = v->degenerate ? Vec3(0, 1, 0) : n * (1.0f / l);
 }
 
+// Whether the segment pq lies beyond one edge of the triangle, looking down on it, by more than `reach`: then all of the
+// triangle is farther than that from the segment. Needs the normal; a seventh of the price of the exact distance.
+inline bool besideTri(const Vec3& p, const Vec3& q, const TriVerts& v, float reach) {
+    const Vec3* const c[4] = {&v.a, &v.b, &v.c, &v.a};
+    for (int k = 0; k < 3; k++) {
+        const Vec3 edge = *c[k + 1] - *c[k], out = cross(edge, v.n);  // as long as the edge
+        const float dp = dot(out, p - *c[k]), dq = dot(out, q - *c[k]), least = dp < dq ? dp : dq;
+        if (least > 0 && least * least > reach * reach * dot(edge, edge)) return true;
+    }
+    return false;
+}
 inline bool boxOverlap(const TriVerts& v, const Vec3& lo, const Vec3& hi) {
     float x0 = v.a.x < v.b.x ? (v.a.x < v.c.x ? v.a.x : v.c.x) : (v.b.x < v.c.x ? v.b.x : v.c.x);
     float x1 = v.a.x > v.b.x ? (v.a.x > v.c.x ? v.a.x : v.c.x) : (v.b.x > v.c.x ? v.b.x : v.c.x);
@@ -60,6 +72,16 @@ inline bool boxOverlap(const TriVerts& v, const Vec3& lo, const Vec3& hi) {
     float y0 = v.a.y < v.b.y ? (v.a.y < v.c.y ? v.a.y : v.c.y) : (v.b.y < v.c.y ? v.b.y : v.c.y);
     float y1 = v.a.y > v.b.y ? (v.a.y > v.c.y ? v.a.y : v.c.y) : (v.b.y > v.c.y ? v.b.y : v.c.y);
     return !(y0 > hi.y || y1 < lo.y);
+}
+
+constexpr float kLargeSweep = 1.0f;
+
+// Squared gap between the triangle's box and the box lo..hi (0 when they overlap).
+inline float boxGapSq(const TriVerts& v, const Vec3& lo, const Vec3& hi) {
+    const Vec3 a = vmin(v.a, vmin(v.b, v.c)) - hi, b = lo - vmax(v.a, vmax(v.b, v.c));
+    const float x = std::fmax(0.0f, std::fmax(a.x, b.x)), y = std::fmax(0.0f, std::fmax(a.y, b.y)),
+                z = std::fmax(0.0f, std::fmax(a.z, b.z));
+    return x * x + y * y + z * z;
 }
 
 // Keeps the `max` smallest records according to `less` (insertion into a sorted bounded array).
@@ -217,6 +239,7 @@ void CollisionQuery::shutdown() {
     owned_grid_ = nullptr;
     order_ = nullptr;
     bvh_ = nullptr;
+    for (const CollisionWindow*& w : windows_) w = nullptr;
     grid_ = Grid();
     world_ = nullptr;
 }
@@ -399,6 +422,12 @@ void CollisionQuery::gridRay(const Vec3& o, const Vec3& delta, const float* limi
 
 // --- broad phase: BVH --------------------------------------------------------------------------
 
+inline const dsf::BvhNode* CollisionQuery::nodesFor(const Vec3& lo, const Vec3& hi) const {
+    for (const CollisionWindow* w : windows_)
+        if (w && w->covers(lo, hi)) return w->nodes();
+    return bvh_->nodes;
+}
+
 // Every triangle of the leaves whose (conservative) bounds overlap the 3D box. Each triangle sits in
 // exactly one leaf, so no de-duplication is needed. The box is quantised once; node tests are
 // integer compares.
@@ -414,11 +443,12 @@ void CollisionQuery::bvhBox(const Vec3& lo, const Vec3& hi, F&& fn) const {
         qlo[k] = a < 0 ? 0 : int32_t(a);
         qhi[k] = c > 65535 ? 65535 : int32_t(c);
     }
+    const dsf::BvhNode* nodes = nodesFor(lo, hi);
     uint32_t stack[64];
     uint32_t sp = 0;
     stack[sp++] = 0;
     while (sp) {
-        const dsf::BvhNode& n = b.nodes[stack[--sp]];
+        const dsf::BvhNode& n = nodes[stack[--sp]];
         stats_.cells++;
         if (n.mn[0] > qhi[0] || n.mx[0] < qlo[0] || n.mn[2] > qhi[2] || n.mx[2] < qlo[2] || n.mn[1] > qhi[1] ||
             n.mx[1] < qlo[1])
@@ -431,7 +461,7 @@ void CollisionQuery::bvhBox(const Vec3& lo, const Vec3& hi, F&& fn) const {
             }
         } else if (sp + 2 <= 64) {
             stack[sp++] = n.data;                                  // right
-            stack[sp++] = uint32_t(&n - b.nodes) + 1;              // left first
+            stack[sp++] = uint32_t(&n - nodes) + 1;                // left first
         }
     }
 }
@@ -445,28 +475,33 @@ void CollisionQuery::bvhSweep(const Vec3& lo, const Vec3& hi, const Vec3& delta,
                               F&& fn) const {
     const CollisionBvh& b = *bvh_;
     const dsf::BvhHeader& h = *b.header;
+    // Everything the box can touch on its way, a millimetre more than the entry tests below ask for.
+    const float w = inflate + 1e-3f;
+    const Vec3 wide(w, w, w);
+    const dsf::BvhNode* nodes = nodesFor(vmin(lo, lo + delta) - wide, vmax(hi, hi + delta) + wide);
     // + 0.1 mm: a hit exactly on a node face must not be pruned by rounding in the entry time
     const float m = inflate + 1e-4f;
     const float c[3] = {(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
     const float e[3] = {(hi.x - lo.x) * 0.5f + m, (hi.y - lo.y) * 0.5f + m, (hi.z - lo.z) * 0.5f + m};
     const float d[3] = {delta.x, delta.y, delta.z};
-    float lo_off[3], hi_off[3], inv[3];
+    float near_off[3], far_off[3], inv[3];
     int32_t slo[3] = {0, 0, 0}, shi[3] = {0, 0, 0};
-    bool moving[3];
+    bool moving[3], back[3] = {};  // back: moves down this axis, so it enters a node through its upper bound
     for (int k = 0; k < 3; k++) {
         const float is = 1.0f / h.step[k];
         const float cq = (c[k] - h.origin[k]) * is, eq = e[k] * is;
         moving[k] = std::fabs(d[k]) > 1e-12f;
         if (moving[k]) {
             inv[k] = 1.0f / (d[k] * is);
-            lo_off[k] = -eq - cq;  // entry/exit: (bound + off) * inv
-            hi_off[k] = eq - cq;
+            back[k] = inv[k] < 0.0f;
+            near_off[k] = back[k] ? eq - cq : -eq - cq;  // entry/exit: (bound + off) * inv
+            far_off[k] = back[k] ? -eq - cq : eq - cq;
         } else {
             const float a = std::floor(cq - eq), z = std::ceil(cq + eq);
             if (!(z >= 0.0f) || !(a <= 65535.0f)) return;  // never inside the map on this axis (also NaN)
             slo[k] = a < 0 ? 0 : int32_t(a);
             shi[k] = z > 65535.0f ? 65535 : int32_t(z);
-            inv[k] = lo_off[k] = hi_off[k] = 0.0f;
+            inv[k] = near_off[k] = far_off[k] = 0.0f;
         }
     }
     auto enter = [&](const dsf::BvhNode& n, float* te) {
@@ -476,12 +511,8 @@ void CollisionQuery::bvhSweep(const Vec3& lo, const Vec3& hi, const Vec3& delta,
                 if (n.mn[k] > shi[k] || n.mx[k] < slo[k]) return false;
                 continue;
             }
-            float a = (float(n.mn[k]) + lo_off[k]) * inv[k], z = (float(n.mx[k]) + hi_off[k]) * inv[k];
-            if (a > z) {
-                float t = a;
-                a = z;
-                z = t;
-            }
+            const float a = (float(back[k] ? n.mx[k] : n.mn[k]) + near_off[k]) * inv[k],
+                        z = (float(back[k] ? n.mn[k] : n.mx[k]) + far_off[k]) * inv[k];
             if (a > t0) t0 = a;
             if (z < t1) t1 = z;
             if (t0 > t1) return false;
@@ -496,12 +527,12 @@ void CollisionQuery::bvhSweep(const Vec3& lo, const Vec3& hi, const Vec3& delta,
     Item stack[64];
     uint32_t sp = 0;
     float te;
-    if (!enter(b.nodes[0], &te)) return;
+    if (!enter(nodes[0], &te)) return;
     stack[sp++] = Item{0, te};
     while (sp) {
         Item it = stack[--sp];
         if (limit && it.t > *limit) continue;
-        const dsf::BvhNode& n = b.nodes[it.node];
+        const dsf::BvhNode& n = nodes[it.node];
         stats_.cells++;
         if (n.data & dsf::kBvhLeafBit) {
             uint32_t first = n.data & 0xFFFFFF, end = first + ((n.data >> 24) & 0x7F);
@@ -513,7 +544,7 @@ void CollisionQuery::bvhSweep(const Vec3& lo, const Vec3& hi, const Vec3& delta,
         }
         uint32_t left = it.node + 1, right = n.data;
         float tl, tr;
-        bool hl = enter(b.nodes[left], &tl), hr = enter(b.nodes[right], &tr);
+        bool hl = enter(nodes[left], &tl), hr = enter(nodes[right], &tr);
         if (sp + 2 > 64) continue;
         if (hl && hr) {  // push the farther one first so the nearer one is processed next
             if (tl <= tr) {
@@ -535,16 +566,46 @@ void CollisionQuery::bvhSweep(const Vec3& lo, const Vec3& hi, const Vec3& delta,
 
 template <typename F>
 void CollisionQuery::visitBox(const Vec3& lo, const Vec3& hi, F&& fn) const {
-    if (bvh_) bvhBox(lo, hi, fn);
-    else gridBox(lo.x, lo.z, hi.x, hi.z, fn);
+    const uint32_t turned = world_->turnedCount();
+    for (uint32_t pass = 0; pass <= turned; pass++) {  // then each turned part, where it was loaded
+        Vec3 l = lo, h = hi;
+        if (pass) {
+            if (!world_->turned(pass - 1).loadedBox(&l, &h)) continue;
+            if (!bvh_) nextStamp();
+        }
+        const auto own = [&](uint32_t tri) DS_HOT_INLINE {
+            if (!turned || world_->turnedSlot(world_->data()->triangles[tri].part) == int(pass) - 1) fn(tri);
+        };
+        if (bvh_) bvhBox(l, h, own);
+        else gridBox(l.x, l.z, h.x, h.z, own);
+    }
 }
 
 template <typename F>
 void CollisionQuery::visitSweep(const Vec3& lo, const Vec3& hi, const Vec3& delta, float inflate, const float* limit,
                                 F&& fn) const {
-    if (bvh_) bvhSweep(lo, hi, delta, inflate, limit, fn);
-    else if (inflate == 0.0f && lo.x == hi.x && lo.y == hi.y && lo.z == hi.z) gridRay(lo, delta, limit, fn);
-    else gridSweep(lo, hi, delta, inflate, limit, fn);
+    const uint32_t turned = world_->turnedCount();
+    for (uint32_t pass = 0; pass <= turned; pass++) {  // then each turned part, where it was loaded
+        Vec3 l = lo, h = hi, way = delta;
+        if (pass) {
+            const auto& t = world_->turned(pass - 1);
+            const Vec3 wide(inflate, inflate, inflate);
+            Vec3 a = vmin(lo, lo + delta) - wide, b = vmax(hi, hi + delta) + wide;
+            if (!t.loadedBox(&a, &b)) continue;
+            // The moving box itself, whether or not it is at the part yet.
+            CollisionWorld::Turned open = t;
+            open.radius = open.high = 1e9f; open.low = -1e9f;
+            open.loadedBox(&l, &h);
+            way = t.loadedWay(delta);
+            if (!bvh_) nextStamp();
+        }
+        const auto own = [&](uint32_t tri) DS_HOT_INLINE {
+            if (!turned || world_->turnedSlot(world_->data()->triangles[tri].part) == int(pass) - 1) fn(tri);
+        };
+        if (bvh_) bvhSweep(l, h, way, inflate, limit, own);
+        else if (inflate == 0.0f && l.x == h.x && l.y == h.y && l.z == h.z) gridRay(l, way, limit, own);
+        else gridSweep(l, h, way, inflate, limit, own);
+    }
 }
 
 // --- rays ---------------------------------------------------------------------------------------
@@ -585,6 +646,15 @@ bool CollisionQuery::raycast(const Vec3& origin, const Vec3& dir, float max_dist
     uint32_t best_tri = 0xFFFFFFFFu;
     TriVerts best_v{};
     float limit = 1.0f;  // best_t / max_distance: the BVH/grid skip what starts beyond it
+    // Only the ray up to the best hit so far matters; + 0.1 mm so a triangle at exactly that
+    // distance is not lost to rounding of `end` (ties go to the lower index in any visiting order).
+    Vec3 lo, hi;
+    auto reach = [&] {
+        const Vec3 end = origin + u * best_t, eps(1e-4f, 1e-4f, 1e-4f);
+        lo = vmin(origin, end) - eps;
+        hi = vmax(origin, end) + eps;
+    };
+    reach();
     auto exact = [&](uint32_t tri, TriVerts& v) DS_COLD_CALL {
         finishTri(&v);
         stats_.exact++;
@@ -595,15 +665,12 @@ bool CollisionQuery::raycast(const Vec3& origin, const Vec3& dir, float max_dist
             best_tri = tri;
             best_v = v;
             limit = max_distance > 0 ? best_t / max_distance : 0.0f;
+            reach();
         }
     };
     visitSweep(origin, origin, u * max_distance, 0.0f, &limit, [&](uint32_t tri) DS_HOT_INLINE {
-        if (!accept(tri, filter)) return;
         TriVerts v = loadTri(d, tri);
-        // only the ray up to the best hit so far matters; + 0.1 mm so a triangle at exactly that
-        // distance is not lost to rounding of `e` (ties go to the lower index in any visiting order)
-        const Vec3 e = origin + u * best_t, eps(1e-4f, 1e-4f, 1e-4f);
-        if (!boxOverlap(v, vmin(origin, e) - eps, vmax(origin, e) + eps)) return;
+        if (!boxOverlap(v, lo, hi) || !accept(tri, filter)) return;
         exact(tri, v);
     });
     if (best_tri == 0xFFFFFFFFu) return false;
@@ -617,6 +684,52 @@ bool CollisionQuery::raycast(const Vec3& origin, const Vec3& dir, float max_dist
         surfaceOf(best_tri, &hit->surface);
     }
     return true;
+}
+
+// Any triangle that a ray from `from` along the unit vector u meets within `distance`; `to` is its end, `way` leads there.
+bool CollisionQuery::anyHit(const Vec3& from, const Vec3& to, const Vec3& u, const Vec3& way, float distance,
+                            const CollisionFilter& filter, uint32_t* by) const {
+    const Vec3 eps(1e-4f, 1e-4f, 1e-4f);
+    const Vec3 lo = vmin(from, to) - eps, hi = vmax(from, to) + eps;
+    newStamp();
+    const CollisionData& d = *world_->data();
+    auto exact = [&](TriVerts& v) DS_COLD_CALL {
+        finishTri(&v);
+        stats_.exact++;
+        float t;
+        return !v.degenerate && rayTri(from, u, distance, v, filter.backfaces, &t);
+    };
+    auto stands = [&](uint32_t tri) DS_HOT_INLINE {
+        if (!accept(tri, filter)) return false;
+        TriVerts v = loadTri(d, tri);
+        return boxOverlap(v, lo, hi) && exact(v);
+    };
+    if (by && *by < d.triangle_count && stands(*by)) return true;
+    float limit = 1.0f;
+    bool found = false;
+    visitSweep(from, from, way, 0.0f, &limit, [&](uint32_t tri) DS_HOT_INLINE {
+        if (found || !stands(tri)) return;
+        found = true;
+        limit = -1.0f;  // nothing starts before that: the broad phase is done
+        if (by) *by = tri;
+    });
+    return found;
+}
+
+bool CollisionQuery::blocked(const Vec3& from, const Vec3& to, const CollisionFilter& filter, uint32_t* by) const {
+    const Vec3 way = to - from;
+    const float distance = length(way);
+    if (!world_ || !isFinite(from) || !isFinite(to) || !(distance > 1e-6f)) return false;
+    return anyHit(from, to, way * (1.0f / distance), way, distance, filter, by);
+}
+
+bool CollisionQuery::rayBlocked(const Vec3& origin, const Vec3& dir, float max_distance, const CollisionFilter& filter,
+                                uint32_t* by) const {
+    if (!world_ || !isFinite(origin) || !isFinite(dir) || !isFinite(max_distance) || max_distance < 0) return false;
+    float l = length(dir);
+    if (!(l > 1e-12f)) return false;
+    const Vec3 u = dir * (1.0f / l), way = u * max_distance;
+    return anyHit(origin, origin + way, u, way, max_distance, filter, by);
 }
 
 uint32_t CollisionQuery::raycastAll(const Vec3& origin, const Vec3& dir, float max_distance,
@@ -784,9 +897,8 @@ uint32_t CollisionQuery::computePenetration(const Vec3& a, const Vec3& b, float 
             if (it || from) nextStamp();
             uint32_t nc = 0, seen = 0;
             visitBox(lo, hi, [&](uint32_t tri) DS_HOT_INLINE {
-                if (tri < from || !accept(tri, filter)) return;
-                TriVerts v = loadTri(d, tri);
-                if (!boxOverlap(v, lo, hi)) return;
+                if (tri < from || !boxOverlap(loadTri(d, tri), lo, hi)) return;  // most end here, before the filter
+                if (!accept(tri, filter)) return;
                 seen++;
                 insertBounded(order_, &nc, kOrderCap, tri, [](uint32_t x, uint32_t y) { return x < y; });
             });
@@ -800,6 +912,7 @@ uint32_t CollisionQuery::computePenetration(const Vec3& a, const Vec3& b, float 
                 Vec3 sa = a + off, sb = b + off, on_seg, on_tri;
                 float ps = dot(sa - v.a, v.n), pe = dot(sb - v.a, v.n);
                 if ((ps >= radius && pe >= radius) || (ps <= -radius && pe <= -radius)) continue;
+                if (besideTri(sa, sb, v, radius + 1e-3f)) continue;  // a millimetre is far more than rounding
                 stats_.exact++;
                 float d2 = geom::closestSegTri(sa, sb, v.a, v.b, v.c, &on_seg, &on_tri);
                 if (d2 >= radius * radius) continue;
@@ -843,6 +956,8 @@ bool CollisionQuery::sweepCapsule(const Vec3& a, const Vec3& b, float radius, co
     Vec3 lo = vmin(a, b), hi = vmax(a, b);
     const Vec3 rr(radius + kContactSkin, radius + kContactSkin, radius + kContactSkin);
     const Vec3 sweep_lo = vmin(lo, lo + delta) - rr, sweep_hi = vmax(hi, hi + delta) + rr;
+    const Vec3 path_lo = vmin(lo, lo + delta), path_hi = vmax(hi, hi + delta);
+    const float reach2 = rr.x * rr.x * 1.001f;  // rounding of the gap must not lose a contact
     geom::SweepContact best;
     uint32_t best_tri = 0xFFFFFFFFu;
     bool best_start = false;
@@ -913,6 +1028,8 @@ bool CollisionQuery::sweepCapsule(const Vec3& a, const Vec3& b, float radius, co
         TriVerts v = loadTri(d, tri);
         // cheap reject: swept box (grid cells are 2D and coarse); the plane and exact tests follow
         if (!boxOverlap(v, sweep_lo, sweep_hi)) return;
+        // A large body: the corners of that box are out of its reach (the triangle's box is farther than the radius).
+        if (radius > kLargeSweep && boxGapSq(v, path_lo, path_hi) > reach2) return;
         exact(tri, v);
     });
     if (best_tri == 0xFFFFFFFFu) return false;

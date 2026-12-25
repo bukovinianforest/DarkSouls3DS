@@ -115,7 +115,7 @@ def header(data):
         'struct Death { uint32_t entity,flag; float home[3]; };\n'
         'constexpr Death kDeaths[]={\n' + entries + '\n};\n'
         '} // namespace ds::gameplay::asylum_return_source')
-    return result.replace('constexpr ', 'inline constexpr ')
+    return re.sub(r'(?<!inline )constexpr ', 'inline constexpr ', result)
 
 
 def reuse_character(data, source: Path, destination: Path):

@@ -192,6 +192,17 @@ bool BreakableSystem::broken(uint32_t index) const {
     return bits_ && index < count_ && (bits_[index >> 3] >> (index & 7)) & 1u;
 }
 
+void BreakableSystem::restore(uint32_t index) {
+    if (index >= count_ || !bits_) return;
+    bits_[index >> 3] = uint8_t(bits_[index >> 3] & ~(1u << (index & 7)));
+    hp_[index] = table_->records[index].hp;
+}
+
+void BreakableSystem::destroy(uint32_t index) {
+    if (index >= count_ || !bits_) return;
+    bits_[index >> 3] = uint8_t(bits_[index >> 3] | (1u << (index & 7)));
+}
+
 int BreakableSystem::partToBreakable(uint32_t coll_part) const {
     if (coll_part == dsf::kNoCollPart || part_count_ == 0) return -1;
     const PartEntry* e = std::lower_bound(parts_, parts_ + part_count_, coll_part,

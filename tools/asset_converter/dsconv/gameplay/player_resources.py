@@ -13,6 +13,9 @@ from ..gameparam import scan_gameparam, load_paramdefs
 from ..character import parse_tae_ds1
 
 
+# Hidden in the MSB until a flag brings them, by part: the Peculiar Doll in the first cell on the second visit (EMEVD 11810350).
+LATER_TREASURES = {1811650: 11810000}
+
 def roll_resources(esp: ast.Module, move: dict) -> dict:
     """Verified c0000 roll admission/cost; native stamina clamping is separate."""
     states = {node.name: node for node in esp.body if isinstance(node, ast.ClassDef)}
@@ -149,27 +152,32 @@ def extract(game: Path) -> dict:
     soul_item = {"goods": 400, "name": names["Item_name"][400], "goods_use_anim": goods["goodsUseAnim"],
                  "effect": goods["refId"], "souls": effect["soul"], "clip": soul_clip,
                  "consume_time": consume[0].start, "esd_machine": 1, "esd_state": 15}
-    # Already awarded by the supported Firelink/Burg/Parish pickups. Same verified
-    # ESD/TAE dispatch, independently bound source effect (not the small soul's value).
-    # 403 (Large Soul of a Nameless Soldier) is the Parish church upper-floor corpse, lot 1010500.
+    # Every other soul item: same verified ESD/TAE dispatch, its own source effect. The boss souls (700-711)
+    # ask first (yesNoDialogMessageId).
     additional_soul_items = []
-    for item, ref in ((401, 3271), (403, 3273)):
+    for item in (*range(401, 410), *range(700, 712)):
         large_goods = tables["EquipParamGoods"].rows[item]
         large_effect = tables["SpEffectParam"].rows[large_goods["refId"]]
         if (large_goods["goodsUseAnim"] != 9 or large_goods["refCategory"] != 2 or
-            not large_goods["isConsume"] or large_goods["refId"] != ref or large_effect["soul"] <= 0 or
+            not large_goods["isConsume"] or large_effect["soul"] <= 0 or
             any(large_effect[k] != 0 for k in ("changeHpRate", "changeHpPoint", "heroPointDamage", "effectEndurance"))):
             raise ValueError(f"Soul item {item} requires unsupported source effect semantics")
         additional_soul_items.append({**soul_item, "goods": item, "name": names["Item_name"][item],
-                                      "effect": large_goods["refId"], "souls": large_effect["soul"]})
+                                      "effect": large_goods["refId"], "souls": large_effect["soul"],
+                                      "confirm": bool(large_goods["yesNoDialogMessageId"])})
     definition = next(d for d in load_paramdefs(src.root).values() if "SP_EFFECT" in d.param_type)
     descriptions = {f.name: f.description for f in definition.fields.values()
                     if f.name in ("changeHpRate", "heroPointDamage")}
     humanity_items = []
-    for item, count in ((500, 1), (501, 2)):
+    # Humanity, Twin Humanities and the Fire Keeper Souls (goodsUseAnim 6: clip 7570, asks first).
+    keeper_clip = 7570
+    keeper = [e for e in parse_tae_ds1(tae_entry.data)[keeper_clip] if e.type == 65]
+    if len(keeper) != 1:
+        raise ValueError("source Fire Keeper Soul clip must have one ConsumeCurrentGoods")
+    for item, count in ((500, 1), (501, 2), *((i, 5) for i in range(390, 397))):
         goods = tables["EquipParamGoods"].rows[item]
         effect = tables["SpEffectParam"].rows[goods["refId"]]
-        if (goods["goodsUseAnim"] != 9 or goods["refCategory"] != 2 or not goods["isConsume"] or
+        if (goods["goodsUseAnim"] != (6 if count == 5 else 9) or goods["refCategory"] != 2 or not goods["isConsume"] or
             effect["heroPointDamage"] != -count or effect["changeHpRate"] != -100 or
             effect["changeHpPoint"] != 0 or effect["effectEndurance"] != 0 or
             effect["motionInterval"] != 0 or effect["soul"] != 0):
@@ -178,8 +186,12 @@ def extract(game: Path) -> dict:
             "effect": goods["refId"], "goods_use_anim": goods["goodsUseAnim"],
             "humanity": -effect["heroPointDamage"], "heal_fraction": -effect["changeHpRate"] / 100,
             "heroPointDamage": effect["heroPointDamage"], "changeHpRate": effect["changeHpRate"],
-            "stateInfo": effect["stateInfo"], "clip": soul_clip, "consume_time": consume[0].start,
+            "stateInfo": effect["stateInfo"], "clip": keeper_clip if count == 5 else soul_clip,
+            "consume_time": (keeper if count == 5 else consume)[0].start,
+            "confirm": bool(goods["yesNoDialogMessageId"]),
             "esd_machine": 1, "esd_state": 15, "paramdef_descriptions": descriptions})
+        if count == 5:
+            del humanity_items[-1]["esd_machine"], humanity_items[-1]["esd_state"]
     from soulstruct.darksouls1r.maps import MSB
     from .item_data import read_lot
     msb = MSB.from_path(src.path("map/MapStudio/m18_01_00_00.msb"))
@@ -189,17 +201,18 @@ def extract(game: Path) -> dict:
         if not lot or len(lot.items()) != 1:
             continue
         item = lot.items()[0]
-        if item.category != "goods" or item.item_id != soul_item["goods"]:
-            continue
         part = treasure.treasure_part
-        if not part or treasure.is_hidden or treasure.is_in_chest or lot.flag <= 0 or item.base_point != 100:
+        after = LATER_TREASURES.get(part.entity_id, 0) if part else 0
+        if item.category != "goods" or (item.item_id != soul_item["goods"] and not after):
+            continue
+        if not part or treasure.is_hidden != bool(after) or treasure.is_in_chest or lot.flag <= 0 or item.base_point != 100:
             raise ValueError("soul treasure requires unsupported visibility/chest/random-lot semantics")
         xyz = [float(v) for v in part.translate]
         pickups.append({"part": part.name, "entity": part.entity_id, "lot": lot.lot_id,
                         "flag": lot.flag, "goods": item.item_id, "count": item.count,
-                        "position_msb": xyz, "position_runtime": [xyz[0], xyz[1], -xyz[2]]})
-    if len(pickups) != 1:
-        raise ValueError("expected exactly one source Asylum soul-item treasure")
+                        "position_msb": xyz, "position_runtime": [xyz[0], xyz[1], -xyz[2]], "after": after})
+    if [p["after"] for p in pickups] != [0, *LATER_TREASURES.values()]:
+        raise ValueError("expected exactly one source Asylum soul-item treasure and those of the second visit")
     flask=tables["EquipParamGoods"].rows[201]
     healing=tables["SpEffectParam"].rows[flask["refId"]]
     if (flask["refCategory"]!=2 or healing["changeHpPoint"]>=0 or
@@ -237,21 +250,25 @@ def header(data: dict) -> str:
         f"constexpr uint32_t kSoulReward = {soul['souls']};",
         f"constexpr uint32_t kSoulClip = {soul['clip']};",
         f"constexpr float kSoulConsumeTime = {soul['consume_time']!r}f;",
-        "struct ResourceItem { uint32_t goods, souls, humanity; float heal_fraction; };",
+        f"constexpr uint32_t kKeeperSoulClip = {next(h['clip'] for h in data['humanity_items'] if h['humanity'] == 5)};",
+        f"constexpr float kKeeperSoulConsumeTime = {next(h['consume_time'] for h in data['humanity_items'] if h['humanity'] == 5)!r}f;",
+        "// confirm: the use asks Yes/No first (yesNoDialogMessageId).",
+        "struct ResourceItem { uint32_t goods, souls, humanity; float heal_fraction; uint32_t clip; bool confirm; };",
         "constexpr ResourceItem kResourceItems[] = {",
-        f"    {{{soul['goods']}, {soul['souls']}, 0, 0.0f}},",
-        *[f"    {{{s['goods']}, {s['souls']}, 0, 0.0f}}," for s in data.get("additional_soul_items", [])],
-        *[f"    {{{h['goods']}, 0, {h['humanity']}, {h['heal_fraction']!r}f}}," for h in data["humanity_items"]],
+        f"    {{{soul['goods']}, {soul['souls']}, 0, 0.0f, {soul['clip']}, false}},",
+        *[f"    {{{s['goods']}, {s['souls']}, 0, 0.0f, {s['clip']}, {str(s['confirm']).lower()}}}," for s in data.get("additional_soul_items", [])],
+        *[f"    {{{h['goods']}, 0, {h['humanity']}, {h['heal_fraction']!r}f, {h['clip']}, {str(h['confirm']).lower()}}}," for h in data["humanity_items"]],
         "};",
         "inline const ResourceItem* resourceItem(uint32_t id) {",
         "    for(const auto& item:kResourceItems)if(item.goods==id)return &item;",
         "    return nullptr;",
         "}",
         "// Supported open MSB treasures. entity=-1 is original: bind by part name, never invent an ID.",
-        "struct MapTreasure { const char* part; int32_t entity; uint32_t lot, flag, goods, count; float x,y,z; };",
+        "// after: the flag that brings it, 0: always there.",
+        "struct MapTreasure { const char* part; int32_t entity; uint32_t lot, flag, goods, count; float x,y,z; uint32_t after=0; };",
         "constexpr MapTreasure kMapTreasures[] = {",
         *["    {" + json.dumps(t["part"]) + f", {t['entity']}, {t['lot']}, {t['flag']}, {t['goods']}, {t['count']}, " +
-          ", ".join(f"{v!r}f" for v in t["position_runtime"]) + "}," for t in data["map_treasures"]],
+          ", ".join(f"{v!r}f" for v in t["position_runtime"]) + (f", {t['after']}" if t["after"] else "") + "}," for t in data["map_treasures"]],
         "};",
         "// BulletParam 25000. Aiming and integration policy are not encoded in these fields.",
         *[f"constexpr float kArrow{name} = {float(bullet[key])!r}f;" for name, key in (

@@ -21,6 +21,8 @@ enum SectionType : uint32_t {
     kSecFogs = dsf::fourcc('L', 'F', 'O', 'G'),
     kSecPoints = dsf::fourcc('L', 'P', 'N', 'T'),
     kSecFlames = dsf::fourcc('L', 'F', 'L', 'M'),
+    kSecTints = dsf::fourcc('L', 'T', 'N', 'T'),  // optional uint32 per LWRL record: a second set's change of the lightmaps
+    kSecLamps = dsf::fourcc('L', 'L', 'M', 'P'),  // optional PointLightRecords without a place: Cast Light's
 };
 
 constexpr uint16_t kNoRecord = 0xFFFF;
@@ -97,6 +99,8 @@ struct PointLightRecord {
     char name[24];
 };
 static_assert(sizeof(PointLightRecord) == 64, "PointLightRecord layout");
+// The light of Cast Light over a floor of LightZone::src_point p is the lamp whose src_row is p + kLampRow (native 0x3BB8F0).
+constexpr int kLampRow = 30;
 
 // Optional bonfire visual adaptation. Position/identity/colour are source-derived;
 // quad size and regular atlas playback are explicitly converter port policies.

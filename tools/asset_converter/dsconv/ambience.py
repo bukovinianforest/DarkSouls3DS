@@ -9,10 +9,14 @@ BLOCK_FRAMES frames (channel 0's frames, then channel 1's), with each channel's 
 (predictor/scale, history) at every block start, so playback can start or loop at any block without
 decoding from the beginning. The metadata is small; the block data follows it in the file and is
 read while playing.
+
+Sound events of type 3 (Darkroot's insects, birds and frogs, KB 219) are looping places too, with
+short waves and the prefix "o": they stand in a section of their own and play from sounds.dsb.
 """
 from __future__ import annotations
 
 import hashlib
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +25,8 @@ from . import coords
 from . import formats as F
 from . import sound as SD
 
+TYPE_STREAM, TYPE_PLACE = 0, 3  # MSB sound types; 6 is music, which the game's scripts start
+MAX_PLACES = 256             # audio/sound_places.h
 BLOCK_FRAMES = 1024          # 14 336 samples (0.65 s at 22 050 Hz), 8 KiB per channel
 SHAPE_POINT, SHAPE_SPHERE, SHAPE_BOX = 0, 1, 2
 
@@ -78,17 +84,31 @@ def to_rate(pcm: np.ndarray, rate: int) -> np.ndarray:
     return np.stack([c[:n] for c in chans], 1)
 
 
-def build_ambience(msb, sound_dir: Path, fev_names: list[str], out_path: Path, cache_dir: Path | None = None) -> dict:
+def place(ev, region, project: SD.FevProject, fe: SD.FevEvent) -> tuple:
+    """AMBIENT_PLACE of a type 3 sound event. The game stops the sound at the event's stop distance; the definition's volume
+    comes on top of the event's, which the bank holds."""
+    shape, centre, half, _rot = emitter_geometry(region)
+    if shape == SHAPE_BOX:
+        raise ValueError(f"{ev.name}: a looping place is a point or a sphere")
+    volumes = [project.volumes[d] for d in fe.defs] if project.volumes else [1.0]
+    return (int(ev.sound_id), int(ev.entity_id or -1), *centre, half[0], min(fe.stop_distance, fe.max_distance),
+            sum(volumes) / len(volumes))
+
+
+def build_ambience(msb, sound_dir: Path, fev_names: list[str], out_path: Path, cache_dir: Path | None = None,
+                   scripted: bool = False) -> dict:
+    """`scripted`: also the looping places and which entity each emitter is, for a map whose event script runs."""
     projects = [(n, SD.read_fev((sound_dir / f"{n}.fev").read_bytes())) for n in fev_names
                 if (sound_dir / f"{n}.fev").exists()]
     banks: dict[str, list[SD.FsbSample]] = {}
     streams: dict[tuple[str, int], int] = {}
     stream_src: list[SD.FsbSample] = []
-    emitters, missing = [], []
+    emitters, missing, entities, places = [], [], [], []
     for ev in msb.sounds:
-        if int(ev.sound_type) != 0:
-            continue  # music (6) is started by the game's scripts
-        name = f"a{int(ev.sound_id):09d}"
+        kind = int(ev.sound_type)
+        if kind != TYPE_STREAM and not (scripted and kind == TYPE_PLACE):
+            continue
+        name = f"{SD.PREFIX[kind]}{int(ev.sound_id):09d}"
         found = next(((pn, pr, pr.events[name]) for pn, pr in projects if name in pr.events), None)
         region = getattr(ev, "base_region", None) or getattr(ev, "attached_region", None)
         if found is None or region is None or not found[2].defs:
@@ -98,6 +118,9 @@ def build_ambience(msb, sound_dir: Path, fev_names: list[str], out_path: Path, c
         waves = pr.defs[fe.defs[0]][1]
         if not waves:
             missing.append(f"{name}: no waveform")
+            continue
+        if kind == TYPE_PLACE:
+            places.append(place(ev, region, pr, fe))
             continue
         w = max(waves, key=lambda x: x.weight)
         if w.bank not in banks:
@@ -113,12 +136,17 @@ def build_ambience(msb, sound_dir: Path, fev_names: list[str], out_path: Path, c
         shape, centre, half, rot = emitter_geometry(region)
         emitters.append((int(ev.sound_id), streams[key], shape, centre, half, rot, fe.volume, fe.min_distance,
                          fe.max_distance, ev.name))
+        entities.append(int(ev.entity_id or -1))
     encoded = []
     for s in stream_src:
         pcm = to_rate(SD.decode_sample(s), s.freq)
         encoded.append((s.name, len(pcm), encode_stream(pcm, cache_dir)))
-    report = write_streams(out_path, emitters, encoded)
+    if len(places) > MAX_PLACES:
+        raise ValueError(f"{len(places)} looping places, the runtime takes {MAX_PLACES}")
+    report = write_streams(out_path, emitters, encoded, entities if scripted and max(entities, default=0) > 0 else (), places)
     report["missing"] = missing
+    report["places"] = len(places)
+    report["place_sounds"] = sorted({p[0] for p in places})
     return report
 
 
@@ -140,8 +168,9 @@ def emitters_named(path: Path, sound_id: int, name: str) -> list[int]:
             if int(e[0]) == int(sound_id) and bytes(e[-1]).rstrip(b"\0").decode("ascii") == name]
 
 
-def write_streams(out_path: Path, emitters, encoded) -> dict:
-    """Shared DSE1 packer; encoded entries are (name, PCM sample count, DSP channel data)."""
+def write_streams(out_path: Path, emitters, encoded, entities=(), places=()) -> dict:
+    """Shared DSE1 packer; encoded entries are (name, PCM sample count, DSP channel data). `entities` (per emitter) and
+    `places` (AMBIENT_PLACE rows) are optional sections."""
     recs, blobs, contexts = [], [], []
     for name, n, (coefs, data, recon) in encoded:
         ch = len(data)
@@ -172,6 +201,10 @@ def write_streams(out_path: Path, emitters, encoded) -> dict:
                         for off, size, n, nb, ch, rate, loop, first, coefs, nm in recs)
     w.add_section("ASTR", stream_table(), len(recs))
     w.add_section("ACTX", b"".join(F.AMBIENT_CONTEXT.pack(ps, h1, h2, 0) for ps, h1, h2 in contexts), len(contexts))
+    if len(entities):
+        w.add_section("AENT", struct.pack(f"<{len(entities)}i", *entities), len(entities))
+    if len(places):
+        w.add_section("APLC", b"".join(F.AMBIENT_PLACE.pack(*p) for p in places), len(places))
     for b in blobs:
         w.add_blob(b)
     _, _, blob_offsets, _ = w.layout()

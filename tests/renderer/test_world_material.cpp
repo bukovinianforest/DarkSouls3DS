@@ -37,6 +37,15 @@ int main(int argc,char** argv) {
     }
     for(int i=1;i<argc;++i) {
         SceneData s;CHECK(loadScene(argv[i],&s)==LoadError::None);
+        // Ground that grows into its neighbour has a second layer; without a lightmap of its own it gets the black one.
+        unsigned layered=0,grown=0;
+        for(unsigned j=0;j<s.material_count;++j)if(s.materials[j].type==dsf::kMatLightmapBlend2) {
+            for(uint16_t t:s.materials[j].tex)CHECK(t<s.texture_count);
+            const char* light=s.textures[s.materials[j].tex[1]].file;
+            ++layered;grown+=!std::strcmp(light,"__black") || std::strstr(light,"lit_none"); // the second: with the game's light baked in
+        }
+        std::printf("%s: %u of %u materials with two layers, %u of them without a lightmap\n",argv[i],layered,unsigned(s.material_count),grown);
+        if(std::strstr(argv[i],"m14_00") || std::strstr(argv[i],"m13_02"))CHECK(grown);
         const auto material_offset=reinterpret_cast<const uint8_t*>(s.materials)-s.meta;
         for(unsigned j=0;j<s.material_count;++j)if(s.materials[j].type==dsf::kMatUnlit) {
             for(float bad:{-1.f,17.f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {

@@ -81,7 +81,7 @@ int main(int argc,char** argv) {
     assert(original.snapshot().souls==before.souls&&original.hair()==0);
     touch(editing,120,10);touch(editing,180,45);assert(editing.draft().source_class==3000);
     assert(editing.draft().hair==0&&editing.draft().face==1000&&editing.draft().gift_row==2403&&!strcmp(editing.draft().name,"A"));
-    for(unsigned i=0;i<creation_source::kProfileCount;++i){touch(editing,20+int(i%2)*156,45+int(i/2)*31);assert(editing.draft().source_class==creation_source::kProfiles[i].id);}
+    for(unsigned i=0;i<creation_source::kProfileCount;++i){touch(editing,20+int(i%2)*156,44+int(i/2)*27);assert(editing.draft().source_class==creation_source::kProfiles[i].id);}
     assert(original.snapshot().souls==before.souls);
     // Every page fits; focus navigation and independently owned camera controls are bounded.
     for(int page=0;page<4;++page){touch(editing,page*80+8,10);assert(!editing.lower().overflowed()&&!editing.upper().overflowed());
@@ -95,7 +95,7 @@ int main(int argc,char** argv) {
     assert(bytes(dest.string()+".newgame-00/progress")==old_bytes);AsylumSaveData actual;assert(AsylumSaveCodec::loadFile(dest.c_str(),&actual));assert(actual.progression.hair==1);
     auto active=bytes(dest);std::ofstream(dest.string()+".create")<<"uncommitted";assert(!commitCreatedSave(dest.c_str(),old));assert(bytes(dest)==active);
     fs::remove_all(dir);
-    if(argc>1){AsylumSaveData legacy;assert(AsylumSaveCodec::loadFile(argv[1],&legacy));assert(legacy.progression.version==17);assert(!std::strcmp(legacy.progression.character_name,"Chosen Undead"));assert(legacy.progression.hair==0&&legacy.progression.face==0);}
+    if(argc>1){AsylumSaveData legacy;assert(AsylumSaveCodec::loadFile(argv[1],&legacy));assert(legacy.progression.version==19);assert(!std::strcmp(legacy.progression.character_name,"Chosen Undead"));assert(legacy.progression.hair==0&&legacy.progression.face==0);}
     if(argc>2)for(int pass=0;pass<2;++pass) {
         char path[512];std::snprintf(path,sizeof(path),"%s/ui/creator/hair%d/c0000_f1000_h0.dsa",argv[2],pass%2);
         CharacterData data;assert(loadCharacter(path,&data)==LoadError::None);AnimationSystem animation;AnimSystemConfig cfg;cfg.max_instances=1;cfg.max_models=1;cfg.event_capacity=32;

@@ -1,11 +1,12 @@
 #include "game_runtime.h"
+#include "map_paths.h"
 namespace ds::runtime {
 using namespace ds::app;
 bool GameRuntime::loadScene() {
     snprintf(map_.map_dir, sizeof(map_.map_dir), "%s/maps/%s", cfg.data_root, cfg.map);
-    snprintf(map_.scene_path, sizeof(map_.scene_path), "%s/scene.dsm", map_.map_dir);
-    snprintf(map_.coll_path, sizeof(map_.coll_path), "%s/collision.dsc", map_.map_dir);
-    snprintf(map_.tex_dir, sizeof(map_.tex_dir), "%s/textures", map_.map_dir);
+    mapFile(map_.scene_path, sizeof(map_.scene_path), cfg.data_root, cfg.map, "scene.dsm");
+    mapFile(map_.coll_path, sizeof(map_.coll_path), cfg.data_root, cfg.map, "collision.dsc");
+    mapFile(map_.tex_dir, sizeof(map_.tex_dir), cfg.data_root, cfg.map, "textures");
     snprintf(csv_path, sizeof(csv_path), "%s/profile_%s.csv", cfg.log_dir, cfg.map);
     snprintf(bench_path, sizeof(bench_path), "%s/bench_%s.csv", cfg.log_dir, cfg.map);
 
@@ -40,6 +41,12 @@ bool GameRuntime::loadScene() {
         return false;
     }
 
+    {
+        char clusters_path[192];
+        snprintf(clusters_path, sizeof(clusters_path), "%s/clusters.dct", map_.map_dir);
+        const char* why = map_.scene.loadClusters(clusters_path);
+        logf("clusters.dct: %s, %lu B", why ? why : "ok", (unsigned long)map_.scene.clusterBytes());
+    }
     logf("streaming: %s", map_.async ? "background reader thread" : "main thread, sliced reads");
     logf("scene: %s quality=%s cells=%lu chunks=%lu batches=%lu materials=%lu textures=%lu tris=%lu (%.0f ms)",
          map_.scene.data().info->map_id, map_.scene.data().info->quality, (unsigned long)map_.scene.data().cell_count, (unsigned long)map_.scene.data().chunk_count,
@@ -78,8 +85,10 @@ bool GameRuntime::loadScene() {
     }
     logf("render fast submit: requested=%d active=%d (0 off, 1 on, 2 on with citro3d comparison)%s", cfg.fast_submit,
          renderer.setFastSubmit(cfg.fast_submit), cfg.submit_split > 0 ? ", split opaque passes not compared" : "");
-    renderer.setStereoOverlap(cfg.stereo_overlap);
-    logf("render stereo overlap: %u (right eye submitted while the GPU draws the left eye)",unsigned(cfg.stereo_overlap));
+    // The comparison mode records every pass twice: with the overlap the first frame in 3D never ended (Azahar).
+    const bool stereo_overlap = cfg.stereo_overlap && renderer.fastSubmit() != 2;
+    renderer.setStereoOverlap(stereo_overlap);
+    logf("render stereo overlap: %u (right eye submitted while the GPU draws the left eye)",unsigned(stereo_overlap));
     render_diagnostics=renderer.setDiagnostics(cfg.render_debug);
     logf("renderer diagnostics: compiled=%u mode=%u no_cull=%u no_fog=%u no_lightmap=%u",
          unsigned(render_diagnostics),unsigned(cfg.render_debug.mode),unsigned(cfg.render_debug.no_cull),
@@ -119,6 +128,14 @@ bool GameRuntime::loadScene() {
         }
     }
 
+    if (cerr == LoadError::None) {
+        char sight_path[192];
+        snprintf(sight_path, sizeof(sight_path), "%s/sight.dss", map_.map_dir);
+        const char* why = map_.sight.load(sight_path, map_.coll);
+        logf("sight.dss: %s, %lu B", why ? why : "ok", (unsigned long)map_.sight.bytes());
+        map_.actors.sight = &map_.sight;
+    }
+
       // from the navmesh: the player climbs them (A)
       // public camera API; while one is active the view comes from it
     map_.cameras.init();
@@ -147,6 +164,9 @@ bool GameRuntime::loadScene() {
             logf("collision query: %s; file grid used", map_.col_query.lastError());
             map_.col_query.init(&map_.world);
         }
+        map_.floor_effects = false;
+        for (uint32_t i = 0; i < map_.coll.triangle_count && !map_.floor_effects; i++)
+            map_.floor_effects = gameplay::ailment_source::floor(map_.coll.triangles[i].material) != nullptr;
         uint32_t objects = 0, doors = 0, switched = 0;
         for (uint32_t p = 0; p < map_.world.partCount(); p++) {
             const uint32_t f = map_.world.partFlags(p);
@@ -169,6 +189,20 @@ bool GameRuntime::loadScene() {
         }
         if (world_maps::is(cfg.map,world_maps::Burg) && !map_.fall_triggers.bind(map_.world,burg_source::kFallParts)) {
             logf("Burg source fall surfaces could not be bound");return false;
+        }
+        if (!world_maps::hasModule(world_maps::id(cfg.map))) {
+            if(!map_.fall_triggers.bindSourceFilters(map_.world)) {
+                logf("source fall surfaces could not be bound; refusing unsafe map load");return false;
+            }
+            logf("source fall surfaces from hit filters: %u lethal triangles",map_.fall_triggers.triangleCount());
+        }
+        {
+            char path[200];
+            snprintf(path,sizeof(path),"%s/seams.dsw",map_.map_dir);
+            const LoadError e=map_.seams.load(path);
+            if(e!=LoadError::None && e!=LoadError::FileNotFound)logf("map seams: %s rejected: %s",path,loadErrorString(e));
+            map_.seams.close(persistent_.absent_maps_);map_.bonfire_menu.setAbsentMaps(persistent_.absent_maps_);
+            logf("map seams: %lu borders, %lu neighbour floor triangles",(unsigned long)map_.seams.count(),(unsigned long)map_.seams.triangleCount());
         }
         if (world_maps::is(map_.scene.data().info->map_id,world_maps::Asylum)) {
             // EMEVD event 0 calls DisableMapCollision(1813121). The converted MSB name retains the

@@ -78,7 +78,9 @@ void CharacterCreator::rebuild() {
     upper_.clear();lower_.clear();
     const auto& profile=*gameplay::creation_source::profile(draft_.source_class);
     const char* loadout=profile.id==3000?"Longsword / Heater Shield":profile.id==3002?"Scimitar / Leather Shield":
-        profile.id==3003?"Bandit's Knife / Target Shield":"Broadsword / Tower Kite Shield";
+        profile.id==3003?"Bandit's Knife / Target Shield":profile.id==3006?"Dagger, Sorcerer's Catalyst: Soul Arrow":
+        profile.id==3007?"Hand Axe, Pyromancy Flame: Fireball":profile.id==3008?"Mace, Canvas Talisman: Heal":
+        "Broadsword / Tower Kite Shield";
     char stats1[64],stats2[64];
     std::snprintf(stats1,sizeof(stats1),"VIT %2u  ATT %2u  END %2u  STR %2u",profile.stats[0],profile.stats[1],profile.stats[2],profile.stats[3]);
     std::snprintf(stats2,sizeof(stats2),"DEX %2u  RES %2u  INT %2u  FTH %2u",profile.stats[4],profile.stats[5],profile.stats[6],profile.stats[7]);
@@ -119,13 +121,15 @@ void CharacterCreator::rebuild() {
         text(10,109,"Tap to open the keyboard.",dim);text(10,126,"Letters, numbers, space, - and '",dim);
         text(10,145,"Empty name: Chosen Undead",dim);
     } else if(page_==1) {
+        // Two columns of up to four 26 px rows (seven classes) above the stats; the camera row starts
+        // at 170, so the starting equipment line is shown on the upper screen instead.
         for(unsigned i=0;i<gameplay::creation_source::kProfileCount;++i){
             const auto& p=gameplay::creation_source::kProfiles[i];char label[40];
             std::snprintf(label,sizeof(label),"%s%s / %u",p.id==profile.id?"* ":"",p.name,p.level);
-            button(8+int(i%2)*156,34+int(i/2)*31,148,29,label,int(i),selection_==i);
+            button(8+int(i%2)*156,31+int(i/2)*27,148,26,label,int(i),selection_==i);
         }
-        text(10,104,stats1,white);text(10,120,stats2,white);
-        text(10,138,loadout,dim);text(10,153,profile.extra_good?"Starts with the Master Key.":"Class sets starting equipment and stats.",dim);
+        text(10,141,stats1,white);text(10,155,stats2,white);
+        if(skin_)upper_.skinText(*skin_,SkinFont::Small,14,221,profile.extra_good?"Bandit's Knife / Target Shield, Master Key":loadout,dim,250);
     } else if(page_==2) {
         for(unsigned i=0;i<4;++i){char text[40];std::snprintf(text,sizeof(text),"%c %s",gift_==i?'*':' ',gameplay::kCreationGifts[i].name);button(8,34+int(i)*28,304,26,text,int(i),selection_==i);}
         text(10,151,gameplay::kCreationGifts[gift_].effect,dim,300);

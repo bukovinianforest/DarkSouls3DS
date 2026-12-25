@@ -119,6 +119,7 @@ void saturated(const char* path) {
     for(const auto& n:asylum_source::kSoulRewards)mark(n.entity);
     for(const auto& n:firelink_encounter::kNpcs)mark(n.key);
     for(unsigned ri=0;ri<sourceLootRowCount();++ri)mark(sourceLootRow(ri).entity);
+    for(uint32_t key=1000100;s.defeated_count<P::kMaxDefeatedEnemies;++key)s.defeated[s.defeated_count++]=key; // Depths
     assert(s.defeated_count==P::kMaxDefeatedEnemies && p.restore(s));
 
     assert(p.defeatEnemy(guard)==80 && p.defeatEnemy(boar)==750 && p.defeatEnemy(tower)==800);

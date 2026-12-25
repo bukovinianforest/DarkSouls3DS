@@ -47,6 +47,12 @@ bool asylumSavePath(const char* root,const char* override_dir,char* out,size_t c
 }
 static SaveMigration inspectOrPrepare(const char* root,const char* dest,AsylumSaveData* loaded,bool migrate_legacy,bool read_only) {
     if(!root||!dest||!loaded)return SaveMigration::IoError;
+    // Before Continue, recovery, quarantine or migration touch the slot.
+    switch(AsylumSaveCodec::checkSlotVersion(dest)) {
+    case AsylumSaveCodec::SlotStatus::NoNewerVersion: break;
+    case AsylumSaveCodec::SlotStatus::NewerVersion: return SaveMigration::NewerVersion;
+    case AsylumSaveCodec::SlotStatus::IoError: return SaveMigration::IoError;
+    }
     if(AsylumSaveCodec::loadPrimaryFile(dest,loaded))return SaveMigration::Existing;
     char backup[256];if(std::snprintf(backup,sizeof(backup),"%s.bak",dest)>=int(sizeof(backup)))return SaveMigration::IoError;
     if(AsylumSaveCodec::loadPrimaryFile(backup,loaded)) {
@@ -63,7 +69,8 @@ static SaveMigration inspectOrPrepare(const char* root,const char* dest,AsylumSa
         }
         return AsylumSaveCodec::saveFile(dest,*loaded)?SaveMigration::Recovered:SaveMigration::IoError;
     }
-    if(exists(dest)||exists(backup))return SaveMigration::Corrupt;
+    if(exists(dest)||exists(backup))
+        return AsylumSaveCodec::unknownDevelopmentFile(exists(dest)?dest:backup)?SaveMigration::Development:SaveMigration::Corrupt;
     if(read_only){
         char pending[256];
         const int n=std::snprintf(pending,sizeof(pending),"%s.tmp",dest);
@@ -118,6 +125,7 @@ SaveMigration inspectAsylumSave(const char* root,const char* dest,AsylumSaveData
 }
 bool archiveAsylumSave(const char* dest,char* archive,size_t capacity) {
     if(!dest||!*dest)return false;
+    if(AsylumSaveCodec::checkSlotVersion(dest)!=AsylumSaveCodec::SlotStatus::NoNewerVersion)return false;
     if(archive){if(capacity<288)return false;archive[0]=0;}
     const char* suffix[]={"", ".bak", ".tmp"};
     char from[3][256]{},to[3][320]{},folder[288]{};bool present[3]{};bool any=false;
@@ -148,6 +156,8 @@ bool archiveAsylumSave(const char* dest,char* archive,size_t capacity) {
 }
 bool commitCreatedSave(const char* dest,const AsylumSaveData& candidate) {
     if(!dest || !parentDirs(dest))return false;
+    // Refuse before staging, so a newer build's slot does not also gain a stale .create file.
+    if(AsylumSaveCodec::checkSlotVersion(dest)!=AsylumSaveCodec::SlotStatus::NoNewerVersion)return false;
     char stage[256],archive[288]{};
     const int n=std::snprintf(stage,sizeof(stage),"%s.create",dest);
     if(n<0 || n>=int(sizeof(stage)))return false;
@@ -169,7 +179,17 @@ bool commitCreatedSave(const char* dest,const AsylumSaveData& candidate) {
 const char* saveMigrationName(SaveMigration s) {
     switch(s){case SaveMigration::Existing:return "existing";case SaveMigration::NewGame:return "new-game";
     case SaveMigration::Recovered:return "recovered-backup-primary-preserved";
+    case SaveMigration::NewerVersion:return "newer-version-preserved";
     case SaveMigration::Migrated:return "migrated-with-backup";case SaveMigration::Ambiguous:return "ambiguous-legacy-saves";
+    case SaveMigration::Development:return "development-build-save-preserved";
     case SaveMigration::Corrupt:return "corrupt-save-preserved";default:return "io-error";}
+}
+const char* saveRefusalText(SaveMigration s) {
+    switch(s){case SaveMigration::Existing:case SaveMigration::NewGame:case SaveMigration::Migrated:case SaveMigration::Recovered:return nullptr;
+    case SaveMigration::NewerVersion:return "The save is from a newer version.";
+    case SaveMigration::Development:return "The save is from an old test build.";
+    case SaveMigration::Ambiguous:return "Several different old saves were found.";
+    case SaveMigration::Corrupt:return "The save file is damaged.";
+    default:return "The save could not be read.";}
 }
 } // namespace ds::gameplay

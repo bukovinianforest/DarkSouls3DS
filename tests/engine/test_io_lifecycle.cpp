@@ -184,7 +184,7 @@ int matchedModel(const char* mode) {
  CHECK(audio_only || writer.start(262144,32768,20));int log=-1,bulk=-1;
  if(!audio_only){writer.writer().setCriticalReserve(65536);log=writer.writer().open((f.path+".log").c_str(),200,StreamClass::Critical);
   writer.writer().setNoticeStream(log);bulk=writer.writer().open((f.path+".csv").c_str(),0);CHECK(log>=0 && bulk>=0);}
- const bool saving=std::strcmp(mode,"save")==0;ProgressionSaveWorker saver;
+ const bool saving=std::strcmp(mode,"save")==0;ProgressionSaveWorker saver;ProgressionState state;state.newGame();
  CHECK(!saving || saver.start((f.path+".save").c_str()));
  model_write_ms=saving?220:40;model_enabled=true;
  if(!audio_only) {
@@ -196,7 +196,7 @@ int matchedModel(const char* mode) {
  while(std::chrono::steady_clock::now()-begin<std::chrono::milliseconds(1600)) {
   fakeaudio::advance(220);ambience.pump();music.pump();
   if(steps%10==0 && !audio_only)CHECK(writer.writer().printLine(log,"critical step %u",steps));
-  if(saving && steps%40==0){AsylumSaveData data;data.progression.souls=++saves;save_ok=save_ok && saver.submit(data,saves);}
+  if(saving && steps%40==0){AsylumSaveData data;state.addSouls(1);data.progression=state.snapshot();++saves;save_ok=save_ok && saver.submit(data,saves);}
   ++steps;std::this_thread::sleep_for(std::chrono::milliseconds(10));
  }
  ambience.stop(0);music.stop(0);CHECK(!saving || saver.stop(3000000000));

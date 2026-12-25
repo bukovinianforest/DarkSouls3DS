@@ -24,14 +24,17 @@ int run(const std::string& root,const char* map){
  const char* target=!strcmp(map,"m10_02_00_00")?"m2310B2_0000":"b2_m2310B2_0000";
  uint32_t pi=~0u;for(unsigned i=0;i<s.part_count;++i)if(!strcmp(s.parts[i].name,target))pi=i;CHECK(pi!=~0u);
  // Exact archived ray-hit chunk. Foreign export preserves its source bounds and material.
- SceneData reference;CHECK(loadScene((root+"/maps/m10_02_00_00/scene.dsm").c_str(),&reference)==LoadError::None);CHECK(reference.chunk_count>1045);
- const auto sourceChunk=reference.chunks[1045];CHECK(!strcmp(reference.parts[sourceChunk.part].name,"m2310B2_0000"));freeScene(&reference);
+ SceneData reference;CHECK(loadScene((root+"/maps/m10_02_00_00/scene.dsm").c_str(),&reference)==LoadError::None);
+ // The chunk of the part that lies under the recorded eye (chunk numbers change with every conversion).
+ unsigned under=~0u;for(unsigned i=0;i<reference.chunk_count;++i){const auto& c=reference.chunks[i];
+  if(!strcmp(reference.parts[c.part].name,"m2310B2_0000") && c.aabb_min[0]<-104.73444f && c.aabb_max[0]>-104.73444f && c.aabb_min[2]<40.08485f && c.aabb_max[2]>40.08485f){CHECK(under==~0u);under=i;}}
+ CHECK(under!=~0u);const auto sourceChunk=reference.chunks[under];freeScene(&reference);
  unsigned chunk=~0u;for(unsigned i=0;i<s.chunk_count;++i)if(s.chunks[i].part==pi && !memcmp(s.chunks[i].aabb_min,sourceChunk.aabb_min,6*sizeof(float))){CHECK(chunk==~0u);chunk=i;}CHECK(chunk!=~0u);
 
  const Vec3 eye(-104.73444f,-31.63888f,40.08485f);StreamConfig sc;sc.geometry_budget=20u<<20;sc.lod0_radius=24;sc.load_radius=24;StreamStats st;scene.preload(eye,sc,&st);
  unsigned batch=~0u;for(unsigned i=s.chunks[chunk].first_batch;i<s.chunks[chunk].first_batch+s.chunks[chunk].batch_count;++i)if(s.batches[i].lod==0 && s.materials[s.batches[i].material].type==dsf::kMatLit){batch=i;break;}
  CHECK(batch!=~0u);const auto& ch=s.chunks[chunk];if(!scene.cellBlob(ch.cell,0)){fprintf(stderr,"unloaded target %s chunk%u cell%u bounds=%.2f %.2f %.2f geometry=%u err=%s\n",map,chunk,ch.cell,ch.aabb_min[0],ch.aabb_min[1],ch.aabb_min[2],scene.geometryBytes(),loadErrorString(scene.lastBlobError()));}CHECK(scene.cellBlob(ch.cell,0));const auto& mat=s.materials[s.batches[batch].material];CHECK(mat.tex[0]!=dsf::kNoTexture && mat.tex[1]==dsf::kNoTexture);
- DrawItem items[3]={{0,chunk,batch},{0,chunk,batch},{0,chunk,batch}};DrawList dl;dl.items=items;dl.count=3;dl.capacity=3;
+ DrawItem items[3]={{0,chunk,0,batch,0},{0,chunk,0,batch,0},{0,chunk,0,batch,0}};DrawList dl;dl.items=items;dl.count=3;dl.capacity=3;
  // Map-local masks select the merchant foreign context; never OR masks across maps.
  memcpy(dl.display_groups,s.contexts[1].active_groups,16);
  const char* collision=!strcmp(map,"m10_02_00_00")?"h0031B2_0000":"h1127B1";int zonePart=-1;for(unsigned i=0;i<cd.part_count;++i)if(!strcmp(cd.parts[i].name,collision))zonePart=i;CHECK(zonePart>=0);
@@ -40,7 +43,7 @@ int run(const std::string& root,const char* map){
  int ctx=scene.chunkContext(chunk,dl.display_groups);CHECK(ctx>=-1);float active[3][4];memcpy(active,s.envs[activeEnv].sh,sizeof(active));
  const auto* zone=lighting.worldZone(target);CHECK(zone && zone->src_light==24 && zone->char_light<ld.char_light_count);
  const auto& src=ld.char_lights[zone->char_light];const auto* env=ctx>=0?s.envs[s.contexts[ctx].env].sh:active;
- auto draw=[&](){spy::draws.clear();r.beginFrame();r.drawScene(scene,dl,eye,0,0,active,nullptr);r.endFrame();};draw();CHECK(spy::draws.size()==3);const auto first=spy::draws[0];
+ auto draw=[&](){spy::draws.clear();r.beginFrame();r.drawScene(scene,dl,eye,0,0,active,nullptr);r.endFrame();};draw();fprintf(stderr,"%s chunk=%u batch=%u ctx=%d draws=%u blend=%u mat=%u\n",map,chunk,batch,ctx,unsigned(spy::draws.size()),unsigned(s.materials[s.batches[batch].material].blend),unsigned(s.batches[batch].material));CHECK(spy::draws.size()==3);const auto first=spy::draws[0];
  for(const auto& gpu:spy::draws){for(int c=0;c<3;++c)for(int k=0;k<4;++k)CHECK(near(gpu.uniform[2+c][k],src.sh[c][k]+src.env_scale[c]*env[c][k]));
   for(int k=0;k<3;++k){CHECK(near(gpu.uniform[5][k],src.key_dir[k]));CHECK(near(gpu.uniform[6][k],src.key_color[k]));}
   CHECK(gpu.env[0].src[0][0]==GPU_TEXTURE0 && gpu.env[0].src[0][1]==GPU_PRIMARY_COLOR && gpu.env[0].func[0]==GPU_MODULATE && gpu.env[0].scale==GPU_TEVSCALE_2);
@@ -56,7 +59,7 @@ int run(const std::string& root,const char* map){
   for(int lod=0;lod<2 && !control;++lod){if(!scene.cellBlob(cc.cell,lod))continue;
    unsigned begin=lod?cc.lod1_first_batch:cc.first_batch,count=lod?cc.lod1_batch_count:cc.batch_count;
    for(unsigned bi=begin;bi<begin+count;++bi)if(s.materials[s.batches[bi].material].type==dsf::kMatLit){
-    items[1]={0,ci,bi};draw();CHECK(spy::draws.size()==3);
+    items[1]={0,ci,0,bi,0};draw();CHECK(spy::draws.size()==3);
     CHECK(!memcmp(first.uniform+2,spy::draws[2].uniform+2,5*4*sizeof(float)));
     const auto& cs=ld.char_lights[cz->char_light];const auto* ce=cx>=0?s.envs[s.contexts[cx].env].sh:active;
     for(int c=0;c<3;++c)for(int k=0;k<4;++k)CHECK(near(spy::draws[1].uniform[2+c][k],cs.sh[c][k]+cs.env_scale[c]*ce[c][k]));

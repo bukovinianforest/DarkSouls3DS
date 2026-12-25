@@ -1,5 +1,7 @@
 #include "renderer.h"
+#include "character_lod.h"
 #include "character_material.h"
+#include "chunk_view.h"
 #include "draw_ranges.h"
 #include "world_projection_3ds.h"
 #include "lighting/lighting_system.h"
@@ -30,6 +32,7 @@ gxCmdQueue_s* g_citro3d_queue = nullptr;
 namespace {
 // Alpha-test reference for kBlendAlphaTest materials, world and characters alike.
 constexpr int kAlphaCutoff = 127;
+constexpr float kRefreshMs = 17.0f;  // one refresh of the screens, rounded up
 
 // The flush C3D_FrameEnd(0) performs before the GPU reads a frame: the whole linear heap.
 void flushLinearHeap() {
@@ -112,6 +115,12 @@ bool Renderer::init(bool rgb565, bool source_tone, const picascale::UpscaleConfi
     loc_sh_[2] = shaderInstanceGetUniformLocation(program_.vertexShader, "shB");
     loc_world_key_dir_ = shaderInstanceGetUniformLocation(program_.vertexShader,"keyDirection");
     loc_world_key_color_ = shaderInstanceGetUniformLocation(program_.vertexShader,"keyColor");
+    loc_sway_ = shaderInstanceGetUniformLocation(program_.vertexShader, "sway");
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_sway_, 0, 0, 0, 0);  // still vertices multiply it by 0: it has to be a number
+    loc_lamp_at_ = shaderInstanceGetUniformLocation(program_.vertexShader, "lampAt");
+    loc_lamp_scale_ = shaderInstanceGetUniformLocation(program_.vertexShader, "lampScale");
+    loc_lamp_color_ = shaderInstanceGetUniformLocation(program_.vertexShader, "lampColor");
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_lamp_at_, 0, 0, 0, 1);  // no lamp
 
     skin_dvlb_ = DVLB_ParseFile((u32*)skinned_shader_shbin, skinned_shader_shbin_size);
     if (!skin_dvlb_) return false;
@@ -132,7 +141,7 @@ bool Renderer::init(bool rgb565, bool source_tone, const picascale::UpscaleConfi
     static const int16_t kCorners[16] = {-1, -1, 0, 1, 1, -1, 0, 1, -1, 1, 0, 1, 1, 1, 0, 1};  // strip
     memcpy(fade_quad_, kCorners, sizeof(kCorners));
     GSPGPU_FlushDataCache(fade_quad_, sizeof(kCorners));
-    return loc_mvp_ >= 0 && loc_uv_ >= 0 && loc_sh_[0] >= 0 && sk_mvp_ >= 0 && sk_bones_ >= 0 && sk_dqs_ >= 0;
+    return loc_mvp_ >= 0 && loc_uv_ >= 0 && loc_sh_[0] >= 0 && loc_sway_ >= 0 && loc_lamp_at_ >= 0 && sk_mvp_ >= 0 && sk_bones_ >= 0 && sk_dqs_ >= 0;
 }
 
 void Renderer::shutdown() {
@@ -323,7 +332,12 @@ float Renderer::beginFrame() {
     // free in this frame's flushDeferred serves the next retry.
     if (scene_) textures_.retryRefused();
     u64 t0 = svcGetSystemTick();
-    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    if (pacer_.on()) {
+        while (pacer_.early(C3D_FrameCounter(0))) C3D_FrameSync();  // one refresh at a time
+        // A stereo pair queues its left eye's copy to the screen early in the frame: it still starts on a refresh.
+        C3D_FrameBegin(stereo_half_ > 0 ? C3D_FRAME_SYNCDRAW : 0);
+        pacer_.begin(C3D_FrameCounter(0));
+    } else C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     frame_cmd_base_ = gpuCmdBuf;
     frame_cmd_words_ = gpuCmdBufSize;
     textures_.setFrameOpen(true);
@@ -550,8 +564,21 @@ bool Renderer::drawScreenImage(const C3D_Tex& image) {
     screen_image_drawn_=true;
     return true;
 }
+bool Renderer::setFrameRate(float fps, bool catch_up) {
+    const uint32_t every = catch_up ? refreshesPerFrame(fps) : 0;
+    pacer_.configure(every);
+    C3D_FrameRate(every ? 60.0f : fps);
+    return every != 0;
+}
+
 void Renderer::endFrame() {
     finishWorld();
+    // A frame that started at once may end while the last picture still waits for the refresh that shows it, and then
+    // its own copy to the screen must not overtake that refresh. A frame the GPU draws for longer than one refresh
+    // cannot; a light one waits here.
+    for (int refresh = 0; refresh < 2 && pacer_.on() && C3D_GetDrawingTime() < kRefreshMs &&
+                          (gspIsPresentPending(GSP_SCREEN_TOP) || gspIsPresentPending(GSP_SCREEN_BOTTOM)); ++refresh)
+        gspWaitForVBlank();
     if (!submit_early_) {
         C3D_FrameEnd(0);
         textures_.setFrameOpen(false);
@@ -602,6 +629,7 @@ void Renderer::drawFade(float alpha) {
     // again next frame.
     C3D_BindProgram(&program_);
     if(loc_world_key_color_>=0)C3D_FVUnifSet(GPU_VERTEX_SHADER,loc_world_key_color_,0,0,0,0);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_lamp_at_, 0, 0, 0, 1);
     C3D_AttrInfo* attr = C3D_GetAttrInfo();
     AttrInfo_Init(attr);
     AttrInfo_AddLoader(attr, 0, GPU_SHORT, 4);
@@ -667,8 +695,9 @@ void Renderer::setupTexEnv(int setup) {
         C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
         C3D_TexEnvInit(C3D_GetTexEnv(1));
     } else if (setup == kEnvBlend2) {
-        // stage 0: lerp(diffuse2, diffuse, vertex alpha); stage 1: (lightmap + ambient) * prev * 2
-        C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_TEXTURE2, GPU_PRIMARY_COLOR);
+        // stage 0: lerp(diffuse, diffuse2, vertex alpha), as the game's pixel shaders mix them (alpha 1 = the second
+        // layer: FRPG_Phn_DifSpcBmpMul*.fpo); stage 1: (lightmap + ambient) * prev * 2
+        C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE2, GPU_TEXTURE0, GPU_PRIMARY_COLOR);
         C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
         C3D_TexEnvFunc(env, C3D_RGB, GPU_INTERPOLATE);
         C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
@@ -705,14 +734,19 @@ int Renderer::setFastSubmit(int mode) {
 
 void Renderer::drawScene(const Scene& scene, const DrawList& list, const Mat4& view,
                          const float sh[3][4], RenderStats* stats,SceneDrawPass pass) {
-    const bool fast = fast_submit_ != 0;
+    // A pass that hands its commands to the GPU part way (submit_split) cannot be replayed: not compared.
+    const bool splits = submit_split_draws_ && pass != SceneDrawPass::Transparent;
+    submitPass(!splits, 0, stats, [&](RenderStats* st, bool fast) { drawSceneList(scene, list, view, sh, st, pass, fast); });
+}
+
+// Runs draw(stats, fast), which counts its draws in list_draws_ and fast_draws_.
+template <typename Draw>
+void Renderer::submitPass(bool replayable, uint32_t bone_rows, RenderStats* stats, const Draw& draw) {
     uint32_t size = 0;
     const uint32_t begin = Citro3dFastDraw::commandOffset(&size);
-    // fast_submit=2 also submits the pass through citro3d first (room for both is needed). A pass
-    // that hands its commands to the GPU part way (submit_split) cannot be replayed: not compared.
-    const bool splits = submit_split_draws_ && pass != SceneDrawPass::Transparent;
-    if (fast_submit_ != 2 || splits || begin > size / 2) {
-        drawSceneList(scene, list, view, sh, stats, pass, fast);
+    // fast_submit=2 also submits the pass through citro3d first (room for both is needed).
+    if (fast_submit_ != 2 || !replayable || begin > size / 2) {
+        draw(stats, fast_submit_ != 0);
         fast_stats_.draws += list_draws_;
         fast_stats_.fast_draws += fast_draws_;
         return;
@@ -724,15 +758,17 @@ void Renderer::drawScene(const Scene& scene, const DrawList& list, const Mat4& v
     Citro3dFastDraw::Snapshot* before = Citro3dFastDraw::snapshotStorage(0);
     Citro3dFastDraw::Snapshot* after = Citro3dFastDraw::snapshotStorage(1);
     Citro3dFastDraw::capture(before);
+    const bool fog_color = fog_color_overridden_;
     const RenderStats input = stats ? *stats : RenderStats();
     RenderStats reference = input, shortcut = input;
-    drawSceneList(scene, list, view, sh, &reference, pass, false);
+    draw(&reference, false);
     const uint32_t middle = Citro3dFastDraw::commandOffset(&size);
     Citro3dFastDraw::capture(after);
     Citro3dFastDraw::restore(before);
-    drawSceneList(scene, list, view, sh, &shortcut, pass, true);
+    fog_color_overridden_ = fog_color;
+    draw(&shortcut, true);
     const uint32_t end = Citro3dFastDraw::commandOffset(&size);
-    const int state = Citro3dFastDraw::compareState(after);
+    const int state = Citro3dFastDraw::compareState(after, uint32_t(sk_bones_), bone_rows);
     if (state >= 0 && !fast_stats_.state_mismatched_passes++) {
         fast_stats_.first_state_pass = fast_stats_.checked_passes + 1;
         fast_stats_.first_state_offset = uint32_t(state);
@@ -777,10 +813,10 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
     int cur_pass = -1, cur_env = -1, cur_blend = -1, cur_cull = -1, cur_vf = -1, cur_unlit = -1;
     int cur_vertex_opacity = -1;
     float cur_unlit_gain = -1;
+    uint32_t cur_tint = 0;
     uint32_t cur_chunk = 0xFFFFFFFF;
-    uint32_t cur_light_part=0xFFFFFFFF;
-    int cur_world_mode=-1;
-    int cur_source_context=-3;
+    const dsl::LightZone* cur_light_zone=nullptr;
+    const float (*cur_light_sh)[4]=nullptr;
     int cur_part_fog=-2;
     float cur_light[5][4];  // shR/G/B, key direction and colour as uploaded by this call
     bool light_uploaded=false;
@@ -788,6 +824,12 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
     C3D_Tex* cur_tex[3] = {nullptr, nullptr, nullptr};
     const uint8_t* cur_vbuf = nullptr;
     float cur_uv[3] = {-1, -1, -1};
+    float cur_sway[3];
+    bool sway_uploaded = false;
+    const bool lamp = lamp_lit_ && lamp_.fade_end > lamp_.fade_begin;
+    const float lamp_fade = lamp ? 1.0f / (lamp_.fade_end - lamp_.fade_begin) : 0.0f;
+    if (lamp) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_lamp_color_, lamp_.color[0], lamp_.color[1], lamp_.color[2], lamp_fade);
+    else C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_lamp_at_, 0, 0, 0, 1);  // always: the skinned shader's bones share the register
     const bool split_submit = submit_split_draws_ && pass != SceneDrawPass::Transparent;
     Citro3dFastDraw shortcut;
     fast_draws_ = 0;
@@ -797,7 +839,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
 
     for (uint32_t i = 0; i < list.count; i++) {
         const DrawItem& item = list.items[i];
-        if(!validSceneDraw(s,item)){++st.invalid_draws;continue;}
+        if(!validSceneDraw(s,item,list.run_triangles)){++st.invalid_draws;continue;}
         const dsf::Batch& b = s.batches[item.batch];
         const dsf::Material& m = s.materials[b.material];
         const bool two_sided=m.cull!=0;
@@ -807,8 +849,8 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
         const uint8_t* blob = scene.cellBlob(ch.cell, b.lod);
         if (!blob) continue;
 
-        // State below that is not a texture, the vertex buffer or a vertex uniform goes through
-        // citro3d, and so does the draw after it (Citro3dFastDraw writes only those three kinds).
+        // State below that is not a texture, the vertex buffer or a vertex uniform is given to citro3d;
+        // whether its own draw has to write it is asked once all of it is known (Citro3dFastDraw::covers).
         bool through_citro3d = !fast;
         if (m.pass != cur_pass) {
             cur_pass = m.pass;
@@ -841,7 +883,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             cur_chunk = 0xFFFFFFFF;  // projection changes between passes
             cur_part_fog=-2;
             st.state_changes++;
-            through_citro3d = true;
         }
         // A map piece's FogBank is not the player's character fog. LUTs were
         // prepared once at binding; switching a visible part does no allocation
@@ -871,7 +912,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
                 fog_color_overridden_=false;
             }
             cur_part_fog=part_fog;++st.state_changes;
-            through_citro3d = true;
         }
         int env = envSetupFor(m.type);
 #if DS_RENDER_DIAGNOSTICS
@@ -883,15 +923,14 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             cur_env = env;
             cur_vertex_opacity = -1;
             cur_unlit_gain = -1;
+            cur_tint = 0;
             st.state_changes++;
-            through_citro3d = true;
         }
         const int vertex_opacity = worldVertexOpacity(m.type, m.blend);
         if (vertex_opacity != cur_vertex_opacity) {
             C3D_TexEnvFunc(C3D_GetTexEnv(0), C3D_Alpha, vertex_opacity ? GPU_MODULATE : GPU_REPLACE);
             cur_vertex_opacity = vertex_opacity;
             ++st.state_changes;
-            through_citro3d = true;
         }
         float unlit_gain = m.type == dsf::kMatUnlit ? m.lightmap_scale : 1.0f;
 #if DS_RENDER_DIAGNOSTICS
@@ -911,7 +950,20 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
                 C3D_TexEnvScale(second,C3D_RGB,gain.scale16 ? GPU_TEVSCALE_4 : GPU_TEVSCALE_2);
             }
             ++st.state_changes;
-            through_citro3d = true;
+        }
+        // A second set of lights changes what the lightmaps hold: one more stage, 128 = 1.
+        const uint32_t tint = (env==kEnvLightmap || env==kEnvBlend2) && world_zone ? world_lighting_->worldTint(world_zone) : 0;
+        if(tint != cur_tint) {
+            cur_tint = tint;
+            auto* stage=C3D_GetTexEnv(2);
+            C3D_TexEnvInit(stage);
+            if(tint) {
+                C3D_TexEnvSrc(stage,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT,GPU_PREVIOUS);
+                C3D_TexEnvFunc(stage,C3D_RGB,GPU_MODULATE);
+                C3D_TexEnvColor(stage,tint);
+                C3D_TexEnvScale(stage,C3D_RGB,GPU_TEVSCALE_2);
+            }
+            ++st.state_changes;
         }
         if (m.blend != cur_blend) {
             cur_blend = m.blend;
@@ -924,7 +976,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             else
                 C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
             st.state_changes++;
-            through_citro3d = true;
         }
         if (int(two_sided) != cur_cull) {
             cur_cull = int(two_sided);
@@ -934,7 +985,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
 #endif
                         ) ? GPU_CULL_NONE : GPU_CULL_BACK_CCW);
             st.state_changes++;
-            through_citro3d = true;
         }
         int unlit = m.type == dsf::kMatUnlit ? 1 : 0;
 #if DS_RENDER_DIAGNOSTICS
@@ -952,29 +1002,26 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
                 auto* later=C3D_GetTexEnv(stage);C3D_TexEnvSrc(later,C3D_RGB,GPU_PREVIOUS,GPU_PREVIOUS,GPU_PREVIOUS);
                 C3D_TexEnvFunc(later,C3D_RGB,GPU_REPLACE);C3D_TexEnvScale(later,C3D_RGB,GPU_TEVSCALE_1);
             }
-            through_citro3d = true;
         }
 #endif
         if (b.vertex_format != cur_vf) {
             setupAttribs(b.vertex_format);
             cur_vf = b.vertex_format;
             cur_vbuf = nullptr;
-            through_citro3d = true;
         }
         // Lightmapped surfaces retain baked direct illumination. For surfaces
         // without lightmaps, recover the MSB part's source LightBank instead of
         // lighting the entire scene with only the player's EnvDif cube.
         const int context=scene.chunkContext(item.chunk,list.display_groups,list.use_draw_groups);
         const float (*source_sh)[4]=context>=0 ? s.envs[s.contexts[context].env].sh : sh;
-        const bool source_world=m.type==dsf::kMatLit && world_zone && world_lighting_ && !unlit;
+        const auto* light_zone=m.type==dsf::kMatLit && world_lighting_ && !unlit ? world_zone : nullptr;
         uint32_t light_changed = 0;  // vectors of cur_light to upload before this draw
-        if (unlit != cur_unlit || ch.part!=cur_light_part || int(source_world)!=cur_world_mode || context!=cur_source_context) {
-            cur_source_context=context;
+        if (unlit != cur_unlit || light_zone!=cur_light_zone || source_sh!=cur_light_sh) {
             cur_unlit = unlit;
-            cur_light_part=ch.part;
-            cur_world_mode=int(source_world);
+            cur_light_zone=light_zone;
+            cur_light_sh=source_sh;
             lighting::CharacterLight light;
-            const bool use_source=source_world && world_lighting_->worldLight(world_zone,source_sh,&light);
+            const bool use_source=light_zone && world_lighting_->worldLight(light_zone,source_sh,&light);
             float next[5][4];
             for (int c = 0; c < 3; c++) {
                 const float* source=use_source?light.sh[c]:source_sh[c];
@@ -985,8 +1032,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
                 next[4][k]=use_source?light.key_color[k]:0;
             }
             next[3][3]=next[4][3]=0;
-            // Most parts share their light. Each dirty uniform also sends citro3d through its
-            // 96-flag scan on the next draw, so upload only the vectors whose bits changed.
+            // Most zones share some of their light: upload only the vectors whose bits changed.
             for(int u=0;u<5;++u){
                 if(light_locations[u]<0 || (light_uploaded && !memcmp(next[u],cur_light[u],sizeof(next[u]))))continue;
                 memcpy(cur_light[u],next[u],sizeof(next[u]));
@@ -1010,17 +1056,38 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             }
         }
         bool matrix = false;
+        float lamp_at[4], lamp_scale[4];
         if (item.chunk != cur_chunk) {
             cur_chunk = item.chunk;
-            toC3D(view * dequantMatrix(ch.dq_scale, ch.dq_offset), &vd);
+            if (fast) chunkView(view, ch.dq_scale, ch.dq_offset, &vd);
+            else toC3D(view * dequantMatrix(ch.dq_scale, ch.dq_offset), &vd);
             Mtx_Multiply(&mvp, m.pass == dsf::kPassBackground ? &proj_bg : &proj, &vd);
             matrix = true;
             st.matrix_uploads++;
+            if (lamp) {
+                const float at[3] = {lamp_.at.x, lamp_.at.y, lamp_.at.z};
+                for (int k = 0; k < 3; k++) {
+                    lamp_scale[k] = ch.dq_scale[k];
+                    lamp_at[k] = ch.dq_scale[k] != 0.0f ? (at[k] - ch.dq_offset[k]) / ch.dq_scale[k] : 0.0f;
+                }
+                lamp_scale[3] = lamp_.fade_end * lamp_fade;
+                lamp_at[3] = 0.0f;
+            }
         }
         bool uv = false;
         if (b.uv_scale[0] != cur_uv[0] || b.uv_scale[1] != cur_uv[1] || b.uv_scale[2] != cur_uv[2]) {
             memcpy(cur_uv, b.uv_scale, sizeof(cur_uv));
             uv = true;
+        }
+        // Everything else has 0 in its vertices and takes no notice of what the last plant left in the register.
+        bool sway = false;
+        if (m.reserved & dsf::kSwayMoves) {
+            float next[3];
+            sway_.shift(m.reserved, ch.dq_scale, next);
+            if (!sway_uploaded || memcmp(next, cur_sway, sizeof(next))) {
+                memcpy(cur_sway, next, sizeof(next));
+                sway = sway_uploaded = true;
+            }
         }
         // Batches of one chunk share a vertex group (converter): reconfigure the buffer only on change.
         const uint8_t* vbuf = blob + b.vertex_offset;
@@ -1032,12 +1099,15 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
         }
         const int attributes = b.vertex_format == dsf::kVfBlend2 ? 6 : 5;
         const uint64_t permutation = b.vertex_format == dsf::kVfBlend2 ? 0x543210 : 0x43210;
-        const uint8_t* indices = blob + b.index_offset;
+        // The runs in view, or the whole batch (Scene::buildDrawList).
+        const uint32_t first_index = item.runs ? item.first * list.run_triangles * 3 : 0;
+        const uint32_t index_count = item.runs ? std::min(item.runs * list.run_triangles * 3, b.index_count - first_index) : b.index_count;
+        const uint8_t* indices = blob + b.index_offset + first_index * 2;
         uint32_t indices_pa = 0;
         if (!through_citro3d) {
             // Below the attribute buffer base citro3d would skip the draw (or the buffer): leave it to citro3d.
             indices_pa = Citro3dFastDraw::physical(indices);
-            through_citro3d = indices_pa < Citro3dFastDraw::kBufferBase || !shortcut.hasRoom() ||
+            through_citro3d = indices_pa < Citro3dFastDraw::kBufferBase || !shortcut.hasRoom() || !shortcut.covers() ||
                               (buffer && Citro3dFastDraw::physical(vbuf) < Citro3dFastDraw::kBufferBase);
         }
         if (through_citro3d) {
@@ -1048,13 +1118,18 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             for (int u = 0; u < 3; u++)
                 if (bind[u]) C3D_TexBind(u, bind[u]);
             if (matrix) C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, loc_mvp_, &mvp);
+            if (matrix && lamp) {
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_lamp_at_, lamp_at[0], lamp_at[1], lamp_at[2], lamp_at[3]);
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_lamp_scale_, lamp_scale[0], lamp_scale[1], lamp_scale[2], lamp_scale[3]);
+            }
             if (uv) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_uv_, b.uv_scale[0], b.uv_scale[1], b.uv_scale[2], 0.0f);
+            if (sway) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_sway_, cur_sway[0], cur_sway[1], cur_sway[2], 0.0f);
             if (buffer) {
                 C3D_BufInfo* buf = C3D_GetBufInfo();
                 BufInfo_Init(buf);
                 BufInfo_Add(buf, vbuf, dsf::kVertexStride[b.vertex_format], attributes, permutation);
             }
-            C3D_DrawElements(GPU_TRIANGLES, int(b.index_count), C3D_UNSIGNED_SHORT, indices);
+            C3D_DrawElements(GPU_TRIANGLES, int(index_count), C3D_UNSIGNED_SHORT, indices);
         } else {
             for (int u = 0; u < 5; u++)
                 if (light_changed & (1u << u))
@@ -1062,14 +1137,19 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             for (int u = 0; u < 3; u++)
                 if (bind[u]) shortcut.texture(u, bind[u]);
             if (matrix) shortcut.mtx4x4(loc_mvp_, mvp);
+            if (matrix && lamp) {
+                shortcut.vec(loc_lamp_at_, lamp_at[0], lamp_at[1], lamp_at[2], lamp_at[3]);
+                shortcut.vec(loc_lamp_scale_, lamp_scale[0], lamp_scale[1], lamp_scale[2], lamp_scale[3]);
+            }
             if (uv) shortcut.vec(loc_uv_, b.uv_scale[0], b.uv_scale[1], b.uv_scale[2], 0.0f);
+            if (sway) shortcut.vec(loc_sway_, cur_sway[0], cur_sway[1], cur_sway[2], 0.0f);
             if (buffer) shortcut.buffer(vbuf, dsf::kVertexStride[b.vertex_format], uint32_t(attributes), permutation);
-            shortcut.drawTriangles(b.index_count, indices_pa);
+            shortcut.drawTriangles(index_count, indices_pa);
             ++fast_draws_;
         }
         st.draw_calls++;
         ++list_draws_;
-        st.triangles += b.index_count / 3;
+        st.triangles += index_count / 3;
         if (split_submit && ++submit_draws_ >= submit_split_draws_) splitSubmit();
     }
     // Leave a neutral state for anything drawn afterwards.
@@ -1211,6 +1291,10 @@ void Renderer::loadCharacterTextures(const CharacterData& c, const char* dir, Ch
             if (shared) continue;
         }
         FILE* f=fopen(path,"rb"); // Original character texture, independent of world palette.
+        if (!f && donor_dir && donor_dir[0]) {
+            snprintf(path, sizeof(path), "%s/%s.t3x", donor_dir, c.textures[i].file);
+            f=fopen(path,"rb");
+        }
         if (!f) continue;
         importCharacterTexture(c, i, f, nullptr, 0, out);
         fclose(f);
@@ -1261,8 +1345,18 @@ void Renderer::drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat
 
 void Renderer::drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat34& world3, const Vec3& eye,
                              const Mat4& view, const float sh[3][4], CharacterDisplayMask disp_mask, RenderStats* stats) {
+    const CharacterView seen = characterView(*g.data, skin, world3, eye, view, settings_);
+    if (!seen.visible) return;
+    submitPass(true, dsf::kMaxPalette * 3, stats, [&](RenderStats* st, bool fast) {
+        drawCharacterBatches(g, seen.level, skin, world3, view, sh, disp_mask, st, fast);
+    });
+}
+
+void Renderer::drawCharacterBatches(const CharacterGpu& g, uint32_t level, const Mat34* skin, const Mat34& world3,
+                                    const Mat4& view, const float sh[3][4], CharacterDisplayMask disp_mask, RenderStats* stats,
+                                    bool fast) {
     const CharacterData& c = *g.data;
-    C3D_BindProgram(&skin_program_);
+    if (!fast_submit_ || !Citro3dFastDraw::programBound(&skin_program_)) C3D_BindProgram(&skin_program_);
     C3D_AttrInfo* attr = C3D_GetAttrInfo();
     AttrInfo_Init(attr);
     AttrInfo_AddLoader(attr, 0, GPU_SHORT, 4);          // position
@@ -1274,7 +1368,10 @@ void Renderer::drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat
     C3D_DepthMap(settings_.fog_depth==FogDepthMode::Perspective,
                   fogDepthScale(settings_.fog_depth,settings_.znear),0.0f);
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
-    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    if (character_opacity_ < 1) {
+        C3D_BlendingColor(uint32_t(std::fmax(0.0f, character_opacity_) * 255.0f) << 24);
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_ALPHA, GPU_ONE_MINUS_CONSTANT_ALPHA, GPU_ONE, GPU_ZERO);
+    } else C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
     if (settings_.fog
 #if DS_RENDER_DIAGNOSTICS
         && !debug_.no_fog
@@ -1291,8 +1388,6 @@ void Renderer::drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat
             C3D_FogLutBind(&fog_lut_);
         }
     } else C3D_FogGasMode(GPU_NO_FOG,GPU_PLAIN_DENSITY,false);
-    C3D_TexBind(1, textures_.dummy());
-    C3D_TexBind(2, textures_.dummy());
 
     // MVP = projection * view * world (translate * rotate * uniform scale)
     Mat4 world = Mat4::identity();
@@ -1302,7 +1397,6 @@ void Renderer::drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat
     worldProjection(&proj,settings_,settings_.znear,settings_.zfar);
     toC3D(view * world, &vw);
     Mtx_Multiply(&mvp, &proj, &vw);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sk_mvp_, &mvp);
     // Ambient SH evaluated with model-space normals: rotate the linear term by R^T (R = rotation
     // part of the world matrix with the uniform scale removed).
     float sc = std::sqrt(world3.m[0][0] * world3.m[0][0] + world3.m[1][0] * world3.m[1][0] + world3.m[2][0] * world3.m[2][0]);
@@ -1322,59 +1416,104 @@ void Renderer::drawCharacter(const CharacterGpu& g, const Mat34* skin, const Mat
             kd[j] = (world3.m[0][j] * key_dir_[0] + world3.m[1][j] * key_dir_[1] + world3.m[2][j] * key_dir_[2]) * inv_s;
     const float* dqs = c.info->dq_scale;
     const float* dqo = c.info->dq_offset;
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, sk_dqs_, dqs[0], dqs[1], dqs[2], 0.0f);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, sk_dqo_, dqo[0], dqo[1], dqo[2], 0.0f);
 
-    int cur_mat = -1;
+    int cur_mat = -1, cur_alpha = -1, cur_cull = -1;
     float cur_gain=-1;
-    for (uint32_t bi = 0; bi < c.batch_count; bi++) {
+    Citro3dFastDraw shortcut;
+    fast_draws_ = 0;
+    list_draws_ = 0;
+    fast = fast && Citro3dFastDraw::physical(g.vdat) >= Citro3dFastDraw::kBufferBase;  // as in drawSceneList
+    // A see-through character first takes its place in the depth buffer, or its far side would show through the near one.
+    const uint32_t passes = character_opacity_ < 1 ? 2 : 1;
+    for (uint32_t draw = 0; draw < passes * c.batch_count; draw++) {
+        const uint32_t bi = draw % c.batch_count;
+        if (passes == 2 && bi == 0) {
+            C3D_DepthTest(true, draw ? GPU_GEQUAL : GPU_GREATER, draw ? GPU_WRITE_COLOR : GPU_WRITE_DEPTH);
+        }
         const dsf::SkinBatch& b = c.batches[bi];
         uint16_t part = c.materials[b.material].reserved;  // 1 + display-mask bit, 0 = always
         if (!characterPartVisible(part, disp_mask)) continue;
+        const CharacterIndices indices = characterIndices(c, bi, level);
+        if (!indices.count) continue;
+
+        // Alpha test and culling are citro3d's to write; textures, uniforms and the buffer go to it or, when it
+        // has nothing else pending, to the shortcut.
+        const dsf::Material& m = c.materials[b.material];
+        C3D_Tex* tex = nullptr;
         if (int(b.material) != cur_mat) {
-            const dsf::Material& m = c.materials[b.material];
-            // Reuse the existing SH/key uniforms: apply the source material factor before the
-            // VSH clamps irradiance. No new texture, vertex attribute, shader instruction or draw.
-            // Legacy DSA materials carry 1.0. Upload only when the scalar changes.
-            if(m.lightmap_scale!=cur_gain) {
-                cur_gain=m.lightmap_scale;
-                auto light=characterMaterialLight(model_sh,key ? key_color_ : nullptr,cur_gain);
-                for(int k=0;k<3;++k)C3D_FVUnifSet(GPU_VERTEX_SHADER,sk_sh_[k],
-                    light.sh[k][0],light.sh[k][1],light.sh[k][2],light.sh[k][3]);
-                if(sk_key_>=0)C3D_FVUnifSet(GPU_VERTEX_SHADER,sk_key_,light.key[0],light.key[1],light.key[2],0);
-            }
-            auto* tex=g.tex_ok[m.tex[0]] ? &g.textures[m.tex[0]] : textures_.dummy();
-            C3D_TexSetFilter(tex,GPU_LINEAR,GPU_LINEAR);
-            C3D_TexBind(0,tex);
-            C3D_AlphaTest(m.blend == dsf::kBlendAlphaTest, GPU_GREATER, kAlphaCutoff);
-            C3D_CullFace(m.cull != 0 ? GPU_CULL_NONE : GPU_CULL_BACK_CCW);
             cur_mat = int(b.material);
+            tex=g.tex_ok[m.tex[0]] ? &g.textures[m.tex[0]] : textures_.dummy();
+            C3D_TexSetFilter(tex,GPU_LINEAR,GPU_LINEAR);
+            const int alpha = m.blend == dsf::kBlendAlphaTest, cull = m.cull != 0;
+            if (alpha != cur_alpha) C3D_AlphaTest(alpha, GPU_GREATER, kAlphaCutoff);
+            if (cull != cur_cull) C3D_CullFace(cull ? GPU_CULL_NONE : GPU_CULL_BACK_CCW);
+            cur_alpha = alpha;
+            cur_cull = cull;
         }
-        C3D_FVec* rows = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, sk_bones_, int(b.palette_count) * 3);
-        for (uint32_t k = 0; k < b.palette_count; k++) {
-            const Mat34& sm = skin[b.palette[k]];
-            for (int r = 0; r < 3; r++) {
-                C3D_FVec& v = rows[k * 3 + uint32_t(r)];
-                v.x = sm.m[r][0];
-                v.y = sm.m[r][1];
-                v.z = sm.m[r][2];
-                v.w = sm.m[r][3];
+        const bool direct = fast && shortcut.covers() && shortcut.hasRoom() && (!tex || Citro3dFastDraw::plainTexture(tex));
+        auto vec = [&](int id, float x, float y, float z, float w) {
+            if (direct) shortcut.vec(id, x, y, z, w);
+            else C3D_FVUnifSet(GPU_VERTEX_SHADER, id, x, y, z, w);
+        };
+        auto bind = [&](int unit, C3D_Tex* t) {
+            if (direct) shortcut.texture(unit, t);
+            else C3D_TexBind(unit, t);
+        };
+        if (!list_draws_) {
+            if (direct) shortcut.mtx4x4(sk_mvp_, mvp);
+            else C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sk_mvp_, &mvp);
+            vec(sk_dqs_, dqs[0], dqs[1], dqs[2], 0.0f);
+            vec(sk_dqo_, dqo[0], dqo[1], dqo[2], 0.0f);
+            bind(1, textures_.dummy());
+            bind(2, textures_.dummy());
+        }
+        // Reuse the existing SH/key uniforms: apply the source material factor before the
+        // VSH clamps irradiance. No new texture, vertex attribute, shader instruction or draw.
+        // Legacy DSA materials carry 1.0. Upload only when the scalar changes.
+        if(m.lightmap_scale!=cur_gain) {
+            cur_gain=m.lightmap_scale;
+            const auto light=characterMaterialLight(model_sh,key ? key_color_ : nullptr,cur_gain);
+            for(int k=0;k<3;++k)vec(sk_sh_[k],light.sh[k][0],light.sh[k][1],light.sh[k][2],light.sh[k][3]);
+            if(sk_key_>=0)vec(sk_key_,light.key[0],light.key[1],light.key[2],0);
+        }
+        if (tex) bind(0, tex);
+        if (direct) {
+            shortcut.palette(sk_bones_, skin, b.palette, b.palette_count);
+        } else {
+            C3D_FVec* rows = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, sk_bones_, int(b.palette_count) * 3);
+            for (uint32_t k = 0; k < b.palette_count; k++) {
+                const Mat34& sm = skin[b.palette[k]];
+                for (int r = 0; r < 3; r++) {
+                    C3D_FVec& v = rows[k * 3 + uint32_t(r)];
+                    v.x = sm.m[r][0];
+                    v.y = sm.m[r][1];
+                    v.z = sm.m[r][2];
+                    v.w = sm.m[r][3];
+                }
             }
         }
-        if (key) C3D_FVUnifSet(GPU_VERTEX_SHADER, sk_uv_, b.uv_scale, kd[0], kd[1], kd[2]);
-        else C3D_FVUnifSet(GPU_VERTEX_SHADER, sk_uv_, b.uv_scale, b.uv_scale, 0.0f, 0.0f);
-        C3D_BufInfo* buf = C3D_GetBufInfo();
-        BufInfo_Init(buf);
-        BufInfo_Add(buf, g.vdat + b.vertex_offset, dsf::kSkinnedStride, 5, 0x43210);
-        C3D_DrawElements(GPU_TRIANGLES, int(b.index_count), C3D_UNSIGNED_SHORT, g.vdat + b.index_offset);
+        if (key) vec(sk_uv_, b.uv_scale, kd[0], kd[1], kd[2]);
+        else vec(sk_uv_, b.uv_scale, b.uv_scale, 0.0f, 0.0f);
+        if (direct) {
+            shortcut.buffer(g.vdat + b.vertex_offset, dsf::kSkinnedStride, 5, 0x43210);
+            shortcut.drawTriangles(indices.count, Citro3dFastDraw::physical(g.vdat + indices.offset));
+            ++fast_draws_;
+        } else {
+            C3D_BufInfo* buf = C3D_GetBufInfo();
+            BufInfo_Init(buf);
+            BufInfo_Add(buf, g.vdat + b.vertex_offset, dsf::kSkinnedStride, 5, 0x43210);
+            C3D_DrawElements(GPU_TRIANGLES, int(indices.count), C3D_UNSIGNED_SHORT, g.vdat + indices.offset);
+        }
+        ++list_draws_;
         if (stats) {
             stats->draw_calls++;
             stats->char_draws++;
-            stats->triangles += b.index_count / 3;
-            stats->char_triangles += b.index_count / 3;
+            stats->triangles += indices.count / 3;
+            stats->char_triangles += indices.count / 3;
         }
     }
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    if (passes == 2) C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
 }
 
 }  // namespace ds

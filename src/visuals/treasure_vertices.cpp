@@ -2,6 +2,7 @@
 #include "engine/core/finite.h"
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 namespace ds::visuals {
 static void coreQuad(Vec3 position,float width,float height,const uint8_t* color,Vec3 right,Vec3 up,SurfaceVertex* out) {
@@ -30,6 +31,36 @@ unsigned treasureVertices(const TreasureFrame& frame,float age,Vec3 right,Vec3 u
         const uint8_t color[]={uint8_t(s.r*255),uint8_t(s.g*255),uint8_t(s.b*255),
             uint8_t((s.alpha_low+(s.alpha_high-s.alpha_low)*triangle)*255)};
         coreQuad(p.position,s.width,s.height,color,right,up,out+used);used+=6;
+    }
+    return used;
+}
+unsigned signVertices(const TreasureFrame& frame,float age,SurfaceVertex* out,unsigned capacity) {
+    if(!out || !isFinite(age) || age<0)return 0;
+    // The port's own drawing, flat on the ground: strokes of the soft core along a hand-written line and one under it.
+    // Metres, x across and z along the way the sign faces.
+    constexpr float line[][2]={{-.56f,.02f},{-.47f,.20f},{-.42f,.00f},{-.33f,.13f},{-.27f,.01f},{-.17f,.11f},{-.09f,-.02f},{.00f,.22f},{.05f,.01f},
+                               {.16f,.12f},{.24f,.00f},{.36f,.14f},{.55f,.05f}};
+    constexpr float below[][2]={{-.34f,-.14f},{-.24f,-.05f},{-.17f,-.17f},{-.05f,-.07f},{.04f,-.18f},{.16f,-.08f},{.30f,-.17f}};
+    constexpr float under[][2]={{-.48f,-.28f},{-.10f,-.24f},{.26f,-.27f},{.52f,-.22f}};
+    constexpr float kWidth=.05f;
+    unsigned used=0;
+    for(unsigned i=0;i<frame.sign_count && i<TreasureFrame::kMaxSigns;++i) {
+        const auto& s=frame.signs[i];
+        if(!isFinite(s.position.x)||!isFinite(s.position.y)||!isFinite(s.position.z))continue;
+        const float c=std::cos(s.yaw),n=std::sin(s.yaw);
+        const auto place=[&](const float (&p)[2]){return s.position+Vec3(c*p[0]+n*p[1],0,-n*p[0]+c*p[1]);};
+        const auto stroke=[&](const float (&from)[2],const float (&to)[2],float glow) {
+            if(used+6>capacity)return;
+            const Vec3 a=place(from),b=place(to);
+            const Vec3 way=b-a;const float len=length(way);
+            const Vec3 along=way*(1.f/len),across(-along.z,0,along.x);
+            const uint8_t color[]={255,236,190,uint8_t(std::fmin(1.f,s.strength*glow)*255)};
+            coreQuad(a+way*.5f,len+kWidth*1.6f,kWidth*2.f,color,along,across,out+used);used+=6;
+        };
+        const auto write=[&](const auto& points,float glow) {
+            for(unsigned k=0;k+1<std::size(points);++k)stroke(points[k],points[k+1],glow+.16f*std::sin(age*2.1f+float(k)*.6f));
+        };
+        write(line,.8f);write(below,.66f);write(under,.5f);
     }
     return used;
 }

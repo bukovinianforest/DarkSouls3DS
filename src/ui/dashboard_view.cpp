@@ -66,7 +66,7 @@ void buildDashboard(const UiModel& m, UiDrawList& out) {
     handRow(m, out, 50, false);
     handRow(m, out, 70, true);
     if(m.equipment.ranged) {
-        Line ammo;ammo.item(m.catalog,m.equipment.ammo).add(" ").quantity(m.equipment.ammo_quantity).add(m.equipment.under_stats?"  Stats too low":"  two hands");
+        Line ammo;ammo.item(m.catalog,m.equipment.ammo).add(" ").quantity(m.equipment.ammo_quantity).add(m.equipment.under_stats?"  Stats too low":m.equipment.ranged_two_hands?"  two hands":"");
         out.text(8,88,ammo.c_str(),m.equipment.ammo_quantity?kText:kTextDisabled,304);
     }
 

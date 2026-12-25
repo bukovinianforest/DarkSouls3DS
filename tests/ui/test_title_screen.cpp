@@ -122,6 +122,19 @@ int main(int argc,char** argv){
     touch.touch_y=125;m.update(touch);CHECK(m.page()==TitlePage::Options);
     touch.touch_y=78;m.update(touch);CHECK(!m.options().sound);
     CHECK(m.initialize(skin,false,true,{}));m.update(accept());CHECK(m.page()==TitlePage::ConfirmNewGame);
+    // Why there is no Continue: small, under the menu, on the screen, and only there.
+    const auto shows=[&](const char* text,bool main){
+        bool found=false;const auto& list=m.lower();
+        for(uint32_t i=0;i<list.count();++i){const auto& c=list.cmd(i);
+            if(c.op!=DrawOp::SkinText||std::strcmp(list.textAt(c.text),text))continue;
+            found=true;CHECK(c.x>=4&&c.x+skin.textWidth(SkinFont::Small,text)<=316);}
+        return found==main;
+    };
+    for(auto why:{SaveMigration::NewerVersion,SaveMigration::Development,SaveMigration::Ambiguous,SaveMigration::Corrupt,SaveMigration::IoError}){
+        const char* text=saveRefusalText(why);CHECK(text&&m.initialize(skin,false,true,{},text));CHECK(shows(text,true));
+        m.update(accept());CHECK(m.page()==TitlePage::ConfirmNewGame&&shows(text,false));
+    }
+    for(auto fine:{SaveMigration::Existing,SaveMigration::NewGame,SaveMigration::Migrated,SaveMigration::Recovered})CHECK(!saveRefusalText(fine));
     TitleOptions invalid{};invalid.ambience_gain=std::numeric_limits<float>::quiet_NaN();
     CHECK(m.initialize(skin,false,false,invalid));CHECK(m.options().ambience_gain==1);
     UiSkin missing;CHECK(!m.initialize(missing,false,false,{}));CHECK(m.update(accept())==TitleAction::Error);

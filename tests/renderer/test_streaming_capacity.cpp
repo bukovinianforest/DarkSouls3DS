@@ -41,7 +41,7 @@ bool load_background = true;             // --no-background: fog wall (StreamCon
 uint32_t probe_stride = 0;               // --stride N: --explore every Nth cell (one side), not only large ones
 #define EXPECT(x) do{if(!report_only)CHECK(x);}while(0)
 constexpr uint32_t kBase = 0x14000000u;
-constexpr uint32_t kAsylumPool = 19862864u;  // Asylum steady state: resident geometry + free linear (union run)
+constexpr uint32_t kAsylumPool = 19500000u;  // Asylum steady state: just under what its cells want, so that one request stays held
 
 bool async_reads = false;   // --async: whole-blob jobs on a reader, as the console's ThreadedBlobReader
 uint32_t pin_bytes = 0;     // --pin: a non-geometry owner allocated right after preload (Burg fog, union F)

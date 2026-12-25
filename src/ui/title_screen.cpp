@@ -17,12 +17,12 @@ TitleScreen::TitleScreen(){
     upper_.attach({upper_cmds_,384,upper_text_,sizeof(upper_text_),upper_hits_,1});
     lower_.attach({lower_cmds_,96,lower_text_,sizeof(lower_text_),lower_hits_,16});
 }
-bool TitleScreen::initialize(const UiSkin& skin,bool can_continue,bool existing_save,TitleOptions options){
+bool TitleScreen::initialize(const UiSkin& skin,bool can_continue,bool existing_save,TitleOptions options,const char* refusal){
     skin_=nullptr;
     if(!skin.valid())return false;
     logo_=find(skin,"title.logo");cursor_=find(skin,"title.cursor");
     if(logo_<0||cursor_<0)return false;
-    skin_=&skin;can_continue_=can_continue;existing_save_=existing_save;options_=options;
+    skin_=&skin;can_continue_=can_continue;existing_save_=existing_save;options_=options;refusal_=refusal;
     uint32_t bits;std::memcpy(&bits,&options_.ambience_gain,sizeof(bits));
     if((bits&0x7f800000u)==0x7f800000u||options_.ambience_gain<=0)options_.ambience_gain=1;
     if(options_.ambience_gain>1.5f)options_.ambience_gain=1.5f;
@@ -93,6 +93,7 @@ void TitleScreen::rebuild(){
     if(page_==TitlePage::Main){
         lower_.sprite(30,first+selection_*spacing-5,260,28,cursor_,skin_->spriteAt(uint32_t(cursor_))->tint);
         for(int i=0;i<4;++i)line(first+i*spacing,labels[i],i==1&&!can_continue_?gray:white);
+        if(!can_continue_&&refusal_)line(196,refusal_,muted,true);
         line(218,"A: Confirm    B: Back",muted,true);
     }else if(page_==TitlePage::ConfirmNewGame){
         line(32,"START A NEW GAME?",white);

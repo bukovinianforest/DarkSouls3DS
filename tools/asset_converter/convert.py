@@ -74,10 +74,29 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true", help="rebuild even if inputs are unchanged")
     ap.add_argument('--texture-area',action='append',default=[],metavar='mNN',
                     help='explicit neighbouring texture library fallback; repeatable')
+    ap.add_argument("--max-chunk-bytes", type=int, default=0, metavar="N",
+                    help="cut streamed chunks larger than N bytes (0: keep them whole)")
+    ap.add_argument("--gather-triangles", type=int, default=0, metavar="N",
+                    help="draw fewer than N triangles of a material with a neighbouring chunk's (0: keep them apart)")
+    ap.add_argument("--far-surface", action="store_true",
+                    help="the far level keeps the surface of trunks and branches where that costs little")
+    ap.add_argument("--sharper-textures", action="store_true",
+                    help="spend free video memory on the textures that cover the most surface")
+    ap.add_argument("--collision-bank", choices=("h", "l"), default="h",
+                    help="map collision resources: l is what the game moves characters on, h (default) has foot detail")
+    ap.add_argument("--collision-body-transforms", action="store_true",
+                    help="place map collision by the rigid bodies' own transforms too, as the game does")
+    ap.add_argument("--look-strength", type=float, metavar="0..1",
+                    help="light of the landscape: 0 = the port's earlier look, 1 = the game's formula "
+                         "(default: the map's entry in dsconv.source_look.STRENGTH, else half)")
     ap.add_argument("--no-objects", action="store_true", help="skip MSB objects (doors, props)")
     ap.add_argument("--no-markers", action="store_true", help="skip debug markers for characters/player starts")
     ap.add_argument("--object-collision", action="store_true",
                     help="add MSB objects' physics (doors, gates, static props) as switchable collision parts")
+    ap.add_argument("--posed-objects", action="store_true",
+                    help="skinned objects that never move (corpses with an item) become geometry in their default pose")
+    ap.add_argument("--scripted-objects", action="store_true",
+                    help="objects the map's event script or an ObjAct changes become animated instances (objs/)")
     ap.add_argument("--characters", default="c2500",
                     help="comma-separated skinned character models to convert (empty: none)")
     ap.add_argument("--char-anims", default="", help="comma-separated animation ids (default: a curated set)")
@@ -127,8 +146,13 @@ def main(argv=None) -> int:
                        char_anims_for=tuple(parse_anims_for(x) for x in args.char_anims_for),
                        char_combat=tuple(c.strip() for c in args.char_combat.split(",") if c.strip()),
                        char_combat_variations=tuple(parse_combat_variation(x) for x in args.char_combat_variation),
-                       object_collision=args.object_collision, player=parse_player(args.player), sound=args.sound,
-                       texture_areas=tuple(args.texture_area))
+                       object_collision=args.object_collision, scripted_objects=args.scripted_objects,
+                       posed_objects=args.posed_objects, player=parse_player(args.player), sound=args.sound,
+                       texture_areas=tuple(args.texture_area), max_chunk_bytes=args.max_chunk_bytes, gather_triangles=args.gather_triangles,
+                       collision_bank=args.collision_bank, collision_body_transforms=args.collision_body_transforms,
+                       far_surface=args.far_surface, sharper_textures=args.sharper_textures, look_strength=args.look_strength)
+        if args.look_strength is not None and not 0 <= args.look_strength <= 1:
+            raise ValueError("--look-strength takes 0 to 1")
         report = convert_map(opts)
     except (GameDirError, ValueError) as ex:
         log.error("%s", ex)

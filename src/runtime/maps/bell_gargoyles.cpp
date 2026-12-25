@@ -166,7 +166,7 @@ void BurgModule::initializeGargoyles(GameRuntime& rt) {
         g.bound = false;
         if (!g.boss.active()) continue;
         gameplay::SourceBossProfile p;
-        p.hp = gs::kHp; p.turn_rate = gs::kTurnRate; p.point_body_radius = gs::kRadius;
+        p.hp = gameplay::sourceNpcVariant(kEntities[i])->hp; p.turn_rate = gs::kTurnRate; p.point_body_radius = gs::kRadius;
         // 1010800 is enabled after the swap with no standby animation; 1010801 waits in 7000
         // and joins with ForceAnimation 7001, which the FSM plays as its entrance.
         p.standby = i == 0 ? kIdleClip : gs::kStandbyClip;
@@ -639,7 +639,7 @@ void BurgModule::updateGargoyleTail(GameRuntime& rt) {
             refused = a.gargoyle_tail_wait_instance = true;
             logf("Bell Gargoyle tail c5352 not loaded: no free world instance (%lu/%lu); no claim until the next wake or a "
                  "freed instance", (unsigned long)a.world.count(), (unsigned long)a.world.capacity());
-        } else if (map.gargoyle_sounds.fixedClaimApplied() && loadGargoyleTail(&a, &renderer(rt), map.map_dir) < 0) {
+        } else if (residencyAwake(&a, a.gargoyle_model) && map.gargoyle_sounds.fixedClaimApplied() && loadGargoyleTail(&a, &renderer(rt), map.map_dir) < 0) {
             refused = true;  // loadGargoyleTail logged the reason
             a.gargoyle_tail_wait_instance = a.world.count() >= a.world.capacity();
         }

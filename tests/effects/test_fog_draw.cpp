@@ -20,9 +20,10 @@ int main(int argc,char** argv) {
     fs::copy_file(argv[1],dir/"fog_gates.fgx",fs::copy_options::overwrite_existing);
     texture(dir,20032,128);texture(dir,20035,256);
     FogGateVisuals fog;assert(fog.init(dir.c_str()));assert(fog.gpuBytes()==100928);
-    const Mat4 view=Mat4::identity();RenderStats stats{};
-    fog.draw(FogGateFrame{2,{{1811991,true},{1811701,true}}},view,&stats,0,1);fog.advance(5);
-    spy::array_draws.clear();fog.draw(FogGateFrame{2,{{1811991,true},{1811701,true}}},view,&stats,0,1);
+    Mat4 view=Mat4::identity();view.m[2][3]=-1e5f; // every wall is in front of the eye
+    constexpr float kFar=1e6f;constexpr uint32_t kFogColor=0xffffff;RenderStats stats{};
+    fog.draw(FogGateFrame{2,{{1811991,true},{1811701,true}}},view,kFar,kFogColor,&stats,0,1);fog.advance(5);
+    spy::array_draws.clear();fog.draw(FogGateFrame{2,{{1811991,true},{1811701,true}}},view,kFar,kFogColor,&stats,0,1);
     assert(spy::array_draws.size()==12);
     assert(spy::array_draws[0].count==12&&spy::array_draws[11].count==720);
     assert(spy::array_draws[0].state.blend[3]==GPU_ONE_MINUS_SRC_ALPHA);
@@ -38,8 +39,8 @@ int main(int argc,char** argv) {
     assert(smoke.blend[3]==GPU_ONE_MINUS_SRC_ALPHA&&smoke.env[1].func[0]==GPU_REPLACE);
     assert(smoke.uniform[1][0]==.79f);
     for(float x:smoke.uniform[0])assert(x==0);
-    spy::array_draws.clear();fog.draw(FogGateFrame{},view,&stats,0,1);assert(spy::array_draws.empty());
-    fog.advance(10);fog.draw(FogGateFrame{1,{{1811991,true}}},view,&stats,0,1);
+    spy::array_draws.clear();fog.draw(FogGateFrame{},view,kFar,kFogColor,&stats,0,1);assert(spy::array_draws.empty());
+    fog.advance(10);fog.draw(FogGateFrame{1,{{1811991,true}}},view,kFar,kFogColor,&stats,0,1);
     assert(spy::array_draws.size()==3&&spy::array_draws[0].count==6&&spy::array_draws[2].count==6);
     fog.shutdown();assert(!fog.ready()&&fog.gpuBytes()==0);clean();fog.shutdown();clean();
     // Reattach, missing/corrupt textures and partial GPU allocation must unwind.
@@ -63,21 +64,21 @@ int main(int argc,char** argv) {
     assert(texture_mock::calls==textures_before+2&&texture_mock::live.size()==2); // per map, not per instance/profile
     assert(fog.gpuBytes()==81920+3*9504);
     FogGateFrame active{3,{{42,true},{43,true},{44,true}}};
-    fog.draw(active,view,&stats,0,1);fog.advance(3);spy::array_draws.clear();fog.draw(active,view,&stats,0,1);
+    fog.draw(active,view,kFar,kFogColor,&stats,0,1);fog.advance(3);spy::array_draws.clear();fog.draw(active,view,kFar,kFogColor,&stats,0,1);
     assert(fog.age(42)==3&&fog.age(44)==3&&fog.age(999)==0);
     // Shared texture0/1 is one owner; smoke subsequently binds only unit0.
     assert(spy::bound[1] && spy::bound[1]->width==128 && spy::bound[0]->width==256);
     const auto allocs=spy::linear_calls,texcalls=texture_mock::calls;
-    std::swap(active.instances[0],active.instances[2]);fog.draw(active,view,&stats,0,1);
+    std::swap(active.instances[0],active.instances[2]);fog.draw(active,view,kFar,kFogColor,&stats,0,1);
     assert(fog.age(42)==3&&fog.age(44)==3);
-    active.instances[0].enabled=false;fog.draw(active,view,&stats,0,1);fog.advance(1);
+    active.instances[0].enabled=false;fog.draw(active,view,kFar,kFogColor,&stats,0,1);fog.advance(1);
     assert(fog.age(44)==0&&fog.age(42)==4);
-    active.instances[0].enabled=true;fog.draw(active,view,&stats,0,1);assert(fog.age(44)==0&&fog.age(42)==4);
+    active.instances[0].enabled=true;fog.draw(active,view,kFar,kFogColor,&stats,0,1);assert(fog.age(44)==0&&fog.age(42)==4);
     fog.advance(1);assert(fog.age(44)==1&&fog.age(42)==5);
     assert(spy::linear_calls==allocs&&texture_mock::calls==texcalls);
-    auto bad_state=active;bad_state.count=kMaxFogGates+1;spy::array_draws.clear();fog.draw(bad_state,view,&stats,0,1);assert(spy::array_draws.empty()&&fog.age(42)==0);
-    bad_state=active;bad_state.instances[1]=bad_state.instances[0];fog.draw(bad_state,view,&stats,0,1);assert(spy::array_draws.empty());
-    fog.draw(FogGateFrame{1,{{999,true}}},view,&stats,0,1);assert(spy::array_draws.empty());
+    auto bad_state=active;bad_state.count=kMaxFogGates+1;spy::array_draws.clear();fog.draw(bad_state,view,kFar,kFogColor,&stats,0,1);assert(spy::array_draws.empty()&&fog.age(42)==0);
+    bad_state=active;bad_state.instances[1]=bad_state.instances[0];fog.draw(bad_state,view,kFar,kFogColor,&stats,0,1);assert(spy::array_draws.empty());
+    fog.draw(FogGateFrame{1,{{999,true}}},view,kFar,kFogColor,&stats,0,1);assert(spy::array_draws.empty());
     // Profiles affect actual colour, UV flow and instance placement without FXR lookup.
     SurfaceVertex vertices[6];float flow[4];const auto& gate=generic.gates[2];
     assert(fogVeilVertices(gate,generic.profiles[1],3,0,vertices,6,flow)==6);
@@ -85,12 +86,12 @@ int main(int argc,char** argv) {
     assert(vertices[0].position[0]>20);
     fog.shutdown();clean();
     std::swap(generic.gates[0],generic.gates[2]);writeFog(path,generic);assert(fog.init(dir.c_str()));
-    fog.draw(active,view,&stats,0,1);assert(fog.age(42)==0&&fog.age(44)==0);fog.shutdown();clean();
+    fog.draw(active,view,kFar,kFogColor,&stats,0,1);assert(fog.age(42)==0&&fog.age(44)==0);fog.shutdown();clean();
     generic.count=1;generic.profile_count=1;generic.gates[0]=source.gates[0];generic.gates[0].entity=999;
     writeFog(path,generic);assert(fog.init(dir.c_str())&&fog.gpuBytes()==91424);fog.shutdown();clean();
     const auto zero_allocs=spy::linear_calls,zero_textures=texture_mock::calls;
     loads(FogGateData{},true);assert(fog.init(dir.c_str())&&fog.ready()&&fog.gpuBytes()==0);
-    fog.draw(active,view,&stats,0,1);fog.advance(10);fog.shutdown();clean();
+    fog.draw(active,view,kFar,kFogColor,&stats,0,1);fog.advance(10);fog.shutdown();clean();
     assert(spy::linear_calls==zero_allocs&&texture_mock::calls==zero_textures);
     // Invalid references, unsupported family, non-finite/unsafe source fields.
     auto invalid=source;invalid.gates[1].entity=invalid.gates[0].entity;loads(invalid,false);

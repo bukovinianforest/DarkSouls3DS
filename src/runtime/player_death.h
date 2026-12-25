@@ -6,10 +6,10 @@ namespace ds::runtime {
 // reset it to -1. Continue restores an alive controller and a completed snapshot.
 // This is transient, not another save field or a second source of progression.
 inline bool beginPlayerDeath(gameplay::ProgressionState& progression, Vec3 ground,
-                             float& dead_time, gameplay::ProgressionState::DeathResult* result) {
+                             float& dead_time, gameplay::ProgressionState::DeathResult* result, bool petrified = false) {
     if (dead_time >= 0.0f) return false;
     dead_time = 0.0f;
-    *result = progression.resolveDeath(ground);
+    *result = progression.resolveDeath(ground, petrified);
     return true;
 }
 }

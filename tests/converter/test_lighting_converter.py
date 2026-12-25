@@ -170,6 +170,18 @@ def test_convert_records():
     assert c.report["counts"] == {"zones": 7, "char_lights": 2, "fogs": 4, "point_lights": 1, "light_events": 4, "tone_bindings": 0}
 
 
+def test_cast_light_takes_the_floor_row_plus_thirty():
+    src = _source()
+    src.points[50] = LC.PointRow(50, "by the caster", 1.0, 6.0, np.array([2.0, 1.0, 0.5]))   # the zones' row 20
+    src.points[51] = LC.PointRow(51, "of no floor", 1.0, 6.0, np.ones(3))
+    c = LC.convert("m18_01_00_00", src, _zones(), _events(), _envs(), exposure=0.12, piece_fog_ids={20, 30})
+    assert [(lamp[4], lamp[2], lamp[3]) for lamp in c.lamps] == [(50, 1.0, 6.0)]
+    assert np.allclose(c.lamps[0][1], np.array([2.0, 1.0, 0.5]) * 0.12)
+    back = LC.read_file(LC.build_file(c))
+    assert len(back["lamps"]) == 1 and len(back["points"]) == 1
+    assert LC.read_file(_file())["lamps"] == []
+
+
 def test_world_fog_without_piece_ids_uses_every_collision_fog():
     c = LC.convert("m", _source(), _zones(), [], _envs(), exposure=0.1)
     zone = {z[0]: z for z in c.zones}
@@ -193,6 +205,35 @@ def test_calibration_keeps_the_mean_brightness():
     for bad in (0.0, -1.0, float("nan")):
         with pytest.raises(LC.LightingError):
             LC.convert("m", src, zones, [], envs, exposure=bad)
+
+
+def test_tone_map_exposure_for_listed_maps_only():
+    src, envs, zones = _source(), _envs(), _zones()
+    for z in zones:
+        z.tonemap_id = 7
+    def exposure(key, low, high):
+        src.tonemaps = {7: {"name": "", "gray_key": key, "min_adapted": low, "max_adapted": high}}
+        return LC.tone_map_exposure(zones, src, envs)
+    # A pinned adaptation makes the exposure a plain key / luminance, shown through pow 1/2.2.
+    assert exposure(0.2, 0.1, 0.1) == pytest.approx(2 ** (1 / 2.2) * exposure(0.1, 0.1, 0.1))
+    assert exposure(0.2, 0.2, 0.2) == pytest.approx(exposure(0.1, 0.1, 0.1))
+    s, listed = exposure(0.2, 0.1, 0.1), next(iter(LC.TONE_MAP_EXPOSURE_MAPS))
+    c = LC.convert(listed, src, zones, [], envs)
+    calibrated = LC.calibrate_exposure(zones, src, envs)[0]
+    assert c.exposure == pytest.approx(s) and c.report["calibration"]["replaced_exposure"] == pytest.approx(calibrated)
+    assert LC.convert("m", src, zones, [], envs).exposure == pytest.approx(calibrated)
+    assert LC.convert(listed, src, zones, [], envs, exposure=0.12).exposure == pytest.approx(0.12)
+    src.tonemaps = {}
+    with pytest.raises(LC.LightingError):
+        LC.tone_map_exposure(zones, src, envs)
+
+
+def test_fog_under_a_roof_is_as_bright_as_the_game_lets_it_get():
+    enclosed = next(iter(LC.ENCLOSED_MAPS))
+    plain, dark = (LC.convert(m, _source(), _zones(), [], _envs(), exposure=0.1) for m in ("m", enclosed))
+    for a, b in zip(plain.fogs, dark.fogs):
+        assert a[:4] == b[:4] and b[5] == LC.FOG_ACTIVE  # also strength 0: only the wall, in the row's colour
+        assert np.allclose(b[4], a[4] * (a[3] or 1.0))
 
 
 def test_missing_env_maps_use_the_pipeline_fallback():
@@ -281,7 +322,7 @@ def test_real_asylum(game_dir, tmp_path):
     fogs={int(p.fog_id) for p in [*msb.collisions,*msb.map_pieces,*msb.objects] if int(p.fog_id)>0}
     assert rep['counts']==dict(zones=48,char_lights=len((collision_lights|world_lights)&src.lights.keys()),
                               fogs=len(fogs&src.fogs.keys()),point_lights=30,light_events=32,
-                              world_parts=len(msb.map_pieces)+len(msb.objects))
+                              world_parts=len(msb.map_pieces)+len(msb.objects),tone_bindings=48)
     assert rep["warnings"] == []
     assert rep.get("scene_env_check", []) == [] and rep.get("collision_name_check", []) == []
     zone = {z["collision"]: z for z in rep["zones"]}
@@ -329,3 +370,22 @@ def test_source_tone_uses_distinct_msb_binding_and_preserves_payloads():
     src.tonecorrects[10] = (float("nan"),)*9
     with pytest.raises(LC.LightingError, match="invalid"):
         LC.tone_bindings(src, zones)
+
+
+def test_only_anor_londo_has_a_second_look(game_dir):
+    """2003[19] sets the drawing parameters of a map area: two shorts, the area and the slot (native 0x566420). Slot 1 is
+    asked for by one map's script; it is a dim light and a blue haze where slot 0 is gold."""
+    from dsconv import emevd
+    asked = {}
+    for path in sorted((game_dir / "event").glob("m*.emevd.dcx")):
+        for event in emevd.load(path).values():
+            for i in event.instructions:
+                if i.kind == (2003, 19):
+                    area, slot = struct.unpack("<hh", i.args)
+                    if path.name.startswith(f"m{area}_") and slot == 1:
+                        asked[path.name.split(".")[0]] = slot
+    assert asked == LC.SECOND_LOOKS
+    path = LC.draw_param_path(game_dir, "m15_01_00_00")
+    day, night = LC.load_draw_params(path), LC.load_draw_params(path, 1)
+    assert day.lights.keys() == night.lights.keys() and day.fogs.keys() == night.fogs.keys()
+    assert day.fogs[10].rgb[0] > day.fogs[10].rgb[2] and night.fogs[10].rgb[0] < night.fogs[10].rgb[2]

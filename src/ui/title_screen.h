@@ -17,7 +17,8 @@ public:
     TitleScreen();
     TitleScreen(const TitleScreen&) = delete;
     TitleScreen& operator=(const TitleScreen&) = delete;
-    bool initialize(const UiSkin& skin, bool can_continue, bool existing_save, TitleOptions options);
+    // `refusal`: why the existing save cannot be continued, shown under the menu; a static text or null.
+    bool initialize(const UiSkin& skin, bool can_continue, bool existing_save, TitleOptions options, const char* refusal=nullptr);
     TitleAction update(const TitleInput& input);
     const UiDrawList& upper() const { return upper_; }
     const UiDrawList& lower() const { return lower_; }
@@ -38,6 +39,7 @@ private:
     const UiSkin* skin_=nullptr;
     int logo_=-1,cursor_=-1,selection_=0;
     bool can_continue_=false,existing_save_=false;
+    const char* refusal_=nullptr;
     TitleOptions options_{};
     TitlePage page_=TitlePage::Main;
     UiDrawList upper_,lower_;

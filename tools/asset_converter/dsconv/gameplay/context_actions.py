@@ -5,10 +5,9 @@ from soulstruct.containers import Binder
 from ..gameparam import scan_gameparam
 from ..character import parse_tae_ds1
 from .sources import Sources,binder_entry_name
-from .weapon_class_source import CLASS_GROUPS,ENABLED_GROUPS,PARRY_WEAPONS,WEAPONS,class_weapons,resolve_import,source_clip
+from .weapon_class_source import ENABLED_GROUPS,GROUP_CLIPS,PARRY_WEAPONS,SHIELD_GROUPS,WEAPONS,class_weapons,resolve_import,source_clip
 
 # Shields with a parry row before stage 1, in row order; their rows stay byte-identical.
-SHIELD_GROUP=48   # weapon_class_source CLASS_GROUPS key of the shields
 LEGACY_PARRY=(1452000,1454000,1456000,1401000,1406000,1410000,1450000,1408000,1404000)
 
 def parry_items(enabled=ENABLED_GROUPS):
@@ -22,7 +21,7 @@ def parry_items(enabled=ENABLED_GROUPS):
  legacy={w for w,_,_ in PLAYER_EQUIPMENT}|set(LEGACY_PARRY)
  parry=[w for g in enabled for w in class_weapons(g) if w in PARRY_WEAPONS and w not in LEGACY_PARRY]
  return (LEGACY_PARRY+tuple(sorted(w for w in parry if w not in legacy))+
-         tuple(sorted(w for w in parry if w in legacy and WEAPONS[w].motion!=SHIELD_GROUP)))
+         tuple(sorted(w for w in parry if w in legacy and WEAPONS[w].motion not in SHIELD_GROUPS)))
 
 def extract(game):
  src=Sources.open(game);src.path('chr/c0000.esd.dcx');src.path('chr/enemyCommon.esd.dcx')
@@ -45,10 +44,10 @@ def extract(game):
   variation=row['behaviorVariationId']
   if row['wepmotionCategory']==48:
    assert (row['enableParry'],row['wepmotionCategory'],row['wepmotionOneHandId'])==(1,48,0)
-   group=row['spAtkcategory'] or row['wepmotionCategory']
+   # a91 (Target Shield, Buckler) has its own parry; the other shield specials (a92, a93) only attacks.
+   group=row['spAtkcategory'] if 5100 in GROUP_CLIPS.get(row['spAtkcategory'],()) else 48
    assert group in (48,91)
    clip=group*10000+5100
-   assert variation in (4800,4801)
   else:
    # Parry weapons (daggers, Scimitar, Rapier): own 5100 clip in the class or special group; the
    # zero-damage contact sphere of their AtkParam row equals the shield's (dummy 131, radius 0.55).
@@ -62,9 +61,8 @@ def extract(game):
   # These supported shields share a48/5100 and its zero-damage contact sphere,
   # but the small-shield behavior has its own stamina debit.
   if row['wepmotionCategory']==48:
-   assert (binding['variationId'],binding['refType'],binding['behaviorJudgeId'],binding['refId'])==(variation,0,450,b['refId'])
-  else:
    assert (binding['variationId'],binding['refType'],binding['behaviorJudgeId'])==(variation,0,450)
+  if binding['refId']!=b['refId']:
    own=tables['AtkParam_Pc'].rows[binding['refId']]
    assert all(own[k]==a[k] for k in ('hit0_DmyPoly1','hit0_DmyPoly2','hitSourceType','hit0_Radius'))
    assert not any(own[k] for k in ('atkPhys','atkMag','atkFire','atkThun','atkPhysCorrection'))

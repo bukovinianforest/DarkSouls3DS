@@ -87,7 +87,18 @@ def _body_capsule(shape, depth=0):
         axis=int(np.argmax(half));a=np.zeros(3);a[axis]=-half[axis];b=-a
         transverse=half.copy();transverse[axis]=0
         return a,b,float(np.linalg.norm(transverse))+float(shape.radius),True
+    if kind=='hkpMoppBvTreeShape':  # a triangle mesh (the head of c4510): the capsule round its bounding box
+        points=np.concatenate([np.array([list(v)[:3] for v in m.vertices]) for m in shape.child.childShape.meshstorage])
+        low,high=points.min(axis=0),points.max(axis=0);half=(high-low)/2;centre=(high+low)/2
+        axis=int(np.argmax(half));reach=np.zeros(3);reach[axis]=half[axis]
+        return centre-reach,centre+reach,float(np.linalg.norm(np.delete(half,axis))),True
     raise CombatDataError(f'unsupported ragdoll shape {kind}')
+
+
+def ragdoll_pairs(rag) -> list[tuple]:
+    """(body, ragdoll bone) of a hkaRagdollInstance in bone order; c4510 has bones without a body."""
+    bones = rag.skeleton.bones
+    return [(rag.rigidBodies[b], bones[i]) for i, b in enumerate(rag.boneToRigidBodyMap) if b >= 0]
 
 
 def ragdoll_bodies(chrbnd, model: str, fl_index: dict, bind_model: list, approximations=None) -> list[tuple]:
@@ -121,11 +132,21 @@ def ragdoll_bodies(chrbnd, model: str, fl_index: dict, bind_model: list, approxi
         parent=mapper.skeletonA.parentIndices[i]
         reference.append((reference[parent] if parent>=0 else np.eye(4)) @ qs_matrix(q))
     out = []
-    for rb, rbone in zip(rag.rigidBodies, rag.skeleton.bones):
+    for rb, rbone in ragdoll_pairs(rag):
         anim = to_anim.get(rbone.name)
-        if anim is None or anim not in fl_index:
-            raise CombatDataError(f"{model}: ragdoll body {rbone.name} maps to no FLVER bone")
         M = _hk_transform(rb.motion.motionState.transform)
+        if anim is None or anim not in fl_index:
+            # A body the mapper does not drive (Ragdoll_Break_HIT of c5220) keeps its place at the nearest ancestor it does.
+            index = rag.skeleton.bones.index(rbone)
+            while index >= 0 and to_anim.get(rag.skeleton.bones[index].name) not in fl_index:
+                index = rag.skeleton.parentIndices[index]
+            if index < 0:
+                raise CombatDataError(f"{model}: ragdoll body {rbone.name} maps to no FLVER bone")
+            driver = rag.skeleton.bones[index].name
+            anim = to_anim[driver]
+            M = bind_model[fl_index[anim]] @ np.linalg.inv(reference[mappings[driver].boneA]) @ M
+            out.append((fl_index[anim], *_placed_capsule(model, rbone.name, rb, M, approximations), anim))
+            continue
         bone = fl_index[anim]
         # the body's stored transform is its bind pose: its origin is the mapped bone's origin
         if np.linalg.norm(M[:3, 3] - bind_model[bone][:3, 3]) > 1e-3:
@@ -135,25 +156,33 @@ def ragdoll_bodies(chrbnd, model: str, fl_index: dict, bind_model: list, approxi
             mapping=mappings[rbone.name]
             local=qs_matrix(mapping.aFromBTransform)
             expected=reference[mapping.boneA] @ local
+            representation='source-skeleton-mapper-reference-rebase'
             if not np.allclose(expected,M,atol=2e-3):
-                raise CombatDataError(f"{model}: ragdoll mapper does not reconstruct {rbone.name}")
+                # The wings of c3471: the mapper's frame is not the body's own; the body's place at the bone counts.
+                local=np.linalg.inv(reference[mapping.boneA]) @ M
+                representation='body-frame-reference-rebase'
             M=bind_model[bone] @ local
             if approximations is not None:
-                approximations.append(dict(body=rbone.name,representation='source-skeleton-mapper-reference-rebase'))
-        a,b,r,approx=_body_capsule(rb.collidable.shape)
-        a=M[:3,:3]@a+M[:3,3];b=M[:3,:3]@b+M[:3,3]
-        if not np.all(np.isfinite(a)) or not np.all(np.isfinite(b)) or not np.isfinite(r) or r<=0:
-            raise CombatDataError(f'{model}: invalid ragdoll body {rbone.name}')
-        if approx and approximations is not None:
-            approximations.append(dict(body=rbone.name,representation='enclosing-capsule-for-source-box'))
-        out.append((bone, a, b, r, anim))
+                approximations.append(dict(body=rbone.name,representation=representation))
+        out.append((bone, *_placed_capsule(model, rbone.name, rb, M, approximations), anim))
     return out
+
+
+def _placed_capsule(model: str, name: str, body, M, approximations) -> tuple[np.ndarray, np.ndarray, float]:
+    a,b,r,approx=_body_capsule(body.collidable.shape)
+    a=M[:3,:3]@a+M[:3,3];b=M[:3,:3]@b+M[:3,3]
+    if not np.all(np.isfinite(a)) or not np.all(np.isfinite(b)) or not np.isfinite(r) or r<=0:
+        raise CombatDataError(f'{model}: invalid ragdoll body {name}')
+    if approx and approximations is not None:
+        approximations.append(dict(body=name,representation='enclosing-capsule-for-source-shape'))
+    return a, b, r
 
 
 def combat_sections(model: str, chrbnd, flver, fl_index: dict, bind_model: list, new_of: dict,
                     combat: dict) -> tuple[dict, dict]:
     """Packed optional sections {fourcc: (bytes, count)} and stats. `combat`: npc_param_id, npc_row,
-    behavior_rows {id: row} (all BehaviorParam rows), atk_rows {id: row} (AtkParam_Npc)."""
+    behavior_rows {id: row} (all BehaviorParam rows), atk_rows {id: row} (AtkParam_Npc). `volume_flags`: for every body
+    volume its NPC part (low byte) and RagdollParam.partsHitMaskNo (high byte), see gameplay/part_volumes.py."""
     npc = combat.get("npc_row")
     var = int(combat.get("behavior_variation", npc["behaviorVariationId"] if npc else -1))
     if var < 0:
@@ -175,6 +204,8 @@ def combat_sections(model: str, chrbnd, flver, fl_index: dict, bind_model: list,
         rid = judges[j]
         row = beh[rid]
         ref_type, ref_id = int(row["refType"]), int(row["refId"])
+        if ref_id < 0:
+            continue  # it names nothing: three bullet rows of c2860
         hits, dmg, phys = [], 0, 0
         if ref_type == 0:
             atk = combat["atk_rows"].get(ref_id)
@@ -191,6 +222,8 @@ def combat_sections(model: str, chrbnd, flver, fl_index: dict, bind_model: list,
     dummies = []
     for ref in sorted(wanted):
         ds = by_ref.get(ref, [])
+        if len(ds) > 1 and combat.get("first_duplicate_dummy"):
+            ds = ds[:1]  # several points share the reference id (the wheel of c2930); one hit volume follows the first
         if len(ds) != 1:
             raise CombatDataError(f"{model}: dummy {ref} appears {len(ds)} times in the FLVER")
         d = ds[0]
@@ -199,7 +232,10 @@ def combat_sections(model: str, chrbnd, flver, fl_index: dict, bind_model: list,
             # Explicit source model-space dummy. Its declared parent must be an
             # identity, unanimated root (the caller verifies the exported track).
             attached = combat['fixed_dummy_bones'][ref]
-            if attached != d.parent_bone_index or attached not in new_of or not np.allclose(bind_model[attached], np.eye(4), atol=1e-7):
+            if combat.get('fixed_dummy_root') and attached == d.parent_bone_index:
+                # The parent only gives its place in the bind pose (c5200, c5280): it stays there, on the first root bone.
+                attached = next((b for b in sorted(new_of) if np.allclose(bind_model[b], np.eye(4), atol=1e-7)), attached)
+            if attached != d.parent_bone_index and not combat.get('fixed_dummy_root') or attached not in new_of or not np.allclose(bind_model[attached], np.eye(4), atol=1e-7):
                 raise CombatDataError(f'{model}: fixed dummy {ref} is not on its identity parent')
         if attached < 0 or attached not in new_of:
             raise CombatDataError(f"{model}: dummy {ref} follows no exported bone")
@@ -207,6 +243,10 @@ def combat_sections(model: str, chrbnd, flver, fl_index: dict, bind_model: list,
         p = d.parent_bone_index
         pos = bind_model[p][:3, :3] @ t + bind_model[p][:3, 3] if p >= 0 else t
         dummies.append((ref, new_of[attached], pos * coords.MIRROR))
+        if ref in combat.get("directed_dummies", ()):  # a script's point and the muzzle of a bullet also need their direction
+            ahead = np.array([float(v) for v in d.forward][:3])
+            ahead = bind_model[p][:3, :3] @ ahead if p >= 0 else ahead
+            dummies.append((ref | F.DUMMY_AHEAD, new_of[attached], (pos + ahead / np.linalg.norm(ahead)) * coords.MIRROR))
     dmy_index = {ref: i for i, (ref, _b, _p) in enumerate(dummies)}
 
     body_approximations=[]
@@ -217,6 +257,10 @@ def combat_sections(model: str, chrbnd, flver, fl_index: dict, bind_model: list,
     bodies = [(new_of[bone], a * coords.MIRROR, b * coords.MIRROR, r, name)
               for bone, a, b, r, name in source_bodies]
 
+    volume_flags = combat.get("volume_flags", [0] * len(bodies))  # breakable part and collision mask, by body
+    if len(volume_flags) != len(bodies):
+        raise CombatDataError(f"{model}: {len(volume_flags)} volume flags for {len(bodies)} bodies")
+
     sections = {
         "DMY1": (b"".join(F.CHAR_DUMMY.pack(ref, bone, *pos) for ref, bone, pos in dummies), len(dummies)),
         "ATK1": (b"".join(F.CHAR_ATTACK.pack(j, rid, ref_id, ref_type, len(hits), dmg, 0, phys, 0, 0,
@@ -224,8 +268,8 @@ def combat_sections(model: str, chrbnd, flver, fl_index: dict, bind_model: list,
                                                  (dmy_index[hits[k][0]], dmy_index.get(hits[k][1], -1),
                                                   hits[k][2], hits[k][3]) if k < len(hits) else (-1, -1, 0.0, 0))])
                           for j, rid, ref_id, ref_type, dmg, phys, hits in attacks), len(attacks)),
-        "BDV1": (b"".join(F.CHAR_HIT_VOLUME.pack(bone, 0, *a, *b, r, F.fixed_str(name, 16))
-                          for bone, a, b, r, name in bodies), len(bodies)),
+        "BDV1": (b"".join(F.CHAR_HIT_VOLUME.pack(bone, flags, *a, *b, r, F.fixed_str(name, 16))
+                          for flags, (bone, a, b, r, name) in zip(volume_flags, bodies)), len(bodies)),
     }
     if npc is not None:
         sections["CMB1"] = (F.CHAR_COMBAT.pack(int(combat["npc_param_id"]), var, int(npc["hp"]), int(npc["teamType"]),

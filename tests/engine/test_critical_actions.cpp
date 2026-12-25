@@ -34,7 +34,7 @@ int main() {
         CHECK(!clock.advance(std::numeric_limits<float>::infinity()));
     }
     CHECK(riposteSource(2540) && riposteSource(2792) && riposteSource(0));
-    CHECK(!riposteSource(2250) && !riposteMotion(209008));
+    CHECK(!riposteSource(2250) && riposteMotion(209008)==riposteMotion(209000) && riposteMotion(209000) && !riposteMotion(1200000));
     CHECK(riposteMotion(202000)->clip==233201 && riposteMotion(202000)->physical_correction==250);
     CHECK(backstabAdmission(riposteSource(2540),{},0,{0,0,1},3.14159265f,true)==CriticalAdmission::Accepted);
     CHECK(backstabAdmission(riposteSource(2540),{},0,{0,0,1},0,true)==CriticalAdmission::Facing);

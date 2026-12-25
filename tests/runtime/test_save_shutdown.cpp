@@ -87,7 +87,7 @@ static void stuckOwner() {
 static void sameSnapshot(const AsylumSaveData& expected,const AsylumSaveData& actual) {
     uint8_t a[AsylumSaveCodec::kMaxEncodedBytes],b[AsylumSaveCodec::kMaxEncodedBytes];
     const auto n=AsylumSaveCodec::encode(expected,a,sizeof(a));
-    CHECK(n && a[4]==13 && expected.progression.version==14);
+    CHECK(n && a[4]==AsylumSaveCodec::kVersion && expected.progression.version==ProgressionState::Snapshot{}.version);
     CHECK(AsylumSaveCodec::encode(actual,b,sizeof(b))==n);
     CHECK(!memcmp(a,b,n)); // Every serialized field, excluding C++ padding.
 }
@@ -121,7 +121,7 @@ static void integratedWarrior() {
         CHECK(w.stop(2000000000ULL));CHECK(w.finalStored());
         AsylumSaveData loaded;CHECK(AsylumSaveCodec::loadPrimaryFile(root,&loaded));
         sameSnapshot(expected,loaded);ProgressionState restored;CHECK(restored.restore(loaded.progression));
-        CHECK(loaded.player_health==43.25f && loaded.player_effects.poison_remaining==127.5f && loaded.player_effects.poison_tick_wait==.125f);
+        CHECK(loaded.player_health==43.25f && loaded.player_effects.ailments[0].remaining==127.5f && loaded.player_effects.ailments[0].tick_wait==.125f);
         CHECK(restored.sourceClass()==3000 && restored.hair()==1 && !strcmp(restored.characterName(),draft.name));
         CHECK(restored.stats()==p.stats() && restored.weapon()==201000 && restored.shield()==1450000);
         CHECK(restored.equipped(EquipmentSlot::Head)==210000 && restored.equipped(EquipmentSlot::Legs)==213000);
@@ -140,7 +140,7 @@ static void existingSave(const char* path,unsigned expected_class,unsigned expec
     ProgressionState p;CHECK(p.restore(data.progression));CHECK(p.sourceClass()==expected_class);
     if(expected_envelope<12){CHECK(p.activeQuickSlot()==0);CHECK(p.quickItem(0)==data.progression.consumable);}
     uint8_t bytes[AsylumSaveCodec::kMaxEncodedBytes];const auto n=AsylumSaveCodec::encode(data,bytes,sizeof(bytes));
-    CHECK(n && bytes[4]==13);AsylumSaveData reloaded;CHECK(AsylumSaveCodec::decode(bytes,n,&reloaded));
+    CHECK(n && bytes[4]==AsylumSaveCodec::kVersion);AsylumSaveData reloaded;CHECK(AsylumSaveCodec::decode(bytes,n,&reloaded));
     ProgressionState q;CHECK(q.restore(reloaded.progression));
     auto normalized=reloaded;normalized.progression=q.snapshot();sameSnapshot(data,normalized);
     printf("existing save restored: class=%u envelope=%u->13 name=%s hair=%u active=%u\n",expected_class,expected_envelope,q.characterName(),unsigned(q.hair()),q.activeQuickSlot());

@@ -82,7 +82,7 @@ int main(int argc,char** argv) {
         for(auto key:{27,31,33,283,293,697})CHECK(bank.lineCount(uint16_t(key))>0);
         std::snprintf(path,sizeof(path),"%s/scene.dsm",argv[1]);SceneData scene;CHECK(loadScene(path,&scene)==LoadError::None);
         Vec3 v;float yaw=0;CHECK(ds::runtime::findMapSpawn(scene,1022960,&v,&yaw));
-        CHECK(length(v-Vec3(point.x,point.y,point.z))<0.001f);CHECK(std::fabs(yaw-point.yaw)<0.001f);freeScene(&scene);
+        CHECK(length(v-Vec3(point.x,point.y,point.z))<0.001f);CHECK(std::fabs(yaw-ds::runtime::playerHeading(point.yaw))<0.001f);freeScene(&scene);
     }
     if(argc>2) {AsylumSaveData old;CHECK(AsylumSaveCodec::loadFile(argv[2],&old));CHECK(old.progression.current_map==world_maps::Asylum);}
     std::printf("Firelink: %u checks, %u failures\n",checks,failures);return failures?1:0;

@@ -57,14 +57,16 @@ static bool startCritical(Actors* A,CharacterController& player,uint32_t weapon,
     const float original_yaw=player.yaw()+pi;
     for(int index=0;index<A->actor_count;++index) {
         auto& a=A->actors[index];
-        if(!a.aliveForGameplay() || a.health<=0 || a.interaction_only || a.event_controlled || a.critical_reserved ||
+        if(!a.aliveForGameplay() || a.health<=0 || a.interaction_only || (a.event_controlled && !map_encounter::byKey(a.progression_key)) || a.critical_reserved ||
            !A->combat.enabled(a.combat) || !A->world.visible(a.ch))continue;
         const char* name=A->models[a.model].name;
         const uint32_t model=sourceHumanoid(a.progression_key)?0u:
             name[0]=='c'?uint32_t(std::strtoul(name+1,nullptr,10)):~0u;
         const auto* source=riposte?riposteSource(model):backstabSource(model);CharTransform transform;
-        if(riposte && (!a.parried_clip || a.react<=0 ||
-           A->anim.clip(A->world.animation(a.ch))!=animationIndex(A->models[a.model].data,a.parried_clip)))continue;
+        // A parried character is open to a riposte alone, and only while its clip says so.
+        const auto stance=A->world.animation(a.ch);
+        if(throwState(A->models[a.model].data,A->anim.clip(stance),A->anim.time(stance))!=
+           (riposte?ThrowState::Riposte:ThrowState::Backstab))continue;
         if(!A->world.getTransform(a.ch,&transform))continue;
         const float victim_yaw=2*std::atan2(transform.rotation[1],transform.rotation[3]);
         if(backstabAdmission(source,player.position(),original_yaw,transform.position,victim_yaw,true)!=CriticalAdmission::Accepted)continue;
@@ -123,7 +125,7 @@ static bool startCritical(Actors* A,CharacterController& player,uint32_t weapon,
         const int ai=enemyAiForActor(A,index);
         if(ai>=0) {
             auto& enemy=A->enemy_ai[ai];enemy.controller.beginPairedReaction(player.position());
-            enemy.action.cancel();enemy.equipment.cancel();enemy.variant_action.cancel();
+            enemy.action.cancel();enemy.equipment.cancel();enemy.person_action.cancel();enemy.variant_action.cancel();
             enemy.guard.update(false,true,0);enemy.guard_reacting=false;
         }
         a.critical_reserved=true;a.engaged=true;a.react=0;a.parried_clip=0;
@@ -135,12 +137,15 @@ static bool startCritical(Actors* A,CharacterController& player,uint32_t weapon,
         pair.victim_origin=origin;pair.yaw=receiving_yaw;pair.riposte=riposte;
         auto& attack=A->attack;attack=PlayerAttack{};attack.critical=true;attack.weapon=weapon;attack.stats=stats;
         attack.clip=motion->clip;attack.swing=swing;attack.attribute=motion->attribute;attack.unblockable=true;
-        const float rating=equipment->physical*(1+equipment->strength_scaling*stats.strengthScaling()/100+
-                                                equipment->dexterity_scaling*stats.dexterityScaling()/100);
-        attack.source_physical=attack.damage=(rating*motion->physical_correction/100+motion->physical_add)*motion->rate;
+        attack.modifiers=A->player_loadout?attackModifiers(*A->player_loadout,player.health()/player.maxHealth(),weapon):AttackModifiers();
+        if(A->player_loadout)attack.modifiers.rate*=equippedCriticalRate(*A->player_loadout); // TAE event 66 of the ring's clips
+        const auto rating=weaponRating(*equipment,stats,false,attack.modifiers);
+        attack.source_physical=attack.damage=(rating.channel[0]*motion->physical_correction/100+motion->physical_add)*motion->rate;
+        for(unsigned i=0;i<3;++i)attack.element[i]=rating.channel[i+1]*motion->physical_correction/100*motion->rate;
         attack.legacy_damage=attack.damage*kPlayerPhysicalScale;
         if(second) {
-            pair.second_damage=(rating*second->physical_correction/100+second->physical_add)*second->rate;
+            pair.second_damage=(rating.channel[0]*second->physical_correction/100+second->physical_add)*second->rate;
+            for(unsigned i=0;i<3;++i)pair.second_element[i]=rating.channel[i+1]*second->physical_correction/100*second->rate;
             logf("critical second hit bound behavior=%lu attack=%lu start=%.4f source_rating=%.4f stamina=%.1f",
                 (unsigned long)second->behavior,(unsigned long)second->attack,second->hit_start,pair.second_damage,
                 motion->stamina+second->stamina);
@@ -241,6 +246,7 @@ void updatePlayerBackstab(Actors* A,CharacterController& player,float dt,const C
         auto& attack=A->attack;
         attack.attribute=pair.second->attribute;
         attack.source_physical=attack.damage=pair.second_damage;
+        for(unsigned i=0;i<3;++i)attack.element[i]=pair.second_element[i];
         attack.legacy_damage=attack.damage*kPlayerPhysicalScale;
         const bool contact=A->combat.rearmPairContact(pair.swing,pair.victim_combat) &&
             A->combat.pairContact(pair.swing,pair.victim_combat,actorFeet(A,pair.actor)+Vec3(0,1,0));
@@ -252,13 +258,14 @@ void updatePlayerBackstab(Actors* A,CharacterController& player,float dt,const C
 }
 } // namespace ds::runtime
 
+#include "gameplay/progression/map_encounters.h"
 #include "gameplay/combat/context_source_tables.h"
 namespace ds::runtime {
 using namespace ds::app;
 bool startPlayerParry(Actors* A,CharacterController& player,uint32_t weapon,uint32_t shield,const CharacterStats& stats) {
     A->player_admission=nullptr;  // never a stale refusal reason for the caller's weapon pack message
     if(A->player_hands && (A->player_hands->running() || A->player_hands->mode()==HumanoidWeaponMode::RightTwoHand))return false;
-    const auto* source=context_source::parryShield(shield);
+    const auto* source=context_source::parryShield(weaponBase(shield));
     const auto* equipment=supportedEquipment(shield);
     // A left weapon parries from its class pack (a20_5100, a28_5100): refused until it is in the view.
     if(source)if(const char* refusal=playerWeaponRefusal(A,shield)){A->player_admission=refusal;return false;}
@@ -284,7 +291,7 @@ bool startPlayerParry(Actors* A,CharacterController& player,uint32_t weapon,uint
 }
 bool updatePlayerParry(Actors* A,const CharacterController& player,const WorldCollision& collision) {
     auto& at=A->attack;if(!at.parry || at.swing<0)return false;
-    const auto* source=context_source::parryShield(at.weapon);if(!source)return false;
+    const auto* source=context_source::parryShield(weaponBase(at.weapon));if(!source)return false;
     if(player.actionClipId()!=at.clip || player.health()<=0) {
         A->combat.endSwing(at.swing);at.swing=-1;at.parry=false;return false;
     }
@@ -325,29 +332,28 @@ bool applyPlayerParry(Actors* A,CharacterController& player,int index,const Worl
     if(index<0 || index>=A->actor_count || !A->attack.parry || player.actionClipId()!=A->attack.clip)return false;
     auto& actor=A->actors[index];if(!actor.aliveForGameplay() || actor.health<=0 || actor.critical_reserved)return false;
     const auto& c=A->models[actor.model].data;
-    const uint32_t requested=sourceHumanoid(actor.progression_key)?160u:9930u;
-    const uint32_t receiving=actorAnimationId(actor,c,requested);const int clip=animationIndex(c,receiving);
+    const uint32_t receiving=actorAnimationId(actor,c,critical_source::kParriedClip);const int clip=animationIndex(c,receiving);
     const auto handle=A->world.animation(actor.ch);
     if(clip<0 || !A->anim.valid(handle)){logf("parry rejected entity=%ld reason=receiving-resource clip=%lu",long(actor.progression_key),(unsigned long)receiving);return false;}
-    AnimPlayParams p;p.loop=AnimLoop::Once;p.fade=.05f;
+    AnimPlayParams p;p.loop=AnimLoop::Once;p.fade=.2f;
     if(!A->anim.play(handle,clip,p))return false;
     endNpcSwing(A,actor);A->npc_attacks.interrupt(index);actor.react=c.anims[clip].duration;
     actor.parried_clip=receiving;actor.engaged=true;
     const int ai=enemyAiForActor(A,index);
     if(ai>=0) {
         auto& enemy=A->enemy_ai[ai];enemy.controller.beginPairedReaction(player.position());
-        enemy.action.cancel();enemy.equipment.cancel();enemy.variant_action.cancel();
+        enemy.action.cancel();enemy.equipment.cancel();enemy.person_action.cancel();enemy.variant_action.cancel();
         enemy.guard.update(false,true,0);enemy.guard_reacting=false;
     }
     player.markActionSuccess(A->attack.clip);
-    logf("parry success frame=%lu entity=%ld received_type=1001 source_ESD=%s receiving=%lu duration=%.6f throw_interrupt=14 player_HP=%.6f SP=%.6f",
-        (unsigned long)frame,long(actor.progression_key),sourceHumanoid(actor.progression_key)?"c0000:0:55":"enemyCommon:0:54",(unsigned long)receiving,actor.react,player.health(),player.stamina());
+    logf("parry success frame=%lu entity=%ld received_type=5 source_ESD=%s receiving=%lu duration=%.6f player_HP=%.6f SP=%.6f",
+        (unsigned long)frame,long(actor.progression_key),sourceHumanoid(actor.progression_key)?"c0000:0:39":"enemyCommon:0:55",(unsigned long)receiving,actor.react,player.health(),player.stamina());
     return true;
 }
 bool startPlayerBackstep(Actors* A,CharacterController& player,uint32_t weapon,uint32_t shield,const CharacterStats& stats) {
     if(A->player_model<0 || player.stamina()<=10)return false;
-    const unsigned cls=(A->player_loadout?equippedWeightClass(*A->player_loadout):equippedWeightClass(weapon,shield,stats));if(!cls || cls>4)return false;
-    // MoveParam0/5/10/15. The naked special row16 is retained in the source table.
+    const unsigned cls=(A->player_loadout?equippedRollClass(*A->player_loadout):equippedWeightClass(weapon,shield,stats));if(!cls || cls>5)return false;
+    // MoveParam0/5/10/15 and 16 (kNimbleRollClass).
     const uint32_t id=context_source::kBacksteps[cls-1];const auto& c=playerView(A);
     const int index=animationIndex(c,id);CharacterController::ActionClip clip;
     if(index<0 || !actionClip(c,id,&clip) || !sourceActionWindows(c,unsigned(index),&clip,(A->player_loadout?equippedActionInputs(*A->player_loadout):equippedActionInputs(weapon,shield,stats))))return false;

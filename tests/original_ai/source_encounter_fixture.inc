@@ -83,13 +83,16 @@ static void sourceActor(const char* root,const burg_encounter::Npc& n,const char
    NpcProjectileEvent release;
    if(!emitted && npcProjectileWindow(c,clip,&release) && now>=release.time) {
     emitted=true;Vec3 origin;CHECK(dummyWorldPosition(c,release.dummy,pose,world,&origin));
-    CHECK(projectiles.spawn(cw,attacker,origin,npcProjectileAim(Vec3(0,.9f,0)-origin,release.bullet),npcProjectileSpec(release.bullet)));
+    CHECK(projectiles.spawn(cw,attacker,origin,npcProjectileAim(Vec3(0,.9f,0)-origin,release.bullet,{}),npcProjectileSpec(release.bullet)));
    }
    projectiles.update(cw,floor.query,in.dt);
    HitEvent hit[32];const auto count=projectiles.filterHits(hit,cw.takeHits(hit,32));
    for(unsigned h=0;h<count;++h)if(hit[h].target==victim){const auto* attack=driver.attackOfSwing(hit[h].swing);const auto* shot=projectiles.shotForSwing(hit[h].swing);const uint32_t id=shot?shot->spec.source_attack:attack?attack->ref_id:0;CHECK(id&&sourceNpcAttack(id,n.key));if(id){auto info=sourceNpcHit(id,shot?shot->position:in.feet,kNpcPhysicalScale,&player.combatSettings(),n.key);CHECK(info.damage>0);const float hp=player.health();player.hit(info);CHECK(player.health()<hp);hp_damage+=hp-player.health();++contacts;}}
   }
   if(out.move&&!in.attack_active){Vec3 d=out.destination-in.feet;d.y=0;const float len=length(d);if(len>.001f)in.feet+=d*(std::fmin(len,1.5f*in.dt)/len);cw.setPosition(attacker,in.feet);}
+  // The runtime turns an enemy to its target while it walks round it and keeps the two bodies apart.
+  if(out.face_target&&!in.attack_active)in.yaw=std::atan2(in.player.x-in.feet.x,in.player.z-in.feet.z);
+  {Vec3 apart=in.feet-in.player;apart.y=0;const float gap=length(apart),least=n.radius+.32f;if(gap<least&&gap>.001f){in.feet=in.player+apart*(least/gap);cw.setPosition(attacker,in.feet);}}
  }
  std::printf("Burg source chain part=%s source_entity=%d key=%u decisions=%u admitted=%u animation=%u windows=%u contacts=%u HP_damage=%.6f unsupported=%u\n",n.part,n.entity,n.key,source.decisions(),admitted,started,driver.stats().windows_opened,contacts,hp_damage,source.unsupported());
  if(source.error())std::fprintf(stderr,"Source actor %s error: %s\n",n.part,source.error());

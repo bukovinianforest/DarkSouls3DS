@@ -92,3 +92,19 @@ def test_source_tables_generated_match(game, tmp_path):
     B.write_source_tables(out, d['atk_pc'], d['atk_npc'], d['roll_windows'], d['dummy8'], d['roll_radius'])
     assert out.read_text() == HEADER.read_text()
     assert B.source_tables_text(d['atk_pc'], d['atk_npc'], d['roll_windows'], d['dummy8'], d['roll_radius']) == out.read_text()
+
+
+def test_map_numbers():
+    assert B.map_number("m10_00_00_00") == 1000 and B.map_number("m12_00_00_01") == 1200
+    assert B.area_fev(1201) == "fdlc_m12" and B.area_fev(1402) == "frpg_m14"
+    for name in ("m99_00_00_00", "m10", "o1000"):
+        with pytest.raises(ValueError):
+            B.map_number(name)
+
+
+def test_the_event_script_keeps_its_own_objects(game):
+    from soulstruct.darksouls1r.maps import MSB
+    every = table(game, 'm10_02_00_00')
+    left = B.breakable_table(MSB.from_path(GAME / 'map/MapStudio/m10_02_00_00.msb'), game['params'], 1002,
+                             obj_dir=GAME / 'obj', scripted=frozenset({every[0].part_name}))
+    assert [e.part_name for e in left] == [e.part_name for e in every[1:]]

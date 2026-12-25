@@ -10,12 +10,17 @@ constexpr Style kStyles[]={
 {7550,17,1.166666627f},
 {7540,1,1.033333302f},
 };
+// physical and below: a throwing knife, a shot of its own with no child; near_*: Bullet accel/gravityInRange;
+// homing: degrees per second toward the locked target.
 // lure: life of an unarmed child whose SpEffect is the lure (stateInfo 176); 0 = none.
-struct Item { uint32_t goods,bullet,child,attack; float speed,minimum,maximum,acceleration,gravity,range,lifetime,radius,pitch,blast,blast_max,spread,life,fire,stamina,poise; uint8_t level; bool unblockable; uint8_t style; float lure; };
+struct Item { uint32_t goods,bullet,child,attack; float speed,minimum,maximum,acceleration,gravity,range,lifetime,radius,pitch,blast,blast_max,spread,life,fire,stamina,poise; uint8_t level; bool unblockable; uint8_t style; float lure;
+    float physical=0; uint8_t attribute=4; float near_acceleration=0,near_gravity=0,homing=0,homing_begin=0,homing_stop=0; };
 constexpr Item kItems[]={
 {292,110,111,1052,15.000000000f,15.000000000f,50.000000000f,-8.000000000f,12.000000000f,0.000000000f,4.000000000f,0.100000001f,5.000000000f,0.400000006f,1.399999976f,0.600000024f,0.600000024f,180.000000000f,30.000000000f,20.000000000f,2,false,0,0.000000000f},
 {297,115,116,1054,15.000000000f,15.000000000f,50.000000000f,-8.000000000f,12.000000000f,0.000000000f,4.000000000f,0.100000001f,5.000000000f,0.400000006f,1.399999976f,0.600000024f,0.600000024f,250.000000000f,30.000000000f,20.000000000f,3,false,0,0.000000000f},
 {294,120,121,0,15.000000000f,12.000000000f,50.000000000f,-8.000000000f,12.000000000f,0.000000000f,4.000000000f,0.079999998f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,5.000000000f,0.000000000f,0.000000000f,0.000000000f,0,false,1,5.000000000f},
+{290,100,0,1050,20.000000000f,10.000000000f,50.000000000f,0.000000000f,9.800000191f,7.000000000f,2.000000000f,0.119999997f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,10.000000000f,20.000000000f,8,false,1,0.000000000f,100.000000000f,3,10.000000000f,0.000000000f,10.000000000f,0.000000000f,1.000000000f},
+{291,101,0,1051,20.000000000f,10.000000000f,50.000000000f,0.000000000f,9.800000191f,7.000000000f,2.000000000f,0.119999997f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,0.000000000f,10.000000000f,20.000000000f,8,false,1,0.000000000f,60.000000000f,3,10.000000000f,0.000000000f,10.000000000f,0.000000000f,1.000000000f},
 };
 inline const Item* item(uint32_t id) { for(const auto& x:kItems)if(x.goods==id)return &x;return nullptr; }
 struct Guard { uint32_t npc; float cut; };
@@ -31,6 +36,7 @@ constexpr Guard kGuards[]={
 {250023,0.000000000f},
 {250024,0.000000000f},
 {250025,0.000000000f},
+{250050,0.000000000f},
 {254000,45.000000000f},
 {254001,45.000000000f},
 {254002,0.000000000f},
@@ -47,10 +53,15 @@ constexpr Guard kGuards[]={
 {255040,80.000000000f},
 {255041,80.000000000f},
 {255042,80.000000000f},
+{256000,85.000000000f},
+{256002,85.000000000f},
+{257001,90.000000000f},
 {279000,85.000000000f},
 {279001,85.000000000f},
 {279070,85.000000000f},
 {346000,0.000000000f},
+{535000,0.000000000f},
+{535001,0.000000000f},
 };
 inline float fireGuard(uint32_t npc) { for(const auto& x:kGuards)if(x.npc==npc)return x.cut;return -1; }
 }

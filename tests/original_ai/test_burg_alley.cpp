@@ -57,7 +57,9 @@ static void customOwner(const CharacterData& source) {
   }
   freeCharacter(&copy);CHECK(key_blocks.empty());freeCharacter(&copy);CHECK(key_blocks.empty());
  }
- for(unsigned i=0;i<source.anim_count;++i) {
+ size_t blocks=0;{CharacterData copy;CHECK(cloneSegmentedCharacter(source,&copy,allocateKeys,releaseKeys)==LoadError::None);blocks=key_blocks.size();freeCharacter(&copy);}
+ std::printf("key blocks=%zu clips=%u\n",blocks,source.anim_count); // clips that repeat an earlier one's rows share its block
+ for(unsigned i=0;i<blocks;++i) {
   fail_key=int(i);CharacterData copy;CHECK(cloneSegmentedCharacter(source,&copy,allocateKeys,releaseKeys)==LoadError::OutOfMemory);CHECK(!copy.data && !copy.clip_keys);CHECK(key_blocks.empty());
  }
  fail_key=-1;
@@ -71,7 +73,8 @@ static void realAssets(const std::string& assets) {
  Vec3 anchor;CHECK(source.point(1012171,anchor));CHECK(length(anchor-Vec3(-1.52f,-9.99f,95.45f))<.0001f);
  const auto path=assets+"/maps/m10_01_00_00/";
  CharacterData actor,door;CHECK(loadCharacter((path+"chars/c2550/c2550.dsa").c_str(),&actor)==LoadError::None);
- CHECK(actor.instance_count==1);if(actor.instance_count)CHECK(actor.instances[0].entity_id==1010130 && std::string(actor.instances[0].name)=="c2550_0010");
+ bool ambush=false;for(uint32_t i=0;i<actor.instance_count;++i)ambush|=actor.instances[i].entity_id==1010130 && std::string(actor.instances[i].name)=="c2550_0010";CHECK(ambush); // the file holds the whole roster now
+ std::printf("instances=%u first=%s\n",actor.instance_count,actor.instances[0].name);
  bool kick=false;for(uint32_t i=0;i<actor.anim_count;++i)kick|=actor.anims[i].id==7000;CHECK(kick);customOwner(actor);freeCharacter(&actor);
  CHECK(loadCharacter((path+"objs/o1318/o1318.dsa").c_str(),&door)==LoadError::None);CHECK(door.anim_count==3);CHECK(door.obj_action && door.obj_action->player_anim==7110);
  CollisionData collision;CHECK(loadCollision((path+"collision.dsc").c_str(),&collision)==LoadError::None);

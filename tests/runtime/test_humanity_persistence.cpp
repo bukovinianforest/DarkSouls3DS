@@ -51,7 +51,7 @@ static void parish_bonfire(){
  CHECK(p.bonfireLevel(1011964)==2&&p.bonfireLevel(1011962)==1&&p.estusCapacity()==10);
  auto data=saved(p);data.checkpoint_entity=1012964;data.checkpoint_position={88.f,15.f,-106.f};
  const auto bytes=encoded(data);AsylumSaveData q;CHECK(AsylumSaveCodec::decode(bytes.data(),unsigned(bytes.size()),&q));
- CHECK(q.checkpoint_entity==1012964&&q.progression.version==17);
+ CHECK(q.checkpoint_entity==1012964&&q.progression.version==ProgressionState::Snapshot{}.version);
  ProgressionState loaded;CHECK(loaded.restore(q.progression));CHECK(loaded.bonfireLevel(1011964)==2&&loaded.restedBonfire()==1011964&&loaded.flag(11010960));
  CHECK(encoded(q)==bytes);
 }
@@ -75,14 +75,16 @@ static void invalid_saves(){
  snap=p.snapshot();snap.kindling[4]=1;CHECK(!p.restore(snap));snap.version=15;CHECK(p.restore(snap)&&p.bonfireLevel(1011964)==1&&p.snapshot().kindling[4]==0);
  for(unsigned i=0;i<128;++i){CHECK(AsylumSaveCodec::decode(good.data(),unsigned(good.size()),&out));CHECK(encoded(out)==good);}
 }
-static void legacy(const char* path){AsylumSaveData d;CHECK(AsylumSaveCodec::loadFile(path,&d));ProgressionState p;CHECK(p.restore(d.progression));CHECK(p.souls()==91&&p.recovery().souls==2500&&p.humanity()==3);CHECK(p.stats().level==6&&p.bonfireLevel(1811960)==2&&p.bonfireLevel(1011962)==1&&p.quantity(500)==5&&p.flag(16));CHECK(p.weapon()==202000&&p.shield()==1452000);const auto b=encoded(d);CHECK(b[4]==10&&b[5]==0);AsylumSaveData n;CHECK(AsylumSaveCodec::decode(b.data(),unsigned(b.size()),&n));CHECK(encoded(n)==b);
- // Golden bytes were written by the preserved Phase 2.2/v8 encoder. The
- // extension must leave every legacy payload byte except snapshot version
- // untouched; this also protects inventory/equipment/flags not named above.
- std::ifstream f(path,std::ios::binary);std::vector<uint8_t> old((std::istreambuf_iterator<char>(f)),{});
- CHECK(old.size()>39&&old[4]==8&&old[37]==10&&old[38]==0);CHECK(b.size()==old.size()+53);
- for(size_t i=12;i<old.size();++i)if(i!=37&&i!=38)CHECK(old[i]==b[i]);
- CHECK(b[37]==12&&b[38]==0);CHECK(b[old.size()]==1&&b[old.size()+9]==0&&b[old.size()+10]==8&&b.back()==0);
+static void legacy(const char* path){AsylumSaveData d;CHECK(AsylumSaveCodec::loadFile(path,&d));ProgressionState p;CHECK(p.restore(d.progression));CHECK(p.souls()==91&&p.recovery().souls==2500&&p.humanity()==3);CHECK(p.stats().level==6&&p.bonfireLevel(1811960)==2&&p.bonfireLevel(1011962)==1&&p.quantity(500)==5&&p.flag(16));CHECK(p.weapon()==202000&&p.shield()==1452000);const auto b=encoded(d);CHECK(b[4]==AsylumSaveCodec::kVersion&&b[5]==0);AsylumSaveData n;CHECK(AsylumSaveCodec::decode(b.data(),unsigned(b.size()),&n));CHECK(encoded(n)==b);
+ // Golden bytes were written by the preserved Phase 2.2/v8 encoder. Every field of them survives, once the load has
+ // brought them to today's version; the list flags with a place in the table moved to bits.
+ std::ifstream f(path,std::ios::binary);std::vector<uint8_t> old((std::istreambuf_iterator<char>(f)),{});CHECK(old.size()>39&&old[4]==8&&old[37]==10&&old[38]==0);
+ AsylumSaveData e=d;e.progression=p.snapshot();AsylumSaveData m;const auto c=encoded(e);CHECK(AsylumSaveCodec::decode(c.data(),unsigned(c.size()),&m));
+ ProgressionState r;CHECK(r.restore(m.progression));const auto& x=d.progression;const auto y=r.snapshot();
+ CHECK(y.goods_count==x.goods_count);for(unsigned i=0;i<x.goods_count;++i)CHECK(r.quantity(x.goods[i])==x.quantities[i]);
+ CHECK(x.flags_count>0);for(unsigned i=0;i<x.flags_count;++i)CHECK(r.flag(x.flags[i]));
+ CHECK(y.souls==x.souls&&y.weapon==x.weapon&&y.shield==x.shield&&y.humanity==x.humanity&&y.human==x.human);
+ CHECK(m.checkpoint_position.x==d.checkpoint_position.x&&m.checkpoint_position.y==d.checkpoint_position.y&&m.checkpoint_position.z==d.checkpoint_position.z&&m.checkpoint_yaw==d.checkpoint_yaw&&m.checkpoint_entity==d.checkpoint_entity);
 }
 static void workers(){
  char temp[]="/tmp/ds-phase23-XXXXXX";CHECK(mkdtemp(temp));const std::string file=std::string(temp)+"/save.bin";auto p=prepared();auto d=saved(p);CHECK(AsylumSaveCodec::saveFile(file.c_str(),d));d.progression.souls=99;CHECK(AsylumSaveCodec::saveFile(file.c_str(),d));FILE* f=std::fopen(file.c_str(),"wb");CHECK(f);if(f){std::fputs("corrupt",f);std::fclose(f);}AsylumSaveData backup;CHECK(AsylumSaveCodec::loadFile(file.c_str(),&backup)&&backup.progression.souls==0);

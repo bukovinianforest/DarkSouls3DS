@@ -37,7 +37,7 @@ bool GameRuntime::initializeSessionDiagnostics() {
         return false;
     }
 
-    use_groups= true; fog= true; markers= !game_mode;
+    use_groups= true; fog= true; markers= !game_mode && !playersFilm();
     opening_handoff= false;
     opening_handoff_elapsed= 0.0f;
 
@@ -61,6 +61,12 @@ bool GameRuntime::initializeSessionDiagnostics() {
     } else if (cfg.csv) {
         map_.prof.startCsv(csv_path);
         if (cfg.game && avatar_ready && !game_trace.start(gameplay_csv)) logf("gameplay CSV could not be opened");
+    }
+    if (cfg.dev_tour > 0 && cfg.bench <= 0 && game_mode) {
+        char path[192];
+        snprintf(path, sizeof(path), "%s/maps/%s/tour.txt", cfg.data_root, cfg.map);
+        logf("map tour: %s points=%lu seconds=%.1f", tour_.load(path, cfg.dev_tour) ? "ready" : "no points",
+             (unsigned long)tour_.count(), cfg.dev_tour);
     }
     // Logging benchmark (log_bench=N): the main thread's time spent in logf, reported at exit.
 
@@ -178,7 +184,7 @@ bool GameRuntime::initializeSessionDiagnostics() {
     ui_previous_active= ui_active;
     if (!ui_active) {
         consoleClear();
-        if (!game_mode || (cfg.ui && !ui_ready)) printOverlayStatic(diagnostic_mode, map_.diagnostic_actor_ready);
+        if (!playersFilm() && (!game_mode || (cfg.ui && !ui_ready))) printOverlayStatic(diagnostic_mode, map_.diagnostic_actor_ready);
     }
 
     return true;

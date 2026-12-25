@@ -157,6 +157,10 @@ LoadError loadSoundBank(const char* path, SoundBankData* out);
 // predictors cannot be (no data). `out` views `data` (4-byte aligned; the caller keeps it alive):
 // out->data and out->adpcm are null, out->adpcm_size is SDAT's size. The metadata CRC covers SDAT, so
 // it is checked separately once SDAT has been read: soundBankCrcMatches(prefix, prefix_size, sdat, n).
+//
+// loadSoundBankMeta() reads that prefix of a file into an owned buffer (freeSoundBank), for a bank whose samples are
+// read while playing (kSoundBankStreamed; audio/sample_cache.h).
+LoadError loadSoundBankMeta(const char* path, SoundBankData* out, uint32_t* sdat_offset);
 uint32_t soundBankMetaBytes(const uint8_t* data, uint32_t size);
 LoadError parseSoundBankMeta(const uint8_t* data, uint32_t size, SoundBankData* out, uint32_t* sdat_offset,
                              uint32_t* sdat_bytes);
@@ -182,6 +186,9 @@ struct AmbienceData {
     uint32_t stream_count = 0;
     const dsf::AmbientContext* contexts = nullptr;
     uint32_t context_count = 0;
+    const int32_t* entities = nullptr;  // per emitter, or null
+    const dsf::AmbientPlace* places = nullptr;
+    uint32_t place_count = 0;
 };
 
 // Validates counts, emitter shapes and references, and that each stream's blocks and contexts lie

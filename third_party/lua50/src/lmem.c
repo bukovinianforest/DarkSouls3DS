@@ -60,6 +60,12 @@ void *luaM_growaux (lua_State *L, void *block, int *size, int size_elems,
 
 
 /*
+** The most one Lua state may hold (local change, see README.md). 112 enemies
+** of Blighttown or the Demon Ruins keep about 7 MiB of environments.
+*/
+#define DS_MAX_STATE_BYTES	(9*1024*1024)
+
+/*
 ** generic allocation routine.
 */
 void *luaM_realloc (lua_State *L, void *block, lu_mem oldsize, lu_mem size) {
@@ -71,7 +77,7 @@ void *luaM_realloc (lua_State *L, void *block, lu_mem oldsize, lu_mem size) {
     }
     else return NULL;  /* avoid `nblocks' computations when oldsize==size==0 */
   }
-  else if (L && size > oldsize && size-oldsize > 6*1024*1024 - (G(L)->nblocks < 6*1024*1024 ? G(L)->nblocks : 6*1024*1024))
+  else if (L && size > oldsize && size-oldsize > DS_MAX_STATE_BYTES - (G(L)->nblocks < DS_MAX_STATE_BYTES ? G(L)->nblocks : DS_MAX_STATE_BYTES))
     luaD_throw(L, LUA_ERRMEM);
   else if (size >= MAX_SIZET)
     luaG_runerror(L, "memory allocation error: block too big");

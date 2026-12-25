@@ -8,19 +8,21 @@ import numpy as np
 from . import textures as T
 
 
-def hair_part(tables, entity, parts_dir):
-    init = tables['CharaInitParam'].rows[entity]
+def hair_part(tables, entity, parts_dir, *, sex='M', hollow=False):
+    init = entity if isinstance(entity, dict) else tables['CharaInitParam'].rows[entity]
     face_id = int(init['npcPlayerFaceGenId'])
     face = tables['FaceGenParam'].rows[face_id]
     style = int(face['hairStyle'])
     rgb = [int(face[f'hairColor_{c}']) for c in 'RGB']
     if style < 0 or style > 9999 or any(v < 0 or v > 255 for v in rgb):
         raise ValueError(f'NPC {entity}: invalid source hair data')
-    part = f'HR_M_{style:04d}'
+    part = f'HR_{sex}_{style:04d}'
+    if hollow and (parts_dir/f'{part}_M.partsbnd.dcx').is_file():
+        part += '_M'
     path = parts_dir/f'{part}.partsbnd.dcx'
     if not path.is_file():
         raise ValueError(f'NPC {entity}: missing source hair {part}')
-    return dict(entity=entity, facegen_id=face_id, hair_style=style, part=part, rgb=rgb,
+    return dict(entity=face_id if isinstance(entity, dict) else entity, facegen_id=face_id, hair_style=style, part=part, rgb=rgb,
                 source_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                 scope='male base assembly; source hair mesh, approximate offline RGB tint; face morph unsupported')
 

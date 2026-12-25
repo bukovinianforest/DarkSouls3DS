@@ -1,4 +1,5 @@
 #include "game_runtime.h"
+#include "map_paths.h"
 #include "crow_return_state.h"
 #include "gameplay/progression/player_status.h"
 namespace ds::runtime {
@@ -26,6 +27,14 @@ bool GameRuntime::initializePlayer() {
     camera_collision.bind(&map_.col_query);
     camera_collision.setSkipPartFlags(dsf::kCollPartNoCamera);
     camera_collision.setClock(ticks);  // follow-camera probes count in the frame's collision_ms
+    // The body and the camera each ask a dozen small questions a frame around one place. The fullest corners of the
+    // Asylum hold 380 nodes there; a box with more keeps to the whole tree.
+    if(map_.col_query.broadPhase()==CollisionBroadPhase::Bvh) {
+        if(map_.player_window.init(map_.coll_bvh,384))map_.col_query.setWindow(0,&map_.player_window);
+        if(map_.camera_window.init(map_.coll_bvh,256))map_.col_query.setWindow(1,&map_.camera_window);
+        api_collision.setWindow(&map_.player_window,.6f);
+        camera_collision.setWindow(&map_.camera_window,.3f);
+    }
     use_api_collision= !cfg.legacy_player_collision && api_collision.valid();
     // The legacy grid resolver owns one uint32 stamp per source triangle.
     // Burg has153343 triangles (599 KiB). It is not used by the standard
@@ -37,16 +46,21 @@ bool GameRuntime::initializePlayer() {
             (unsigned long)map_.coll.triangle_count,(unsigned long)mallinfo().uordblks);return false;
     }
     legacy_collision.setClock(ticks);
-    if(!map_.player_collision_layers.bind(&map_.coll,world_maps::id(cfg.map))) {
+    const uint32_t map_id=world_maps::id(cfg.map);
+    if(!(world_maps::hasModule(map_id) ? map_.player_collision_layers.bind(&map_.coll,map_id)
+                                       : map_.player_collision_layers.bindSourceFilters(&map_.coll))) {
         logf("player collision: source NPC-only layers incomplete; refusing unsafe map load");return false;
     }
+    CollisionFilter bullets;
+    if(!world_maps::hasModule(map_id)){bullets.accept=PlayerCollisionLayers::acceptBullet;bullets.user=&map_.player_collision_layers;}
+    map_.actors.projectiles.setMapFilter(bullets);
     if(map_.player_collision_layers.count()) {
         if(!api_collision.setTriangleFilter(PlayerCollisionLayers::accept,&map_.player_collision_layers) ||
            !camera_collision.setTriangleFilter(PlayerCollisionLayers::accept,&map_.player_collision_layers) ||
            (!use_api_collision && !legacy_collision.setTriangleFilter(PlayerCollisionLayers::accept,&map_.player_collision_layers))) {
             logf("player collision: source query filter unavailable");return false;
         }
-        logf("player collision: %u source NPC-only barriers excluded from player/camera queries; NPC geometry unchanged",
+        logf("player collision: %u source non-solid parts excluded from player/camera queries; NPC geometry unchanged",
              map_.player_collision_layers.count());
     }
 
@@ -69,7 +83,7 @@ bool GameRuntime::initializePlayer() {
         // Region 1812011 MSB (-15.45,184.70,-46.80), yaw -125 degrees; use the converter's
         // game_point_to_runtime/game_yaw_to_runtime convention (mirror Z and yaw direction).
         player_start = msbPointToRuntime(-15.45f, 184.70f, -46.80f);
-        player_start_yaw = msbYawToRuntime(-125.0f);
+        player_start_yaw = playerHeading(msbYawToRuntime(-125.0f));
         logf("dev start: post-cutscene region 1812011; intro flag remains unset until opening playback completes");
     }
     if (cfg.dev_boss_arena && world_maps::is(cfg.map,world_maps::Asylum)) {
@@ -128,11 +142,12 @@ bool GameRuntime::initializePlayer() {
     if(entry_request_.has_position) {
         player_start=entry_request_.position;player_start_yaw=entry_request_.yaw;
         SurfaceHit floor;
-        if(!gameplayCollision().ground(player_start+Vec3(0,.4f,0),.8f,&floor)) {
+        if(!gameplayCollision().ground(player_start+Vec3(0,MapSeams::kAbove,0),MapSeams::kAbove+MapSeams::kBelow,&floor)) {
             logf("adjacent map anchor unsupported; rollback requested");return false;
         }
     }
-    if (!persistent_.player_.place(player_start,player_start_yaw,gameplayCollision(),entry_request_.has_position && entry_request_.end_action)) {
+    if (!(entry_request_.has_position ? persistent_.player_.arrive(player_start,player_start_yaw,gameplayCollision(),entry_request_.end_action)
+                                      : persistent_.player_.place(player_start,player_start_yaw,gameplayCollision()))) {
         logf("map player spawn rejected: existing controller state or unsupported floor at %.3f %.3f %.3f",
              player_start.x,player_start.y,player_start.z);
         return false;
@@ -189,7 +204,7 @@ bool GameRuntime::initializePlayer() {
     active_respawn_position= player_start;
     active_respawn_yaw= player_start_yaw;
     active_respawn_entity= world_maps::is(cfg.map,world_maps::Firelink) ? 1022960 :
-        world_maps::is(cfg.map,world_maps::Burg) ? 0 : 1812900;
+        world_maps::is(cfg.map,world_maps::Asylum) ? 1812900 : 0;
     active_respawn_source= "initial source start";
 
     if (world_maps::is(cfg.map,world_maps::Asylum)) {
@@ -250,12 +265,12 @@ bool GameRuntime::initializePlayer() {
         if(!strcmp(pname,"c0000")) {
             uint64_t bits=0;for(unsigned i=0;i<c.material_count;++i)
                 if(c.materials[i].reserved && c.materials[i].reserved<=64)bits|=1ull<<(c.materials[i].reserved-1);
-            const uint64_t required=(c.format_version==dsf::kCharVersion || !persistent_.progression.hair()?0xfff0ull:player_body_source::kBodyBits)|15u|equipmentDisplayMask(persistent_.progression);
+            const uint64_t required=(c.format_version==dsf::kCharVersion || !persistent_.progression.hair()?player_body_source::kBaseBodyBits:player_body_source::kBodyBits)|15u|equipmentDisplayMask(persistent_.progression);
             if((bits&(required&~(1ull<<31)))!=(required&~(1ull<<31))){logf("player equipment required body/armor display bindings missing bits=%016llx required=%016llx",(unsigned long long)bits,(unsigned long long)required);return false;}
         }
         // Evades follow the motion recorded in the evade clips (c0000: forward, back and side rolls;
         // c2500: backstep and two sidesteps), read through the root motion the converter keeps.
-        const int evades = bindPlayerEvades(&map_.actors,player,equippedActionInputs(persistent_.progression),equippedWeightClass(persistent_.progression));
+        const int evades = bindPlayerEvades(&map_.actors,player,equippedActionInputs(persistent_.progression),playerRollClass());
         logf("player evades: %d clips with recorded motion%s", evades, evades ? "" : " (constant-speed roll)");
         if(!strcmp(pname,"c0000"))
             logf("player roll source: cost=%.1f admission=stamina>%.1f; native integer debit floor=-50",
@@ -305,15 +320,17 @@ bool GameRuntime::initializePlayer() {
             }
         }
         player.setResourceMaximums(equippedMaxHealth(persistent_.progression),equippedMaxStamina(persistent_.progression));
-        persistent_.player_.effects().setPoisonResistance(equippedPoisonResistance(persistent_.progression));
+        applyResistances(persistent_.progression,persistent_.player_.effects());
         if(!persistent_.player_.applyResumeHealth()) {
             logf("player vitals resume rejected after placement/maxima; no HP or effect reset");return false;
         }
-        const auto& effects=persistent_.player_.effects().snapshot();
-        logf("player vitals HP=%.9f poison=%lu tolerance=%u/%u remaining=%.9f interval=%.9f carry=%.9f",
-            player.health(),(unsigned long)effects.poison_effect,unsigned(effects.poison_tolerance),unsigned(effects.poison_capacity),
-            effects.poison_remaining,effects.poison_tick_wait,effects.poison_recovery_carry);
-        applyKnightGuard(persistent_.progression.shield(),&combat_settings,persistent_.progression.stats());
+        for(unsigned k=0;k<ailment_source::kKinds;++k) {
+            const auto& a=persistent_.player_.effects().ailment(ailment_source::Kind(k));
+            logf("player vitals HP=%.9f status=%u effect=%lu tolerance=%u/%u remaining=%.9f interval=%.9f carry=%.9f",
+                player.health(),k,(unsigned long)a.effect,unsigned(a.tolerance),unsigned(a.capacity),a.remaining,a.tick_wait,a.carry);
+        }
+        applyKnightGuard(persistent_.progression.shield(),&combat_settings,persistent_.progression.stats(),false,
+                         persistent_.progression.wearFactor(ItemKind::Weapon,persistent_.progression.shield()));
         applyKnightArmor(persistent_.progression,&combat_settings,player.health()/player.maxHealth());
         if(!strcmp(map_.actors.models[map_.actors.player_model].name,"c0000"))
             applyKnightResources(persistent_.progression,&combat_settings);
@@ -322,6 +339,7 @@ bool GameRuntime::initializePlayer() {
              combat_settings.source_defense[0],combat_settings.source_defense[1],combat_settings.source_defense[2],combat_settings.source_defense[3],
              combat_settings.source_defense[4],combat_settings.source_defense[5],combat_settings.source_defense[6]);
         player.setCombatSettings(combat_settings);
+        if(!strcmp(map_.actors.models[map_.actors.player_model].name,"c0000"))applyPlayerBuffSettings(); // an effect outlives a map change
         logf("player native resources enabled=%u regen=%.3f load_scale=%.3f floor=%.0f poise=%.1f reset=%.6f guard_level=%u",
              unsigned(combat_settings.native_stamina),combat_settings.native_regen,combat_settings.load_regen_scale,
              combat_settings.stamina_floor,combat_settings.poise_max,combat_settings.poise_recovery,unsigned(combat_settings.source_guard_level));

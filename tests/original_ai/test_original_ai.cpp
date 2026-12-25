@@ -92,32 +92,32 @@ int main(int argc,char** argv) {
         CHECK(roster.attach("probe",999,123456,1)<0);
         roster.shutdown();CHECK(!roster.actorStorageBytes() && !roster.memoryBytes());
         CHECK(!roster.load(path.c_str(),0) && !roster.actorStorageBytes());
-        CHECK(!roster.load(path.c_str(),65) && !roster.actorStorageBytes());
+        CHECK(!roster.load(path.c_str(),OriginalAi::kMaxActorCapacity+1) && !roster.actorStorageBytes());
     }
     OriginalAiInput in;OriginalGoalPlan plan;
     CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==1);
     CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==2);
     CHECK(probe.decide(b,in,plan)&&plan.goals[0].life==1);
     probe.reset(a);CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==1);
-    in.event_request=1;CHECK(!probe.decide(a,in,plan)&&std::strstr(probe.error(),"budget"));
-    in.event_request=2;CHECK(!probe.decide(a,in,plan)&&std::strstr(probe.error(),"UnsupportedProbe"));
-    in.event_request=3;CHECK(!probe.decide(a,in,plan)&&std::strstr(probe.error(),"queue full"));
-    in.event_request=4;CHECK(probe.decide(a,in,plan)&&plan.count==2); // Lua5.1 would iterate 20 times
-    in.event_request=5;in.seconds=10;CHECK(probe.decide(a,in,plan));
-    in.event_request=8;in.seconds=15;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==5);
-    in.event_request=6;in.seconds=19;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==2);
+    in.event_request[0]=1;CHECK(!probe.decide(a,in,plan)&&std::strstr(probe.error(),"budget"));
+    in.event_request[0]=2;CHECK(!probe.decide(a,in,plan)&&std::strstr(probe.error(),"UnsupportedProbe"));
+    in.event_request[0]=3;CHECK(!probe.decide(a,in,plan)&&std::strstr(probe.error(),"queue full"));
+    in.event_request[0]=4;CHECK(probe.decide(a,in,plan)&&plan.count==2); // Lua5.1 would iterate 20 times
+    in.event_request[0]=5;in.seconds=10;CHECK(probe.decide(a,in,plan));
+    in.event_request[0]=8;in.seconds=15;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==5);
+    in.event_request[0]=6;in.seconds=19;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==2);
     in.seconds=20;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==1);
-    in.event_request=7;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==1);
+    in.event_request[0]=7;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==1);
     CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==2);
     CHECK(probe.decide(b,in,plan)&&plan.goals[0].life==1);
     probe.reset(a);CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==1);
     CHECK(probe.decide(b,in,plan)&&plan.goals[0].life==2);
-    in.event_request=9;CHECK(probe.decide(a,in,plan)&&plan.count==4);
+    in.event_request[0]=9;CHECK(probe.decide(a,in,plan)&&plan.count==4);
     CHECK(plan.goals[0].life==7&&plan.goals[1].life==9&&plan.goals[2].life==10&&plan.goals[3].life==20);
-    in.event_request=10;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==-1);
-    in.event_request=11;CHECK(probe.decide(a,in,plan)&&plan.count==2&&plan.goals[0].life==1&&plan.goals[1].life==2);
+    in.event_request[0]=10;CHECK(probe.decide(a,in,plan)&&plan.goals[0].life==-1);
+    in.event_request[0]=11;CHECK(probe.decide(a,in,plan)&&plan.count==2&&plan.goals[0].life==1&&plan.goals[1].life==2);
     CHECK(plan.goals[0].boolean_mask==1&&plan.goals[0].nil_mask==2&&plan.goals[1].boolean_mask==2&&plan.goals[1].nil_mask==4);
-    in.event_request=12;in.distance=-.25f;
+    in.event_request[0]=12;in.distance=-.25f;
     CHECK(probe.decide(a,in,plan)&&plan.goals[0].params[0]==-.25f);
     in.distance_xz_known=true;in.distance_xz=4;
     CHECK(probe.decide(a,in,plan)&&plan.goals[0].params[0]==-.25f&&plan.goals[0].params[1]==4);

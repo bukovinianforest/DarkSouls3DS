@@ -3,7 +3,8 @@
 The runtime moves a vertical part (CollisionWorld::bindVerticalPart / setVerticalOffset) by an offset in y and
 keeps the BVH as built; CollisionWorld::coversVerticalTravel refuses to bind a part whose leaves do not contain
 every vertex at the lowest and highest offset. This post-pass widens those leaves (and their ancestors) once,
-offline. The Parish gate o1201 (parish_gate) and the Firelink lift platforms o1460 (firelink_lift) use it.
+offline. The Parish gate o1201 (parish_gate), the Firelink lift platforms o1460 (firelink_lift) and the moving floors
+of a scripted map (lifts) use it.
 """
 from __future__ import annotations
 
@@ -62,6 +63,30 @@ def sweep_parts(collision: bytes, bvh: bytes, parts: dict[bytes, tuple[float, fl
                 continue
             row[1] = min(lower, row[1])
             row[4] = max(upper, row[4])
+        F.BVH_NODE.pack_into(out, tree.sections["BVHN"][0] + i * F.BVH_NODE.size, *row)
+    update_crc(out)
+    return bytes(out)
+
+
+def cover_height(bvh: bytes, low: float, high: float) -> bytes:
+    """`bvh` with a vertical quantisation range that holds low..high; the same bytes when it already does.
+
+    The range of a build is that of the stored triangles, and a lift can leave it: its cage rises above the highest
+    wall of the map. Every node's bounds are rounded outwards into the new steps, plus one, as the builder does."""
+    header = list(F.read_container(bvh, F.BVH_MAGIC, F.BVH_VERSION).section("BVHH", F.BVH_HEADER)[0])
+    origin, step = header[1], header[4]
+    if origin <= low and high <= origin + 65535 * step:
+        return bvh
+    tree = F.read_container(bvh, F.BVH_MAGIC, F.BVH_VERSION)
+    bottom = float(np.float32(min(origin, low) - 0.01))
+    spacing = float(np.float32((max(origin + 65535 * step, high) + 0.01 - bottom) / 65532.0))
+    out = bytearray(bvh)
+    header[1], header[4] = bottom, spacing
+    F.BVH_HEADER.pack_into(out, tree.sections["BVHH"][0], *header)
+    for i, node in enumerate(tree.section("BVHN", F.BVH_NODE)):
+        row = list(node)
+        row[1] = max(0, math.floor((origin + row[1] * step - bottom) / spacing) - 1)
+        row[4] = min(65535, math.ceil((origin + row[4] * step - bottom) / spacing) + 1)
         F.BVH_NODE.pack_into(out, tree.sections["BVHN"][0] + i * F.BVH_NODE.size, *row)
     update_crc(out)
     return bytes(out)

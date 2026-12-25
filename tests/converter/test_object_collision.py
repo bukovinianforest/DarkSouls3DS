@@ -50,6 +50,13 @@ def test_cylinder_matches_the_polygon_prism():
         OC._cylinder(np.zeros(3), np.zeros(3), 0.5)
 
 
+def test_sphere_is_a_closed_icosahedron():
+    (v, f, convex), = OC.shape_triangles(hk("hkpSphereShape", radius=0.6))
+    v, f = oriented(v, f)
+    assert convex and closed(f) and len(v) == 12 and len(f) == 20
+    assert np.linalg.norm(v, axis=1) == pytest.approx(0.6)
+
+
 def test_convex_hull_and_flat_panel():
     rng = np.random.default_rng(1)
     pts = rng.normal(size=(40, 3))
@@ -80,14 +87,14 @@ def test_extended_mesh_indices_with_padding():
 
 
 def test_unknown_shape_is_reported():
-    with pytest.raises(OC.UnsupportedShape, match="hkpSphereShape"):
-        OC.shape_triangles(hk("hkpSphereShape", radius=1.0))
+    with pytest.raises(OC.UnsupportedShape, match="hkpPlaneShape"):
+        OC.shape_triangles(hk("hkpPlaneShape", radius=1.0))
 
 
 @pytest.mark.parametrize("names,shapes,expect", [
     (["o1.flver", "o1.hkx"], ["hkpBoxShape"], (F.COLL_PART_OBJECT, "static")),
     (["o1.flver", "o1.hkx", "o1.anibnd"], ["hkpBoxShape", "hkpBoxShape"], (F.COLL_PART_OBJECT | F.COLL_PART_DOOR, "door")),
-    (["o1.flver", "o1.hkx", "o1.anibnd"], ["hkpSphereShape"], (None, "animated, not boxes")),
+    (["o1.flver", "o1.hkx", "o1.anibnd"], ["hkpPlaneShape"], (None, "animated, not boxes")),
     (["o1.flver", "o1_1.flver", "o1.hkx"], ["hkpBoxShape"], (None, "breakable")),
 ])
 def test_classification(names, shapes, expect):
@@ -143,7 +150,7 @@ def test_object_parts_in_collision_file(tmp_path):
     parts = c.section("CPRT", F.COLL_PART)
     assert [p[-1] for p in parts] == [3, 1]
     # unknown flag bits and a door that is not an object are reported
-    data.parts[1].flags = 64  # bits 2..5 are known (source filter, breakable, no-camera, zone-only); 64 is not
+    data.parts[1].flags = 1 << 16  # bits 2..7 (source filter, breakable, no-camera, zone-only, neighbour, other zone) and the filter byte are known
     C.write_collision(data, {}, path)
     assert any("flags" in e for e in validate_collision_bytes(path.read_bytes())["errors"])
     data.parts[1].flags = F.COLL_PART_DOOR

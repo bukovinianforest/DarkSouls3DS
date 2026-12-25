@@ -85,16 +85,50 @@ class CollisionData:
         return self.vertices.min(0), self.vertices.max(0)
 
 
+def _body_transform(entry) -> tuple[np.ndarray, np.ndarray] | None:
+    """Rotation and translation of the model's rigid body; None when it sits at the origin."""
+    from soulstruct.havok.core import HKX
+    from soulstruct.havok.fromsoft.shared.map_collision import MapCollisionModel
+    from .object_collision import _hk_transform
+
+    _, system = MapCollisionModel.get_hkx_physics(entry.to_binary_file(HKX))
+    rot, pos = _hk_transform(system.rigidBodies[0].motion.motionState.transform)
+    if np.allclose(rot, np.eye(3), atol=1e-6) and np.allclose(pos, 0, atol=1e-6):
+        return None
+    return rot, pos
+
+
+def _model_meshes(entry) -> list[tuple[np.ndarray, np.ndarray, int]]:
+    """(vertices, faces, material index) of a map collision model. The one model that is a bare convex shape
+    instead of a mesh (m13_02 h9200B2) becomes its hull; it carries no material, so 0. Its faces wind inwards
+    here like the game's own meshes: the mirrored runtime space turns them outwards."""
+    from soulstruct.havok.core import HKX
+    from soulstruct.havok.fromsoft.shared.map_collision import MapCollisionModel
+    from .object_collision import _orient_outwards, shape_triangles
+
+    _, system = MapCollisionModel.get_hkx_physics(entry.to_binary_file(HKX))
+    shape = system.rigidBodies[0].collidable.shape
+    if shape.get_type_name() == "hkpMoppBvTreeShape":
+        return [(np.asarray(m.vertices)[:, :3], np.asarray(m.faces)[:, :3], m.material_index)
+                for m in entry.to_binary_file(MapCollisionModel).meshes]
+    return [(v, _orient_outwards(v, f)[:, ::-1] if convex else f, 0) for v, f, convex in shape_triangles(shape)]
+
+
 def load_collision(msb, hkx_bhd: Path | None, *, source_bank: str | None = None,
-                   part_names: frozenset[str] | None = None) -> CollisionData:
+                   part_names: frozenset[str] | None = None, body_transforms: bool = False) -> CollisionData:
     """Load complete original meshes, preserving the logical MSB part names.
 
     MSB models use h-prefixed identities even when selecting their l-bank map
     physics resources. Existing callers retain their exact original behavior.
     A caller selecting another bank must provide that original binder explicitly.
+    The game moves characters on the l bank only: the player's collision layer meets layers 27/28 (l resources)
+    and not 26 (h resources), DarkSoulsRemastered.exe 0x3E29A0, 0x3E8670 and the layer matrix 0x29D990.
+
+    body_transforms: also apply the rigid body's own transform, as the game does (the MSB matrix is
+    multiplied by the source body's, DarkSoulsRemastered.exe 0x2A9D10). Off by default: Undead Burg's
+    h1120B1 is the only affected model of the hand-tuned maps and their output stays as it was.
     """
     from soulstruct.havok.fromsoft.shared.hkx_binder import HKXBHD
-    from soulstruct.havok.fromsoft.shared.map_collision import MapCollisionModel
 
     if source_bank not in (None, 'h', 'l'):
         raise ValueError('collision source_bank must be h, l, or None')
@@ -119,20 +153,23 @@ def load_collision(msb, hkx_bhd: Path | None, *, source_bank: str | None = None,
             data.missing_models.append(model)
             continue
         if model not in loaded:
-            loaded[model] = entry.to_binary_file(MapCollisionModel)
-        hkx = loaded[model]
+            loaded[model] = (_model_meshes(entry),
+                             _body_transform(entry) if body_transforms else None)
+        meshes, body = loaded[model]
         lin, trans = coords.msb_matrix(part.translate, part.rotate, getattr(part, "scale", (1, 1, 1)))
         part_index = len(data.parts)
         pmin, pmax = np.full(3, np.inf), np.full(3, -np.inf)
-        for mesh in hkx.meshes:
-            v = coords.to_runtime_points(np.asarray(mesh.vertices)[:, :3], lin, trans).astype(np.float32)
-            f = np.asarray(mesh.faces)[:, :3].astype(np.uint32)
+        for v, f, material in meshes:
+            if body is not None:
+                v = v @ body[0].T + body[1]
+            v = coords.to_runtime_points(v, lin, trans).astype(np.float32)
+            f = f.astype(np.uint32)
             if len(f) == 0:
                 continue
             verts.append(v)
             tris.append(f + vbase)
             tri_part.append(np.full(len(f), part_index, np.uint16))
-            tri_mat.append(np.full(len(f), mesh.material_index & 0xFF, np.uint8))
+            tri_mat.append(np.full(len(f), material & 0xFF, np.uint8))
             vbase += len(v)
             pmin, pmax = np.minimum(pmin, v.min(0)), np.maximum(pmax, v.max(0))
         env = getattr(part, "environment_event", None)

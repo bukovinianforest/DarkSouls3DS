@@ -1,7 +1,9 @@
 #include "boss_actor.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 
 #include "../core/finite.h"
 
@@ -28,14 +30,21 @@ bool BossActor::spawn(CharacterWorld* world, AnimationSystem* anim, CombatWorld*
     const CharacterData* c = world->modelData(model);
     const int am = world->animationModel(model);
     if (!c || !c->combat || am < 0) return false;
+    const uint32_t volumes = std::min(c->body_volume_count, kMaxBodyParts);
+    BodyPart* parts = volumes ? new (std::nothrow) BodyPart[volumes] : nullptr;
+    if (volumes && !parts) return false;
     CharTransform t;
     t.position = feet;
     quatFromYaw(yaw, t.rotation);
     const CharHandle h = world->create(model, t);
-    if (!h) return false;
+    if (!h) {
+        delete[] parts;
+        return false;
+    }
     const int id = combat->add(CombatantDesc{c->combat->body_radius, c->combat->body_height, team}, feet);
     if (id < 0) {
         world->destroy(h);
+        delete[] parts;
         return false;
     }
     trackVolumeBones(*anim, am, *c);
@@ -59,7 +68,8 @@ bool BossActor::spawn(CharacterWorld* world, AnimationSystem* anim, CombatWorld*
     prev_time_ = 0.0f;
     restarted_ = false;
     part_count_ = 0;
-    body_mask_=UINT64_MAX;
+    parts_ = parts;part_capacity_ = volumes;
+    setBodyPartMask(UINT64_MAX);
     return true;
 }
 
@@ -76,7 +86,9 @@ void BossActor::release() {
     anim_model_ = -1;
     handle_ = CharHandle();
     combatant_ = -1;
-    part_count_ = 0;
+    delete[] parts_;
+    parts_ = nullptr;
+    part_count_ = part_capacity_ = 0;
 }
 
 AnimHandle BossActor::animation() const { return world_ ? world_->animation(handle_) : AnimHandle(); }
@@ -217,6 +229,7 @@ BossFrameResult BossActor::update(const CollisionQuery* query, const CollisionFi
         }
     } else {
         r.move.feet = feet_ + delta;
+        if (!(in.fall_on_unsupported && in.follow_ground)) {fall_velocity_=0;falling_=false;}  // as above
     }
     r.falling=falling_;
     feet_ = r.move.feet;
@@ -230,12 +243,14 @@ BossFrameResult BossActor::update(const CollisionQuery* query, const CollisionFi
     pose.anim = anim_;
     pose.handle = ah;
     const Mat34 w = worldMatrix();
-    part_count_ = bodyVolumes(*data_, pose, w, parts_, kMaxBodyParts);
-    uint32_t retained=0;
-    for(uint32_t i=0;i<part_count_;++i)if(body_mask_&(uint64_t{1}<<i)) {
-        parts_[retained]=parts_[i];part_sources_[retained++]=uint8_t(i);
+    if(in.body_volumes || !part_count_) {
+        part_count_ = bodyVolumes(*data_, pose, w, parts_, part_capacity_);
+        uint32_t retained=0;
+        for(uint32_t i=0;i<part_count_;++i)if(body_mask_[i>>6]>>(i&63)&1) {
+            parts_[retained]=parts_[i];part_sources_[retained++]=uint8_t(i);
+        }
+        part_count_=retained;
     }
-    part_count_=retained;
     combat_->setBodyParts(combatant_, parts_, part_count_);
     r.body_parts = part_count_;
     // t0 > t1 tells the driver the clip restarted (its windows end, the new ones start at 0)
@@ -256,7 +271,8 @@ void BossActor::stopAttacks() {
     if (world_) driver_.endAll(*combat_);
 }
 void BossActor::cancelAttacks() {
-    stopAttacks();driver_=TaeAttackDriver{};
+    const uint16_t muted=driver_.muted();
+    stopAttacks();driver_=TaeAttackDriver{};driver_.mute(muted);
 }
 
 void BossActor::setHittable(bool on) {

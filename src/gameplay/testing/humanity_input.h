@@ -46,7 +46,7 @@ private:
  void enter(unsigned phase){phase_=phase;phase_time_=0;request_=false;ack_=false;}
  void fail(const char* why){failed_=true;reason_=why;}
  void press(Input& o,Key k){o.key=k;tap_=.35f;}
- void select(Input& o,const View& v,unsigned target){if(tap_<=0)press(o,v.selected==target?A:v.selected>target?Up:Down);}
+ void select(Input& o,const View& v,unsigned target){if(tap_<=0)press(o,v.selected==target?A:v.menu!=BonfireMenu::Stage::Actions&&v.selected>target?Up:Down);} // the list wraps
  bool cancel(Input& o,const View& v,unsigned choice){
   if(v.menu==BonfireMenu::Stage::Actions){if(request_){if(v.humanity!=before_)fail("cancel-spent-Humanity");return true;}before_=v.humanity;select(o,v,choice);}
   else if(v.menu==BonfireMenu::Stage::Confirm){request_=true;select(o,v,1);}return false;

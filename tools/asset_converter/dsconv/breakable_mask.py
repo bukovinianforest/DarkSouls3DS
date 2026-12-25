@@ -23,6 +23,7 @@ from scipy.spatial import cKDTree
 
 from . import coords
 from . import formats as F
+from .gamedir import map_file
 from .lod1_guard import batch_geometry
 
 BOX_GROW_M = 0.05
@@ -241,8 +242,8 @@ def analyse_map(game_root, maps_dir, map_name: str, object_params: dict):
     from . import breakables as B
 
     game_root = Path(game_root)
-    msb = MSB.from_path(game_root / f"map/MapStudio/{map_name}.msb")
-    map_id = B.MAP_IDS[map_name]
+    msb = MSB.from_path(game_root / map_file(map_name))
+    map_id = B.map_number(map_name)
     entries = B.breakable_table(msb, object_params, map_id, obj_dir=game_root / "obj",
                                 area_events=B.area_fev_events(game_root, map_id))
     verts, tris = placed_geometry(entries, msb, game_root / "obj")

@@ -12,7 +12,7 @@ def test_source_profiles_and_equipment(game_dir):
     t,_=scan_gameparam(game_dir);p=source_rows(t)['classes']['warrior']
     assert p['row']==3000 and p['level']==4 and p['stats']==[11,8,12,13,13,11,9,9]
     assert p['hands']==[201000,1450000] and p['armor']==[210000,211000,212000,213000]
-    assert len({x[1] for x in PLAYER_ARMOR})==8
+    assert len({x[1] for x in PLAYER_ARMOR})==16
     assert next(x for x in PLAYER_EQUIPMENT if x[0]==1450000)[2]==36
 
 def test_selection_bounds_and_collision():

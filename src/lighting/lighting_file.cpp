@@ -86,8 +86,8 @@ LoadError validate(const LightingData& d) {
             return LoadError::BadReference;
         if ((f.flags & dsl::kFogActive) && !(f.end > f.begin)) return LoadError::BadReference;
     }
-    for (uint32_t i = 0; i < d.point_count; i++) {
-        const dsl::PointLightRecord& p = d.points[i];
+    for (uint32_t i = 0; i < d.point_count + d.lamp_count; i++) {
+        const dsl::PointLightRecord& p = i < d.point_count ? d.points[i] : d.lamps[i - d.point_count];
         if (!finiteAll(p.pos, 3) || !colorOk(p.color) || !finite(p.fade_begin) || !finite(p.fade_end))
             return LoadError::BadReference;
         if (!(p.fade_end > 0.0f) || p.fade_begin < 0.0f || p.fade_begin > p.fade_end || p.fade_end > 1000.0f)
@@ -158,6 +158,15 @@ LoadError parseLighting(uint8_t* buf, uint32_t size, LightingData* out) {
     if(e==LoadError::None) {
         const auto optional=bind(buf,table,h.section_count,dsf::fourcc('L','T','O','N'),&d.tones,&d.tone_count);
         if(optional!=LoadError::MissingSection)e=optional;
+    }
+    if(e==LoadError::None) {
+        const auto optional=bind(buf,table,h.section_count,dsl::kSecLamps,&d.lamps,&d.lamp_count);
+        if(optional!=LoadError::MissingSection)e=optional;
+    }
+    if(e==LoadError::None) {
+        const auto optional=bind(buf,table,h.section_count,dsl::kSecTints,&d.tints,&d.tint_count);
+        if(optional!=LoadError::MissingSection)e=optional;
+        if(e==LoadError::None && d.tints && d.tint_count!=d.world_zone_count)e=LoadError::BadSectionTable;
     }
     if (e == LoadError::None) e = validate(d);
     if (e != LoadError::None) return e;

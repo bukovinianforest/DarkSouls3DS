@@ -519,7 +519,14 @@ void test_boss_mover(const CollisionQuery& col, const CharacterData& c) {
     // after the wall stops it, nothing of the raised capsule overlaps the map
     const float lo = d.step_height + d.radius, hi = d.height - d.radius;
     Vec3 push;
-    BCHECK(col.computePenetration(feet + Vec3(0, lo, 0), feet + Vec3(0, hi, 0), d.radius, f, &push) == 0);
+    const uint32_t touching = col.computePenetration(feet + Vec3(0, lo, 0), feet + Vec3(0, hi, 0), d.radius, f, &push);
+    if (touching) {  // against a breakable prop it may rest a few centimetres in: it must be able to leave
+        BCHECK(length(push) < 0.05f);
+        Vec3 back = feet;
+        for (int i = 0; i < 10; i++) back = moveLargeBody(col, f, d, back, Vec3(-0.1f, 0, 0), nullptr, 0, true).feet;
+        BCHECK(feet.x - back.x > 0.95f);
+        BCHECK(col.computePenetration(back + Vec3(0, lo, 0), back + Vec3(0, hi, 0), d.radius, f, &push) == 0);
+    }
     // a body in the way takes away the part of the move towards it
     UprightBody pb{spawn + Vec3(0, 0, 2.6f), 0.32f, 1.65f};
     LargeBodyMove m = moveLargeBody(col, f, d, spawn, Vec3(0, 0, 0.5f), &pb, 1, true);
@@ -610,6 +617,10 @@ void test_boss_actor_api(CharacterData& c, const CollisionQuery& col, const std:
     const TaeAttackDriver::Window* open = nullptr;
     const uint32_t open_n = boss.activeAttacks(&open);
     BCHECK(open_n == 1 && open[0].behavior_judge_id == 100 && open[0].volume_count == 2 && open[0].swing >= 0);
+    const BodyPart was = open[0].volumes[0];  // a window remembers where its volumes were a frame ago
+    run(1, &col, BossMoveInput());
+    BCHECK(boss.activeAttacks(&open) >= 1 && open[0].behavior_judge_id == 100 && length(open[0].from[0].a - was.a) == 0 &&
+           length(open[0].from[0].b - was.b) == 0 && length(open[0].volumes[0].a - was.a) > 0.1f);
     BCHECK(boss.playClip(3000, false, 0.0f));
     run(int(6.5f / dt), &col, BossMoveInput());
     const TaeAttackDriver::Stats& st = boss.attackStats();

@@ -1,4 +1,5 @@
 #include "actor_integration.h"
+#include "source_boss.h"
 #include "gameplay/character/locomotion_source_tables.h"
 #include "app/app_platform.h"
 namespace ds::runtime {
@@ -25,6 +26,20 @@ bool actionClip(const CharacterData& c, uint32_t id, CharacterController::Action
         }
     }
     return out->duration > 0;
+}
+
+bool actionPath(const CharacterData& c, uint32_t id, CharacterController::ActionClip::Path* out) {
+    constexpr int kSamples = CharacterController::ActionClip::kMaxSamples;
+    const int ai = animationIndex(c, id);
+    Vec3 d;
+    float turn = 0;
+    if (ai < 0 || !rootMotionDelta(c, uint32_t(ai), 0, c.anims[ai].duration, &d, &turn) || std::fabs(turn) < 0.05f) return false;
+    for (int k = 0; k < kSamples; k++) {
+        rootMotionDelta(c, uint32_t(ai), 0, c.anims[ai].duration * float(k) / float(kSamples - 1), &d, &turn);
+        out->left[k] = d.x;
+        out->turn[k] = turn;
+    }
+    return true;
 }
 
 Vec3 applyMat34(const Mat34& m, const Vec3& v) {
@@ -91,6 +106,7 @@ void updatePlayerPose(Actors* A, const AnimationRequest& request, const LayerReq
     A->player_guard_time=lt;
     evaluatePoseLayered(c, A->player_anim, A->player_time, li, lt, layer.weight, A->guard_mask, A->scratch_model,
                         A->player_skin);
+    posePlayerWeaponRigs(A, request.id, A->player_time);
 }
 
 namespace {
@@ -100,13 +116,21 @@ namespace {
 // row names one, and for a23 the kick, jump attack and two-handed chain the Knight's moveset binds
 // (Task 3: the a23 pack holds them now).
 bool classClipsPresent(const CharacterData& c,uint8_t group,uint32_t* missing) {
-    if(group==kShieldPackGroup)return true;  // meshes only: shield clips stay in c0000
+    // Meshes only: shield clips stay in c0000 (the greatshields' guard clips are bound by name, not required).
+    if(group==kShieldPackGroup || group==kGreatshieldPackGroup)return true;
+    bool ranged=false;
+    for(const auto& l:bow_source::kLaunchers) {
+        const auto* e=supportedEquipment(l.id);
+        if(!e || e->pack_group!=group)continue;
+        ranged=true;
+        for(const auto& s:l.stance)if(s.fire)for(uint32_t id:{s.draw,s.hold,s.fire,s.weak_fire,s.reload,s.empty})
+            if(id && animationIndex(c,id)<0){*missing=id;return false;}
+    }
+    if(ranged)return true;
     const uint32_t family=uint32_t(group)*10000u;
     bool opener=false;
-    for(const auto& m:combat_source::kPlayerMotions) {
+    for(const auto& e:combat_source::kEquipment)if(e.pack_group==group)for(const auto& m:combat_source::playerMotions(&e)) {
         if(m.logical_clip!=3000 || m.hit)continue;
-        const auto* e=combat_source::equipment(m.weapon);
-        if(!e || e->pack_group!=group)continue;
         opener=true;
         if(animationIndex(c,m.clip)<0){*missing=m.clip;return false;}
     }
@@ -137,7 +161,8 @@ void checkPlayerWeaponClasses(Actors* A) {
     if(!A->player_loadout || A->player_model<0)return;
     const CharacterData& c=playerView(A);
     for(uint8_t group:{weaponPackGroup(A->player_loadout->weapon()),weaponPackGroup(A->player_loadout->shield())}) {
-        if(!group || !A->weapon_packs.ready(group))continue;
+        // The catalyst pack holds cast clips, not a melee moveset (configurePlayerSpells checks those).
+        if(!group || group==magic_source::kCatalystPackGroup || !A->weapon_packs.ready(group))continue;
         uint32_t missing=0;const bool present=classClipsPresent(c,group,&missing);
         setClassMissing(A,group,!present);
         if(!present)logf("player moveset required class animation missing group=%u clip=%lu; the class is refused",
@@ -194,37 +219,34 @@ void pushSound(Actors* A, const TaeSoundCue& cue, const Vec3& pos, uint32_t clip
 void queueSound(Actors* A, const AnimEvent& ev) {
     TaeSoundCue cue;
     if (ev.kind != AnimEventKind::Begin || !decodeTaeSound(ev.type,ev.payload,ev.payload_size,&cue)) return;
-    for (uint32_t i = 0; i < A->world.capacity(); i++) {
-        CharHandle h = A->world.handleAt(i);
-        if (!A->world.valid(h) || A->world.animation(h) != ev.instance) continue;
-        // The lift o1460 is seeked by its map clock every frame; FirelinkModule emits its cues itself
-        // (afterBossUpdate) and the Parish doorway copy is silent.
-        if (h == A->lift) return;
-        // Visibility/LOD only affects drawing: off-screen actors may still be audible.
-        // Visit-absent counterparts, however, must not emit their old demo clips.
-        // This also rejects Begin records queued during load before stop() was applied.
-        for (int actor=0;actor<A->actor_count;++actor)
-            if(A->actors[actor].ch==h && !A->actors[actor].visit_enabled) {
-                ++A->sound_absent_suppressed;
-                return;
-            }
-        CharTransform t;
-        if(!A->world.getTransform(h, &t))return;
-        Vec3 position=t.position;
-        if(cue.dummy>=0) {
-            bool resolved=false;
-            if(const auto* data=A->world.modelData(A->world.model(h))) {
-                const PoseSource pose{&A->anim,ev.instance,nullptr};
-                for(uint32_t d=0;d<data->dummy_count;++d)if(data->dummies[d].ref_id==cue.dummy) {
-                    resolved=dummyWorldPosition(*data,d,pose,transformMatrix(t),&position);break;
-                }
-            }
-            if(resolved)++A->sound_dummy_resolved;
-            else ++A->sound_dummy_fallback; // legacy bundles stay audible at the original actor origin
-        }
-        pushSound(A,cue,position,ev.clip_id,A->world.name(h),ev.type);
+    const CharHandle h = A->world.ofAnimation(ev.instance);
+    CharTransform t;
+    if (!A->world.getTransform(h, &t)) return; // gone since
+    // The lift o1460 is seeked by its map clock every frame; FirelinkModule emits its cues itself
+    // (afterBossUpdate) and the Parish doorway copy is silent.
+    if (h == A->lift) return;
+    // Visibility/LOD only affects drawing: off-screen actors may still be audible.
+    // Visit-absent counterparts, however, must not emit their old demo clips.
+    // This also rejects Begin records queued during load before stop() was applied.
+    int actor=A->world.tag(h); // its actor, noted at its first sound; an object has none and is looked for each time
+    if(actor<0)for(actor=A->actor_count-1;actor>=0;--actor)if(A->actors[actor].ch==h){A->world.setTag(h,actor);break;}
+    if(actor>=0 && !A->actors[actor].visit_enabled) {
+        ++A->sound_absent_suppressed;
         return;
     }
+    Vec3 position=t.position;
+    if(cue.dummy>=0) {
+        bool resolved=false;
+        if(const auto* data=A->world.modelData(A->world.model(h))) {
+            const PoseSource pose{&A->anim,ev.instance,nullptr};
+            for(uint32_t d=0;d<data->dummy_count;++d)if(data->dummies[d].ref_id==cue.dummy) {
+                resolved=dummyWorldPosition(*data,d,pose,transformMatrix(t),&position);break;
+            }
+        }
+        if(resolved)++A->sound_dummy_resolved;
+        else ++A->sound_dummy_fallback; // legacy bundles stay audible at the original actor origin
+    }
+    pushSound(A,cue,position,ev.clip_id,A->world.name(h),ev.type);
 }
 
 void queuePlayerSounds(Actors* A, const Vec3& pos) {
@@ -263,10 +285,25 @@ float updateActors(Actors* A, float dt, const VisParams& vp, const Config& cfg) 
     A->focus = -1;
     memcpy(A->view_groups, vp.draw_groups, sizeof(A->view_groups));
     A->use_view_groups = vp.use_draw_groups;
+    A->view_eye = vp.eye;
+    A->view_frustum = vp.frustum;
     if (!A->world.initialized()) return msSince(t0);
+    // A placed enemy is drawn with its placement room (MSB draw_parent) while it is quiet there. The groups do not
+    // follow it, so away from its place or in a fight it is always drawn.
+    if(map_encounter::active())for(int i=0;i<A->actor_count;++i) {
+        Actor& a=A->actors[i];
+        if(a.dormant || !a.visit_enabled)continue;
+        const Vec3 d=actorFeet(A,i)-a.home;
+        const bool roams=d.x*d.x+d.y*d.y+d.z*d.z>4.f || residencyPinned(A,i,false);
+        if(roams==a.roams)continue;
+        a.roams=roams;
+        constexpr uint32_t kEverywhere[4]={};
+        A->world.setDrawGroups(a.ch,roams?kEverywhere:A->models[a.model].data.instances[a.instance].draw_groups);
+    }
     A->boss_health_feedback.advance(dt,A->asylum_boss_controller.hp());
     A->taurus_health_feedback.advance(dt,A->taurus_controller.hp());
     for(auto& g:A->gargoyles)g.health.advance(dt,g.controller.hp());
+    for(int i=0;i<A->boss_count;++i)A->bosses[i].health.advance(dt,A->bosses[i].controller.hp());
     for (int i = 0; i < A->actor_count; i++) {
         Actor& a = A->actors[i];
         a.health_feedback.advance(dt,a.health);

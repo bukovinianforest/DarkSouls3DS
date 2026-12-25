@@ -37,6 +37,12 @@ target_include_directories(character_material_tests PRIVATE ../../src)
 target_compile_options(character_material_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(character_material_tests PRIVATE -fsanitize=address,undefined)
 
+add_executable(character_lod_tests test_character_lod.cpp ../../src/engine/anim/character.cpp
+    ../../src/engine/assets/scene_file.cpp)
+target_include_directories(character_lod_tests PRIVATE ../../src)
+target_compile_options(character_lod_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(character_lod_tests PRIVATE -fsanitize=address,undefined)
+
 add_executable(texture_lifetime_tests test_texture_lifetime.cpp ../../src/engine/renderer/texture_cache.cpp
                ../../src/engine/assets/scene_file.cpp)
 target_include_directories(texture_lifetime_tests PRIVATE mock_textures ../../src)
@@ -64,7 +70,7 @@ target_compile_options(scene_selfcheck_tests PRIVATE -Wall -Wextra -O1 -g -fsani
 target_link_options(scene_selfcheck_tests PRIVATE -fsanitize=address,undefined)
 
 add_executable(visual_zone_roles_tests test_visual_zone_roles.cpp
-    ../../src/engine/collision/collision_world.cpp ../../src/engine/assets/scene_file.cpp)
+    ../../src/engine/collision/collision_query.cpp ../../src/engine/collision/collision_world.cpp ../../src/engine/assets/scene_file.cpp)
 target_include_directories(visual_zone_roles_tests PRIVATE ../../src)
 target_compile_options(visual_zone_roles_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(visual_zone_roles_tests PRIVATE -fsanitize=address,undefined)
@@ -96,3 +102,15 @@ add_executable(streaming_capacity_tests test_streaming_capacity.cpp
 target_include_directories(streaming_capacity_tests PRIVATE ../../src)
 target_compile_options(streaming_capacity_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(streaming_capacity_tests PRIVATE -fsanitize=address,undefined)
+
+# clusters.dct: the runs of a batch in view (optional arguments: <bundle>/maps/<map> ...)
+add_executable(cluster_draw_tests test_cluster_draws.cpp
+    ../../src/engine/assets/scene_file.cpp ../../src/engine/scene/scene.cpp)
+target_include_directories(cluster_draw_tests PRIVATE ../../src)
+target_compile_options(cluster_draw_tests PRIVATE -Wall -Wextra -O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(cluster_draw_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(frame_pacing_tests test_frame_pacing.cpp)
+target_include_directories(frame_pacing_tests PRIVATE ../../src)
+target_compile_options(frame_pacing_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(frame_pacing_tests PRIVATE -fsanitize=address,undefined)

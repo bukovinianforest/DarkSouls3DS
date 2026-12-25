@@ -2,37 +2,94 @@
 #pragma once
 #include <cstdint>
 namespace ds::gameplay::bow_source {
-constexpr uint32_t kWeapon=1200000, kAmmo=2000000;
-constexpr uint32_t kMuzzle=2;
-constexpr uint32_t kAmmoBehavior=101000300, kBullet=500, kAttack=2000;
-constexpr unsigned kStrength=16;
-constexpr float kStrengthCorrection=0.26f;
-constexpr float kReqLimit=20.0f, kReqTarget=20.0f;
-constexpr uint32_t kDraw=445500, kHold=445510, kFire=444000, kWeakFire=444030, kEmpty=7510;
-constexpr float kStamina=20.0f;
-constexpr float kArrowPhysical=45.0f;
-constexpr float kStaminaDamage=6.0f;
-constexpr float kCorrection=100.0f, kPhysicalAdd=0.0f;
-constexpr uint8_t kAttribute=3;
-constexpr bool kUnblockable=false;
-constexpr float kFireTime=0.0f, kWeakFireTime=0.0f;
-constexpr float kCancel=0.7333333492279053f, kWeakCancel=2.299999952316284f;
-// Direct ammunition BehaviorParam_PC -> Bullet. Proxy effect lifetimes not interpreted.
-constexpr float kSpeed=30.0f;
-constexpr float kAcceleration=5.0f;
-constexpr float kMaxSpeed=40.0f;
-constexpr float kGravity=0.0f;
-constexpr float kRange=20.0f;
-constexpr float kFarAcceleration=-5.0f;
-constexpr float kFarGravity=2.799999952316284f;
-constexpr float kLifetime=3.0f;
-constexpr float kRadius=0.019999999552965164f;
-struct Ammo { uint32_t id,behavior,bullet,attack; const char* name; float physical,correction,add,stamina_damage; uint8_t attribute; bool unblockable; float speed,acceleration,max_speed,gravity,range,far_acceleration,far_gravity,lifetime,radius; };
-constexpr Ammo kAmmoTypes[] = {
-    {2000000,101000300,500,2000,"Standard Arrow",45.0f,100.0f,0.0f,6.0f,3,false,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.799999952316284f,3.0f,0.019999999552965164f},
-    {2001000,101001300,501,2001,"Large Arrow",60.0f,100.0f,0.0f,6.0f,3,false,30.0f,5.0f,40.0f,0.0f,15.0f,-5.0f,2.799999952316284f,3.0f,0.019999999552965164f},
-    {2002000,101002300,502,2002,"Feather Arrow",50.0f,100.0f,0.0f,6.0f,3,false,30.0f,5.0f,40.0f,0.0f,25.0f,-5.0f,2.799999952316284f,3.0f,0.019999999552965164f},
-    {2006000,101006300,506,2006,"Wooden Arrow",35.0f,100.0f,0.0f,6.0f,3,false,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.799999952316284f,3.0f,0.019999999552965164f},
+constexpr uint32_t kWeapon=1200000, kAmmo=2000000;  // Short Bow, the plain arrow
+// A greatbow (EquipParamWeapon isDragonSlayer) shoots great arrows only.
+enum class AmmoKind : uint8_t { Arrow, GreatArrow, Bolt };
+constexpr unsigned kAmmoKinds=3;
+// The lowest id of each kind: the choice of a new game.
+inline constexpr uint32_t kFirstAmmo[kAmmoKinds] = {2000000,2007000,2100000};
+// Ammunition: its EquipParamWeapon damage and hit effect, and the Bullet and AtkParam_Pc of its shot.
+struct Ammo { uint32_t id,behavior,bullet,attack; AmmoKind kind; float physical,element[3],correction,stamina,poise; uint8_t attribute,damage_level; bool unblockable; uint32_t effect; float speed,acceleration,max_speed,gravity,range,far_acceleration,far_gravity,lifetime,radius; };
+inline constexpr Ammo kAmmoTypes[] = {
+    {2000000,101000300,500,2000,AmmoKind::Arrow,45.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2001000,101001300,501,2001,AmmoKind::Arrow,60.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,1,false,0,30.0f,5.0f,40.0f,0.0f,15.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2002000,101002300,502,2002,AmmoKind::Arrow,50.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,25.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2003000,101003300,503,2003,AmmoKind::Arrow,35.0f,{0.0f,50.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2004000,101004300,504,2004,AmmoKind::Arrow,42.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,6760,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2005000,101005300,505,2005,AmmoKind::Arrow,0.0f,{80.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2006000,101006300,506,2006,AmmoKind::Arrow,35.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2007000,101007300,507,2007,AmmoKind::GreatArrow,100.0f,{0.0f,0.0f,0.0f},100.0f,60.0f,60.0f,3,7,false,0,50.0f,5.0f,60.0f,0.0f,30.0f,-5.0f,2.79999995f,3.0f,0.0500000007f},
+    {2008000,101008300,508,2008,AmmoKind::GreatArrow,105.0f,{0.0f,0.0f,0.0f},100.0f,100.0f,100.0f,3,7,false,0,50.0f,5.0f,60.0f,0.0f,25.0f,-5.0f,2.79999995f,3.0f,0.0500000007f},
+    {2100000,101100300,600,2050,AmmoKind::Bolt,48.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2101000,101101300,601,2051,AmmoKind::Bolt,64.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,1,false,0,30.0f,5.0f,40.0f,0.0f,15.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2102000,101102300,602,2052,AmmoKind::Bolt,53.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,25.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2103000,101103300,603,2053,AmmoKind::Bolt,38.0f,{0.0f,0.0f,0.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
+    {2104000,101104300,604,2054,AmmoKind::Bolt,38.0f,{0.0f,0.0f,78.0f},100.0f,5.0f,20.0f,3,8,false,0,30.0f,5.0f,40.0f,0.0f,20.0f,-5.0f,2.79999995f,3.0f,0.0199999996f},
 };
 inline const Ammo* ammo(uint32_t id) { for(const auto& a:kAmmoTypes)if(a.id==id)return &a; return nullptr; }
+// One way to fire a launcher. Clip 0: the stance has none (a bow never reloads, a crossbow is not held drawn).
+// Shots: TAE2 time and c0000 dummy.
+struct Shot { float time; uint8_t dummy; };
+struct Stance { uint32_t draw,hold,fire,weak_fire,reload,empty; float stamina; uint8_t shots; Shot shot[3]; uint8_t weak_shots; Shot weak_shot[3]; };
+// range: the share of the ammunition's range (100 + bowDistRate). stance: both hands, right hand, left hand.
+struct Launcher { uint32_t id; bool bow; AmmoKind ammo; float range; Stance stance[3]; };
+inline constexpr Launcher kLaunchers[] = {
+    {1200000,true,AmmoKind::Arrow,1.0f,{
+        {815500,815510,814000,444030,0,7510,20.0f,1,{{0.0f,2}},1,{{0.0f,2}}},
+        {},
+        {},
+    }},
+    {1201000,true,AmmoKind::Arrow,1.0f,{
+        {445500,445510,444000,444030,0,7510,20.0f,1,{{0.0f,2}},1,{{0.0f,2}}},
+        {},
+        {},
+    }},
+    {1202000,true,AmmoKind::Arrow,1.3f,{
+        {825500,825510,824000,444030,0,7510,20.0f,1,{{0.0f,2}},1,{{0.0f,2}}},
+        {},
+        {},
+    }},
+    {1203000,true,AmmoKind::GreatArrow,1.0f,{
+        {835500,835510,834000,444030,0,7510,20.0f,1,{{0.0f,2}},1,{{0.0f,2}}},
+        {},
+        {},
+    }},
+    {1204000,true,AmmoKind::Arrow,0.76f,{
+        {815500,815510,814000,444030,0,7510,20.0f,1,{{0.0f,2}},1,{{0.0f,2}}},
+        {},
+        {},
+    }},
+    {1205000,true,AmmoKind::Arrow,1.0f,{
+        {815500,815510,814000,444030,0,7510,20.0f,1,{{0.0f,2}},1,{{0.0f,2}}},
+        {},
+        {},
+    }},
+    {1250000,false,AmmoKind::Bolt,1.0f,{
+        {465500,0,464000,464030,465520,465510,20.0f,1,{{0.0666666701f,55}},1,{{0.0f,55}}},
+        {465502,0,463000,463030,465522,465512,20.0f,1,{{0.0666666701f,55}},1,{{0.0f,55}}},
+        {465501,0,465000,465030,465521,465511,20.0f,1,{{0.0666666701f,56}},1,{{0.0f,56}}},
+    }},
+    {1251000,false,AmmoKind::Bolt,1.0f,{
+        {1295500,0,1294000,1294030,1295520,1295510,20.0f,1,{{0.0666666701f,45}},1,{{0.0f,45}}},
+        {1295502,0,1293000,1293030,1295522,1295512,20.0f,1,{{0.0666666701f,45}},1,{{0.0f,45}}},
+        {1295501,0,1295000,1295030,1295521,1295511,20.0f,1,{{0.0666666701f,46}},1,{{0.0f,46}}},
+    }},
+    {1252000,false,AmmoKind::Bolt,1.0f,{
+        {845500,0,844000,464030,845520,845510,20.0f,3,{{0.0333333351f,45},{0.166666672f,45},{0.300000012f,45}},1,{{0.0f,55}}},
+        {845502,0,843000,463030,845522,845512,20.0f,3,{{0.0333333351f,45},{0.166666672f,45},{0.300000012f,45}},1,{{0.0f,55}}},
+        {845501,0,845000,465030,845521,845511,20.0f,3,{{0.0333333351f,46},{0.166666672f,46},{0.300000012f,46}},1,{{0.0f,56}}},
+    }},
+    {1253000,false,AmmoKind::Bolt,1.4f,{
+        {855500,0,854000,464030,855520,855510,20.0f,1,{{0.0333333351f,45}},1,{{0.0f,55}}},
+        {855502,0,853000,463030,855522,855512,20.0f,1,{{0.0333333351f,45}},1,{{0.0f,55}}},
+        {855501,0,855000,465030,855521,855511,20.0f,1,{{0.0333333351f,46}},1,{{0.0f,56}}},
+    }},
+    {9021000,true,AmmoKind::GreatArrow,1.1f,{
+        {835500,835510,834000,444030,0,7510,20.0f,1,{{0.0f,2}},1,{{0.0f,2}}},
+        {},
+        {},
+    }},
+};
+// Base weapon ids only (weaponBase).
+inline const Launcher* launcher(uint32_t id) { for(const auto& l:kLaunchers)if(l.id==id)return &l; return nullptr; }
 } // namespace ds::gameplay::bow_source

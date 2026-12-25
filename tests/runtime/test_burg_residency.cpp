@@ -5,6 +5,7 @@
 // first, eviction for a unit kSwitchMargin nearer, pinned units), a wake deferred for memory, and
 // a clean unload (ASan/LSan).
 // Player placement and the HP/death of a member are set directly (HOST fixtures, logged).
+#include "../engine/person_file.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/progression/actor_residency_tables.h"
 #include "gameplay/progression/burg_encounter_tables.h"
@@ -100,7 +101,11 @@ public:
     static unsigned comparePoses(const Actors& a,int u,const char* chars_dir) {
         const Model& m=a.models[a.residency.units[u].model];char path[320];
         std::snprintf(path,sizeof(path),"%s/%s/%s.dsa",chars_dir,m.name,m.name);
-        CharacterData whole;assert(loadCharacter(path,&whole)==LoadError::None);
+        char player_path[320];std::snprintf(player_path,sizeof(player_path),"%s/c0000/c0000.dsa",chars_dir);
+        CharacterData player,whole;
+        // Without the player's file no clip can be external; a file with one then fails to load.
+        const bool lends=loadCharacter(player_path,&player)==LoadError::None;
+        assert(loadPersonFile(path,player,&whole)==LoadError::None);
         assert(whole.bone_count==m.data.bone_count && whole.anim_count==m.data.anim_count);
         std::vector<Mat34> mw(whole.bone_count),sw(whole.bone_count),mr(whole.bone_count),sr(whole.bone_count);
         unsigned poses=0;
@@ -110,7 +115,7 @@ public:
             assert(!std::memcmp(mw.data(),mr.data(),mw.size()*sizeof(Mat34)) && !std::memcmp(sw.data(),sr.data(),sw.size()*sizeof(Mat34)));
             ++poses;
         }
-        freeCharacter(&whole);return poses;
+        freeCharacter(&whole);if(lends)freeCharacter(&player);return poses;
     }
     // One residency update in which only unit u may wake (the others' wakes are held back);
     // returns the instances other units released by sleeping in it.
@@ -190,7 +195,7 @@ public:
         s.reading=R.waking;
         size_t used=0;
         for(int u=0;u<R.count;++u) {
-            if(R.units[u].resident){const Pools p=unitPools(a,u);s.pools.normal+=p.normal;s.pools.linear+=p.linear;s.pools.texture+=p.texture;s.awake+=!R.units[u].object;
+            if(R.units[u].resident){const Pools p=unitPools(a,u);s.pools.normal+=p.normal;s.pools.linear+=p.linear;s.pools.texture+=p.texture;s.awake+=slot(a,u);
                 s.resident+=p.total();used+=std::snprintf(s.list+used,sizeof(s.list)-used,"%s+",R.units[u].source->model);}
             else if(was[u]){++s.slept;s.pending+=unitBytes(a,u)-R.units[u].key_normal_bytes-R.units[u].key_linear_bytes;} // mesh + textures until beginFrame
         }
@@ -248,7 +253,7 @@ public:
             const Sample s=residencyStep(r,at);++rows;
             if(heap_model){modelRoom(a);const uint64_t free=a.residency.room_normal;lua_min_free=free<lua_min_free?free:lua_min_free;lua_zero_rows+=free<=(1u<<20);}
             wakes+=s.woken>=0;sleeps+=unsigned(s.slept);max_instances=a.world.count()>max_instances?a.world.count():max_instances;
-            const int held=s.awake+(s.reading>=0 && !a.residency.units[s.reading].object);assert(held<=limit);max_awake=held>max_awake?held:max_awake;
+            const int held=s.awake+(s.reading>=0 && slot(a,s.reading));assert(held<=limit);max_awake=held>max_awake?held:max_awake;
             bool unseen=false,waiting=false;
             for(int u=0;u<a.residency.count;++u)if(!a.residency.units[u].resident && nearest(a,u,at,true)<kViewEnd) {
                 unseen=true;waiting|=u!=a.residency.waking;
@@ -296,9 +301,10 @@ public:
         for(unsigned n=0;n<updates;++n){updateActorResidency(&a,&r.renderer,at,false);releaseResidencyGpu(&a,&r.renderer);}
     }
     // Awake character units: an object unit (the Parish lift copy) takes no maxAwake slot.
-    static int awake(const Actors& a){int n=0;for(int u=0;u<a.residency.count;++u)n+=a.residency.units[u].resident && !a.residency.units[u].object;return n;}
+    static int awake(const Actors& a){int n=0;for(int u=0;u<a.residency.count;++u)n+=a.residency.units[u].resident && slot(a,u);return n;}
+    static bool slot(const Actors& a,int u){const auto& unit=a.residency.units[u];return !unit.object && !unit.person && !unit.source->arena;} // nor a person, nor an arena's boss
     static int inReach(const Actors& a,const Vec3& p) {
-        int n=0;for(int u=0;u<a.residency.count;++u)n+=nearest(a,u,p,true)<a.residency.units[u].source->load_radius;
+        int n=0;for(int u=0;u<a.residency.count;++u)n+=slot(a,u) && nearest(a,u,p,true)<a.residency.units[u].source->load_radius;
         return n;
     }
     // The limit of awake units: the nearest needed ones wake, the next waits (logged once); pinned
@@ -319,9 +325,9 @@ public:
         assert(found);
         settle(r,crowd+Vec3(0,1000.f,0),10); // everything asleep: the units wake nearest first
         settle(r,crowd,400);
-        int order[ActorResidency::kMaxUnits];for(int u=0;u<R.count;++u)order[u]=u;
-        std::sort(order,order+R.count,[&](int x,int y){return nearest(a,x,crowd,true)<nearest(a,y,crowd,true);});
-        for(int k=0;k<R.count;++k) {
+        int order[ActorResidency::kMaxUnits],slots=0;for(int u=0;u<R.count;++u)if(slot(a,u))order[slots++]=u;
+        std::sort(order,order+slots,[&](int x,int y){return nearest(a,x,crowd,true)<nearest(a,y,crowd,true);});
+        for(int k=0;k<slots;++k) {
             const int u=order[k];const bool in=nearest(a,u,crowd,true)<R.units[u].source->load_radius;
             assert(R.units[u].resident==(in && k<limit));
             if(R.units[u].resident)checkAwake(a,u);
@@ -347,7 +353,7 @@ public:
         for(float x=crowd.x-60;x<=crowd.x+60 && !close_found;x+=1.f)for(float z=crowd.z-60;z<=crowd.z+60 && !close_found;z+=1.f) {
             const Vec3 p(x,crowd.y,z);const float w=nearest(a,waiting,p,true);
             bool ok=w<R.units[waiting].source->load_radius && farthestAwake(p)<=w+ActorResidency::kSwitchMargin;
-            for(int u=0;u<R.count && ok;++u)if(u!=waiting) {
+            for(int u=0;u<R.count && ok;++u)if(u!=waiting && slot(a,u)) {
                 const float n=nearest(a,u,p,true);
                 ok=R.units[u].resident?n>w && nearest(a,u,p,false)<=R.units[u].source->release_radius:n>w || n>=R.units[u].source->load_radius;
             }
@@ -400,7 +406,7 @@ public:
         // limit), so the wake is decided by memory and not by a free slot.
         settle(r,away,10);
         int other=-1;
-        for(int o=0;o<R.count;++o)if(o!=waiting && nearest(a,o,goal,true)<R.units[o].source->load_radius &&
+        for(int o=0;o<R.count;++o)if(o!=waiting && slot(a,o) && nearest(a,o,goal,true)<R.units[o].source->load_radius &&
                                      (other<0 || nearest(a,o,goal,false)<nearest(a,other,goal,false)))other=o;
         for(int o=0;o<R.count;++o)R.units[o].retry=o==other?0:60000;
         settle(r,goal,400);
@@ -441,6 +447,10 @@ public:
         // Every controller outside a sleeping group keeps its awake state.
         for(int n=0;n<a.enemy_ai_count;++n) {
             const Actor& x=a.actors[a.enemy_ai[n].actor];
+            // A person asleep with its model gave its mind back (releaseMind); the others keep theirs.
+            const int u=a.models[x.model].residency_unit;
+            if(u>=0 && a.residency.units[u].person && !a.residency.units[u].resident)continue;
+            if((x.residency_group<0 || !x.dormant) && !a.enemy_ai[n].awake)std::printf("ASLEEP part=%s dormant=%d group=%d unit=%d visit=%d dead=%d\n",partName(a,x),x.dormant,x.residency_group,u,x.visit_enabled,x.dead);
             if(x.residency_group<0 || !x.dormant)assert(a.enemy_ai[n].awake);
         }
     }
@@ -453,8 +463,8 @@ public:
         auto& a=r.map_.actors;auto& R=a.residency;
         assert(R.group_count==2);
         const uint64_t member_room=ActorResidency::kNormalReserve+ActorResidency::kGroupMemberNormal;
-        R.room_override=true;R.room_normal=member_room;R.room_linear=1ull<<40;
-        for(int o=0;o<R.count;++o)R.units[o].retry=60000; // units keep their state here
+        R.room_override=true;R.room_normal=member_room;R.room_linear=0;
+        for(int o=0;o<R.count;++o)if(!R.units[o].person)R.units[o].retry=60000; // units keep their state here
         for(int g=0;g<R.group_count;++g) {
             const auto& source=*R.groups[g].source;
             int head=-1,members=0,ambusher=-1;
@@ -480,6 +490,7 @@ public:
                     const uint32_t before=placed(a,g);settle(r,near,1);const uint32_t after=placed(a,g);
                     assert(after<=before+1 && (after==before || !a.actors[expect].dormant));
                 }
+                if(!R.groups[g].resident)for(int u=0;u<R.count;++u)std::printf("STUCK g=%d cycle=%d unit=%s person=%d resident=%d retry=%u deferred=%d need=%.1f group retry=%u deferred=%d placed=%u waking=%d\n",g,cycle,R.units[u].source?R.units[u].source->model:"?",R.units[u].person,R.units[u].resident,unsigned(R.units[u].retry),R.units[u].deferred,nearest(a,u,near,true),unsigned(R.groups[g].retry),R.groups[g].deferred,placed(a,g),R.waking);
                 checkGroup(a,g,true);
                 if(ambusher>=0)assert(a.actors[ambusher].event_controlled); // Waiting: AI off
                 a.actors[head].react=1.f;settle(r,far,3);checkGroup(a,g,true); // engaged: pinned
@@ -488,18 +499,18 @@ public:
             }
             assert(lua_asleep[1]<=lua_asleep[0]+8192);
             // No room: deferred, nothing placed; room for one member: the wake resumes after the retry.
-            R.room_normal=member_room-1;R.groups[g].retry=0;
+            R.room_normal=member_room-1;R.room_linear=0;R.groups[g].retry=0;
             settle(r,near,3);assert(placed(a,g)==0 && R.groups[g].deferred && R.groups[g].retry);
-            R.room_normal=member_room;settle(r,near,ActorResidency::kRetryUpdates+2*members);
+            R.room_normal=member_room;R.room_linear=0;settle(r,near,ActorResidency::kRetryUpdates+2*members);
             checkGroup(a,g,true);
             settle(r,far,1);checkGroup(a,g,false);
             // Room for everything: while a needed unit in reach could wake (a slot, room), the group
             // waits for it; once the units in reach are awake (up to the limit), the group wakes.
             int in_reach=0;
-            for(int u=0;u<R.count;++u)in_reach+=!R.units[u].resident && nearest(a,u,near,true)<R.units[u].source->load_radius;
+            for(int u=0;u<R.count;++u)in_reach+=slot(a,u) && !R.units[u].resident && nearest(a,u,near,true)<R.units[u].source->load_radius;
             int awake_first=-1;
             if(in_reach) {
-                R.room_normal=1ull<<40;
+                R.room_normal=R.room_linear=1ull<<40;
                 settle(r,near,5);assert(placed(a,g)==0); // the units' retry holds them; the group waits
                 for(int o=0;o<R.count;++o)R.units[o].retry=0;
                 for(unsigned n=0;n<4000 && !R.groups[g].resident;++n) {
@@ -508,8 +519,8 @@ public:
                 }
                 checkGroup(a,g,true);
                 assert(awake_first==std::min(in_reach,actor_residency::maxAwake(R.map)));
-                R.room_normal=member_room;
-                for(int o=0;o<R.count;++o)R.units[o].retry=60000;
+                R.room_normal=member_room;R.room_linear=0;
+                for(int o=0;o<R.count;++o)if(!R.units[o].person)R.units[o].retry=60000;
                 settle(r,far,1);checkGroup(a,g,false);
             }
             // Units come first over memory the awake group holds: a needed unit in reach with a slot
@@ -518,28 +529,28 @@ public:
             // once; they wait while the unit wakes. Short of more, they stay and the unit waits for its
             // retry. No unit awake: no farther unit's keys could make the room instead.
             int unit=-1;
-            for(int u=0;u<R.count;++u)if(!R.units[u].resident && nearest(a,u,near,true)<R.units[u].source->load_radius &&
+            for(int u=0;u<R.count;++u)if(slot(a,u) && !R.units[u].resident && nearest(a,u,near,true)<R.units[u].source->load_radius &&
                                         (unit<0 || nearest(a,u,near,true)<nearest(a,unit,near,true)))unit=u;
             const char* yielded=nullptr;
             if(unit>=0 && awake(a)==0) {
-                R.room_normal=member_room;R.groups[g].retry=0;
+                R.room_normal=member_room;R.room_linear=0;R.groups[g].retry=0;
                 settle(r,near,ActorResidency::kRetryUpdates+2*members);checkGroup(a,g,true);
                 uint32_t living=0,placed_all=0; // over every group: the other one may be in reach too
                 for(int i=0;i<a.actor_count;++i)living+=a.actors[i].residency_group>=0 && !a.actors[i].dormant && a.actors[i].visit_enabled && !a.actors[i].dead;
                 for(int o=0;o<R.group_count;++o)placed_all+=placed(a,o);
                 const uint64_t need=residencyNormalNeed(R.units[unit],false),frees=uint64_t(living)*ActorResidency::kGroupMemberFreed;
                 assert(need>frees);
-                R.room_normal=need-frees-1;R.units[unit].retry=0;
+                R.room_normal=need-frees-1;R.room_linear=1ull<<40;R.units[unit].retry=0;
                 settle(r,near,1);checkGroup(a,g,true); // lack one byte more than they free
                 uint32_t placed_after=0;for(int o=0;o<R.group_count;++o)placed_after+=placed(a,o);
                 assert(placed_after==placed_all && !R.units[unit].resident && R.units[unit].retry && R.units[unit].deferred);
-                R.room_normal=need-frees;R.units[unit].retry=0;
+                R.room_normal=need-frees;R.room_linear=1ull<<40;R.units[unit].retry=0;
                 settle(r,near,1); // lack exactly what they free: every awake group sleeps
                 for(int o=0;o<R.group_count;++o)assert(placed(a,o)==0 && (!R.groups[o].retry || R.groups[o].retry==ActorResidency::kRetryUpdates));
                 checkGroup(a,g,false);
                 assert(R.units[unit].retry==0 && R.groups[g].retry==ActorResidency::kRetryUpdates && !R.units[unit].resident);
-                R.room_normal=1ull<<40;
-                for(int o=0;o<R.count;++o)if(o!=unit)R.units[o].retry=60000;
+                R.room_normal=R.room_linear=1ull<<40;
+                for(int o=0;o<R.count;++o)if(o!=unit && !R.units[o].person)R.units[o].retry=60000;
                 unsigned waited=0;
                 for(;waited<400 && !R.units[unit].resident;++waited){settle(r,near,1);for(int o=0;o<R.group_count;++o)assert(placed(a,o)==0);}
                 assert(R.units[unit].resident);
@@ -548,8 +559,8 @@ public:
                 for(int o=0;o<R.count;++o)R.units[o].retry=0;
                 for(unsigned n=0;n<4000 && !R.groups[g].resident;++n)settle(r,near,1);
                 checkGroup(a,g,true);
-                R.room_normal=member_room;
-                for(int o=0;o<R.count;++o)R.units[o].retry=60000;
+                R.room_normal=member_room;R.room_linear=0;
+                for(int o=0;o<R.count;++o)if(!R.units[o].person)R.units[o].retry=60000;
                 settle(r,far,1);checkGroup(a,g,false);
                 settle(r,far,1);
                 yielded=R.units[unit].source->model;
@@ -577,12 +588,12 @@ public:
         int head=-1;for(int i=0;i<a.actor_count && head<0;++i)if(a.actors[i].residency_group==g && a.actors[i].visit_enabled && !a.actors[i].dead)head=i;
         assert(head>=0);const Vec3 near=a.actors[head].home;
         const uint64_t member_room=ActorResidency::kNormalReserve+ActorResidency::kGroupMemberNormal;
-        R.room_override=true;R.room_linear=1ull<<40;R.room_normal=1ull<<40;
-        for(int o=0;o<R.count;++o)R.units[o].retry=o==boar?0:60000;
+        R.room_override=true;R.room_linear=1ull<<40;R.room_normal=R.room_linear=1ull<<40;
+        for(int o=0;o<R.count;++o)R.units[o].retry=o==boar || R.units[o].person?0:60000;
         for(unsigned n=0;n<4000 && (!R.units[boar].resident || R.waking>=0);++n)settle(r,near,1);
         assert(R.units[boar].resident && R.waking<0);
         const uint32_t before=placed(a,g);assert(before<uint32_t(R.groups[g].source->part_count));
-        R.room_normal=member_room-1;R.groups[g].retry=0;
+        R.room_normal=member_room-1;R.room_linear=0;R.groups[g].retry=0;
         auto falling=[&]{bool f=false;for(int i=0;i<a.actor_count;++i)if(member(a,boar,i))f|=a.anim.state(a.world.animation(a.actors[i].ch))==AnimState::Playing;return f;};
         for(int i=0;i<a.actor_count;++i)if(member(a,boar,i)) {
             auto& k=a.actors[i];k.health=0;k.dead=true;a.combat.setEnabled(k.combat,false);
@@ -596,7 +607,7 @@ public:
         assert(!falling());R.groups[g].retry=0;
         settle(r,near,1);assert(!R.units[boar].resident && placed(a,g)==before); // gone at once; the HOST room stays short
         for(int i=0;i<a.actor_count;++i)if(member(a,boar,i)){CharTransform t;assert(a.actors[i].dormant && !a.world.getTransform(a.actors[i].ch,&t));}
-        R.room_normal=1ull<<40;R.groups[g].retry=0;
+        R.room_normal=R.room_linear=1ull<<40;R.groups[g].retry=0;
         // The other living units in reach (held above) come first, then the group.
         for(int o=0;o<R.count;++o)R.units[o].retry=0;
         for(unsigned n=0;n<4000 && !R.groups[g].resident;++n)settle(r,near,1);
@@ -628,8 +639,8 @@ public:
         //    the map's limit; the others slept at load.
         for(int u=0;u<R.count;++u) {
             const float d=nearest(*a,u,start,true);int nearer=0;
-            for(int o=0;o<R.count;++o)nearer+=o!=u && nearest(*a,o,start,true)<d;
-            const bool near=d<R.units[u].source->load_radius && nearer<actor_residency::maxAwake(R.map);
+            for(int o=0;o<R.count;++o)nearer+=o!=u && slot(*a,o) && nearest(*a,o,start,true)<d;
+            const bool near=d<R.units[u].source->load_radius && (!slot(*a,u) || nearer<actor_residency::maxAwake(R.map));
             assert(R.units[u].resident==near);if(near)checkAwake(*a,u);
         }
         std::puts("PASS placement wakes exactly the nearest units in reach; the others slept at load without a drawn upload");
@@ -773,10 +784,10 @@ public:
             auto& cfg=app.config();cfg.has_start=false;
             rp=&load(owner,app,persistent,assets,true);a=&rp->map_.actors;auto& W=a->residency;
             assert(W.whole_map && W.count>=3);
-            for(int u=0;u<W.count;++u)if(firstAlive(*a,u)>=0){assert(W.units[u].resident);checkAwake(*a,u);}
+            for(int u=0;u<W.count;++u)if(firstAlive(*a,u)>=0 && !W.units[u].person){assert(W.units[u].resident);checkAwake(*a,u);}
             for(int g=0;g<W.group_count;++g)checkGroup(*a,g,true);
             for(int u=0;u<W.count;++u)if(firstAlive(*a,u)>=0)settle(*rp,farFrom(*a,u),30);
-            for(int u=0;u<W.count;++u)if(firstAlive(*a,u)>=0)assert(W.units[u].resident);
+            for(int u=0;u<W.count;++u)if(firstAlive(*a,u)>=0 && !W.units[u].person)assert(W.units[u].resident);
             for(int g=0;g<W.group_count;++g)checkGroup(*a,g,true);
             std::printf("PASS full roster: %d units and %d groups awake at placement and after visiting each unit's farthest point\n",W.count,W.group_count);
             // 7. The backread analogue (updateHollowAi): at each unit's home, quiet enemies beyond

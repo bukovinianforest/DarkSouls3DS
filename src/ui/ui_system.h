@@ -69,13 +69,18 @@ public:
     void clearDialogue();
     void setDeathPresentation(bool active,uint8_t alpha,bool sacrifice);
     void setLevelUp(const LevelUpSnapshot& snapshot);
+    void setService(const ServiceSnapshot& snapshot);  // clearDialogue() ends it too
     // System page graphics options; call every frame (only a change rebuilds the lower screen).
     void setGraphics(const GraphicsSnapshot& graphics);
     void setCameraSpeed(uint8_t step);  // what the runtime applies (cameraSpeedScale)
-    bool dialogueActive() const { return model_.dialogue.active || model_.leveling.active; }
+    bool dialogueActive() const { return model_.dialogue.active || model_.leveling.active || model_.service.active; }
     void postMessage(const char* text, float seconds = 3.0f, bool warning = false);  // upper screen
+    // The item's catalogue name and `suffix` as a message ("Humanity used").
+    void postItemMessage(ItemRef item, const char* suffix, float seconds = 1.5f);
     // "Item obtained": the item and how many (upper screen). The generic views show it as a message.
     void postItemNotice(ItemRef item, uint32_t count, float seconds = 3.0f);
+    // After the notices already on their way instead of in their place.
+    void queueItemNotice(ItemRef item, uint32_t count, float seconds = 2.0f);
 
     // Switches between the generic views (skin nullptr or invalid) and the original skin, and where
     // the equipment slots go. Rebuilds both screens; selection and scroll positions are kept (scroll
@@ -128,6 +133,10 @@ private:
     void upperChanged() { ++upper_rev_; }
 
     UiModel model_;
+    struct Notice { ItemRef item; uint32_t count = 0; float seconds = 0; };
+    static constexpr unsigned kNotices = 16;  // ProgressionState::LotItems::kMax
+    Notice notices_[kNotices];         // queueItemNotice(): waiting, the next one first
+    unsigned notice_count_ = 0;
     InventorySnapshot raw_inventory_;  // setInventory()'s last input, as given: the per-frame early out
     UiStats stats_;
     UiDrawList lower_, upper_;

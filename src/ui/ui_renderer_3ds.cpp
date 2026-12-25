@@ -10,6 +10,7 @@
 #include "ui_input.h"
 #include "ui_layout.h"
 #include "ui_skin.h"
+#include "gameplay/progression/item_catalog.h"
 
 namespace ds::ui {
 
@@ -78,6 +79,16 @@ bool UiRenderer3ds::initialize(uint32_t max_quads) {
     C3D_TexSetFilter(&atlas_, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(&atlas_, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
 
+    if (gameplay::item_catalog::active() && gameplay::item_catalog::active()->read_icon) {
+        constexpr int side = kItemColumns * dsf::kItemIconSize;
+        item_ok_ = C3D_TexInit(&item_tex_, side, side, GPU_RGBA4);
+        if (item_ok_) {
+            C3D_TexSetFilter(&item_tex_, GPU_LINEAR, GPU_LINEAR);
+            C3D_TexSetWrap(&item_tex_, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        }
+        for (auto& c : item_cells_) c = ItemCell();
+    }
+
     stats_ = UiRenderStats();
     stats_.atlas_uploads = 1;
     stats_.font = font_;
@@ -93,6 +104,8 @@ void UiRenderer3ds::shutdown() {
     releaseSkin();
     if (atlas_ok_) C3D_TexDelete(&atlas_);
     atlas_ok_ = false;
+    if (item_ok_) C3D_TexDelete(&item_tex_);
+    item_ok_ = false;
     if (lower_) C3D_RenderTargetDelete(lower_);
     lower_ = nullptr;
     if (c2d_ok_) C2D_Fini();
@@ -156,6 +169,7 @@ void UiRenderer3ds::beginPass() {
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA,
                    GPU_ONE_MINUS_SRC_ALPHA);
+    ++pass_;
     quads_ = 0;
     batches_ = 0;
     last_tex_ = nullptr;
@@ -187,6 +201,31 @@ void UiRenderer3ds::texQuad(C3D_Tex* tex, float x, float y, float w, float h, in
     const C2D_DrawParams params = {{x, y, w, h}, {0.0f, 0.0f}, 0.5f, 0.0f};
     if (C2D_DrawImage(img, &params, &tint)) ++quads_;
     else ++stats_.dropped_quads;
+}
+
+int UiRenderer3ds::itemCell(uint16_t picture) {
+    if (!item_ok_) return -1;
+    int oldest = 0;
+    for (int i = 0; i < kItemCells; ++i) {
+        if (item_cells_[i].picture == picture) {
+            item_cells_[i].pass = pass_;
+            return i;
+        }
+        if (item_cells_[i].pass < item_cells_[oldest].pass) oldest = i;
+    }
+    // A cell drawn in this pass or the one before (the other screen) may still wait in the command list.
+    if (item_cells_[oldest].picture >= 0 && item_cells_[oldest].pass + 1 >= pass_) return -1;
+    alignas(4) uint8_t texels[gameplay::item_catalog::kIconBytes];
+    if (!gameplay::item_catalog::icon(picture, texels)) return -1;
+    // Both are stored as 8x8 tiles, top row first.
+    constexpr int tiles = dsf::kItemIconSize / 8, bytes = 8 * 8 * 2;
+    for (int row = 0; row < tiles; ++row) {
+        const int at = (oldest / kItemColumns * tiles + row) * kItemColumns * tiles + oldest % kItemColumns * tiles;
+        std::memcpy(static_cast<uint8_t*>(item_tex_.data) + at * bytes, texels + row * tiles * bytes, tiles * bytes);
+    }
+    C3D_TexFlush(&item_tex_);
+    item_cells_[oldest] = {picture, pass_};
+    return oldest;
 }
 
 void UiRenderer3ds::setAdditive(bool on) {
@@ -262,6 +301,13 @@ uint32_t UiRenderer3ds::replay(const UiDrawList& list, bool skinned) {
                 if (!r || r->page >= skin_tex_count_) break;
                 setAdditive(r->flags & 1);
                 texQuad(&skin_tex_[r->page], c.x, c.y, c.w, c.h, r->x, r->y, r->w, r->h, c.color);
+                break;
+            }
+            case DrawOp::ItemPicture: {
+                const int cell = itemCell(c.icon);
+                if (cell < 0) break;
+                constexpr int side = dsf::kItemIconSize;  // the picture is 27 x 30 in the cell's corner
+                texQuad(&item_tex_, c.x, c.y, c.w, c.h, cell % kItemColumns * side, cell / kItemColumns * side, 27, 30, c.color);
                 break;
             }
             case DrawOp::SkinText: {

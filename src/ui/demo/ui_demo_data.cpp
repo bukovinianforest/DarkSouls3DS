@@ -360,7 +360,7 @@ ScriptFrame DemoScript::next(float dt) {
         }
         addStep({3.5f, Ev::Tap, 0, -5, 300, 0.1f}, t0, t, &f, dt);   // an invalid position: ignored
         addStep({4.0f, Ev::Tap, 0, 160, 100, 1.5f}, t0, t, &f, dt);  // a long press: one touch only
-        addStep({6.0f, Ev::Tap, 0, 160, 219, 0.1f}, t0, t, &f, dt);  // EQUIP
+        addStep({6.0f, Ev::Tap, 0, 121, 219, 0.1f}, t0, t, &f, dt);  // EQUIP
         addStep({6.5f, Ev::Key, hid::kStart, 0, 0, 0.05f}, t0, t, &f, dt);  // close
     }
     return f;

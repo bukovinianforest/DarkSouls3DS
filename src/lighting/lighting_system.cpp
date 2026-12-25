@@ -63,6 +63,7 @@ void LightingSystem::shutdown() {
     data_ = nullptr;
     tone_=tone_from_=tone_to_=SourceTone();
     zone_ = -1;
+    lamp_ = nullptr;
     have_light_ = false;
 }
 
@@ -223,6 +224,15 @@ bool LightingSystem::worldFogRecord(uint16_t record, FogOverride* out,float back
     return true;
 }
 
+void LightingSystem::setLamp(const Vec3* at) {
+    lamp_ = nullptr;
+    const dsl::LightZone* z = at && data_ && zone_ >= 0 ? zone(zone_) : nullptr;
+    if (!z || z->src_point < 0) return;
+    for (uint32_t i = 0; i < data_->lamp_count && !lamp_; i++)
+        if (data_->lamps[i].src_row == z->src_point + dsl::kLampRow) lamp_ = &data_->lamps[i];
+    lamp_at_ = *at;
+}
+
 bool LightingSystem::characterLight(const Vec3& center, const float env_sh[3][4], lighting::CharacterLight* out) {
     if (!data_ || !enabled_ || !cfg_.characters || !have_light_ || !env_sh) return false;
     lighting::PointSample samples[lighting::kMaxPointLights];
@@ -232,6 +242,11 @@ bool LightingSystem::characterLight(const Vec3& center, const float env_sh[3][4]
         n = lighting::selectPointLights(data_->points, data_->point_count, center, int(max_lights_), samples,
                                         &considered);
     lighting::composeCharacterLight(cur_, env_sh, data_->points, samples, n, out);
+    if (lamp_) {
+        const Vec3 way = lamp_at_ - center;
+        const float d = length(way), w = lighting::pointAttenuation(d, lamp_->fade_begin, lamp_->fade_end);
+        if (w > 0) lighting::shAddDirectional(out->sh, lamp_->color, d > .01f ? way * (1.f / d) : Vec3(0, 1, 0), w);
+    }
     stats_.char_queries++;
     stats_.lights_considered += considered;
     stats_.lights_applied += uint32_t(n);

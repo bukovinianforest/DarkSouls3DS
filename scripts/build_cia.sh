@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Package the built ELF as an installable CIA (no game data inside: maps stay on the SD card).
+# Package the built ELF as an installable CIA. By default no game data goes inside: maps stay on the SD card.
 #   ./scripts/build_cia.sh [--config FILE] [--output dist/DarkSouls3DS.cia] [--work-dir DIR]
 #                          [--unique-id 0xD53D2 --product-code CTR-P-53D2]
-#                          [--banner FILE.bnr] [--expect-icon ICON.png]
+#                          [--banner FILE.bnr] [--expect-icon ICON.png] [--romfs-data DIR]
+# --romfs-data puts the contents of DIR, a converted data folder, into romfs:/DarkSouls3ds; the bundled config
+# needs data_root=romfs:/DarkSouls3ds to read it. Such a CIA holds the game's data: never share it.
 # --config bundles FILE as romfs:/config.ini. Full D500 accepts only its title-specific SD override;
 # other titles retain the shared SD config precedence (see ui/title_startup.h).
 # --unique-id and --product-code build a separate test title; they are set
@@ -25,6 +27,7 @@ BUILD_DIR="$ROOT/build/3ds"
 CUSTOM_BUILD_DIR=0
 BANNER=""
 EXPECT_ICON=""
+ROMFS_DATA=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) CONFIG="$2"; shift 2 ;;
@@ -35,7 +38,8 @@ while [ $# -gt 0 ]; do
         --build-dir) BUILD_DIR="$2"; CUSTOM_BUILD_DIR=1; shift 2 ;;
         --banner) BANNER="$2"; shift 2 ;;
         --expect-icon) EXPECT_ICON="$2"; shift 2 ;;
-        *) echo "usage: $0 [--config FILE] [--output PATH] [--work-dir DIR] [--build-dir DIR] [--unique-id ID --product-code CTR-P-XXXX] [--banner FILE] [--expect-icon PNG]" >&2; exit 2 ;;
+        --romfs-data) ROMFS_DATA="$2"; shift 2 ;;
+        *) echo "usage: $0 [--config FILE] [--output PATH] [--work-dir DIR] [--build-dir DIR] [--unique-id ID --product-code CTR-P-XXXX] [--banner FILE] [--expect-icon PNG] [--romfs-data DIR]" >&2; exit 2 ;;
     esac
 done
 
@@ -77,6 +81,13 @@ if [ -n "$CONFIG" ]; then
     cp "$CONFIG" "$ROMFS/config.ini"
 else
     echo "# no bundled configuration" > "$ROMFS/README.txt"
+fi
+if [ -n "$ROMFS_DATA" ]; then
+    [ -d "$ROMFS_DATA/maps" ] || { echo "error: not a converted data folder: $ROMFS_DATA" >&2; exit 1; }
+    grep -q '^data_root=romfs:/DarkSouls3ds *$' "$ROMFS/config.ini" 2>/dev/null \
+        || { echo "error: --romfs-data needs a --config with data_root=romfs:/DarkSouls3ds" >&2; exit 1; }
+    cp -rl "$ROMFS_DATA" "$ROMFS/DarkSouls3ds" 2>/dev/null \
+        || { mkdir -p "$ROMFS/DarkSouls3ds"; cp -r "$ROMFS_DATA/." "$ROMFS/DarkSouls3ds/"; }
 fi
 
 RSF="$ROOT/packaging/app.rsf"

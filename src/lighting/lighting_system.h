@@ -61,12 +61,23 @@ public:
     // Once per frame, before drawing. `part`: collision part index (-1: unknown, keeps the current zone).
     void update(int part, float dt);
 
+    // Cast Light: the light at the caster's side, by the floor of the current zone. nullptr: none. After update().
+    void setLamp(const Vec3* at);
+    bool lampLit() const { return lamp_ != nullptr; }
+    // The lamp for the map's surfaces (Renderer::setMapLamp); null when none burns here.
+    const dsl::PointLightRecord* lamp() const { return enabled_ ? lamp_ : nullptr; }
+
     // false: no override (draw with the original SH and no key light).
     bool characterLight(const Vec3& center, const float env_sh[3][4], lighting::CharacterLight* out);
     // Static render parts carry their own LightBank/FogBank IDs, independently of
     // the player's collision zone. Name lookup is used only at renderer binding.
     const dsl::LightZone* worldZone(const char* name) const;
     bool worldLight(const dsl::LightZone* zone, const float env_sh[3][4], lighting::CharacterLight* out) const;
+    // What a surface with a lightmap is multiplied by (the lightmaps hold the map's first set of lights): 0xAABBGGRR,
+    // 128 = 1. 0: nothing. `zone`: from worldZone().
+    uint32_t worldTint(const dsl::LightZone* zone) const {
+        return data_ && data_->tints && enabled_ && zone ? data_->tints[zone-data_->world_zones] : 0;
+    }
     uint32_t fogCount() const { return data_ ? data_->fog_count : 0; }
     uint32_t worldPartCount() const { return data_ ? data_->world_zone_count : 0; }
     bool worldFogRecord(uint16_t record, FogOverride* out, float background_far=0) const;
@@ -109,6 +120,8 @@ private:
     uint32_t max_lights_ = 0;
     bool enabled_ = true;
 
+    const dsl::PointLightRecord* lamp_ = nullptr;
+    Vec3 lamp_at_;
     int zone_ = -1;
     bool have_light_ = false;        // a zone with a character light record was seen
     lighting::ZoneLight from_{}, to_{}, cur_{};

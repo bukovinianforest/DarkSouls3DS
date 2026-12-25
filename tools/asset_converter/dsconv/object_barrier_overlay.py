@@ -14,7 +14,8 @@ from .bvh import build_bvh
 from .validate import validate_collision_bytes
 
 
-def append_barriers(data: bytes, objects) -> bytes:
+def append_barriers(data: bytes, objects, grow: bool = False) -> bytes:
+    """`grow`: the objects may stand beyond the bounds of the collision, which then follow them."""
     container = F.read_collision(data)
     original_parts = container.section('CPRT', F.COLL_PART)
     names = [r[0].split(b'\0')[0].decode('ascii') for r in original_parts]
@@ -31,10 +32,10 @@ def append_barriers(data: bytes, objects) -> bytes:
     collision.grid_cell = info[8]
     C.add_object_parts(collision, objects)
     origin, cell, nx, nz, offsets, indices = C.build_grid(collision)
-    if list(origin) != list(info[6:8]) or (cell, nx, nz) != tuple(info[8:11]):
+    if not grow and list(origin) != list(info[6:8]) or not grow and (cell, nx, nz) != tuple(info[8:11]):
         raise ValueError('barriers expand the map grid; parent provenance requires investigation')
     lo, hi = collision.bounds
-    if list(lo) != list(info[:3]) or list(hi) != list(info[3:6]):
+    if not grow and (list(lo) != list(info[:3]) or list(hi) != list(info[3:6])):
         raise ValueError('barriers expand source map bounds')
     extra = collision.triangles[len(records):]
     tris = np.zeros(len(extra), dtype=records.dtype)
@@ -45,6 +46,7 @@ def append_barriers(data: bytes, objects) -> bytes:
     added_parts = b''.join(F.COLL_PART.pack(F.fixed_str(p.name, 16), *p.display_groups,
         *p.navmesh_groups, -1, *p.aabb_min, *p.aabb_max, p.flags) for p in collision.parts[len(original_parts):])
     replacements = {
+        'INFO': (F.COLLISION_INFO.pack(*lo, *hi, *origin, cell, nx, nz, *info[11:]), 1),
         'CVTX': (collision.vertices.astype('<f4').tobytes(), len(collision.vertices)),
         'CTRI': (container.section('CTRI')[0]+tris.tobytes(), len(collision.triangles)),
         'CPRT': (container.section('CPRT')[0]+added_parts, len(collision.parts)),

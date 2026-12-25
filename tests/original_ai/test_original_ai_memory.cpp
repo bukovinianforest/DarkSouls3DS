@@ -8,6 +8,12 @@
 #include <limits>
 #include <string>
 #include <cstring>
+#include <vector>
+extern "C" {
+#include "lua.h"
+#include "lauxlib.h"
+#include "ds_lua_symbols.h"
+}
 using namespace ds::gameplay;
 namespace {
 constexpr unsigned kSourceContexts=sizeof(burg_encounter::kNpcs)/sizeof(burg_encounter::kNpcs[0])+2; // Black Knight + Taurus
@@ -139,6 +145,39 @@ static void budgetLowered(const char* root) {
  }
  CHECK(allocated==0);
 }
+// The numbers every script reads (GOAL_*, AI_*) exist once: an actor costs its functions and its own globals.
+static void sharedConstants(const char* root) {
+ CHECK(allocated==0);limit=std::numeric_limits<size_t>::max();
+ {
+  OriginalAi vm;const std::string base=root;
+  CHECK(vm.load((base+"/ai/original.dai").c_str(),kSourceContexts));
+  CHECK(vm.loadData((base+"/ai/original.aip").c_str(),"m10_01_00_00"));
+  size_t first=0;unsigned actors=0;
+  for(const auto& n:burg_encounter::kNpcs) {
+   CHECK(vm.attach("m10_01_00_00",uint32_t(n.entity),n.profile.goal,n.profile.think,n.part)>=0);
+   vm.collect();if(!actors++)first=allocated;
+  }
+  const size_t each=(allocated-first)/(actors-1);CHECK(each<20*1024); // 46 KiB with a copy of the constants each
+  std::printf("Lua environment of one more actor: %zu B over %u actors\n",each,actors-1);
+  vm.shutdown();
+ }
+ CHECK(allocated==0);
+ // Which chunks count as constants, and the numbers read out of them without running them.
+ struct Seen {std::vector<std::pair<std::string,double>> values;
+  static void add(void* user,const char* name,lua_Number value){static_cast<Seen*>(user)->values.push_back({name,value});}};
+ lua_State* L=lua_open();CHECK(L);
+ const auto visit=[&](const char* source,Seen& seen){
+  CHECK(luaL_loadbuffer(L,source,std::strlen(source),"chunk")==0);
+  const int constants=ds_lua_visit_constants(L,-1,Seen::add,&seen);CHECK(ds_lua_visit_constants(L,-1,nullptr,nullptr)==constants);
+  lua_pop(L,1);return constants;
+ };
+ Seen seen;CHECK(visit("A=1 B=2 A=3 C=A D=C",seen)==1);
+ const std::vector<std::pair<std::string,double>> expected={{"A",1},{"B",2},{"A",3},{"C",3},{"D",3}};CHECK(seen.values==expected);
+ for(const char* other:{"A=1 function f() end","A=B","B=A A=1","A={}","A=1 A=A+1","A='x'","A=true","A=1 f()","A=1 if B then A=2 end","local a=1 A=a A=nil"}) {
+  Seen none;CHECK(visit(other,none)==0);CHECK(none.values.empty());
+ }
+ lua_close(L);CHECK(allocated==0);
+}
 int main(int argc,char** argv) {
  if(argc!=2)return 2;
  const auto baseline=pressure(argv[1],false),tight=pressure(argv[1],false,32*1024);CHECK(baseline==tight);pressure(argv[1],true);
@@ -148,5 +187,6 @@ int main(int argc,char** argv) {
  CHECK(pressure(argv[1],false,256*1024,false,128*1024)==baseline);
  CHECK(pressure(argv[1],false,256*1024,true,128*1024)==hollow_baseline);
  budgetLowered(argv[1]);
+ sharedConstants(argv[1]);
  std::printf("Original AI bounded memory: %u checks, %u failures\n",checks,failures);return failures?1:0;
 }

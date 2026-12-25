@@ -7,9 +7,7 @@ void GameRuntime::preloadMap() {
     // GPU-only world texels use the existing SDK VRAM owner, with its unchanged
     // linear fallback. Asylum also measured a tight linear heap while VRAM was
     // free; keep texture bytes/mips, cache budget and geometry policy unchanged.
-    const bool supported_map=world_maps::is(cfg.map,world_maps::Burg) ||
-        world_maps::is(cfg.map,world_maps::Firelink) || world_maps::is(cfg.map,world_maps::Asylum);
-    const bool prefer_vram=supported_map;
+    const bool prefer_vram=world_maps::id(cfg.map)!=0;
     renderer.textures().preferVram(prefer_vram);
     if (cfg.lod1_distance < 0) cfg.lod1_distance = map_.scene.data().info->lod1_distance;
 
@@ -18,7 +16,10 @@ void GameRuntime::preloadMap() {
     stream_preview_ready= false;
     map_.scfg.load_radius = cfg.draw_distance;
     map_.scfg.load_background = !map_.rset.fog_wall;  // the fog wall's clear colour replaces sky and far scenery
-    map_.scfg.lod0_radius = cfg.lod1_distance + 16.0f;
+    // Nothing past the draw distance is drawn, so neither level is read there; what the player leaves goes 6 m behind it.
+    // Detail kept to 52 m filled any budget, and the walls that came into view had to wait for 4 blobs a frame to go.
+    map_.scfg.lod0_radius = std::min(cfg.lod1_distance + 16.0f, map_.scfg.load_radius);
+    map_.scfg.unload_margin = 6.0f;
     gameplay_geometry_budget= uint32_t(cfg.budget_mb) << 20;
     gameplay_budget_cap_= gameplay_geometry_budget;  // a seal's credit raises the budget up to this cap
     residency_claim_= 0;
@@ -49,6 +50,7 @@ void GameRuntime::preloadMap() {
             const uint64_t fits = vram > kVramMargin ? vram - kVramMargin : 0;
             linear_textures = texture_bytes > fits ? texture_bytes - fits : 0;
         }
+        if(burg_resident_ambush)settleResidencyKeys(&map_.actors);
         // Residency units that wake during play take their keys and meshes from linear memory too.
         const uint64_t residency = burg_resident_ambush ? residencyLinearReserve(&map_.actors) : 0;
         const uint64_t debris = breakable_table_loaded_ ? DebrisCache::kBudget : 0;  // LRU debris models (Task 10)
@@ -81,16 +83,22 @@ void GameRuntime::preloadMap() {
              (unsigned long)(map_.scfg.geometry_budget / 1024), (unsigned long)(gameplay_geometry_budget / 1024),
              (unsigned long)(texture_bytes / 1024), (unsigned long)(available / 1024), (unsigned long)(residency / 1024),
              (unsigned long)(debris / 1024), (unsigned long)(residency_claim_ / 1024));
-    } else if (breakable_table_loaded_) {
+    } else if (breakable_table_loaded_ || gameplay::map_encounter::loaded()) {
         // Every other map keeps the configured geometry budget, but the debris LRU still needs its linear
         // block: the budget may not claim it.
         const uint64_t available = uint64_t(linearSpaceFree()) + map_.scene.geometryBytes();
-        const uint64_t debris = DebrisCache::kBudget;
-        const uint32_t budget = available > debris ? uint32_t(available - debris) : 0;
+        const uint64_t debris = breakable_table_loaded_ ? DebrisCache::kBudget : 0;
+        // As on Burg, 2 MiB for deferred frees and stream buffers: without them the Asylum's play ended at 2 KiB free.
+        const uint64_t play = 2u << 20;
+        // A roster map's enemy models wake during play: their linear bytes and the room a wake asks for.
+        const uint64_t residency = gameplay::map_encounter::loaded() ?
+            uint64_t(residencyLinearReserve(&map_.actors, gameplay::map_encounter::active() && map_.navmesh.valid() ? &map_.navmesh : nullptr)) + ActorResidency::kLinearReserve : 0;
+        const uint64_t reserve = debris + play + residency;
+        const uint32_t budget = available > reserve ? uint32_t(available - reserve) : 0;
         map_.scfg.geometry_budget = std::min(map_.scfg.geometry_budget, budget);
-        logf("memory: geometry budget %lu KiB, linear free %lu KiB, debris reserve %lu KiB",
+        logf("memory: geometry budget %lu KiB, linear free %lu KiB, debris reserve %lu KiB, residency reserve %lu KiB",
              (unsigned long)(map_.scfg.geometry_budget / 1024), (unsigned long)(available / 1024),
-             (unsigned long)(debris / 1024));
+             (unsigned long)(debris / 1024), (unsigned long)((play + residency) / 1024));
     }
     map_.scfg.bytes_per_frame = uint32_t(cfg.stream_kb) << 10;
     map_.scfg.check_crc = cfg.crc;

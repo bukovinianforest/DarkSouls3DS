@@ -38,6 +38,14 @@ def voice_ids(blob: bytes) -> list[int]:
     return sorted(ids)
 
 
+def bound_voices(sound_dir: Path, projects: list[str], ids) -> set[int]:
+    """Those of `ids` the game has a recording for: a few lines of its dialogue have none."""
+    names = set()
+    for name in projects:
+        names.update(n for n, e in SD.read_fev((sound_dir/f'{name}.fev').read_bytes()).events.items() if e.defs)
+    return {i for i in ids if f'v{i:09d}' in names}
+
+
 def resolve_voices(sound_dir: Path, projects: list[str], ids: list[int]):
     parsed = []
     hashes = {}
@@ -52,6 +60,10 @@ def resolve_voices(sound_dir: Path, projects: list[str], ids: list[int]):
         name = f'v{voice:09d}'
         matches = [(project, p, p.events[name]) for project, p in parsed
                    if name in p.events and p.events[name].defs]
+        if len(matches) > 1:  # frpg.fev repeats the bindings of the other projects: the one that owns the wave bank counts
+            waves = [[w for d in event.defs for w in p.defs[d][1]] for _project, p, event in matches]
+            if all(w == waves[0] for w in waves):
+                matches = [m for m, w in zip(matches, waves) if w and all(m[0] == x.bank for x in w)] or matches
         if len(matches) != 1:
             raise ValueError(f'{name}: expected one concrete FEV binding, got {len(matches)}')
         project, p, event = matches[0]
@@ -73,9 +85,9 @@ def resolve_voices(sound_dir: Path, projects: list[str], ids: list[int]):
     return resolved, hashes
 
 
-def build_voices(odlg: Path, sound_dir: Path, projects: list[str], out: Path, cache: Path | None = None, *, extra_odlgs: tuple[Path, ...] = (), death_cue: bool = False) -> dict:
+def build_voices(odlg: Path, sound_dir: Path, projects: list[str], out: Path, cache: Path | None = None, *, extra_odlgs: tuple[Path, ...] = (), extra_ids=(), death_cue: bool = False) -> dict:
     blob = odlg.read_bytes() if odlg else b""
-    ids = sorted(set(voice_ids(blob) if blob else []).union(*(voice_ids(p.read_bytes()) for p in extra_odlgs)))
+    ids = sorted(set(voice_ids(blob) if blob else []).union(extra_ids, *(voice_ids(p.read_bytes()) for p in extra_odlgs)))
     if not ids and not death_cue:
         raise ValueError('ODLG has no spoken lines')
     resolved, hashes = resolve_voices(sound_dir, projects, ids)
@@ -84,8 +96,9 @@ def build_voices(odlg: Path, sound_dir: Path, projects: list[str], out: Path, ca
         pcm = AM.to_rate(SD.decode_sample(sample), sample.freq)
         index = len(encoded)
         encoded.append((event.name, len(pcm), AM.encode_stream(pcm, cache)))
+        # A few lines have no far limit in the game (1e9 m); dialogue is centered, so the distance only has to be valid.
         emitters.append((voice, index, AM.SHAPE_POINT, np.zeros(3), np.zeros(3), np.eye(3),
-                         event.volume, event.min_distance, event.max_distance, event.name))
+                         event.volume, event.min_distance, min(event.max_distance, 999.), event.name))
         rows.append(dict(voice_id=voice, event=event.name, project=project, bank=wave.bank, index=wave.index,
                          source_samples=sample.length, source_rate=sample.freq, samples=len(pcm),
                          source_gain=event.volume, waveform_sha256=hashlib.sha256(sample.data).hexdigest()))

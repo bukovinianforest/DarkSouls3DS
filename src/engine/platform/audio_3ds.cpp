@@ -8,6 +8,24 @@
 
 namespace ds {
 
+bool Ndsp3dsSampleReader::request(uint32_t slot, uint32_t offset, uint32_t bytes, uint8_t* dst) {
+    // No dirty CPU line of the block may be written back over the read.
+    GSPGPU_FlushDataCache(dst, bytes);
+    if (slot >= SampleCache::kReads || !reader_.request(slot, offset, bytes, dst)) return false;
+    target_[slot] = {dst, bytes};
+    return true;
+}
+
+SampleReader::State Ndsp3dsSampleReader::state(uint32_t slot) {
+    switch (reader_.state(slot)) {
+        case SlotReader::kPending: return State::Pending;
+        case SlotReader::kReady:
+            return R_SUCCEEDED(DSP_FlushDataCache(target_[slot].data, target_[slot].bytes)) ? State::Ready : State::Failed;
+        case SlotReader::kFailed: return State::Failed;
+        default: return State::Idle;
+    }
+}
+
 bool Ndsp3dsBackend::init() {
     if (ready_) return true;
     if (R_FAILED(ndspInit())) return false;
@@ -29,7 +47,20 @@ void Ndsp3dsBackend::shutdown() {
 }
 
 bool Ndsp3dsBackend::upload(const SoundBankData& bank) {
+    const char* const path = stream_path_;
     release();
+    if (path && ready_ && !bank.adpcm) {
+        for (uint32_t bytes = stream_block_; !adpcm_ && bytes >= stream_block_ / 2; bytes /= 2) {
+            adpcm_ = static_cast<u8*>(linearMemAlign(bytes, SampleCache::kAlign));
+            bytes_ = bytes;
+        }
+        if (adpcm_ && sample_reader_.start(path) && cache_.init(&bank, stream_offset_, adpcm_, bytes_, &sample_reader_)) {
+            bank_ = &bank;
+            return true;
+        }
+        release();
+        return false;
+    }
     if (!ready_ || !bank.adpcm || bank.adpcm_size == 0) return false;
     adpcm_ = static_cast<u8*>(linearAlloc(bank.adpcm_size));
     if (!adpcm_) return false;
@@ -43,7 +74,55 @@ bool Ndsp3dsBackend::upload(const SoundBankData& bank) {
     return true;
 }
 
+void Ndsp3dsBackend::streamFrom(const char* path, uint32_t sdat_offset, uint32_t block_bytes) {
+    stream_path_ = path;
+    stream_offset_ = sdat_offset;
+    stream_block_ = block_bytes;
+}
+
+bool Ndsp3dsBackend::resident(uint32_t sample) const {
+    return !cache_.active() || sample >= bank_->sample_count || cache_.loaded(sample);
+}
+
+void Ndsp3dsBackend::want(uint32_t sample) {
+    if (cache_.active() && sample < bank_->sample_count) cache_.want(sample);
+}
+
+void Ndsp3dsBackend::update() {
+    if (!cache_.active()) return;
+    for (uint32_t i = 0; i < kVoices; i++)
+        if (pinned_[i] && !playing(i)) {
+            cache_.unpin(pinned_[i] - 1);
+            pinned_[i] = 0;
+        }
+    for (Draining& d : draining_)
+        if (d.on && ndspGetFrameCount() - d.frame >= kDrainFrames) {
+            cache_.unpin(d.sample);
+            d.on = false;
+        }
+    cache_.update();
+}
+
+// The voice's buffer was cleared while the DSP may still read it: its sample stays a little longer. There are two rows a
+// voice; should they all be taken, the oldest one's frames have passed.
+void Ndsp3dsBackend::unpinLater(uint32_t voice) {
+    if (!pinned_[voice]) return;
+    Draining* row = &draining_[0];
+    for (Draining& d : draining_) {
+        if (!d.on) {
+            row = &d;
+            break;
+        }
+        if (int32_t(d.frame - row->frame) < 0) row = &d;
+    }
+    if (row->on) cache_.unpin(row->sample);
+    *row = {pinned_[voice] - 1, ndspGetFrameCount(), true};
+    pinned_[voice] = 0;
+}
+
 void Ndsp3dsBackend::release() {
+    stream_path_ = nullptr;
+    sample_reader_.stop();  // no read may write into a freed block
     if (ready_) {
         for (uint32_t i = 0; i < kVoices; i++) clearVoice(i);
         // libctru reports a channel idle as soon as ndspChnWaveBufClear returns, but the DSP keeps
@@ -65,6 +144,9 @@ void Ndsp3dsBackend::release() {
         }
     }
     busy_ = overlay_voices_ = overlay_draining_ = 0;
+    cache_.reset();
+    for (uint32_t& p : pinned_) p = 0;
+    for (Draining& d : draining_) d.on = false;
     if (adpcm_) linearFree(adpcm_);
     adpcm_ = nullptr;
     bank_ = nullptr;
@@ -127,6 +209,11 @@ void Ndsp3dsBackend::clearVoice(uint32_t voice) {
     // keeps a stopped voice from looking finished-and-read-out to playing() and to the next clear.
     wave_[voice].status = NDSP_WBUF_FREE;
     if (st == NDSP_WBUF_DONE) busy_ &= ~bit;  // the DSP has finished it
+    if (reading) unpinLater(voice);
+    else if (pinned_[voice]) {
+        cache_.unpin(pinned_[voice] - 1);
+        pinned_[voice] = 0;
+    }
     if (overlay_voices_ & bit) {
         overlay_voices_ &= ~bit;
         if (reading) {
@@ -152,6 +239,11 @@ bool Ndsp3dsBackend::startVoice(uint32_t voice,uint32_t sample,float left,float 
         if (!adpcm_) return false;
         sp = &bank_->samples[sample];
         block = adpcm_;
+        if (cache_.active()) {
+            const uint8_t* data = cache_.use(sample);
+            if (!data) return false;
+            block = const_cast<u8*>(data) - sp->offset;
+        }
     } else {  // sample indices from the base bank's count on are the overlay's
         if (!overlay_bank_ || sample - base_count >= overlay_bank_->sample_count) return false;
         sp = &overlay_bank_->samples[sample - base_count];
@@ -161,6 +253,10 @@ bool Ndsp3dsBackend::startVoice(uint32_t voice,uint32_t sample,float left,float 
     const dsf::SoundSample& s = *sp;
     const int ch = int(voice);
     clearVoice(voice);
+    if (cache_.active() && !from_overlay) {
+        cache_.pin(sample);
+        pinned_[voice] = sample + 1;
+    }
     ndspChnSetRate(ch, float(s.rate));
     u16 coefs[16];
     memcpy(coefs, s.coefs, sizeof(coefs));

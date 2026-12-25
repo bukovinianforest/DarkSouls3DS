@@ -22,7 +22,7 @@ def extract(game: Path, out: Path) -> dict:
     data = B.extract(game, out, map_id=MAP, parts=PARTS, treasure_parts=(),
                      source_goals={'c2540': (254000, 254001, 254002),
                                    'c2550': (255001,), 'c1201': (120100,)})
-    data['excluded'] = ['Graveyard skeletons, conditional quest actors and subsequent maps']
+    data['excluded'] = ['Conditional quest actors and subsequent maps; the graveyard skeletons are in encounters.dse (dsconv.gameplay.people)']
     msb = MSB.from_path(src.path(f'map/MapStudio/{MAP}.msb'))
     merchant = next(p for p in N.character_placements(msb) if p['entity'] == 6240)
     tables, _ = scan_gameparam(src.root)

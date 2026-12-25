@@ -32,12 +32,18 @@ set(DS_RUNTIME_SOURCES
     src/app/game_app.cpp
     src/runtime/actor_animation.cpp
     src/runtime/actor_combat.cpp
+    src/runtime/helpers.cpp
     src/runtime/player_critical.cpp
     src/runtime/actor_helpers.cpp
+    src/runtime/actor_fall.cpp
+    src/runtime/actor_revival.cpp
     src/runtime/actor_lifecycle.cpp
     src/runtime/actor_residency.cpp
+    src/runtime/source_boss.cpp
+    src/runtime/people_actions.cpp
     src/runtime/weapon_pack_residency.cpp
     src/runtime/weapon_pack_gpu.cpp
+    src/runtime/weapon_rig.cpp
     src/runtime/asylum_integration.cpp
     src/runtime/game_runtime.cpp
     src/runtime/hollow_integration.cpp
@@ -85,12 +91,18 @@ set(DS_RUNTIME_SOURCES
     src/runtime/maps/firelink_module.cpp
     src/runtime/maps/firelink_lift.cpp
     src/runtime/maps/merchant_interaction.cpp
+    src/runtime/maps/scripted_module.cpp
+    src/runtime/maps/talk_module.cpp
+    src/runtime/npc_talk.cpp
+    src/runtime/maps/scripted_map.cpp
+    src/runtime/maps/scripted_traps.cpp
 )
 
 add_executable(DarkSouls3DS
     src/main.cpp
     src/engine/platform/linear_memory_observer_3ds.cpp
     src/engine/platform/slot_reader_3ds.cpp
+    src/engine/platform/task_thread_3ds.cpp
     src/engine/renderer/citro3d_queue_3ds.cpp
     src/engine/renderer/citro3d_uniforms_3ds.cpp
     src/engine/renderer/citro3d_fast_draw_3ds.cpp
@@ -102,7 +114,9 @@ add_executable(DarkSouls3DS
     src/engine/assets/breakable_file.cpp
     src/engine/assets/scene_file.cpp
     src/engine/audio/ambience_system.cpp
+    src/engine/audio/sound_places.cpp
     src/engine/audio/audio_system.cpp
+    src/engine/audio/sample_cache.cpp
     src/engine/camera/camera.cpp
     src/engine/camera/free_camera.cpp
     src/gameplay/camera/target_lock.cpp
@@ -124,6 +138,12 @@ add_executable(DarkSouls3DS
     src/gameplay/progression/oscar_controller.cpp
     src/gameplay/progression/oscar_dialogue.cpp
     src/gameplay/progression/firelink_lift.cpp
+    src/gameplay/progression/map_encounters.cpp
+    src/gameplay/combat/people_source.cpp
+    src/gameplay/progression/item_catalog.cpp
+    src/gameplay/events/event_data.cpp
+    src/gameplay/events/talk_script.cpp
+    src/gameplay/events/event_vm.cpp
     src/gameplay/boss/asylum_demon_controller.cpp
     src/gameplay/boss/asylum_demon_runtime.cpp
     src/gameplay/boss/gargoyle_breath.cpp
@@ -134,6 +154,7 @@ add_executable(DarkSouls3DS
     src/engine/collision/collision_world.cpp
     src/gameplay/character/character_controller.cpp
     src/gameplay/character/player_items.cpp
+    src/gameplay/character/player_magic.cpp
     src/gameplay/progression/player_effects.cpp
     src/gameplay/combat/npc_attack.cpp
     src/gameplay/combat/projectiles.cpp
@@ -164,6 +185,8 @@ add_executable(DarkSouls3DS
     src/engine/renderer/picascale/picascale_config.cpp
     src/engine/renderer/picascale/dynamic_resolution.cpp
     src/visuals/water_file.cpp
+    src/visuals/map_effects_file.cpp
+    src/visuals/map_effects.cpp
     src/visuals/surface_effects.cpp
     src/visuals/bomb_visuals.cpp
     src/visuals/bomb_fx_file.cpp
@@ -315,6 +338,8 @@ if(DS_LIGHTING_PREVIEW)
         src/visuals/surface_effects.cpp
         src/visuals/contact_shadow.cpp
         src/visuals/water_file.cpp
+        src/visuals/map_effects_file.cpp
+        src/visuals/map_effects.cpp
         src/engine/collision/collision_world.cpp
         src/engine/renderer/renderer.cpp
         src/engine/renderer/citro3d_fast_draw_3ds.cpp
@@ -353,12 +378,18 @@ set_source_files_properties(src/main.cpp src/gameplay/core/world_collision.cpp
     src/gameplay/progression/oscar_controller.cpp
     src/gameplay/progression/oscar_dialogue.cpp
     src/gameplay/progression/firelink_lift.cpp
+    src/gameplay/progression/map_encounters.cpp
+    src/gameplay/combat/people_source.cpp
+    src/gameplay/progression/item_catalog.cpp
+    src/gameplay/events/event_data.cpp
+    src/gameplay/events/event_vm.cpp
     src/gameplay/boss/asylum_demon_controller.cpp
     src/gameplay/boss/asylum_demon_runtime.cpp
     src/gameplay/character/character_controller.cpp src/gameplay/combat/npc_attack.cpp
     src/gameplay/ai/hollow_ai.cpp
     src/gameplay/ai/hollow_ai_navigation.cpp
     src/gameplay/character/player_items.cpp
+    src/gameplay/character/player_magic.cpp
     src/gameplay/progression/player_effects.cpp
     src/gameplay/progression/save_location.cpp
     src/gameplay/progression/save_queue.cpp

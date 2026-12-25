@@ -4,10 +4,11 @@
 namespace ds {
 // The file loader validates metadata once; this also validates a submitted DrawItem before the
 // renderer turns its byte offsets into GPU addresses. No index scan or allocation in the frame.
-inline bool validSceneDraw(const SceneData& s,const DrawItem& item) {
+inline bool validSceneDraw(const SceneData& s,const DrawItem& item,uint32_t run_triangles) {
     if(!s.batches || !s.chunks || !s.cells || !s.materials ||
        item.batch>=s.batch_count || item.chunk>=s.chunk_count)return false;
     const auto& b=s.batches[item.batch];const auto& ch=s.chunks[item.chunk];
+    if(item.runs && (!run_triangles || uint64_t(item.first)*run_triangles*3>=b.index_count))return false;
     if(b.material>=s.material_count || ch.cell>=s.cell_count || b.lod>1 ||
        b.vertex_format>=dsf::kVfCount || !b.vertex_count || b.vertex_count>65535 ||
        !b.index_count || b.index_count%3 || (b.vertex_offset&15u) || (b.index_offset&3u))return false;

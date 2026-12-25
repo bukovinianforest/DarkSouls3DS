@@ -258,3 +258,29 @@ def test_lift_shaft_copies(tmp_path):
             if ch[20]==F.CAT_MAP_PIECE and intersect(ch[12:16],groups) and np.all(np.array(ch[3:6])>=lo-reach) and np.all(np.array(ch[:3])<=hi+reach):
                 old_rule[i]=old_rule.get(i,0)|1<<k
     assert {r['source_chunk']:r['contexts']&3 for r in report['records']if r['contexts']&3}==old_rule
+
+
+@pytest.mark.parametrize('active,home,source,size,edge',[
+    ('m10_01_00_00','m10_02_00_00','m10_cliff_01',256,False),
+    ('m10_02_00_00','m10_01_00_00','m10_ivy_diteal_01',64,True)])
+def test_pinned_copies_are_the_bytes_the_converter_writes(game_dir,tmp_path,active,home,source,size,edge):
+    """The two copies whose production name is not their content's: encoded as the conversion of their home map does."""
+    import hashlib,json
+    from dsconv import textures as T
+    from dsconv.gamedir import detect_game,find_map_sources
+    from dsconv.material_source import tint_texture
+    from dsconv.profiles import PROFILES
+    root=Path(__file__).resolve().parents[2]
+    tex3ds=Path(os.environ.get('DEVKITPRO','/opt/devkitpro'))/'tools/bin/tex3ds'
+    if not tex3ds.is_file():pytest.skip('tex3ds not available')
+    lib=T.TextureLibrary();files=find_map_sources(detect_game(game_dir),home)
+    for path in files.tpf_binders:lib.add_binder(path)
+    for path in files.loose_tpfs:lib.add_loose_tpf(path)
+    image=tint_texture(T.decode_dds(lib.get(source).loader())[0],(.6000000238418579,)*3)
+    assert T.image_has_alpha(image)==edge
+    job=T.TextureJob('copy',F.TEX_DIFFUSE,size,size,edge,True,PROFILES['low'].etc1_quality,image,'copy',edge)
+    result=T.Tex3dsConverter(tex3ds,tmp_path/'cache',1).convert_all([job],tmp_path)[0]
+    sha=hashlib.sha256((tmp_path/f'{result.file}.t3x').read_bytes()).hexdigest()
+    record=json.loads((root/'tools/build_system/ports/adjacent_visuals.json').read_text())['names'][active]
+    contract=(root/'tools/build_system/asset_contract.json').read_text()
+    assert f"maps/{active}/textures/{copy_name(sha,{r['sha256']:r['name'] for r in record})}.t3x" in contract

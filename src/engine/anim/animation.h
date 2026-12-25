@@ -145,7 +145,7 @@ public:
 
     AnimHandle create(int model);
     void destroy(AnimHandle h);
-    bool valid(AnimHandle h) const;
+    bool valid(AnimHandle h) const { return get(h) != nullptr; }
     int modelOf(AnimHandle h) const;
 
     bool play(AnimHandle h, int clip, const AnimPlayParams& p = AnimPlayParams());
@@ -156,24 +156,49 @@ public:
     bool setSpeed(AnimHandle h, float speed);
     bool setLoop(AnimHandle h, bool loop);
 
-    AnimState state(AnimHandle h) const;
-    int clip(AnimHandle h) const;  // -1 = none (reference pose)
-    float time(AnimHandle h) const;
+    AnimState state(AnimHandle h) const {
+        const Instance* in = get(h);
+        return in ? in->st : AnimState::Invalid;
+    }
+    int clip(AnimHandle h) const {  // -1 = none (reference pose)
+        const Instance* in = get(h);
+        return in ? in->clip : -1;
+    }
+    float time(AnimHandle h) const {
+        const Instance* in = get(h);
+        return in ? in->time : 0.0f;
+    }
     float normalizedTime(AnimHandle h) const;  // 0..1 (0 for zero-length clips)
-    bool finished(AnimHandle h) const;
-    float speed(AnimHandle h) const;
+    bool finished(AnimHandle h) const { return state(h) == AnimState::Finished; }
+    float speed(AnimHandle h) const {
+        const Instance* in = get(h);
+        return in ? in->speed : 0.0f;
+    }
     bool looping(AnimHandle h) const;
     bool fading(AnimHandle h) const;
     // Events active at the current time (Begin delivered, End not yet), as AnimEvent records.
     uint32_t activeEvents(AnimHandle h, AnimEvent* out, uint32_t max) const;
 
     // Level of detail. visible=false -> LOD 3 (no pose sampling). Without calls: LOD 0.
-    void setLodInput(AnimHandle h, bool visible, float projected_px);
+    void setLodInput(AnimHandle h, bool visible, float projected_px) {
+        Instance* in = get(h);
+        if (in) in->lod = visible ? autoLod(*in, projected_px) : 3;
+    }
     void setForcedLod(AnimHandle h, int lod);  // -1 automatic, 0..3
     int lod(AnimHandle h) const;
 
     void update(float dt);
     void evaluate();
+
+    // A number of the caller's for the instance (0 until set, and again when its slot is reused): events name instances,
+    // and this leads back to what one belongs to.
+    void setOwner(AnimHandle h, uint32_t id) {
+        if (Instance* in = get(h)) in->owner = id;
+    }
+    uint32_t owner(AnimHandle h) const {
+        const Instance* in = get(h);
+        return in ? in->owner : 0;
+    }
 
     // Pops up to `max` queued events in delivery order. Events may name instances destroyed since.
     uint32_t takeEvents(AnimEvent* out, uint32_t max);
@@ -195,11 +220,39 @@ public:
 
 private:
     struct Model;
-    struct Instance;
+    struct Instance {
+        uint16_t gen = 1;
+        bool live = false;
+        int16_t model = -1;
+        AnimState st = AnimState::Stopped;
+        int16_t clip = -1;
+        bool loop = false;
+        float speed = 1.0f;
+        float time = 0.0f;
+        // crossfade source: a clip that keeps moving silently, or a frozen pose (fade during a fade)
+        int16_t from_clip = -1;
+        bool from_loop = false;
+        bool from_frozen = false;
+        float from_time = 0.0f, from_speed = 0.0f;
+        float fade_elapsed = 0.0f, fade_len = 0.0f;  // fade_len 0 = no crossfade
+        // level of detail
+        int8_t forced_lod = -1;
+        uint8_t lod = 0;
+        bool pose_valid = false;
+        bool dirty = true;   // state changed since the last sample
+        bool stale = false;  // samples skipped while invisible
+        uint32_t owner = 0;
+        Mat34* model_m = nullptr;
+        Mat34* skin = nullptr;
+        LocalTq* frozen = nullptr;
+        void* block = nullptr;
+    };
     struct Boundary;
 
-    Instance* get(AnimHandle h);
-    const Instance* get(AnimHandle h) const;
+    Instance* get(AnimHandle h) { return const_cast<Instance*>(static_cast<const AnimationSystem*>(this)->get(h)); }
+    const Instance* get(AnimHandle h) const {
+        return handle_slots::find(static_cast<const Instance*>(slots_), cfg_.max_instances, h);
+    }
     AnimHandle handleOf(uint32_t slot) const;
     void push(const AnimEvent& e);
     void makeEvent(AnimEvent* e, uint32_t slot, int clip, int ev, AnimEventKind kind, uint8_t flags, uint16_t count) const;
@@ -208,7 +261,7 @@ private:
     void advanceMain(uint32_t slot, float d);
     void sample(uint32_t slot);
     void blendInto(uint32_t slot, LocalTq* out);
-    uint8_t autoLod(const Instance& in, bool visible, float px) const;
+    uint8_t autoLod(const Instance& in, float px) const;
     bool ensureScratch(uint32_t tracks);
 
     AnimSystemConfig cfg_;

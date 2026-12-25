@@ -23,6 +23,11 @@ struct ItemRef {
     bool operator!=(const ItemRef& o) const { return !(*this == o); }
 };
 
+// gameplay::inventoryKey: the item kind in the four top bits.
+inline ItemRef itemOfKey(uint32_t key) {
+    constexpr ItemSpace spaces[] = {ItemSpace::Goods, ItemSpace::Weapon, ItemSpace::Armor, ItemSpace::Ring};
+    return key >> 28 < 4 ? ItemRef{spaces[key >> 28], key & 0x0FFFFFFFu} : ItemRef();
+}
 inline ItemRef goods(uint32_t id) { return {ItemSpace::Goods, id}; }
 
 // Display categories (inventory filter tabs). They come from the item catalog, not the id space.
@@ -44,7 +49,7 @@ uint8_t equipKindOfSlot(EquipSlot slot);
 
 // Mirrors gameplay::CharacterState (the adapter checks the values); Unknown when not provided.
 enum class PlayerActivity : uint8_t { Idle, Moving, Running, Rolling, Staggered, Dead, Jumping, Acting, Climbing, Unknown };
-enum class PlayerAction : uint8_t { None, BowDraw, BowHold, BowFire, BowEmpty, BonfireEnter, BonfireRest, BonfireExit };
+enum class PlayerAction : uint8_t { None, BowDraw, BowHold, BowFire, BowReload, BowEmpty, BonfireEnter, BonfireRest, BonfireExit };
 
 struct Meter {
     int32_t value = 0;
@@ -57,8 +62,9 @@ struct Meter {
 struct PlayerStatusSnapshot {
     char character_name[17] = "Chosen Undead";
     Meter hp, stamina;
-    Meter poison_buildup;
-    bool poisoned=false;
+    // Poison, toxic, bleed, curse (kind 0..3): the build-up nearest to breaking out, and a bit per one that runs.
+    Meter ailment_buildup;
+    uint8_t ailment_kind=0,ailments_active=0;
     PlayerActivity activity = PlayerActivity::Unknown;
     PlayerAction action = PlayerAction::None; // read-only phase of the active gameplay action
     bool guarding = false;
@@ -77,7 +83,7 @@ struct InventoryEntry {
 };
 
 struct InventorySnapshot {
-    static constexpr uint32_t kMaxEntries = 96;
+    static constexpr uint32_t kMaxEntries = 512;  // ProgressionState::kMaxGoods
     uint32_t count = 0;
     InventoryEntry entries[kMaxEntries];
 };
@@ -99,9 +105,14 @@ struct EquipmentSnapshot {
     uint8_t active_right=0,active_left=0;
     char details[3][96]{}; // bounded production-derived before/after preview
     char load_summary[64]{}; // current weight/max/percent/class, derived from the loadout
-    bool ranged=false,under_stats=false;
+    bool ranged=false,under_stats=false,ranged_two_hands=false; // ranged_two_hands: a bow
+    bool crossbow_right=false,crossbow_left=false; // which hand fires one: the controls differ
+    bool two_hands=false; // both hands hold the right weapon: the left item rests
     ItemRef ammo; // one supported source ammo type; ownership remains in InventorySnapshot
     uint32_t ammo_quantity=0;
+    ItemRef spell;            // the selected attuned spell (goods id), invalid when none is attuned
+    uint16_t spell_uses=0, spell_max=0;
+    uint8_t spell_count=0;    // attuned spells; a tap on the bottom-screen spell row cycles them
     int32_t ranged_attack=0; // source physical AR before target defense, not guaranteed HP damage
 };
 inline const char* loadClassName(unsigned category) {
@@ -112,8 +123,9 @@ inline const char* loadClassName(unsigned category) {
 // Upper-screen HUD inputs. Screen positions are top-screen pixels (0..399, 0..239).
 struct HudState {
     struct ProjectileLine {int16_t x0=0,y0=0,x1=0,y1=0;};
+    static constexpr unsigned kProjectiles=16;
     uint8_t projectile_count=0;
-    ProjectileLine projectiles[8];
+    ProjectileLine projectiles[kProjectiles];
     Meter hp, stamina;
     bool recovery_visible = false;
     int16_t recovery_x = 0, recovery_y = 0;
@@ -149,6 +161,10 @@ enum class UIActionType : uint8_t {
     SetUpscaler,    // slot = GraphicsUpscaler value
     SetResolution,  // slot = GraphicsResolution value
     SetCameraSpeed, // slot = camera speed step (cameraSpeedScale)
+    CycleSpell,     // the bottom-screen spell row: select the next attuned spell
+    ServiceMove,    // slot = ServiceStep: the gameplay layer owns the cursor of a service list
+    ServicePick,    // slot = visible row
+    ServiceBack,
 };
 
 // Camera speed of the System page: right stick (C-Stick / Circle Pad Pro) orbit rate, 50 % .. 200 %.
@@ -199,6 +215,29 @@ struct LevelUpSnapshot {
     uint32_t souls=0,cost=0;
     unsigned hp=0,next_hp=0,stamina=0,next_stamina=0,roll=0,next_roll=0;
     float load=0,next_load=0,attack=0,next_attack=0,defense=0,next_defense=0;
+};
+
+// A list on the whole lower screen that the gameplay layer walks: what a bonfire or a smith offers, the spells to
+// attune, the equipment to improve. It holds the visible rows only; the cursor and the list stay with the owner.
+enum ServiceStep : uint8_t { kServiceUp, kServiceDown, kServicePageUp, kServicePageDown };
+struct ServiceRow {
+    ItemRef item;            // valid: its picture, and its name when `text` is empty
+    char text[40] = {};
+    char value[16] = {};     // right-aligned
+    bool dim = false;        // cannot be picked now
+    bool marked = false;     // attuned, equipped
+};
+struct ServiceSnapshot {
+    static constexpr uint8_t kRows = 6;
+    bool active = false;
+    uint8_t rows = 0, cursor = 0;    // visible rows, and which of them is selected
+    uint16_t first = 0, total = 0;   // the first visible row's place in the whole list
+    char title[32] = {};
+    char status[48] = {};            // e.g. the souls held, the attunement slots used
+    char detail[200] = {};           // about the selected row
+    char empty[48] = {};             // shown when total is 0
+    char pick[24] = {};              // what A does ("Attune"), empty: "Select"
+    ServiceRow row[kRows];
 };
 
 // A request for the gameplay layer, which validates and executes it (or ignores it). The UI never

@@ -687,6 +687,30 @@ LoadError loadSoundBank(const char* path, SoundBankData* out) {
     return loadWholeFile(path, [&](uint8_t* buf, uint32_t size) { return parseSoundBank(buf, size, out); });
 }
 
+LoadError loadSoundBankMeta(const char* path, SoundBankData* out, uint32_t* sdat_offset) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return LoadError::FileNotFound;
+    alignas(4) uint8_t head[512];  // the header and the table of up to 16 sections
+    const uint32_t got = uint32_t(fread(head, 1, sizeof(head), f));
+    const uint32_t bytes = soundBankMetaBytes(head, got);
+    LoadError e = bytes ? LoadError::None : LoadError::BadSectionTable;
+    uint8_t* buf = bytes ? static_cast<uint8_t*>(malloc(bytes)) : nullptr;
+    if (bytes && !buf) e = LoadError::OutOfMemory;
+    if (buf && (fseek(f, 0, SEEK_SET) || fread(buf, 1, bytes, f) != bytes)) e = LoadError::ReadFailed;
+    fclose(f);
+    uint32_t sdat_bytes = 0;
+    SoundBankData b;
+    if (e == LoadError::None) e = parseSoundBankMeta(buf, bytes, &b, sdat_offset, &sdat_bytes);
+    if (e != LoadError::None) {
+        free(buf);
+        return e;
+    }
+    b.data = buf;
+    b.size = bytes;
+    *out = b;
+    return LoadError::None;
+}
+
 uint32_t discardSoundBankSamples(SoundBankData* b) {
     if (!b || !b->data || !b->adpcm || !b->adpcm_size) return 0;
     const uintptr_t base = reinterpret_cast<uintptr_t>(b->data);
@@ -743,10 +767,22 @@ LoadError parseAmbience(uint8_t* buf, uint32_t meta_size, uint32_t file_size, Am
     DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecAmbienceEmitters), &a.emitters, &a.emitter_count));
     DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecAmbienceStreams), &a.streams, &a.stream_count));
     DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecAmbienceContexts), &a.contexts, &a.context_count));
+    uint32_t entity_count = 0;
+    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecAmbienceEntities), &a.entities, &entity_count, false));
+    DS_TRY(bindArray(findSection(buf, table, nsec, dsf::kSecAmbiencePlaces), &a.places, &a.place_count, false));
     const dsf::AmbienceInfo& in = *a.info;
     if (info_n != 1 || in.emitter_count != a.emitter_count || in.stream_count != a.stream_count ||
-        in.context_count != a.context_count || in.block_frames == 0 || in.block_frames > 4096)
+        in.context_count != a.context_count || in.block_frames == 0 || in.block_frames > 4096 ||
+        (a.entities && entity_count != a.emitter_count))
         return LoadError::BadReference;
+    for (uint32_t i = 0; i < a.place_count; i++) {
+        const dsf::AmbientPlace& p = a.places[i];
+        bool ok = allFinite(p.centre, 3) && isFinite(p.radius) && isFinite(p.stop_distance) && isFinite(p.gain) &&
+                  p.radius >= 0.0f && p.radius < 1000.0f && p.stop_distance > 0.0f && p.stop_distance < 1000.0f &&
+                  p.gain >= 0.0f && p.gain <= 1.0f;
+        for (int k = 0; k < 3 && ok; k++) ok = p.centre[k] > -1e5f && p.centre[k] < 1e5f;
+        if (!ok) return LoadError::BadReference;
+    }
     for (uint32_t i = 0; i < a.emitter_count; i++) {
         const dsf::AmbientEmitter& e = a.emitters[i];
         bool ok = e.stream < a.stream_count && e.shape <= dsf::kEmitterBox && e.volume >= 0.0f && e.volume <= 4.0f &&

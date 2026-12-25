@@ -6,7 +6,7 @@ import json
 import logging
 import shutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -16,16 +16,17 @@ from . import coords
 from . import envlight
 from . import formats as F
 from . import geometry as G
+from . import source_look
 from . import textures as T
 from .flver_import import MeshData, ModelData, load_model
 from .flver_reader import read_flver
 from .gamedir import MapSources, detect_game, find_map_sources
-from .materials import MaterialKey, MeshMaterialInfo
+from .materials import BLACK_LIGHTMAP, MaterialKey, MeshMaterialInfo
 from .profiles import Profile
 from .player import DEFAULT_PLAYER
 
 _LOG = logging.getLogger("dsconv")
-CONVERTER_VERSION = "1.0.15"
+CONVERTER_VERSION = "1.0.18"
 AMBIENT_TARGET = 0.85        # brightest environment's mean irradiance maps to this ambient level
 LIGHTMAP_GAIN = 1.0          # lightmaps are stored at 0.5 * gain: the combiner computes (lm + ambient) * diffuse * 2
 FOG_COLOR = (0.06, 0.065, 0.08)
@@ -48,6 +49,8 @@ class Options:
     include_objects: bool = True
     include_markers: bool = True
     object_collision: bool = False   # MSB objects' physics as switchable collision parts (doors, props)
+    scripted_objects: bool = False   # objects the map's events change become objs/ instances (scripted_objects)
+    posed_objects: bool = False      # skinned objects that never move (corpses) become geometry (posed_objects)
     characters: tuple = ("c2500",)   # skinned character models converted to chars/<model>/
     char_anims: tuple = ()           # animation ids (empty: character.DEFAULT_ANIMS)
     char_anims_for: tuple = ()       # ((model, animation ids), ...): replaces char_anims for that model
@@ -55,7 +58,15 @@ class Options:
     char_combat_variations: tuple = ()  # ((model, variation id), ...): source combat bindings without a representative NpcParam
     player: tuple = DEFAULT_PLAYER   # default c0000 outfit: DSR Knight with Broadsword and Tower Kite Shield
     sound: bool = False              # sounds.dsb (the animations' sounds) and ambience.dsb (MSB ambient regions, streamed)
+    max_chunk_bytes: int = 0         # > 0: cut larger streamed chunks (the runtime reads one chunk in one block)
+    gather_triangles: int = 0        # > 0: fewer triangles of a material than this join a neighbouring chunk's draw
+    far_surface: bool = False        # the far level keeps the surface of trunks (geometry._keep_surface)
+    sharper_textures: bool = False   # free video memory goes to the textures seen most (textures.sharpen)
+    collision_bank: str = "h"  # map collision resources: h = foot detail, l = what characters move on (see load_collision)
+    collision_body_transforms: bool = False  # apply the collision bodies' own transforms (see load_collision)
     texture_areas: tuple = ()        # explicit source dependencies for cross-area scenery textures
+    look_strength: float | None = None  # light of the landscape: 0 = as before 2026-12-24, 1 = the game's formula
+                                        # (None: source_look.STRENGTH of the map)
 
 
 @dataclass
@@ -112,6 +123,25 @@ def _signature(src: MapSources, opts: Options) -> str:
     h.update(json.dumps(opts.profile.as_dict(), sort_keys=True).encode())
     h.update(f"{CONVERTER_VERSION}|{T.CONVERTER_TEXTURE_VERSION}|{opts.include_objects}|{opts.include_markers}".encode())
     h.update(f"{opts.characters}|{opts.char_anims}|{opts.object_collision}|{opts.player}|{opts.sound}".encode())
+    if opts.scripted_objects:
+        h.update(b"scripted_objects5")
+    if opts.posed_objects:
+        h.update(b"posed_objects1")
+    if opts.max_chunk_bytes:
+        h.update(f"|max_chunk={opts.max_chunk_bytes}".encode())
+    if opts.gather_triangles:
+        h.update(f"|gather={opts.gather_triangles}".encode())
+    if opts.far_surface:
+        h.update(b"|far_surface")
+    if opts.sharper_textures:
+        h.update(b"|sharper_textures")
+    if opts.collision_bank != "h":
+        st = src.hkx_lo.stat() if src.hkx_lo else None
+        h.update(f"|collision_bank={opts.collision_bank}|{st and (st.st_size, st.st_mtime_ns)}".encode())
+    if opts.collision_body_transforms:
+        h.update(b"|collision_body_transforms")
+    if opts.look_strength is not None:
+        h.update(f"|look={opts.look_strength}".encode())
     for area in opts.texture_areas:
         if len(area)!=3 or area[0]!='m' or not area[1:].isdigit():
             raise ValueError(f"invalid texture area: {area!r}")
@@ -133,8 +163,8 @@ def _signature(src: MapSources, opts: Options) -> str:
 
 
 def _builtin_image(name: str) -> np.ndarray:
-    if name == BUILTIN_WHITE:
-        return np.full((8, 8, 4), 255, np.uint8)
+    if name in (BUILTIN_WHITE, BLACK_LIGHTMAP):
+        return np.full((8, 8, 4), (255, 255, 255, 255) if name == BUILTIN_WHITE else (0, 0, 0, 255), np.uint8)
     img = np.zeros((16, 16, 4), np.uint8)
     yy, xx = np.mgrid[0:16, 0:16]
     check = ((xx // 4 + yy // 4) % 2).astype(bool)
@@ -183,12 +213,16 @@ def edge_fill_textures(keys) -> set[str]:
 
 
 def _draw_groups(part) -> list[int]:
+    """Draw groups of a part: with those of the floor or room it names as its parent.
+
+    Most parented parts have no groups of their own. The corpses of the Depths, in thirteen different rooms, all carry
+    the same two groups, which only two other floors show: own groups alone would hide them (assumed; the native rule
+    is not known)."""
+    parent = getattr(part, "draw_parent", None)
     words = C.bitset_words(getattr(part, "draw_groups", None))
-    if not any(words):
-        parent = getattr(part, "draw_parent", None)
-        if parent is not None:
-            words = C.bitset_words(getattr(parent, "draw_groups", None))
-    return words
+    if parent is None:
+        return words
+    return [a | b for a, b in zip(words, C.bitset_words(getattr(parent, "draw_groups", None)))]
 
 
 def _marker_model(name: str, pos_runtime: np.ndarray, size, color, key: MaterialKey) -> ModelData:
@@ -210,6 +244,54 @@ def main_bank_cues(map_id: str, tae: set, fevs: list) -> tuple[set, list]:
         return tae, fevs
     cues = {(t, i) for t, i in tae if not 535000000 <= i <= 535099999 and i not in (130300002, 888888888)}
     return cues, [f for f in fevs if f not in ("frpg_c5350", "frpg_c5352")]
+
+
+def _frame_tones(msb, floors: C.CollisionData, lit_parts: list, instances: list) -> dict[str, int]:
+    """ToneMapBank row the game's frame has where each map piece and object is; `instances` are those of `lit_parts`."""
+    from .lightmap_bake import FloorTones
+    near = FloorTones(floors, {p.name: int(p.tone_map_id) for p in msb.collisions})
+    tones = {p.name: near.at(coords.game_point_to_runtime(p.translate)[None]) for p in [*msb.map_pieces, *msb.objects]}
+    own = {p.name: near.of(inst) for p, inst in zip(lit_parts, instances, strict=True)}
+    tones |= {name: tone for name, tone in own.items() if tone is not None}
+    return {name: tone or 0 for name, tone in tones.items()}
+
+
+def _light_bake(game_root: Path, map_id: str, strength: float, instances: list, tints: dict, find, places: np.ndarray,
+                decode=lambda source: T.decode_dds(source.loader())[0]):
+    """`find(name)`: the texture library's source of a texture, or None. `places`: see LightmapBake."""
+    from .lighting_converter import draw_param_path, load_draw_params
+    from .lightmap_bake import LightmapBake
+    from .material_source import load_material_params, tint_texture
+    mtds = {mesh.material.key.mtd for inst in instances for mesh in inst.model.meshes}
+    params = load_material_params(game_root, mtds)
+    surfaces: dict[tuple, source_look.Surface] = {}
+
+    def texels(name: str, step: int = 1) -> np.ndarray | None:
+        tint = tints.get(name)
+        source = find(tint["source"] if tint else name) if name else None
+        try:
+            image = decode(source)[::step, ::step] if source is not None else None
+        except Exception as ex:
+            _LOG.warning("light: texture %s not decoded: %s", name, ex)
+            return None
+        return tint_texture(image, tint["rgb"]) if tint and image is not None else image
+
+    def surface(mesh) -> source_look.Surface:
+        key = mesh.material.key
+        mtd = params.get(key.mtd.lower(), {})
+        workflow, factors = int(mtd.get("g_MaterialWorkflow", 0)), [
+            float(np.mean(mtd.get(f"{n}Color", 1.0))) * float(mtd.get(f"{n}ColorPower", 1.0))
+            for n in ("g_SpecularMap", "g_DiffuseMap")]
+        gain = factors[0] / factors[1] if factors[1] > 0 else 1.0
+        known = (key.diffuse, mesh.material.specular, workflow, gain)
+        if known not in surfaces:
+            diffuse = texels(key.diffuse, 4)
+            surfaces[known] = source_look.MATTE if diffuse is None else source_look.surface_from(
+                diffuse, texels(mesh.material.specular, 4), workflow, gain)
+        return surfaces[known]
+
+    look = source_look.load_look(game_root, map_id, load_draw_params(draw_param_path(game_root, map_id)))
+    return LightmapBake(look, strength, surface, texels, places)
 
 
 def convert_map(opts: Options) -> dict:
@@ -255,27 +337,44 @@ def convert_map(opts: Options) -> dict:
     quiet_soulstruct()
     t0 = time.perf_counter()
     msb = MSB.from_path(src.msb)
-    coll = C.load_collision(msb, src.hkx_hi)
+    low = opts.collision_bank == "l"
+    if low and src.hkx_lo is None:
+        raise ValueError(f"{map_id}: no l collision bank")
+    coll = C.load_collision(msb, src.hkx_lo if low else src.hkx_hi, source_bank="l" if low else None,
+                            body_transforms=opts.collision_body_transforms)
     if map_id == "m10_01_00_00":
         from .gameplay.burg_taurus_route import bind_pipeline_parts
         coll, report.data["tower_map_physics"] = bind_pipeline_parts(msb, coll, src.hkx_lo)
     door_plan: dict = {}
     animated_prop_plan: dict = {}
+    scripted_plan: dict = {}
+    scripted_collision: dict[str, tuple] = {}
+    if opts.scripted_objects:
+        from . import scripted_objects as SO
+        from .gameparam import scan_gameparam
+        used = SO.map_uses(game.root, map_id, msb, scan_gameparam(game.root)[0]["ObjActParam"].rows)
+        scripted_plan, scripted_collision, report.data["scripted_objects"] = SO.plan(msb, src.obj_dir, used, report.warn)
     if opts.object_collision:
         from . import object_collision as OC
-        objs, decisions = OC.load_object_collision(msb, src.obj_dir, report.warn)
+        free = {p: m for r in report.data.get("scripted_objects", {}).values() for p, m in r.get("free", {}).items()}
+        objs, decisions = OC.load_object_collision(msb, src.obj_dir, report.warn, scripted=scripted_collision, free=free)
         report.data["object_collision"] = {**C.add_object_parts(coll, objs), "models": decisions}
-        if opts.include_objects:
+        if opts.include_objects and not opts.scripted_objects:
             # Doors become animated objects (objs/<model>/) instead of static geometry.
             from . import animated_objects as AO
             door_plan, report.data["animated_doors"] = AO.plan_doors(msb, src.obj_dir, decisions, report.warn)
     if opts.include_objects and map_id == "m18_01_00_00":
         from . import animated_objects as AO
         animated_prop_plan, report.data["animated_props"] = AO.plan_animated_props(msb, src.obj_dir, report.warn)
-    animated_parts = {p.name for _, _, parts in (*door_plan.values(), *animated_prop_plan.values()) for p in parts}
+    animated_parts = {p.name for _, _, parts in (*door_plan.values(), *animated_prop_plan.values(),
+                                                 *scripted_plan.values()) for p in parts}
     C.load_navmesh(msb, src.nvmbnd, coll)
     for m in coll.missing_models:
-        report.warn(f"collision model {m} not found in {src.hkx_hi.name if src.hkx_hi else 'HKX binder'}")
+        text = f"collision model {m} not found in the {opts.collision_bank} HKX binder"
+        if src.msb.stem == map_id:
+            report.warn(text)
+        else:  # a part only the lent map file has: the game finds no shape for it either (KB 236, h0125B0)
+            _LOG.info(text)
     envs = envlight.load_env_lights(src.env_binder, map_id)
     report.stage("read_msb_collision_env", t0)
     if len(coll.vertices) == 0:
@@ -302,6 +401,20 @@ def convert_map(opts: Options) -> dict:
             continue
         piece_models[model_name] = load_model(read_flver(path), model_name)
     object_models = _load_objects(msb, src, lib, report) if opts.include_objects else {}
+    if opts.posed_objects:
+        from .posed_objects import PosedObjects
+        poses = PosedObjects(src.obj_dir)
+        for part in msb.objects:
+            model, clip = object_models.get(part.model.name if part.model else ""), int(part.default_animation)
+            if model is None or not model.skinned or part.name in animated_parts:
+                continue
+            try:
+                posed = poses.get(model.name, clip)
+            except (ValueError, KeyError) as ex:
+                report.warn(f"object {part.name} in clip {clip}: {ex}")
+                continue
+            if posed is not None:
+                object_models[posed.name] = posed
     from .material_source import apply_material_sources, tint_texture
     report.data["source_materials"] = apply_material_sources(
         [*piece_models.values(), *object_models.values()], game.root)
@@ -309,6 +422,7 @@ def convert_map(opts: Options) -> dict:
 
     parts_out: list[tuple] = []
     instances: list[G.Instance] = []
+    lit_parts: list = []  # the MSB parts of the same instances
 
     def add_part(part, kind: int, entity_id: int = -1) -> int:
         parts_out.append((part.name, kind, tuple(part.translate), tuple(part.rotate), entity_id))
@@ -321,11 +435,14 @@ def convert_map(opts: Options) -> dict:
         lin, trans = coords.msb_matrix(part.translate, part.rotate, getattr(part, "scale", (1, 1, 1)))
         instances.append(G.Instance(add_part(part, F.PART_MAP_PIECE), F.CAT_MAP_PIECE, model, lin, trans,
                                     _draw_groups(part)))
+        lit_parts.append(part)
     skipped_objects: dict[str, int] = {}
     for part in msb.objects if opts.include_objects else ():
         model = object_models.get(part.model.name if part.model else "")
         if model is None or not model.meshes or part.name in animated_parts:
             continue
+        if model.skinned:
+            model = object_models.get(f"{model.name}@{int(part.default_animation)}", model)
         if model.skinned:
             # Corpses and similar objects are skinned; without their animation pose they would
             # appear in T-pose, so they wait for the skeletal animation work.
@@ -335,6 +452,7 @@ def convert_map(opts: Options) -> dict:
         instances.append(G.Instance(add_part(part, F.PART_OBJECT, int(getattr(part, "entity_id", -1))),
                                     F.CAT_OBJECT, model, lin, trans, _draw_groups(part),
                                     independent_visibility=int(getattr(part,"entity_id",-1))>=0))
+        lit_parts.append(part)
 
     # Entities (player starts, characters, treasures) and their debug markers.
     entities = []
@@ -406,6 +524,24 @@ def convert_map(opts: Options) -> dict:
     }
     report.stage('read_texture_libraries', t0)
 
+    # The game's light for lightmaps, and the ambient that goes with it
+    strength = source_look.strength(map_id) if opts.look_strength is None else opts.look_strength
+    bake = None
+    if strength > 0:
+        t0 = time.perf_counter()
+        lit, rest = instances[:len(lit_parts)], instances[len(lit_parts):]
+        tones = _frame_tones(msb, coll, lit_parts, lit)
+        bake = _light_bake(game.root, map_id, strength, lit, texture_tints,
+                           lambda name: lib.get(name) or fallback_lib.get(name),
+                           np.array([e[2] for e in entities], np.float64).reshape(-1, 3))
+        instances = [*bake.prepare(lit, [(int(p.ambient_light_id), tones[p.name], int(p.scattered_light_id))
+                                         for p in lit_parts]), *rest]
+        env_list = [(1 - strength) * rows + strength * bake.ambient for rows in env_list]
+        report.data["source_look"] = replace(bake.record(), tones=tones).write(out_dir)
+        report.stage("source_light", t0)
+    else:
+        (out_dir / source_look.RECORD_FILE).unlink(missing_ok=True)
+
     # 10. Geometry: simplify, place, classify, cells, batches
     t0 = time.perf_counter()
     reg = G.MaterialRegistry()
@@ -413,10 +549,11 @@ def convert_map(opts: Options) -> dict:
     simplify_guard: dict = {}
     world = G.place_instances(instances, reg, opts.profile.simplify_error_m, opts.profile.simplify_min_ratio,
                               opts.profile.simplify_lock_border, simplify_stats, opts.profile.lod1_error_m,
-                              simplify_guard)
+                              simplify_guard, opts.far_surface)
     if len(coll.vertices):
         G.classify_background(world, *coll.bounds)
-    cells = G.build_cells(world, opts.profile.cell_size_m)
+    cells = G.build_cells(world, opts.profile.cell_size_m, opts.max_chunk_bytes, opts.gather_triangles,
+                          lambda material: reg.keys[material].blend in (F.BLEND_OPAQUE, F.BLEND_ALPHATEST))
     report.stage("geometry", t0)
 
     # 11. Textures
@@ -426,7 +563,7 @@ def convert_map(opts: Options) -> dict:
     jobs: list[T.TextureJob] = []
     tex_meta: dict[str, dict] = {}
     lightmap_uniform: dict[str, np.ndarray] = {}
-    missing_textures = []
+    missing_textures, keys = [], []
     texture_tints = report.data['source_materials']['texture_tints']
     cutout_textures = {k.diffuse for k in reg.keys if k.blend == F.BLEND_ALPHATEST}
     edge_textures = edge_fill_textures(reg.keys)
@@ -440,11 +577,14 @@ def convert_map(opts: Options) -> dict:
         combined.uv_area += usage.uv_area
     for name, kind in tex_names:
         tint = texture_tints.get(name)
-        source_name = tint['source'] if tint else name
+        source_name = tint['source'] if tint else bake.source(name) if bake and kind == F.TEX_LIGHTMAP else name
         source = lib.get(source_name) if not name.startswith("__") else None
         if source is None and not name.startswith('__'):
             source = fallback_lib.get(source_name)
-        if name.startswith("__"):
+        baked = bake is not None and name in bake.names
+        if baked:
+            img, fmt = bake.image(name), "calculated"
+        elif name.startswith("__"):
             img, fmt = _builtin_image(name), "builtin"
         elif source is None:
             missing_textures.append(name)
@@ -460,7 +600,7 @@ def convert_map(opts: Options) -> dict:
             if kind != F.TEX_DIFFUSE:
                 raise ValueError(f'diffuse tint variant used as non-diffuse texture: {name}')
             img = tint_texture(img, tint['rgb'])
-        if kind == F.TEX_LIGHTMAP:
+        if kind == F.TEX_LIGHTMAP and not baked:
             uniform, mean = T.is_uniform(img)
             if uniform:
                 lightmap_uniform[name] = mean
@@ -472,21 +612,32 @@ def convert_map(opts: Options) -> dict:
         px_per_uv = density * usage.metres_per_uv()
         h, w = img.shape[:2]
         has_alpha = kind != F.TEX_LIGHTMAP and T.image_has_alpha(img)
-        tw, th = (w, h) if name.startswith("__") else T.choose_size(w, h, px_per_uv, kind, opts.profile,
+        tw, th = (w, h) if name.startswith("__") or (baked and bake.is_table(name)) else T.choose_size(w, h, px_per_uv, kind, opts.profile,
             alpha_test=has_alpha and name in cutout_textures)
-        img_hash = hashlib.blake2b(img.tobytes(), digest_size=8).hexdigest() if source is None else ""
+        img_hash = hashlib.blake2b(img.tobytes(), digest_size=8).hexdigest() if source is None or baked else ""
         edge = has_alpha and kind == F.TEX_DIFFUSE and name in edge_textures
-        key = T.make_cache_key(source, name, tw, th, has_alpha, opts.profile.mipmaps, opts.profile.etc1_quality,
-                               img_hash, T.EDGE_FILL_POLICY if edge else "")
-        jobs.append(T.TextureJob(name, F.TEX_BUILTIN if name.startswith("__") else kind, tw, th, has_alpha,
-                                 opts.profile.mipmaps and min(tw, th) >= 16, opts.profile.etc1_quality, img, key,
-                                 edge))
+        job = T.TextureJob(name, F.TEX_BUILTIN if name.startswith("__") else kind, tw, th, has_alpha,
+                           opts.profile.mipmaps, opts.profile.etc1_quality, img, edge_fill=edge)
+        jobs.append(job)
+        keys.append((job, None if baked else source, img_hash))
         tex_meta[name] = {"original": [w, h], "source_format": fmt, "metres_per_uv": round(usage.metres_per_uv(), 3),
                           "origin": source.origin if source else "builtin"}
         if has_alpha and name in cutout_textures:
             tex_meta[name]['cutout_min'] = opts.profile.cutout_min
         if tint:
             tex_meta[name]['diffuse_tint'] = tint
+    if opts.sharper_textures:
+        seen = {}
+        for job in jobs:
+            uses = [reg.usage[job.name, uv_set] for uv_set in (0, 2) if (job.name, uv_set) in reg.usage]
+            if job.kind == F.TEX_DIFFUSE and uses:
+                seen[job.name] = (sum(u.world_area for u in uses), max(u.metres_per_uv() for u in uses))
+        for job in T.sharpen(jobs, seen, opts.profile):
+            tex_meta[job.name]['sharpened'] = True
+    for job, source, img_hash in keys:
+        job.cache_key = T.make_cache_key(source, job.name, job.width, job.height, job.has_alpha, opts.profile.mipmaps,
+                                         opts.profile.etc1_quality, img_hash, T.EDGE_FILL_POLICY if job.edge_fill else "")
+        job.mipmaps = opts.profile.mipmaps and min(job.width, job.height) >= 16
     if missing_textures:
         report.warn(f"{len(missing_textures)} textures not found, using checker: {', '.join(missing_textures[:12])}")
         img = _builtin_image(BUILTIN_MISSING)
@@ -537,9 +688,9 @@ def convert_map(opts: Options) -> dict:
         if alpha_test_drawn_opaque(blend, mtype, has_alpha.get(k.diffuse, False), mi in vertex_opacity):
             blend, pass_ = F.BLEND_OPAQUE, F.PASS_OPAQUE
         materials.append((tex_ref(k.diffuse), tex_ref(lightmap), tex_ref(diffuse2), mtype, blend, k.cull, pass_,
-                          1.0, k.mtd))
+                          1.0, k.mtd, k.sway))
         material_notes.append({"mtd": k.mtd, "type": mtype, "blend": blend, "cull": k.cull, "diffuse": k.diffuse,
-                               "lightmap": lightmap, "diffuse2": diffuse2})
+                               "lightmap": lightmap, "diffuse2": diffuse2, "sway": k.sway})
     # Background chunks are drawn first with depth writes disabled.
     bg_materials = {b.material for c in cells for ch in c.chunks if ch.category == F.CAT_BACKGROUND for b in ch.batches}
     fg_materials = {b.material for c in cells for ch in c.chunks if ch.category != F.CAT_BACKGROUND for b in ch.batches}
@@ -674,11 +825,24 @@ def convert_map(opts: Options) -> dict:
             from . import weapon_packs as WP
             from .validate import validate_character_bytes
             pack_stats = []
-            for path in WP.convert_enabled_packs(game.root, gp_tables, base_dsa.parent, converter, opts.profile,
+            for path in WP.convert_player_packs(game.root, gp_tables, base_dsa.parent, converter, opts.profile,
                                                  base_dsa=base_dsa):
                 errors = validate_character_bytes(path.read_bytes(), path.parent)["errors"]
                 if errors:
                     raise ValueError(f"weapon pack {path.name} validation: {errors}")
+                pack_stats.append({"pack": path.name, "bytes": path.stat().st_size})
+            from .weapon_rigs import convert_weapon_rigs
+            for path in convert_weapon_rigs(game.root, base_dsa.parent, converter, opts.profile):
+                errors = validate_character_bytes(path.read_bytes(), path.parent)["errors"]
+                if errors:
+                    raise ValueError(f"animated weapon {path.name} validation: {errors}")
+                pack_stats.append({"pack": path.name, "bytes": path.stat().st_size})
+            from .armor_packs import convert_armor_packs
+            for path in convert_armor_packs(game.root, gp_tables, base_dsa.parent, converter, opts.profile,
+                                            base_dsa=base_dsa):
+                errors = validate_character_bytes(path.read_bytes(), path.parent)["errors"]
+                if errors:
+                    raise ValueError(f"armor pack {path.name} validation: {errors}")
                 pack_stats.append({"pack": path.name, "bytes": path.stat().st_size})
             report.data["weapon_packs"] = pack_stats
     report.stage("characters", t0)
@@ -721,6 +885,38 @@ def convert_map(opts: Options) -> dict:
         except Exception as ex:
             report.warn(f"door {model} failed (its instances are not drawn): {type(ex).__name__}: {ex}")
             obj_stats.append({"model": model, "error": str(ex), "validation": {"errors": [str(ex)]}})
+    if scripted_plan:
+        from . import animated_objects as AO
+        from .validate import validate_character_bytes
+    for model, (binders, clips, parts) in sorted(scripted_plan.items()):
+        # Objects the map's events drive (scripted_objects): every clip the script or an ObjAct names, no door action.
+        # A belt (lifts) is a whole building of loose planks with a key for every frame of its round.
+        fit = None
+        if any(g.belt for p in parts for g in scripted_collision.get(p.name, ())):
+            from .model_reduction import Reduction
+            fit = Reduction(triangles=6000)
+        try:
+            r = CH.convert_character(None, model, [AO.instance(p, _draw_groups(p)) for p in parts], objs_root / model,
+                                     converter, opts.profile, clips, binders=binders, texture_source=map_texture,
+                                     texel_scale=1.0, bind_pose_clip=not clips, skin_filter=fit.pieces_only if fit else None)
+            dsa = objs_root / model / f"{model}.dsa"
+            if fit:
+                dsa.write_bytes(fit.finish(dsa.read_bytes()))
+                r.stats["reduction"] = fit.report
+            reach = max([max(-g.low, g.high) for p in parts for g in scripted_collision.get(p.name, ())]
+                        + list(report.data["scripted_objects"][model].get("free", {}).values()), default=0.0)
+            if reach:  # drawn wherever its clips take it: the bounds are those of the bind pose
+                dsa.write_bytes(CH.grow_radius(dsa.read_bytes(), reach))
+            r.stats["validation"] = validate_character_bytes((objs_root / model / f"{model}.dsa").read_bytes(),
+                                                             objs_root / model)
+            for e in r.stats["validation"]["errors"]:
+                report.warn(f"scripted object {model} validation: {e}")
+            if r.stats["skipped_meshes"]:
+                report.warn(f"scripted object {model}: meshes skipped: {r.stats['skipped_meshes']}")
+            obj_stats.append(r.stats)
+        except Exception as ex:
+            report.warn(f"scripted object {model} failed (its instances are not drawn): {type(ex).__name__}: {ex}")
+            obj_stats.append({"model": model, "error": str(ex), "validation": {"errors": [str(ex)]}})
     report.stage("animated_objects", t0)
 
     # Finite source-resource presentation for the existing player bomb actions.
@@ -728,6 +924,8 @@ def convert_map(opts: Options) -> dict:
     if (chars_root/'c0000/c0000.dsa').exists():
         from .bomb_visuals import convert as convert_bomb_visuals
         report.data['bomb_presentation']=convert_bomb_visuals(game.root,out_dir,opts.tex3ds,opts.cache_root/'bombs')
+        from .disguises import convert_disguise
+        report.data['disguise']=convert_disguise(game.root,src.map_id,out_dir,converter,opts.profile,map_texture)
 
     # 15c. Sound bank (sounds.dsb): every PlaySound event of the converted characters and objects
     t0 = time.perf_counter()
@@ -971,7 +1169,8 @@ def write_scene(path: Path, map_id: str, quality: str, cells: list[G.CellOut], m
     tex_payload = b"".join(F.TEXTURE_ENTRY.pack(F.fixed_str(t.file, 32), t.width, t.height, t.gpu_format,
                                                 t.mip_levels, F.TEX_HAS_ALPHA if t.has_alpha else 0, t.kind,
                                                 t.gpu_bytes, 0) for t in textures)
-    mat_payload = b"".join(F.MATERIAL.pack(m[0], m[1], m[2], m[3], m[4], m[5], m[6], 0, m[7], F.fixed_str(m[8], 32))
+    mat_payload = b"".join(F.MATERIAL.pack(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[9] if len(m) > 9 else 0, m[7],
+                                             F.fixed_str(m[8], 32))
                            for m in materials)
     env_payload = b"".join(F.ENV_LIGHT.pack(eid, *np.asarray(sh, dtype=np.float64).reshape(-1), 0, 0, 0)
                            for eid, sh in zip(env_ids, env_list))

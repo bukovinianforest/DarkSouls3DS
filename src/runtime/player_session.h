@@ -39,6 +39,19 @@ public:
         }
         return controller_.shortMove(feet,yaw,&collision,end_action);
     }
+    // Arriving over a border: the feet are on the first centimetres of this map's floor, where its edge can push the
+    // capsule off again. The exact place comes first, then the nearest one within half a metre that holds the player.
+    static constexpr float kArriveAbove=.42f,kArriveBelow=.4f; // the controller's own step up (with its probe) and snap down
+    bool arrive(const ds::Vec3& feet, float yaw, const ds::gameplay::WorldCollision& collision, bool end_action=false) {
+        constexpr float kStep[]={0,.15f,.3f,.45f};
+        for(float r:kStep)for(int d=0;d<(r>0?8:1);++d) {
+            const ds::Vec3 at=feet+ds::Vec3(r*std::sin(d*.7853982f),0,r*std::cos(d*.7853982f));
+            ds::gameplay::SurfaceHit floor;
+            if(!collision.ground(at+ds::Vec3(0,kArriveAbove,0),kArriveAbove+kArriveBelow,&floor) || floor.normal.y<.65f)continue;
+            if(place(at,yaw,collision,end_action) && ds::length(controller_.position()-feet)<=.55f)return true;
+        }
+        return place(feet,yaw,collision,end_action);
+    }
     void requestRespawn() { respawn_=true; }
 private:
     ds::gameplay::CharacterController controller_;

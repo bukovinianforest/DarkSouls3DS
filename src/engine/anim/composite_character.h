@@ -24,7 +24,7 @@ namespace ds {
 // object.
 class CompositeCharacter {
 public:
-    static constexpr uint32_t kMaxParts = 3;          // two hands + one pinned
+    static constexpr uint32_t kMaxParts = 9;          // two hands + seven pinned (a map's clips, Solaire, a spell cast, a ring's rolls, the warp, reactions, a death)
     static constexpr uint32_t kNoPart = 0xFFFFFFFFu;  // partOfClip of a clip the view does not have
 
     CompositeCharacter() = default;

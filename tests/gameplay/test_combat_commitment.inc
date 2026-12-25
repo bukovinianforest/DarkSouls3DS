@@ -115,7 +115,7 @@ static void estusCommitment(const CharacterData& c) {
         phases[i].clip_id=7585+i;phases[i].duration=c.anims[a].duration;
         CHECK(sourceActionWindows(c,a,&phases[i],{},true));
         if(i==1)for(unsigned k=0;k<c.anims[a].event_count;++k) {
-            const auto& e=c.events[c.anims[a].first_event+k];if(e.type==65)consume=e.start;
+            const auto& e=characterClipEvents(c,uint32_t(a))[k];if(e.type==65)consume=e.start;
         }
     }
     CHECK(phases[0].source_windows && phases[0].window_count==0 && consume>0);
@@ -156,7 +156,8 @@ static void meleeIntervals(const CharacterData& c) {
     std::vector<Mat34> model(c.bone_count),skin(c.bone_count);
     // Keep original pose/volume data; use synthetic short/disjoint windows solely
     // to expose render-time skipping and bridging. Never export altered source.
-    CharacterData sample=c;dsf::CharAnim anim=c.anims[index];
+    CharacterData sample=sword_pack;const int own=clipIndex(sample,233000);CHECK(own>=0);if(own<0)return;
+    sample.hit_volumes=c.hit_volumes;sample.hit_volume_count=c.hit_volume_count;dsf::CharAnim anim=sample.anims[own];
     dsf::TaeEvent events[2]{};events[0].type=events[1].type=1;
     events[0].start=.211f;events[0].end=.219f;events[1].start=.245f;events[1].end=.249f;
     anim.first_event=0;anim.event_count=2;sample.anims=&anim;sample.anim_count=1;sample.events=events;sample.event_count=2;

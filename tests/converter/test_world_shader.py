@@ -110,6 +110,29 @@ def test_world_vsh_reduces_instructions_with_identical_compiled_interface(tmp_pa
     assert [row[0] for row in outputs] == [0, 2, 3, 5, 6]  # position, colour, three 2D UVs
 
 
+def test_plants_sway_without_another_instruction(tmp_path):
+    """The shift is the free byte of the normal times one uniform: 0 leaves the position to the bit, and the step that
+    turns the normal into numbers now does the same for the byte."""
+    picasso = ROOT / "third_party/devkitpro/tools/bin/picasso"
+    if not picasso.is_file():
+        pytest.skip("picasso absent")
+    source = SHADER.read_text()
+    shift, scaled = "mad r0.xyz, r2.wwww, sway, inpos", "mul r2, inv127, innrm"
+    assert source.count(shift) == source.count(scaled) == 1 and source.count("inpos") == 2 and source.count(" sway") == 2
+    assert source.index(scaled) < source.index(shift) < source.index("dp4 outpos.x, mvp[0], r0")
+    still = source.replace(".fvec sway", ";").replace(shift, "mov r0.xyz, inpos").replace(scaled, "mul r2.xyz, inv127, innrm")
+    built = []
+    for name, text in (("still", still), ("sway", source)):
+        path, binary = tmp_path / (name + ".v.pica"), tmp_path / (name + ".shbin")
+        path.write_text(text)
+        subprocess.run([str(picasso), "-o", str(binary), str(path)], check=True, capture_output=True)
+        built.append(compiled_contract(binary.read_bytes()))
+    assert built[0]["instructions"] == built[1]["instructions"]
+    assert built[0]["outputs"] == built[1]["outputs"] and built[0]["constants"] == built[1]["constants"]
+    old, new = (dict((n, (a, b)) for n, a, b in row["uniforms"]) for row in built)
+    assert new.pop("sway")[0] > max(end for _, end in new.values()) and new == old   # behind the others, which stay
+
+
 def test_skinning_palette_still_fits_pica_uniform_file(tmp_path):
     picasso=ROOT/'third_party/devkitpro/tools/bin/picasso'
     if not picasso.is_file():pytest.skip('picasso absent')

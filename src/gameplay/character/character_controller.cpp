@@ -42,6 +42,7 @@ void CharacterController::changeState(CharacterState state) {
     if(state!=CharacterState::Acting)falling_phase_=0;
     if(state!=CharacterState::Climbing){slide_move_=-1;slide_request_=false;}
     if(state==CharacterState::Dead)resetFallHistory();
+    if(state==CharacterState::Dead && state_!=state)combat_.death_time=plain_death_time_;
     if (state_ != state) { state_ = state; state_time_ = 0; }
 }
 
@@ -51,6 +52,7 @@ bool CharacterController::setLocomotionClips(const LocomotionClip* clips,unsigne
        !std::isfinite(interval) || exit<=0 || enter<exit || enter>1 || interval<=0)return false;
     for(unsigned i=0;i<count;++i) {
         const auto& c=clips[i];
+        if(count==9 && i>=4 && i<8 && !clips[4].id) {if(c.id)return false;continue;} // deep water: no run at full stick
         if(!c.id || !std::isfinite(c.duration) || c.duration<=0 || !c.stamina.valid(c.duration))return false;
         for(float d:c.distance)if(!std::isfinite(d))return false;
         if(c.distance[LocomotionClip::kMaxSamples-1]<=.05f)return false;
@@ -58,6 +60,8 @@ bool CharacterController::setLocomotionClips(const LocomotionClip* clips,unsigne
     const float phase=locomotion_clip_>=0?locomotion_time_/locomotion_[locomotion_clip_].duration:0;
     for(unsigned i=0;i<count;++i)locomotion_[i]=clips[i];
     locomotion_count_=count;dash_enter_=enter;dash_exit_=exit;sprint_interval_=interval;
+    // From a run into deep water, which has none: its walk goes on in step.
+    if(count==9 && !clips[4].id && locomotion_clip_>=4 && locomotion_clip_<8)locomotion_clip_-=4;
     if(locomotion_clip_>=int(count))locomotion_clip_=-1;
     locomotion_time_=locomotion_clip_>=0?phase*locomotion_[locomotion_clip_].duration:0;
     return true; // never resets resources, exhaustion, action clocks or i-frames
@@ -107,7 +111,7 @@ unsigned CharacterController::staminaPercent() const {
     if(state_==CharacterState::Acting)return action_.stamina.percent(state_time_);
     if(state_==CharacterState::Rolling && evade_clip_>=0)return evade_clips_[evade_clip_].stamina.percent(state_time_);
     if(state_==CharacterState::Staggered)
-        return (last_hit_==HitResult::GuardBroken?guard_break_clip_:stagger_clip_).stamina.percent(state_time_);
+        return staggerClip().stamina.percent(state_time_);
     if(guarding() && guard_loop_clip_.duration>0) {
         if(guard_time_<guard_raise_clip_.duration)return guard_raise_clip_.stamina.percent(guard_time_);
         return guard_loop_clip_.stamina.percent(std::fmod(guard_time_-guard_raise_clip_.duration,guard_loop_clip_.duration));
@@ -132,7 +136,7 @@ bool CharacterController::guardUp() const {
 
 bool CharacterController::poiseResetHeld() const {
     if(state_==CharacterState::Staggered) {
-        const auto& clip=last_hit_==HitResult::GuardBroken?guard_break_clip_:stagger_clip_;
+        const auto& clip=staggerClip();
         return windowOpen(clip.windows,clip.window_count,ActionClip::PoiseResetHold,state_time_);
     }
     if(state_==CharacterState::Acting)return windowOpen(action_.windows,action_.window_count,ActionClip::PoiseResetHold,state_time_);
@@ -160,10 +164,12 @@ void CharacterController::setStart(const Vec3& feet, float yaw, const WorldColli
     last_hit_ = HitResult::Ignored;
     blocked_hit_serial_ = 0;
     guard_hit_clip_=-1;guard_hit_time_=0;
-    state_ = CharacterState::Idle;
+    reaction_id_=0;reaction_bound_=false;push_={};
+    state_ = CharacterState::Idle;combat_.death_time=plain_death_time_;
     evade_clip_ = -1;
     ladder_move_ = -1;
     since_run_ = 1e9f;
+    untouchable_=through_map_=false;
     SurfaceHit hit;
     if (world && world->valid() && world->ground(feet + Vec3(0, 0.5f, 0), 2.0f, &hit) && hit.normal.y >= 0.65f) {
         feet_.y = hit.point.y;
@@ -318,7 +324,7 @@ bool CharacterController::canTransition(ActionClip::Gate gate) const {
         return windowOpen(c.windows,c.window_count,gate,guard_hit_time_);
     }
     if(state_==CharacterState::Staggered) {
-        const auto& clip=last_hit_==HitResult::GuardBroken?guard_break_clip_:stagger_clip_;
+        const auto& clip=staggerClip();
         return clip.source_windows && windowOpen(clip.windows,clip.window_count,gate,state_time_);
     }
     if(state_==CharacterState::Rolling) {
@@ -375,11 +381,19 @@ float CharacterController::actionDistance(float t) const {
 }
 
 float CharacterController::clipDistance(const ActionClip& clip,float t) {
+    return clipSample(clip,clip.distance,t);
+}
+
+float CharacterController::clipSample(const ActionClip& clip,const float* samples,float t) {
     if (clip.count < 2) return 0.0f;
     float u = std::fmax(0.0f, std::fmin(1.0f, t / clip.duration)) * float(clip.count - 1);
     int i = int(u);
     if (i > clip.count - 2) i = clip.count - 2;
-    return clip.distance[i] + (clip.distance[i + 1] - clip.distance[i]) * (u - float(i));
+    return samples[i] + (samples[i + 1] - samples[i]) * (u - float(i));
+}
+
+Vec3 CharacterController::actionAside(float t) const {
+    return Vec3(-std::cos(action_yaw_), 0, std::sin(action_yaw_)) * clipSample(action_, action_.path->left, t);
 }
 
 bool CharacterController::setLadderClips(const LadderClip* clips) {
@@ -622,18 +636,65 @@ void CharacterController::updateClimb(float stick, bool slide, float dt, const W
 }
 
 bool CharacterController::invulnerable() const {
-    return (guard_hit_clip_>=0 && canTransition(ActionClip::Invulnerable)) ||
+    return untouchable_ || (guard_hit_clip_>=0 && canTransition(ActionClip::Invulnerable)) ||
            (state_ == CharacterState::Rolling &&
            (evade_clip_>=0 && evade_clips_[evade_clip_].source_windows ? canTransition(ActionClip::Invulnerable) :
             state_time_ >= settings_.invulnerable_start && state_time_ < settings_.invulnerable_end)) ||
-           (state_==CharacterState::Acting && action_.source_windows && canTransition(ActionClip::Invulnerable));
+           (state_==CharacterState::Acting && action_.source_windows && canTransition(ActionClip::Invulnerable)) ||
+           (state_==CharacterState::Staggered && reaction_bound_ && canTransition(ActionClip::Invulnerable));
+}
+
+void CharacterController::react(const Reaction& reaction,const Vec3& travel,float push) {
+    reaction_id_=reaction.clip;reaction_bound_=false;
+    reaction_yaw_=std::remainder(yaw_+reaction.turn,6.2831853f);
+    const float length=std::sqrt(travel.x*travel.x+travel.z*travel.z);
+    push_=length>1e-4f?slideMotion(reaction.slide,push):SlideMotion();
+    push_way_=length>1e-4f?Vec3(travel.x/length,0,travel.z/length):Vec3();
+}
+
+bool CharacterController::bindReaction(const ActionClip& clip) {
+    if(!reactionClipId() || reaction_bound_ || clip.clip_id!=reaction_id_ || !std::isfinite(clip.duration) || clip.duration<=0 ||
+       clip.count<0 || clip.count==1 || clip.count>ActionClip::kMaxSamples ||
+       !validWindows(clip.windows,clip.window_count,clip.duration) || !clip.stamina.valid(clip.duration))return false;
+    for(int i=0;i<clip.count;++i)if(!std::isfinite(clip.distance[i]))return false;
+    reaction_=clip;reaction_.path=nullptr;reaction_bound_=true;
+    if(state_==CharacterState::Dead){combat_.death_time=state_time_+clip.duration;state_time_=0;}
+    else reaction_time_=clip.duration;
+    return true;
+}
+
+bool CharacterController::chooseDeath(uint32_t clip) {
+    if(state_!=CharacterState::Dead || reaction_bound_ || !reaction_id_)return false;
+    reaction_id_=clip;return true;
+}
+
+bool CharacterController::rebound(uint32_t clip,float stamina) {
+    if(!clip || state_!=CharacterState::Acting || health_<=0 || falling_phase_)return false;
+    spendStamina(stamina,true);
+    regen_delay_=0.65f;guard_time_=-1;recoil_=0;
+    changeState(CharacterState::Staggered);
+    state_time_=0;reaction_time_=combat_.stagger_time;last_hit_=HitResult::Staggered;
+    react({clip,0,Slide::None},Vec3(),0);
+    return true;
 }
 
 HitResult CharacterController::hit(const HitInfo& h) {
     const bool stamina_only = h.damage == 0 && std::isfinite(h.stamina_damage) && h.stamina_damage > 0;
-    if ((!stamina_only && !(h.damage > 0)) || !std::isfinite(h.damage) || health_ <= 0 || invulnerable())
+    if ((!stamina_only && !(h.damage > 0)) || !std::isfinite(h.damage) || health_ <= 0 || (h.undodged ? untouchable_ : invulnerable()))
         return HitResult::Ignored;
+    const Vec3 travel(feet_.x-h.from.x,0,feet_.z-h.from.z);
+    const bool sourced=combat_.native_stamina && h.source_damage_level>=0 && h.source_damage_level<12 && state_!=CharacterState::Climbing;
+    const unsigned level=sourced?unsigned(h.source_damage_level):0;
+    const BlowSide side=blowSide(yaw_,travel);
+    const auto killed=[&] {
+        guard_time_=-1;guard_hit_clip_=-1;recoil_=0;
+        react(sourced?deathReaction(level,side,h.physical,h.fire):Reaction{},travel,h.push);
+        changeState(CharacterState::Dead);
+        state_time_=0;
+        return last_hit_=HitResult::Killed;
+    };
     if (guardFacesContact(h)) {
+            const auto count=[&](uint8_t& n){if(!h.missile && h.damage>0 && n<UINT8_MAX)++n;};
             const float cost=guardStaminaCost(h);
             const float cut=std::isfinite(combat_.physical_guard_fraction) ?
                 std::fmax(0.0f,std::fmin(1.0f,combat_.physical_guard_fraction)) : 0;
@@ -642,6 +703,7 @@ HitResult CharacterController::hit(const HitInfo& h) {
             // Native compares SP strictly above the truncated cost: zero stamina
             // cannot block even a zero-cost guard impact.
             if (combat_.native_stamina ? stamina_>cost : stamina_>=cost) {
+                count(wear_contacts_.guard);
                 spendStamina(cost);
                 recoil_ = combat_.block_recoil;
                 guard_hit_clip_=-1;guard_hit_time_=0;guard_hit_yaw_=yaw_;
@@ -652,16 +714,21 @@ HitResult CharacterController::hit(const HitInfo& h) {
                     } else if(h.guard_action==0)recoil_=0; // native action0 deliberately has no impact motion
                 }
                 health_=std::fmax(0.0f,health_-std::fmin(h.damage,chip));
-                if(health_<=0){guard_time_=-1;guard_hit_clip_=-1;changeState(CharacterState::Dead);state_time_=0;return last_hit_=HitResult::Killed;}
+                if(health_<=0)return killed();
+                if(guard_hit_clip_>=0 && sourced)
+                    react({0,0,guard_hit_clip_==0?Slide::GuardS:guard_hit_clip_==1?Slide::GuardL:Slide::GuardLL},travel,h.push);
+                else push_={};
                 ++blocked_hit_serial_;
                 return last_hit_ = HitResult::Blocked;
             }
+            count(wear_contacts_.broken);
             // The native query uses SP BEFORE the debit. Guard break and HP
             // damage are separate: retain channel chip unless this damage
             // level/motion/requirements branch removes guard for the impact.
+            bool removed=false;
             if(combat_.native_stamina && h.source_damage_level>=0 && h.source_damage_level<12) {
-                const bool removed=sourceGuardBreakRemovesGuard(unsigned(h.source_damage_level),
-                    combat_.source_guard_weapon_motion,int(stamina_),combat_.source_guard_requirements_met);
+                removed=sourceGuardBreakRemovesGuard(unsigned(h.source_damage_level),
+                    combat_.source_guard_weapon_motion,int(stamina_),combat_.source_guard_requirements_met,combat_.source_guard_two_handed);
                 health_=std::fmax(0.f,health_-(removed?h.damage:std::fmin(h.damage,chip)));
             }
             if(combat_.native_stamina)spendStamina(cost);
@@ -669,7 +736,8 @@ HitResult CharacterController::hit(const HitInfo& h) {
             guard_time_ = -1.0f;
             guard_hit_clip_=-1;
             recoil_ = 0;
-            if(health_<=0){changeState(CharacterState::Dead);state_time_=0;return last_hit_=HitResult::Killed;}
+            if(health_<=0)return killed();
+            react(sourced?guardBreakReaction(level,side,combat_.source_guard_motion,removed):Reaction{},travel,h.push);
             reaction_time_ = combat_.guard_break_time;
             changeState(CharacterState::Staggered);
             state_time_ = 0;
@@ -680,22 +748,21 @@ HitResult CharacterController::hit(const HitInfo& h) {
     // Source attacks with zero physical damage may still damage a raised guard.
     // Do not invent an unguarded HP hit or stagger for those attacks.
     if (stamina_only) return HitResult::Ignored;
+    if(wear_contacts_.body<UINT8_MAX)++wear_contacts_.body;
     health_ = std::fmax(0.0f, health_ - h.damage);
-    if (health_ <= 0) {
-        guard_time_=-1;guard_hit_clip_=-1;recoil_=0;
-        changeState(CharacterState::Dead);
-        state_time_ = 0;
-        return last_hit_ = HitResult::Killed;
-    }
+    if (health_ <= 0) return killed();
     if(combat_.source_poise && h.poise_damage>=0 && std::isfinite(h.poise_damage) &&
        !poise_.hit(h.poise_damage,combat_.poise_max,combat_.poise_recovery)) {
         // HP damage is accepted, but a surviving poise bucket preserves the
         // current attack/item/guard state and its owner. This is not invulnerability.
         return HitResult::Damaged;
     }
+    const Reaction reaction=sourced?damageReaction(level,side,++reaction_count_):Reaction{};
+    if(sourced && !reaction.clip)return HitResult::Damaged; // level 0: felt, not answered
     guard_time_ = -1.0f;guard_hit_clip_=-1;
     recoil_ = 0;
     if (state_ == CharacterState::Climbing) return last_hit_ = HitResult::Staggered;  // holds on to the ladder
+    react(reaction,travel,h.push);
     reaction_time_ = combat_.stagger_time;
     changeState(CharacterState::Staggered);
     state_time_ = 0;
@@ -719,7 +786,7 @@ bool CharacterController::guardedStatusContact(const HitInfo& h) const {
     const float cost=guardStaminaCost(h);
     if(combat_.native_stamina && stamina_<=cost && h.source_damage_level>=0 && h.source_damage_level<12)
         return !sourceGuardBreakRemovesGuard(unsigned(h.source_damage_level),combat_.source_guard_weapon_motion,
-                                            int(stamina_),combat_.source_guard_requirements_met);
+                                            int(stamina_),combat_.source_guard_requirements_met,combat_.source_guard_two_handed);
     return true;
 }
 
@@ -733,6 +800,7 @@ bool CharacterController::damage(float amount) {
 bool CharacterController::kill() {
     if(health_<=0)return false;
     health_=0;guard_time_=-1;guard_hit_clip_=-1;recoil_=0;
+    react(combat_.native_stamina && state_!=CharacterState::Climbing?deathReaction(0,BlowSide::Front,0,false):Reaction{},Vec3(),0);
     changeState(CharacterState::Dead);state_time_=0;last_hit_=HitResult::Killed;
     return true;
 }
@@ -792,7 +860,11 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
     }
     Vec3 before = feet_;
     Vec3 next = feet_ + displacement;
-    world.resolveCapsule(&next, settings_.radius, settings_.height);
+    // Every question below is about the body, its leading edge and a step up or down.
+    const Vec3 around(2.0f * settings_.radius, settings_.step_height + 0.1f, 2.0f * settings_.radius);
+    world.prepare(vmin(before, next) - around, vmax(before, next) + around + Vec3(0, settings_.height, 0));
+    const Vec3 asked = next;
+    const bool clear = world.resolveCapsule(&next, settings_.radius, settings_.height) == 0;
     Vec3 horizontal(next.x - before.x, 0, next.z - before.z);
     float requested = dot(displacement, displacement);
     // Try a step only if the standing capsule was blocked. Reject steps with insufficient headroom.
@@ -832,9 +904,12 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
     bool floor = world.groundSupport(next + Vec3(0, rise + 0.04f, 0), rise + fall + snap + 0.04f,
                                      settings_.radius, &hit) && hit.normal.y >= 0.65f;
     if (grounded_ && requested > 1e-8f) {
+        // One step at a time: the edge may lie past a wall, where the support sphere starts inside it and reports its
+        // own start height, and `next` may have climbed a step already.
         SurfaceHit edge;
         if (world.groundSupport(next + normalize(displacement) * settings_.radius + Vec3(0, rise + 0.04f, 0),
                                 rise + fall + snap + 0.04f, settings_.radius, &edge) && edge.normal.y >= 0.65f &&
+            edge.point.y <= before.y + displacement.y + settings_.step_height + 0.01f &&
             (!floor || edge.point.y > hit.point.y)) {
             hit = edge;
             floor = true;
@@ -873,8 +948,10 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
         }
         grounded_ = false;
     }
-    // A floor snap changes the capsule's relation to adjacent stair risers and walls.
-    world.resolveCapsule(&next, settings_.radius, settings_.height);
+    // A floor snap changes the capsule's relation to adjacent stair risers and walls. On an even floor it ends where the
+    // first question was asked, and nothing touched it there.
+    if (!clear || next.x != asked.x || next.y != asked.y || next.z != asked.z)
+        world.resolveCapsule(&next, settings_.radius, settings_.height);
     feet_ = next;
     if(grounded_) {
         if(fall_ready_ && health_>0)landed_height_=std::fmax(landed_height_,fall_origin_y_-feet_.y);
@@ -884,7 +961,18 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
     speed_ = length(horizontal) / dt;
 }
 
+namespace {
+constexpr float kReactionTurn=.12f; // s in which a thrown character turns to the side of the blow (hit_reactions.h throwClip)
+struct NoMap final : WorldCollision {  // setThroughMap()
+    bool valid() const override { return true; }
+    bool raycast(const Vec3&, const Vec3&, float, SurfaceHit*) const override { return false; }
+    int resolveCapsule(Vec3*, float, float) const override { return 0; }
+};
+const NoMap kNoMap;
+}
+
 void CharacterController::update(const PlayerInput& input, float camera_yaw, float dt, const WorldCollision* world) {
+    if (through_map_) world = &kNoMap;
     if (!(dt > 0) || !std::isfinite(dt) || !std::isfinite(camera_yaw) || !world || !world->valid()) return;
     // FixedStep supplies 1/60 s; also guard tools/tests and accidental large caller dt.
     dt = std::fmin(dt, 1.0f / 60.0f);
@@ -892,7 +980,8 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
     // origin upward during its ballistic ascent.
     if(grounded_){fall_origin_y_=feet_.y;fall_ready_=true;}
     sprint_recovery_=std::fmax(0.f,sprint_recovery_-dt);
-    const bool sprint_allowed=combat_.source_movement_class!=4;
+    const bool sprint_allowed=combat_.source_movement_class!=4 && locomotion_count_!=4; // four clips: a row that only walks
+    const bool dash_allowed=sprint_allowed && (locomotion_count_!=9 || locomotion_[4].id); // MoveParam dash and dashEscape
     float mx = std::isfinite(input.move_x) ? input.move_x : 0;
     float mz = std::isfinite(input.move_z) ? input.move_z : 0;
     mx = std::fmax(-1.0f, std::fmin(1.0f, mx));
@@ -957,7 +1046,7 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         // Admission must succeed BEFORE releasing the current action. An exhausted
         // roll or a jump without run history cannot become a free cancel.
         const bool roll=input.roll && grounded_ && roll_affordable && !recoiling();
-        const bool jump=sprint_allowed && input.jump && grounded_ && since_run_+dt<=settings_.run_jump_window &&
+        const bool jump=dash_allowed && input.jump && grounded_ && since_run_+dt<=settings_.run_jump_window &&
                         stamina_>=settings_.jump_cost && !recoiling();
         const bool evade=(roll || jump) && canTransition(ActionClip::Evade);
         const bool guard=source && input.guard && canTransition(ActionClip::Guard);
@@ -974,7 +1063,7 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         mobile = false;
         changeState(CharacterState::Idle);
     }
-    if (mobile && sprint_allowed && input.jump && grounded_ && since_run_ <= settings_.run_jump_window && stamina_ >= settings_.jump_cost) {
+    if (mobile && dash_allowed && input.jump && grounded_ && since_run_ <= settings_.run_jump_window && stamina_ >= settings_.jump_cost) {
         spendStamina(settings_.jump_cost);
         regen_delay_ = 0.65f;
         Vec3 dir = magnitude > 0 ? normalize(wish) : forwardFromAngles(yaw_, 0);
@@ -1008,7 +1097,8 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
     if(guard_hit_clip_>=0) {
         const auto& clip=guard_hit_clips_[guard_hit_clip_];
         displacement=forwardFromAngles(guard_hit_yaw_,0)*
-            (clipDistance(clip,guard_hit_time_)-clipDistance(clip,guard_hit_time_-dt));
+            (clipDistance(clip,guard_hit_time_)-clipDistance(clip,guard_hit_time_-dt))+
+            push_way_*(push_.at(guard_hit_time_)-push_.at(guard_hit_time_-dt));
         yaw_=guard_hit_yaw_;
     } else if (state_ == CharacterState::Acting) {
         if(falling_phase_ && falling_phase_<3) {
@@ -1027,18 +1117,30 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         }
         const Vec3 fwd = forwardFromAngles(action_yaw_, 0);
         const float t0 = state_time_ - dt;
+        const float facing = action_.path ? std::remainder(action_yaw_ + clipSample(action_, action_.path->turn, state_time_), 6.2831853f)
+                                          : action_yaw_;
         if (t0 < settings_.action_align_time) {
             // close the remaining gap to where the clip's motion would have the character now, and the
             // remaining turn, at an even rate over the rest of the alignment time
             const float k = std::fmin(1.0f, dt / std::fmax(1e-4f, settings_.action_align_time - t0));
             Vec3 gap = action_stand_ + fwd * actionDistance(state_time_) - feet_;
+            if (action_.path) gap += actionAside(state_time_);
             gap.y = 0;
             displacement = gap * k;
-            yaw_ = std::remainder(yaw_ + std::remainder(action_yaw_ - yaw_, 6.2831853f) * k, 6.2831853f);
+            yaw_ = std::remainder(yaw_ + std::remainder(facing - yaw_, 6.2831853f) * k, 6.2831853f);
         } else {
             displacement = fwd * (actionDistance(state_time_) - actionDistance(t0));
-            yaw_ = action_yaw_;
+            if (action_.path) displacement += actionAside(state_time_) - actionAside(t0);
+            yaw_ = facing;
         }
+        }
+    } else if (state_==CharacterState::Staggered || state_==CharacterState::Dead) {
+        const float t0=state_time_-dt;
+        displacement=push_way_*(push_.at(state_time_)-push_.at(t0));
+        if(reaction_bound_) {
+            displacement+=forwardFromAngles(reaction_yaw_,0)*(clipDistance(reaction_,state_time_)-clipDistance(reaction_,t0));
+            const float turn=std::remainder(reaction_yaw_-yaw_,6.2831853f);
+            if(turn!=0)yaw_=std::remainder(yaw_+turn*std::fmin(1.f,dt/std::fmax(1e-4f,kReactionTurn-t0)),6.2831853f);
         }
     } else if (state_ == CharacterState::Jumping) {
         displacement = jump_velocity_ * dt;  // ballistic: the run's speed, gravity in move()
@@ -1093,7 +1195,7 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         if(sourceLocomotion() && magnitude>0) {
             // WalkAnim_Twist defaults: enter dash above .97+.01, retain at
             // .97-.01. SuperDash remains the existing run-button admission.
-            dashing_=combat_.source_movement_class!=4 && (dashing_?magnitude>=dash_exit_:magnitude>dash_enter_);
+            dashing_=dash_allowed && (dashing_?magnitude>=dash_exit_:magnitude>dash_enter_);
             unsigned direction=0;
             if(strafing_) {
                 if(std::fabs(walk_local_.x)>std::fabs(walk_local_.z))direction=walk_local_.x>0?3:2;
@@ -1151,8 +1253,13 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
     if(!combat_.native_stamina || !sprinting)regenerateStamina(dt,staminaPercent());
 }
 
-void CharacterController::carry(const Vec3& delta) {
-    if (!ds::isFinite(delta)) return;
+void CharacterController::carry(const Vec3& delta, float turn) {
+    if (!ds::isFinite(delta) || !ds::isFinite(turn)) return;
+    if (turn != 0) {
+        yaw_ = std::remainder(yaw_ + turn, 6.2831853f);
+        action_yaw_ = std::remainder(action_yaw_ + turn, 6.2831853f);
+        move_yaw_ = std::remainder(move_yaw_ + turn, 6.2831853f);
+    }
     feet_ += delta;
     fall_origin_y_ += delta.y;
 }

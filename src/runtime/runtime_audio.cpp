@@ -66,6 +66,7 @@ void GameRuntime::updateAudio(Frame& frame_state) {
                 } else ++map_.actors.missing_sound_overflow;
             }
         }
+        map_.sound_places.update(frame_state.eye);  // after the fight's sounds: they choose their voices first
         map_.audio.update();
         frame_state.audio_ms = msSince(subsystem_start);
     }
@@ -94,6 +95,7 @@ void GameRuntime::updateAudio(Frame& frame_state) {
         gateRoofWind();  // Burg: MSB sound 1013801 only at flag 3 (no-op elsewhere)
         map_.amb.update();
         if (cfg.ambience_log && frame % 60 == 0) {
+            if (map_.sound_places.initialized()) logf("sound places: %lu playing", (unsigned long)map_.sound_places.playing());
             for (uint32_t k = 0; k < map_.streamer.slotCount(); k++) {
                 uint32_t st, pos, queued;
                 bool playing;
@@ -108,6 +110,7 @@ void GameRuntime::updateAudio(Frame& frame_state) {
     }
     const bool burg=world_maps::is(cfg.map,world_maps::Burg);
     if (burg) selectBurgMusic();  // Taurus or Bell Gargoyle track; switches only while silent
+    else selectScriptMusic();
     if (map_.boss_music.initialized()) {
         const uint64_t subsystem_start = ticks();
         const bool was_playing = map_.boss_music.playing();
@@ -116,7 +119,7 @@ void GameRuntime::updateAudio(Frame& frame_state) {
         if (map_.boss_music.setDialogueActive(voiced_line, frame_state.dt))
             logf("source music mix map=%s: voiced_dialogue=%u target_scale=%.2f", cfg.map,
                  unsigned(voiced_line), voiced_line ? 0.35 : 1.0);
-        map_.boss_music.update(!map_.crow_transfer.active() && (world_maps::is(cfg.map,world_maps::Firelink) ? persistent_.progression.flag(11810000) : burg?burgMusicEncounter():map_.asylum_events.bossHudVisible()), player.health() > 0 && player.state() != CharacterState::Dead);
+        map_.boss_music.update(!map_.crow_transfer.active() && (world_maps::is(cfg.map,world_maps::Firelink) ? persistent_.progression.flag(11810000) : map_.script_track?map_.script_music==map_.script_track : burg?burgMusicEncounter():map_.asylum_events.bossHudVisible()), player.health() > 0 && player.state() != CharacterState::Dead);
         if (was_playing != map_.boss_music.playing() || failures != map_.boss_music.failures())
             logf("source music map=%s: %s starts=%lu stops=%lu failures=%lu", cfg.map,map_.boss_music.playing() ? "start" : "stop",
                  (unsigned long)map_.boss_music.starts(), (unsigned long)map_.boss_music.stops(), (unsigned long)map_.boss_music.failures());

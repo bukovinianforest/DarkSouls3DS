@@ -24,8 +24,11 @@ def test_stance_commit_commands_and_generated_identity(bindings):
 
 def test_body_kick_is_not_a_sword_or_hp_multiplier(bindings):
     kicks=bindings['kicks']
-    # One 3100/4100 pair per enabled class family (Task 11), in the generator's order.
-    assert [k['clip'] for k in kicks]==[g*10000+l for g in (23,20,25,26,30,32,33,35,36,38) for l in (3100,4100)]
+    # One 3100/4100 pair per class family in the generator's order (fists and claws have no 4100; the whip comes last), then
+    # the special categories that carry their own body kick.
+    classes=[g*10000+l for g in (23,20,25,26,29,30,32,33,35,36,38) for l in (3100,4100)]+[423100,433100,434100]
+    special=[1303100,1304100,513100,1163100,514100,1164100,1183100,1184100,503100,504100]
+    assert [k['clip'] for k in kicks]==classes+special
     for k,clip,judge,attack in zip(kicks[:4],[233100,234100,203100,204100],[410,420,410,420],
                                    [2300410,2300420,2000410,2000420]):
         assert (k['clip'],k['judge'],k['attack'])==(clip,judge,attack)
@@ -36,7 +39,9 @@ def test_body_kick_is_not_a_sword_or_hp_multiplier(bindings):
         assert k['knockback']==pytest.approx(1.47)
     # Import-resolved TAE clips (melee_equipment.PlayerTae): the rest resolve to themselves.
     imported={k['clip']:k['resolved'] for k in kicks if k['resolved']!=k['clip']}
-    assert imported=={303100:333100,304100:334100,323100:353100,324100:354100,363100:383100}
+    assert imported=={293100:233100,294100:234100,303100:333100,304100:334100,323100:353100,324100:354100,
+                      363100:383100,433100:233100,434100:234100,513100:253100,514100:254100,1163100:253100,1164100:254100,
+                      1183100:333100,1184100:334100,503100:233100,504100:364100}
 
 def test_strength_namespace_and_base_families(bindings):
     assert bindings['requirement_curve']['two_hand_strength']==1.5

@@ -63,7 +63,7 @@ uint32_t countFlag(const Skeleton& s, uint8_t flag) {
 }
 
 bool sampleClip(const CharacterData& c, int clip, float time, bool loop, ClipSample* out) {
-    if (clip < 0 || uint32_t(clip) >= c.anim_count) return false;
+    if (clip < 0 || uint32_t(clip) >= c.anim_count || (!c.clip_keys && !c.keys)) return false;  // keys released: the model sleeps
     const dsf::CharAnim& a = c.anims[clip];
     uint32_t i0, i1;
     kernels::keyPosition(a, time, loop, &i0, &i1, &out->frac);

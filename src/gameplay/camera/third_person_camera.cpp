@@ -64,6 +64,11 @@ void ThirdPersonCamera::place(const Vec3& feet, float dt, bool lock_aim, const W
         focus_ = head + lag * (settings_.max_lag / lag_len);
         lag_len = settings_.max_lag;
     }
+    const Vec3 dir = -forwardFromAngles(orbit_yaw_, orbit_pitch_);
+    if (world) {  // the rays below: from the head to the focus and from there to the eye
+        const Vec3 far_end = focus_ + dir * settings_.distance, around(settings_.probe_radius, settings_.probe_radius, settings_.probe_radius);
+        world->prepare(vmin(vmin(head, focus_), far_end) - around, vmax(vmax(head, focus_), far_end) + around);
+    }
     // The trailing focus cuts corners the character walked round: keep it on the head's side of a wall.
     if (lag_len > 0.02f && world && world->valid()) {
         const Vec3 d = (focus_ - head) * (1.0f / lag_len);
@@ -71,7 +76,6 @@ void ThirdPersonCamera::place(const Vec3& feet, float dt, bool lock_aim, const W
         rays_++;
         if (world->raycast(head, d, lag_len, &hit)) focus_ = head + d * std::fmax(0.0f, hit.distance - settings_.probe_radius);
     }
-    const Vec3 dir = -forwardFromAngles(orbit_yaw_, orbit_pitch_);
     bool ceiling;
     const float safe = safeDistance(focus_, dir, settings_.distance, world, &ceiling);
     // A wall pulls the eye in at once; once it is gone the eye goes back out gradually.

@@ -66,9 +66,10 @@ int main() {
     assert(lock.lastLoss()==LockLoss::TargetDead);
     acquire();assert(!lock.update(LockTargetState::Inactive,candidates[0].feet,player,.016f,&world,generation));
     acquire();assert(lock.update(LockTargetState::Active,candidates[0].feet,player,.016f,&world,generation));
-    LockCandidate bounded[65]{};for(auto& c:bounded)c.id=-1;
-    bounded[64]={2,{2,0,-6},2};
-    assert(lock.switchTarget(1,bounded,65,player,eye,view,&world)==-1 && lock.raysLastCall()==0);
+    constexpr unsigned kTooMany=TargetLock::kMaxCandidates+1;
+    LockCandidate bounded[kTooMany]{};for(auto& c:bounded)c.id=-1;
+    bounded[kTooMany-1]={2,{2,0,-6},2};
+    assert(lock.switchTarget(1,bounded,kTooMany,player,eye,view,&world)==-1 && lock.raysLastCall()==0);
 
     LockSwitchInput input;
     assert(input.sample(true,1,false,false)==0); // lock entered with stick held

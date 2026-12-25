@@ -1,6 +1,9 @@
+#include "bonfire_ui.h"
 #include "game_runtime.h"
+#include "source_boss.h"
 #include "gameplay/combat/context_source_tables.h"
 #include "gameplay/combat/fall_damage.h"
+#include "runtime/homeward_return.h"
 #include "gameplay/boss/bell_gargoyle_fog_source.h"
 namespace ds::runtime {
 using namespace ds::app;
@@ -46,6 +49,40 @@ void GameRuntime::synchronizePlayerPassage() {
         unsigned(result),(unsigned long)player.actionClipId(),(unsigned long)player.actionSerial(),unsigned(player.grounded()),
         player.health(),player.position().x,player.position().y,player.position().z,unsigned(map_.player_passage.exempt()));
 }
+// dev_tour: the player is healed every frame so that enemies stay a load and not an end; a killing blow is reported
+// and the ordinary respawn runs before the next point.
+bool GameRuntime::updateTour(float dt) {
+    if (player.health() <= 0) {
+        if (!tour_died_) logf("map tour: point %lu player died", (unsigned long)tour_.number());
+        tour_died_ = true;
+        return true;
+    }
+    tour_died_ = false;
+    player.heal(player.maxHealth());
+    switch (tour_.update(dt, map_.sstats.loading)) {
+        case MapTour::Step::None: break;
+        case MapTour::Step::Place:
+            releaseLock(LockLoss::Reset);
+            player.setStart(tour_.point(), 0, &gameplayCollision());
+            player_animation.reset();
+            follow.reset(player.position(), player.yaw(), &cameraCollision());
+            fixed_clock.reset();
+            last_safe_soul_position = player.position();
+            break;
+        case MapTour::Step::Measure: {
+            const Vec3 feet = player.position();
+            logf("map tour: point %lu/%lu measuring at=%.2f,%.2f,%.2f moved=%.2f grounded=%u settle_s=%.1f linear_free=%lu "
+                 "heap_used=%lu", (unsigned long)tour_.number(), (unsigned long)tour_.count(), feet.x, feet.y, feet.z,
+                 length(feet - tour_.point()), unsigned(player.grounded()), tour_.settleSeconds(),
+                 (unsigned long)linearSpaceFree(), (unsigned long)mallinfo().uordblks);
+            break;
+        }
+        case MapTour::Step::Finished:
+            logf("map tour: finished %lu points", (unsigned long)tour_.count());
+            return false;
+    }
+    return true;
+}
 bool GameRuntime::updatePlayer(Frame& frame_state) {
     // A paused game reads no combat input: a left attack waiting for Y must not fire after it (the
     // input barrier in handleInput resets it too; this keeps updatePlayer correct on its own).
@@ -79,8 +116,9 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         if (bench.phase == 2)
             cam.teleport(cam.position(), bench.base_yaw + 6.2831853f * (bench.phase_time / cfg.bench), cam.pitch());
     } else if (game_mode && !paused) {
+        if (tour_.count() && !updateTour(frame_state.dt)) return false;
         decodeEvadeInput(frame_state.down,frame_state.held,frame_state.up,frame_state.dt);
-        if(!ui.menuOpen() && !ui.dialogueActive() && persistent_.progression.weapon()!=bow_source::kWeapon){
+        if(!ui.menuOpen() && !ui.dialogueActive() && !heldBow(persistent_.progression.weapon())){
             const auto decoded=combat_chords.decode(frame_state.down,frame_state.held,frame_state.up,{KEY_A,KEY_R,KEY_Y,KEY_L,KEY_ZL});
             // Left-hand weapon bindings (task 9): L press and the L+Y parry chord follow the left
             // item's enableGuard/enableParry (leftHandCommand); a shield keeps the old bindings.
@@ -102,10 +140,10 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 unsigned(persistent_.progression.activeQuickSlot()),(unsigned long)persistent_.progression.consumable());
         }
         if (frame_state.down & KEY_DDOWN) combat_input.submit(CombatInputBuffer::Command::Item,persistent_.progression.consumable());
-        const bool bow_equipped=persistent_.progression.weapon()==bow_source::kWeapon;
+        const bool bow_equipped=heldBow(persistent_.progression.weapon());
         const bool precision_safe=map_.bow_camera && bow_equipped && !opening_handoff &&
             (!map_.cameras.active() || map_.cameras.active()==map_.bow_camera) &&
-            !estus_use.active() && !soul_item_use.active() && !bomb_use.active() && !effect_item_use.active() && !ui.menuOpen() && !ui.dialogueActive() &&
+            !estus_use.active() && !soul_item_use.active() && !bomb_use.active() && !spell_use.active() && !effect_item_use.active() && !ui.menuOpen() && !ui.dialogueActive() &&
             player.health()>0 && player.state()!=CharacterState::Staggered && player.state()!=CharacterState::Climbing &&
             player.state()!=CharacterState::Rolling && player.state()!=CharacterState::Jumping;
         const bool was_aiming=bow_aim.active();
@@ -119,27 +157,44 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             logf("player precision aim active=%u permitted=%u state=%u bow=%u collision=%u camera=%lu yaw=%.3f pitch=%.3f",
                  unsigned(bow_aim.active()),unsigned(precision_safe),unsigned(player.state()),unsigned(bow_equipped),
                  unsigned(map_.col_query.valid()),(unsigned long)map_.cameras.active().id,bow_aim.yaw(),bow_aim.pitch());
-        if(bow_equipped) {
-            if(combat_input.command()==CombatInputBuffer::Command::Light ||
-               combat_input.command()==CombatInputBuffer::Command::Heavy)combat_input.clear();
-            if((frame_state.down&KEY_Y) && !bow_use.active() && (player.state()==CharacterState::Idle || player.moving())) {
-                if(persistent_.progression.cycleAmmo()) {
-                    if(ui_ready)ui.postMessage(bow_source::ammo(persistent_.progression.ammo())->name,1.5f);
+        // A launcher fires from its own hand: R the right one, L a crossbow in the left. It has no melee attacks. Both hands
+        // on a crossbow: L fires it too (ESD chr/c0000 1:0, conditions 31.6/31.7). The left item rests while they hold the right one.
+        const bool both_hands=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
+        const auto* right_launcher=rangedWeapon(persistent_.progression.weapon());
+        const bool left_crossbow=!bow_equipped && !both_hands && rangedWeapon(persistent_.progression.shield());
+        if(right_launcher) {
+            using Command=CombatInputBuffer::Command;
+            const auto queued=combat_input.command();
+            if(queued==Command::Light || queued==Command::Heavy || queued==Command::Kick || queued==Command::JumpAttack)combat_input.clear();
+            // L aims a bow, and the arrows change while it does; with a crossbow L is the left hand's and L+Y its parry.
+            if((frame_state.down&KEY_Y) && (right_launcher->bow || !(frame_state.held&KEY_L)) && !bow_use.active() && (player.state()==CharacterState::Idle || player.moving())) {
+                if(persistent_.progression.cycleAmmo(right_launcher->ammo)) {
+                    if(ui_ready)ui.postItemMessage({ds::ui::ItemSpace::Weapon,persistent_.progression.ammo()}," selected",1.5f);
                     logf("player ammo cycled id=%lu",(unsigned long)persistent_.progression.ammo());
-                } else if(ui_ready)ui.postMessage("No other supported arrows owned",1.5f,true);
-            }
-            if((frame_state.down&KEY_R) && !estus_use.active() && !soul_item_use.active() && !bomb_use.active() && !effect_item_use.active()) {
-                float yaw=player.yaw();const Vec3 gap=lock.targetFeet()-player.position();
-                if(bow_aim.active())yaw=bow_aim.yaw();
-                else if(lock.locked() && gap.x*gap.x+gap.z*gap.z>0.01f)yaw=std::atan2(-gap.x,-gap.z);
-                if(bow_use.begin(player,persistent_.progression,yaw)) {
-                    logf("player bow draw phase=%u ammo=%lu",unsigned(bow_use.phase()),(unsigned long)persistent_.progression.quantity(ItemKind::Weapon,persistent_.progression.ammo()));
-                    if(ui_ready && !persistent_.progression.quantity(ItemKind::Weapon,persistent_.progression.ammo()))ui.postMessage("Selected arrows empty",1.5f,true);
-                } else if(ui_ready && !bow_use.active())ui.postMessage(bow_use.ready()?"Cannot draw bow now":"Bow animation assets missing",1.5f,true);
+                } else if(ui_ready)ui.postMessage(right_launcher->bow?"No other arrows for this bow":"No other bolts",1.5f,true);
             }
         }
+        if(left_crossbow && combat_input.command()==CombatInputBuffer::Command::Parry)combat_input.clear();
+        const bool fire_right=right_launcher && (frame_state.down&(both_hands && !right_launcher->bow?KEY_R|KEY_L:KEY_R));
+        const bool fire_left=left_crossbow && (frame_state.down&KEY_L);
+        if((fire_right || fire_left) && !ui.menuOpen() && !ui.dialogueActive() && !bow_use.active() && !estus_use.active() &&
+           !soul_item_use.active() && !bomb_use.active() && !spell_use.active() && !effect_item_use.active()) {
+            float yaw=player.yaw();const Vec3 gap=lock.targetFeet()-player.position();
+            if(bow_aim.active())yaw=bow_aim.yaw();
+            else if(lock.locked() && gap.x*gap.x+gap.z*gap.z>0.01f)yaw=std::atan2(-gap.x,-gap.z);
+            drawLauncher(!fire_right,yaw);
+        }
+        // A catalyst casts the selected spell from its hand: R for the right hand, L for the left
+        // (the original's R1/L1 with a catalyst; no left cast while both hands hold the right weapon, RVA 0x397260).
+        // No melee command is queued for a catalyst hand.
+        const bool right_catalyst=magic_source::catalyst(persistent_.progression.weapon())!=nullptr;
+        const bool left_catalyst=!both_hands && magic_source::catalyst(persistent_.progression.shield())!=nullptr;
+        if(((frame_state.down&KEY_R) && right_catalyst) || ((frame_state.down&KEY_L) && left_catalyst && !(frame_state.down&KEY_R))) {
+            beginSpellCast((frame_state.down&KEY_R) && right_catalyst ? 1 : 0);
+            frame_state.down&=~(KEY_R|KEY_L);frame_state.held&=~KEY_L;
+        }
         // ZR is the original's R2 (heavy attack) where the console has it; Y keeps heavy for the Old 3DS.
-        if (!bow_equipped && (frame_state.down & (KEY_R | KEY_Y | KEY_ZR)) && persistent_.progression.weapon())
+        if (!right_launcher && !right_catalyst && (frame_state.down & (KEY_R | KEY_Y | KEY_ZR)) && persistent_.progression.weapon())
             combat_input.submit((frame_state.down&KEY_R)?CombatInputBuffer::Command::Light:
                 ((frame_state.down&KEY_Y) && (frame_state.held&KEY_L))?leftHandCommand(CombatInputBuffer::Command::Parry,false,leftHandRules(persistent_.progression.shield()),
                     persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand):CombatInputBuffer::Command::Heavy);
@@ -160,10 +215,12 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         pi.lock_on = bow_aim.active() || lock.locked();
         pi.lock_target = bow_aim.active()?bow_aim.facing(player.position()):lock.targetFeet();
         if(bow_aim.active())pi.run=false;
-        // A left weapon without enableGuard attacks on L instead of guarding (leftHandCommand).
-        const LeftHandRules left_rules=leftHandRules(persistent_.progression.shield());
-        pi.guard = (frame_state.held & KEY_L) != 0 && ((persistent_.progression.shield()!=0 && (!left_rules.weapon || left_rules.guard)) ||
-                    persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand) && !bow_equipped;
+        // A left item without enableGuard never guards: a weapon attacks on L instead (leftHandCommand), a catalyst casts.
+        // In both hands the right weapon guards, and the left item does not count.
+        const auto* left_item=supportedEquipment(persistent_.progression.shield());
+        const bool can_guard=both_hands?twoHandGuard(supportedEquipment(persistent_.progression.weapon())):
+            left_item && left_item->can_guard;
+        pi.guard = (frame_state.held & KEY_L) != 0 && can_guard && !bow_equipped && !left_crossbow;
         // the live actors near the player are bodies it cannot walk through
         Body bodies[kMaxActors+1];
         int body_count = 0;
@@ -179,7 +236,9 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 if(sourceActionFlag(data,unsigned(pair.victim_anim),pair.clock.time,39) ||
                    sourceActionFlag(data,unsigned(pair.victim_anim),pair.clock.time,50))continue;
             }
-            const Vec3 f = actorFeet(&map_.actors, i), d = f - player.position();
+            CharTransform at;
+            map_.actors.world.getTransform(a.ch, &at);
+            const Vec3 f = at.position, d = f - player.position();
             if (d.x * d.x + d.z * d.z > 4.0f * 4.0f) continue;
             bodies[body_count].feet = f;
             bodies[body_count].radius = 0.35f;  // as its CombatWorld capsule
@@ -192,6 +251,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         for(const auto& g:map_.actors.gargoyles)
             if(g.boss.active() && map_.actors.world.visible(g.boss.handle()) && g.controller.hp()>0 && body_count<kMaxActors+1)
                 bodies[body_count++]={g.boss.feet(),bell_gargoyle_source::kRadius,bell_gargoyle_source::kHeight};
+        for(int b=0;b<map_.actors.boss_count;++b)
+            body_count+=sourceBossBodies(map_.actors.bosses[b],player.position(),bodies+body_count,uint32_t(kMaxActors+1-body_count));
         if(map_.actors.hellkite_boss.active() && map_.actors.hellkite_battle.ground() && map_.actors.hellkite_battle.alive() && body_count<kMaxActors+1)
             bodies[body_count++]={map_.actors.hellkite_boss.feet(),hellkite_source::kBodyRadius,hellkite_source::kBodyHeight};
         pi.bodies = bodies;
@@ -282,6 +343,11 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             if(BurgInputTest::humanityFixture(cfg.dev_burg_input) && !BurgInputTest::deathHumanityFixture(cfg.dev_burg_input)) {
                 const auto& p=persistent_.progression;auto& d=development_;HumanityInput::View v;
                 v.menu=map_.bonfire_menu.stage();v.result=map_.bonfire_menu.result();v.selected=ui.model().dialogue.selected_choice;
+                if(v.menu==BonfireMenu::Stage::Actions) {   // the choice under the list's cursor
+                    BonfireMenu::Entry rows[BonfireMenu::kMaxEntries];
+                    const unsigned count=BonfireMenu::entries(p,rows),row=map_.bonfire_menu.cursor();
+                    v.selected=uint8_t(row<count?rows[row]:BonfireMenu::Entry::Leave);
+                }
                 v.humanity=p.humanity();v.hard=p.quantity(p.consumable());v.estus=p.quantity(201);v.human=p.human();v.rite=p.flag(bonfire_source::kRiteFlag);
                 v.bonfire=map_.bonfire_menu.active()?map_.bonfire_menu.bonfire():p.restedBonfire();v.level=p.bonfireLevel(v.bonfire);
                 v.feet=player.position();v.bonfire_hint=map_.actors.bonfire_hint==int(v.bonfire);
@@ -719,15 +785,19 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 }
             }
             // Port safety net, not a source rule: a geometry hole must not leave the player falling (or
-            // hanging unsupported) forever. A fall 10 m past the source lethal height (whose landing is
-            // already a full-HP loss), or 8 s without support, kills through the ordinary death path.
+            // hanging unsupported) forever. A fall 10 m past the source lethal height with no floor under it, or 8 s
+            // without support, kills through the ordinary death path. Over a floor the landing decides: 110 m down
+            // into the Abyss a script saves who wears ring 138.
             if(player.health()>0) {
-                constexpr float kSafetyDepth=fall_source::kLethalHeight+10.f,kSafetySeconds=8.f;
+                constexpr float kSafetyDepth=fall_source::kLethalHeight+10.f,kSafetySeconds=8.f,kSafetyFloor=200.f;
                 const bool supported=player.grounded() || player.state()==CharacterState::Climbing ||
                     map_.player_passage.active() || map_.crow_transfer.active();
                 airborne_seconds_=supported?0.f:airborne_seconds_+FixedStep::kStep;
                 const float depth=player.fallDepth();
-                if((depth>=kSafetyDepth || airborne_seconds_>=kSafetySeconds) && player.kill()) {
+                SurfaceHit floor;
+                const bool bottomless=depth>=kSafetyDepth && (player.throughMap() ||
+                    !gameplayCollision().ground(player.position()+Vec3(0,.5f,0),kSafetyFloor,&floor));
+                if((bottomless || airborne_seconds_>=kSafetySeconds) && player.kill()) {
                     combat_input.clear();
                     logf("fall safety net: depth=%.3f airborne=%.3f feet=(%.3f %.3f %.3f) map=%s frame=%lu",depth,airborne_seconds_,
                          player.position().x,player.position().y,player.position().z,cfg.map,(unsigned long)frame);
@@ -736,10 +806,13 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             } else airborne_seconds_=0;
             const float landed_height=player.takeLandedHeight();
             if(landed_height>=fall_source::kSafeHeight && player.health()>0) {
+                // Fall Control: native 0x2DD9B0 takes the weight's factor away, so that a fall below the lethal height is
+                // free. That the player's own damage goes through it is a HYPOTHESIS (0x2DD8A0 does not ask).
+                const bool feather=persistent_.player_.effects().has(effect_source::kStateFeather) && landed_height<fall_source::kLethalHeight;
                 const float weight=equippedWeight(persistent_.progression),before=player.health();
                 const bool protected_action=player.invulnerable(); // native TAE8 also suppresses fall loss
                 const unsigned source_maximum=equippedSourceMaxHealth(persistent_.progression);
-                const unsigned loss=protected_action?0:sourceFallHpLoss(landed_height,weight,source_maximum);
+                const unsigned loss=protected_action || feather?0:sourceFallHpLoss(landed_height,weight,source_maximum);
                 // Native rate1 removes the entire integer source HP maximum.
                 // Runtime maxima can retain fractional ring HP; do not leave
                 // that conversion remainder alive after a source lethal fall.
@@ -759,22 +832,51 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             combat_input.advance(FixedStep::kStep);
             if(persistent_.player_.effects().synchronizeCoating(persistent_.progression.weapon(),persistent_.progression.activeHand(false)))
                 logf("weapon coating cleared by identity synchronization frame=%lu",(unsigned long)frame);
+            if(persistent_.player_.effects().synchronizeWard(persistent_.progression.shield()))
+                logf("magic shield ends: the left hand holds something else frame=%lu",(unsigned long)frame);
+            if(persistent_.player_.effects().disguised()) {
+                const auto& view=playerView(&map_.actors);const uint32_t clip=player_animation.request().id;
+                if((player.guardUp() || player.health()<=0 || !holdsDisguise(view,animationIndex(view,clip))) &&
+                   persistent_.player_.effects().endDisguise())
+                    logf("player disguise ends clip=%lu guard=%u frame=%lu",(unsigned long)clip,unsigned(player.guardUp()),(unsigned long)frame);
+            }
             if(player.health()>0) {
-                const auto step=persistent_.player_.effects().advance(FixedStep::kStep);
-                if(step.source_hp_loss) {
+                auto& effects=persistent_.player_.effects();
+                effects.stand(playerFloor());
+                if(effects.movement()!=player_movement_)bindPlayerLocomotion();
+                const auto step=effects.advance(FixedStep::kStep);
+                if(step.floor_effect) {
+                    const auto* e=ailment_source::effect(step.floor_effect);
+                    const auto status=effects.contact(e,true,1,0);
+                    if(status!=PlayerEffects::Contact::Rejected)persistent_.progression.markPlayerStateChanged();
+                    if(status==PlayerEffects::Contact::Activated)logf("status from the floor kind=%u effect=%lu HP=%.9f frame=%lu",
+                        unsigned(e->kind),(unsigned long)e->id,player.health(),(unsigned long)frame);
+                }
+                if(step.source_hp_loss || step.loss_rate>0) {
                     const float before=player.health();
-                    player.drainHealth(float(step.source_hp_loss)*kNpcPhysicalScale);
-                    logf("poison tick source_HP=%d HP=%.9f/%.9f remaining=%.9f interval=%.9f frame=%lu",
-                        step.source_hp_loss,before,player.health(),persistent_.player_.effects().snapshot().poison_remaining,
-                        persistent_.player_.effects().snapshot().poison_tick_wait,(unsigned long)frame);
+                    player.drainHealth(float(step.source_hp_loss)*kNpcPhysicalScale+player.maxHealth()*step.loss_rate*.01f);
+                    logf("status tick source_HP=%d rate=%.1f HP=%.9f/%.9f frame=%lu",
+                        step.source_hp_loss,step.loss_rate,before,player.health(),(unsigned long)frame);
                 }
                 if(step.expired) {
                     persistent_.progression.markPlayerStateChanged();
-                    logf("poison expired HP=%.9f frame=%lu",player.health(),(unsigned long)frame);
+                    logf("status expired kinds=%u HP=%.9f frame=%lu",unsigned(step.expired),player.health(),(unsigned long)frame);
                 }
+                if(step.source_hp || step.hp_rate!=0) {
+                    // The timed effect of a good or a spell: + heals, - takes (SpEffectParam.changeHpPoint/Rate).
+                    const float change=float(step.source_hp)*kNpcPhysicalScale+player.maxHealth()*step.hp_rate*.01f;
+                    if(change>0)player.heal(change);else player.drainHealth(-change);
+                }
+                if(step.light_expired)logf("player light expired frame=%lu",(unsigned long)frame);
+                if(step.buff_expired)logf("player effect expired HP=%.9f frame=%lu",player.health(),(unsigned long)frame);
+                if(step.ward_expired)logf("magic shield expired frame=%lu",(unsigned long)frame);
                 if(step.coating_expired)logf("weapon coating expired frame=%lu",(unsigned long)frame);
             }
+            if(persistent_.player_.effects().buffSerial()!=player_buff_serial_)applyPlayerBuffSettings();
             synchronizePlayerPassage(); // periodic HP loss may interrupt an invulnerable action
+            advanceEnemyAilments(&map_.actors,persistent_.progression,gameplayCollision(),FixedStep::kStep);
+            advanceRevivals(&map_.actors,persistent_.progression,gameplayCollision(),FixedStep::kStep);
+            advanceEnemyFalls(&map_.actors,persistent_.progression,gameplayCollision(),map_.col_query,FixedStep::kStep);
             effect_item_use.update(FixedStep::kStep,player);
             const auto effect_commit=effect_item_use.takeCommit();
             if(effect_commit.goods==homeward_source::kGoods || effect_commit.goods==darksign_source::kGoods) {
@@ -784,22 +886,28 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             } else if(effect_commit.goods) {
                 const uint32_t effect_goods=effect_commit.goods,effect_target=effect_commit.target;
                 const uint32_t before=persistent_.progression.quantity(effect_goods);
-                const auto status=persistent_.player_.effects().snapshot();
-                const bool resin=coating_source::item(effect_goods)!=nullptr;
-                const bool consumed=resin?
+                const auto status=persistent_.player_.effects().ailment(ailment_source::kPoison);
+                const bool resin=coating_source::resin(effect_goods)!=nullptr;
+                const bool powder=effect_goods==durability::kPowder;
+                const bool consumed=powder?persistent_.progression.weapon()==effect_target && persistent_.progression.consume(effect_goods):resin?
                     consumeWeaponResin(persistent_.progression,persistent_.player_.effects(),effect_goods,effect_target,effect_commit.target_slot):
+                    effect_source::goods(effect_goods)?
+                    consumeEffectGoods(persistent_.progression,persistent_.player_.effects(),player,effect_goods):
                     consumePurpleMoss(persistent_.progression,persistent_.player_.effects(),effect_goods);
+                if(powder && consumed) {
+                    persistent_.progression.changeEquipmentWear(durability::kPowderChange,true);
+                    refreshPlayerStats();
+                }
                 logf("effect item TAE65 goods=%lu target=%lu consumed=%u count=%lu/%lu poison=%lu/%lu tolerance=%u/%u HP=%.9f frame=%lu",
                     (unsigned long)effect_goods,(unsigned long)effect_target,unsigned(consumed),(unsigned long)before,
-                    (unsigned long)persistent_.progression.quantity(effect_goods),(unsigned long)status.poison_effect,
-                    (unsigned long)persistent_.player_.effects().snapshot().poison_effect,unsigned(status.poison_tolerance),
-                    unsigned(persistent_.player_.effects().snapshot().poison_tolerance),player.health(),(unsigned long)frame);
+                    (unsigned long)persistent_.progression.quantity(effect_goods),(unsigned long)status.effect,
+                    (unsigned long)persistent_.player_.effects().ailment(ailment_source::kPoison).effect,unsigned(status.tolerance),
+                    unsigned(persistent_.player_.effects().ailment(ailment_source::kPoison).tolerance),player.health(),(unsigned long)frame);
                 if(resin)logf("weapon coating commit goods=%lu target=%lu slot=%u accepted=%u count=%lu/%lu remaining=%.9f frame=%lu",
                     (unsigned long)effect_goods,(unsigned long)effect_target,unsigned(effect_commit.target_slot),unsigned(consumed),
                     (unsigned long)before,(unsigned long)persistent_.progression.quantity(effect_goods),
                     persistent_.player_.effects().coating().remaining,(unsigned long)frame);
-                if(consumed && ui_ready)ui.postMessage(resin?(effect_goods==310?"Charcoal Pine Resin used":"Gold Pine Resin used"):
-                    "Purple Moss Clump used",1.5f);
+                if(consumed && ui_ready)ui.postItemMessage(ds::ui::goods(effect_goods)," used");
             }
             bow_use.update(FixedStep::kStep,(frame_state.held&KEY_R)!=0,player,persistent_.progression);
             const float healed = estus_use.update(FixedStep::kStep, player, persistent_.progression);
@@ -813,6 +921,13 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                      estus_use.outcome()==EstusUse::End::Completed?"completed":"interrupted",unsigned(player.state()),
                      (unsigned long)player.actionClipId(),player.health(),(unsigned long)persistent_.progression.quantity(201));
             bomb_use.update(FixedStep::kStep,player);
+            spell_use.update(FixedStep::kStep,player,(frame_state.held&(spell_use.hand()?KEY_R:KEY_L))!=0);
+            if(spell_return_>0 && (spell_return_-=FixedStep::kStep)<=0) {
+                spell_return_=0;
+                const uint32_t miracle=persistent_.progression.selectedSpell();
+                if(player.health()>0 && commitHomeward(homewardDestination(persistent_.progression),miracle))return true;
+                logf("Homeward miracle %lu rejected: use retained; no transfer",(unsigned long)miracle);
+            }
             const auto used=soul_item_use.updateItem(FixedStep::kStep,player,persistent_.progression);
             if (used.consumed) {
                 if(used.souls)
@@ -823,10 +938,22 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                      (unsigned long)used.goods,(unsigned long)used.souls,(unsigned long)persistent_.progression.souls(),
                      (unsigned long)used.humanity,(unsigned long)persistent_.progression.humanity(),used.healed,player.health(),
                      (unsigned long)persistent_.progression.quantity(used.goods));
-                if (ui_ready) ui.postMessage(used.goods==500?"Humanity used":used.goods==501?"Twin Humanities used":used.goods==401?"Large Soul of a Lost Undead used":"Soul of a Lost Undead used",1.5f);
+                if (ui_ready) ui.postItemMessage(ds::ui::goods(used.goods)," used");
             }
-            if(map_.bonfire_menu.update(FixedStep::kStep,player,persistent_.progression)) {
-                if(ui_ready)ui.setDialogue(ds::ui::bonfireDialogue(map_.bonfire_menu,persistent_.progression));
+            {
+                bool powder=false;
+                for(unsigned q=0;q<ProgressionState::kQuickSlots;++q)powder|=persistent_.progression.quickItem(q)==durability::kPowder;
+                requestPlayerSparePack(&map_.actors,powder || map_.bonfire_menu.wantsWarpClip());
+            }
+            CharacterController::ActionClip leave;
+            if(map_.bonfire_menu.stage()==BonfireMenu::Stage::PlaceConfirm && map_.actors.player_model>=0 &&
+               actionClip(playerView(&map_.actors),warp_source::kClip,&leave))map_.bonfire_menu.configureWarp(leave);
+            const uint32_t before_menu=persistent_.progression.revision();
+            const bool menu_changed=map_.bonfire_menu.update(FixedStep::kStep,player,persistent_.progression);
+            if(persistent_.progression.revision()!=before_menu)saveProgression(false); // a place the player can warp to
+            if(const uint32_t to=map_.bonfire_menu.takeWarp();to && !commitWarp(to))map_.bonfire_menu.interrupt(player);
+            if(menu_changed) {
+                if(ui_ready)showBonfireMenu(ui,map_.bonfire_menu,persistent_.progression);
                 logf("bonfire ritual stage=%u result=%u human=%u humanity=%lu clip=%lu",
                      unsigned(map_.bonfire_menu.stage()),unsigned(map_.bonfire_menu.result()),unsigned(persistent_.progression.human()),
                      (unsigned long)persistent_.progression.humanity(),(unsigned long)player.actionClipId());
@@ -899,6 +1026,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         const ds::app::Stick camera_orbit{frame_state.camera_stick.x*camera_speed,frame_state.camera_stick.y*camera_speed};
         const auto axes=ds::app::orbitAxes(camera_orbit,orbit.turn,bow_aim.active());
         orbit.turn=lock.locked()?0.0f:axes.x;orbit.look=axes.y;
+        if(tour_.active())orbit.turn=tour_.turn(follow.settings().manual_turn_rate);
         const CharacterState ps = player.state();
         CameraSubject subject;
         subject.feet = player.position();

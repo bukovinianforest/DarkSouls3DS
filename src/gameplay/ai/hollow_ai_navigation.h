@@ -15,8 +15,21 @@ bool useHollowApproachGoal(const HollowAiOutput& output,bool ranged,const Vec3& 
 // Candidate goals may stand above a stair-edge nav polygon. Search the existing
 // 0.75 m distance envelope, then enforce separate 0.5 m XZ / 0.65 m vertical bounds.
 // A 0.5 m 3D fallback wrongly rejected points within both of those caller limits.
+// `beside`: a point that no polygon holds becomes the nearest place on the mesh within this distance.
 bool locateHollowGoal(const NavMesh& navmesh, const Vec3& requested, const NavFilter& filter,
-                      NavLocateResult* result);
+                      NavLocateResult* result, float beside = 0);
+// A script can name a point beside the floor: event 11205032 sends the butterfly's enemy across the bridge at one in the air.
+constexpr float kBesideFloor = 16;
+
+// The polygon an enemy's way starts from. The original (DarkSoulsRemastered.exe, RVA 0x5E3920, 0x5E4800, 0x603540) takes
+// the triangle nearest to the body, at any distance and with no look at walls: the body then walks there against its
+// own collision. The port's walker is not stopped by every wall and floor, so a start farther than a step from the
+// feet counts only within kHollowStartReach and along a line it can walk: a floor all the way, nothing in between.
+inline constexpr float kHollowStartReach = 6.0f;
+bool locateHollowStart(const NavMesh& navmesh, const WorldCollision& collision, const Vec3& feet, const NavFilter& filter,
+                       NavLocateResult* result);
+// Such a way begins at the feet: puts them before the first point if that is farther than the near start above allows.
+void beginHollowPathAt(const Vec3& feet, NavPath* path);
 
 // Select a stable, reachable point around the player. Rejected slots belong to this target anchor;
 // callers clear them when the player has moved enough to make the old failures stale.

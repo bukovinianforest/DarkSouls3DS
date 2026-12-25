@@ -5,6 +5,7 @@
 #include "gameplay/boss/taurus_encounter.h"
 #include "gameplay/boss/taurus_fog_source.h"
 #include "gameplay/boss/taurus_passage_source.h"
+#include "gameplay/progression/map_speakers.h"
 #include "gameplay/props/breakable_source_tables.h"
 #include <cstdlib>
 namespace ds::runtime {
@@ -90,6 +91,7 @@ void BurgModule::beforeActorsLoad(GameRuntime& rt) {
     auto& p=persistentSession(rt).progression;
     if(p.flag(1005) && !p.ensureSolaireTreasure())
         logf("Solaire mandatory ItemLot6000 deferred: pending storage full");
+    loadScript(rt);
 }
 void BurgModule::afterFrame(GameRuntime& rt) {
     startBellCutscene(rt);
@@ -151,19 +153,22 @@ void BurgSeamModule::afterGameplayFrame(GameRuntime& rt, const Vec3& previous) {
         liftSeamGrounded(collision(rt),player.position()); // airborne: retry after landing
     if(!lift_seam && (!persistent.player_.canTravel() ||
        !(crossesBurgSeam(map,previous,player.position()) || crossesMerchantSeam(map,previous,player.position()))))return;
+    const bool merchant_seam=!lift_seam && crossesMerchantSeam(map,previous,player.position());
     const char* target=world_maps::name(map==world_maps::Firelink?world_maps::Burg:world_maps::Firelink);
     if(!departure_anchor_.valid()) {
         logf("source map seam: no supported departure anchor; transition deferred");return;
     }
-    if(maps->requestAdjacent(target,player.position(),player.yaw(),departure_anchor_.position(),lift_seam)) {
-        persistent.blocked_seam_map_=map;
-        logf("source map seam: %s -> %s pos=(%.6f %.6f %.6f) yaw=%.6f checkpoint=%lu; %s",
-             cfg.map,target,player.position().x,player.position().y,player.position().z,player.yaw(),
-             (unsigned long)respawnEntity(rt),
-             lift_seam?"lift o1460 doorway (end_action)":crossesMerchantSeam(map,previous,player.position())?"HKX h0031B2/h1127B1":"HKX h0030B2/h1070B1");
-        const auto& anchor=departure_anchor_.position();
-        logf("source map seam rollback anchor=(%.6f %.6f %.6f)",anchor.x,anchor.y,anchor.z);
-    }
+    // The aqueduct ends in the lower Burg, a zone of its own where its files are installed.
+    const char* lower=merchant_seam && map==world_maps::Firelink?world_maps::name(world_maps::LowerBurg):nullptr;
+    if(lower && maps->requestAdjacent(lower,player.position(),player.yaw(),departure_anchor_.position(),false))target=lower;
+    else if(!maps->requestAdjacent(target,player.position(),player.yaw(),departure_anchor_.position(),lift_seam))return;
+    persistent.blocked_seam_map_=map;
+    logf("source map seam: %s -> %s pos=(%.6f %.6f %.6f) yaw=%.6f checkpoint=%lu; %s",
+         cfg.map,target,player.position().x,player.position().y,player.position().z,player.yaw(),
+         (unsigned long)respawnEntity(rt),
+         lift_seam?"lift o1460 doorway (end_action)":merchant_seam?"HKX h0031B2/h1127B1":"HKX h0030B2/h1070B1");
+    const auto& anchor=departure_anchor_.position();
+    logf("source map seam rollback anchor=(%.6f %.6f %.6f)",anchor.x,anchor.y,anchor.z);
 }
 
 void BurgModule::actorsLoaded(GameRuntime& rt) {
@@ -176,8 +181,19 @@ void BurgModule::actorsLoaded(GameRuntime& rt) {
     initializePassageAmbush(rt);
     initializeSolaire(rt);
     initializeHellkite(rt);
+    placeScript(rt); // the people, by the game's own scripts; else the one a map converted earlier has
+    if(!peopled() && loadTalk(rt))for(const auto& s:map_speakers::kSpeakers)
+        if(s.map==world_maps::Burg)addBystander(rt,s.entity,s.talk,s.name);
 }
 void BurgModule::actorsReset(GameRuntime& rt) {
+    restoreEncounters(rt);
+    if(peopled())restScript(rt);
+}
+void BurgModule::playerRespawned(GameRuntime& rt) {
+    restoreEncounters(rt);
+    if(peopled())reloadScript(rt);
+}
+void BurgModule::restoreEncounters(GameRuntime& rt) {
     resetParishGate(rt);
     initializeBurgFire(rt);
     synchronizeFogBarriers(rt);
@@ -225,8 +241,10 @@ void BurgModule::shutdown(GameRuntime& rt) {
     stopHellkite(rt);
     stopGargoyleBreath(rt);
     stopBurgFire(rt);
+    if(uiReady(rt))closeTalk(rt);
     solaire_dialogue_.cancel();persistentSession(rt).finite_audio.stop();
     if(uiReady(rt))dualScreen(rt).clearDialogue();
+    dropScript(rt);
     flushTaurusTrace(rt);
 }
 
@@ -365,7 +383,7 @@ void BurgModule::updateHellkiteBefore(GameRuntime& rt,float dt) {
         AsylumDemonInput in;in.dt=dt;in.boss_feet=A.hellkite_boss.feet();in.boss_yaw=A.hellkite_boss.yaw();
         in.player_feet=playerCharacter(rt).position();in.clip_id=clip.anim_id;in.clip_time=clip.time;in.clip_finished=clip.finished;
         in.health_ratio=A.hellkite_battle.hp()/hellkite_source::kHp;
-        in.source_home_known=source->point(1012320,in.source_home);in.source_event_request=A.hellkite_return_request?1:0;
+        in.source_home_known=source->point(1012320,in.source_home);in.source_event_request[0]=A.hellkite_return_request?1:0;
         in.known_parts=1;in.broken_parts=A.hellkite_battle.tailSevered()?1:0;in.movement_blocked=A.hellkite_blocked;
         in.target_distance_known=sourceAttackDistance(in.player_feet-in.boss_feet,hellkite_source::kBodyRadius,playerCharacter(rt).settings().radius,in.target_distance);
         const auto gap=in.player_feet-in.boss_feet;
@@ -649,7 +667,7 @@ bool BurgModule::publishSolaire(GameRuntime& rt) {
     return true;
 }
 bool BurgModule::uiAction(GameRuntime& rt,const ds::ui::UIAction& action) {
-    if(merchantAction(rt,action))return true;
+    if(merchantAction(rt,action) || talkAction(rt,action))return true;
     if(!solaire_dialogue_.active())return false;
     auto& map=session(rt);auto& p=persistentSession(rt).progression;
     const auto before=solaire_dialogue_.state();const auto gifts=p.quantity(100);bool ok=false;
@@ -675,6 +693,8 @@ bool BurgModule::uiAction(GameRuntime& rt,const ds::ui::UIAction& action) {
 void BurgModule::interaction(GameRuntime& rt,RuntimeFrame& f) {
     useParishLever(rt,f);
     useBellLever(rt,f);
+    if(!peopled() || !gamePaused(rt))updateTalk(rt,f);
+    if(peopled() && !gamePaused(rt) && attach(rt))updateScript(rt,f,true);
     auto& map=session(rt);auto& p=persistentSession(rt).progression;
     auto& player=playerCharacter(rt);auto& ui=dualScreen(rt);
     map.solaire_hint=solaire_hint_=false;
@@ -749,7 +769,7 @@ void BurgModule::initializePassageAmbush(GameRuntime& rt) {
         data->contains(src.wake_region,nest,inside) && data->contains(src.nest_trigger,nest,inside);
     if(ai>=0) {
         A.actors[passage_ambush_actor_].event_controlled=passage_ambush_ready_;
-        A.enemy_ai[ai].event_request=0;A.enemy_ai[ai].nest_set=false;
+        A.enemy_ai[ai].event_request[0]=0;A.enemy_ai[ai].nest_set=false;
     }
     logf("Parish11015112 load ready=%u actor=%d AI=%u",unsigned(passage_ambush_ready_),passage_ambush_actor_,
          unsigned(passage_ambush_actor_>=0 && !A.actors[passage_ambush_actor_].event_controlled));
@@ -773,10 +793,10 @@ void BurgModule::updatePassageAmbush(GameRuntime& rt) {
     if(command&gameplay::ParishPassageAmbush::SetNest)enemy.nest_set=data->point(src.nest_region,enemy.nest);
     // ReplanAI: drop the current plan so the next decision reads the new command (port: a
     // controller reset, which also re-acquires the player after its reaction delay).
-    enemy.event_request=passage_ambush_.eventRequest();enemy.controller.reset(enemy.nest_set ? enemy.nest : actor.home);
+    enemy.event_request[0]=passage_ambush_.eventRequest();enemy.controller.reset(enemy.nest_set ? enemy.nest : actor.home);
     logf("Parish11015112 command=%u phase=%u attacked=%u wake=%u nest=%u request=%d player=(%.6f %.6f %.6f)",
          unsigned(command),unsigned(passage_ambush_.phase()),unsigned(actor.attacked_by_player),unsigned(wake),unsigned(nest),
-         enemy.event_request,player.position().x,player.position().y,player.position().z);
+         enemy.event_request[0],player.position().x,player.position().y,player.position().z);
 }
 
 void BurgModule::updateAlley(GameRuntime& rt, float dt) {
@@ -851,7 +871,7 @@ Vec3 taurusRetryFeet(const BossActor& boss) {
 void BurgModule::initializeTaurus(GameRuntime& rt) {
     auto& map=session(rt);
     auto& a=map.actors;if(!a.taurus_boss.active())return;
-    SourceBossProfile p;p.hp=taurus_source::kHp;p.turn_rate=taurus_source::kTurnRate;
+    SourceBossProfile p;p.hp=area_strength::kTaurus.hp;p.turn_rate=taurus_source::kTurnRate;
     p.standby=9001;p.entrance=9061;p.source_only=true;p.point_body_radius=taurus_source::kRadius;
     if(!a.taurus_controller.configureSource(p) ||
        !a.taurus_ai.attachSource(a.original_ai,a.taurus_controller,world_maps::name(world_maps::Burg),1010700,225000,225000)) {

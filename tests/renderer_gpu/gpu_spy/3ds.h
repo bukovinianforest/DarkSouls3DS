@@ -9,6 +9,9 @@ using u8=uint8_t;using u16=uint16_t;using u32=uint32_t;using u64=uint64_t;
 constexpr u64 SYSCLOCK_ARM11=268123480;
 enum {GFX_TOP,GFX_LEFT,GFX_RIGHT};
 inline void gfxSet3D(bool){}
+enum {GSP_SCREEN_TOP,GSP_SCREEN_BOTTOM};
+inline bool gspIsPresentPending(unsigned){return false;} // no screens: nothing waits for a refresh
+inline void gspWaitForVBlank(){}
 namespace spy {inline std::map<void*,size_t> linear;inline unsigned frames=0,linear_calls=0,linear_fail_at=0;}
 namespace spy {
 // C3D_SyncTextureCopy as citro3d runs it: inside a frame (C3D_FrameBegin..C3D_FrameEnd) the copy is

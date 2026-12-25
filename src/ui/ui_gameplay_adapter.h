@@ -31,6 +31,11 @@ struct PlayerVitals {
 LevelUpSnapshot levelUpPreview(const gameplay::LevelUpService& service,const gameplay::ProgressionState& state,
                                bool two_hand=false,float current_health=-1.0f);
 PlayerStatusSnapshot playerStatus(const PlayerVitals& vitals);
+// The part of a list the lower screen shows: the selected row in the middle where the ends allow it. The rows are empty.
+ServiceSnapshot serviceWindow(const char* title,unsigned cursor,unsigned total);
+ServiceSnapshot improveService(const gameplay::ImproveMenu& menu,const gameplay::ProgressionState& state);
+DialogueSnapshot improveDialogue(const gameplay::ImproveMenu& menu,const gameplay::ProgressionState& state);  // yes or no
+ServiceSnapshot bonfireService(const gameplay::BonfireMenu& menu,const gameplay::ProgressionState& state); // the lists
 DialogueSnapshot bonfireDialogue(const gameplay::BonfireMenu& menu,const gameplay::ProgressionState& state);
 
 // The current game's equipment: the right hand holds the weapon it draws (known by model name

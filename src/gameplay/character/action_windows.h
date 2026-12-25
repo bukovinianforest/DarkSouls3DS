@@ -111,11 +111,56 @@ inline bool sourceActionFlag(const CharacterData& data,unsigned animation,float 
     }
     return false;
 }
-// The reviewed ordinary falling clips carry the same source TAE0/50 body
-// separation flag as paired criticals. It never disables world collision or
+// The clip has set this flag at some time up to now.
+inline bool sourceActionPassed(const CharacterData& data,unsigned animation,float time,int32_t flag) {
+    if(!data.anims||!characterHasEvents(data)||animation>=data.anim_count)return false;
+    const dsf::TaeEvent* events=characterClipEvents(data,animation);
+    for(unsigned i=0;events && i<data.anims[animation].event_count;++i) {
+        int32_t value;
+        if(events[i].type!=0||events[i].param_size<4||!(events[i].start<=time))continue;
+        std::memcpy(&value,events[i].params,4);if(value==flag)return true;
+    }
+    return false;
+}
+// TAE 193 has faded the character out by `time`.
+inline bool sourceFadedOut(const CharacterData& data,unsigned animation,float time) {
+    if(!data.anims||!characterHasEvents(data)||animation>=data.anim_count)return false;
+    const dsf::TaeEvent* events=characterClipEvents(data,animation);
+    bool out=false;
+    for(unsigned i=0;events && i<data.anims[animation].event_count;++i) {
+        const auto& e=events[i];float from,to;
+        if(e.type!=193||e.param_size<8||time<e.start)continue;
+        std::memcpy(&from,e.params,4);std::memcpy(&to,e.params+4,4);
+        out=to<=0 && (time>=e.end || from<=0);
+    }
+    return out;
+}
+// How much of the character TAE 193 leaves to see at `time`: between the two values of the key it is in, and at the last
+// value of a key that has passed. 1 without keys.
+inline float sourceOpacity(const CharacterData& data,unsigned animation,float time) {
+    if(!data.anims||!characterHasEvents(data)||animation>=data.anim_count)return 1;
+    const dsf::TaeEvent* events=characterClipEvents(data,animation);
+    float shown=1;
+    for(unsigned i=0;events && i<data.anims[animation].event_count;++i) {
+        const auto& e=events[i];float from,to;
+        if(e.type!=193||e.param_size<8||time<e.start)continue;
+        std::memcpy(&from,e.params,4);std::memcpy(&to,e.params+4,4);
+        shown=time>=e.end || e.end<=e.start?to:from+(to-from)*(time-e.start)/(e.end-e.start);
+    }
+    return shown;
+}
+// Does this clip keep Chameleon up? Native 0x362687: TAE0 flag 64 has to be there and flag 83 not. Both cover their clips whole.
+inline bool holdsDisguise(const CharacterData& data,int animation) {
+    if(animation<0 || uint32_t(animation)>=data.anim_count)return false;
+    const float middle=data.anims[animation].duration*.5f;
+    return sourceActionFlag(data,unsigned(animation),middle,64) && !sourceActionFlag(data,unsigned(animation),middle,83);
+}
+// The falling attack of every weapon class (start, fall and landing: 3800, 3801, 3810; in both hands 4800, 4801, 4810)
+// carries the same source TAE0/50 body separation flag as paired criticals. It never disables world collision or
 // CombatWorld reception, and is not permission to admit an aerial attack.
 inline bool sourceFallingBodySeparationDisabled(const CharacterData& data,uint32_t clip,float time) {
-    if(clip!=233800 && clip!=233801 && clip!=233810)return false;
+    const uint32_t hands=clip%10000/1000,phase=clip%1000;
+    if((hands!=3 && hands!=4) || (phase!=800 && phase!=801 && phase!=810))return false;
     if(!data.anims)return false;
     for(uint32_t i=0;i<data.anim_count;++i)if(data.anims[i].id==clip)return sourceActionFlag(data,i,time,50);
     return false;

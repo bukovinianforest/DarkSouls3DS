@@ -56,8 +56,9 @@ int main(int argc,char**argv){
         DrawList list;CHECK(Scene::allocDrawList(&list,scene.data().batch_count));scene.buildDrawList(view,&list);
         bool exterior=false,tunnel=false;unsigned lod=99;
         for(uint32_t i=0;i<list.count;++i){const auto& d=list.items[i];
-            if(d.chunk==733 && scene.data().batches[d.batch].material==994){exterior=true;lod=scene.data().batches[d.batch].lod;}
-            if(d.chunk==727)tunnel=true;
+            const char* part=scene.data().parts[scene.data().chunks[d.chunk].part].name;
+            if(!std::strcmp(part,"m2430B1")){exterior=true;lod=scene.data().batches[d.batch].lod;}
+            if(!std::strcmp(part,"m2341B1"))tunnel=true;
         }
         std::printf("production Scene: exterior733=%u lod=%u tunnel727=%u draws=%u triangles=%u geometry=%u failed=%u\n",unsigned(exterior),lod,unsigned(tunnel),list.count,list.triangles,scene.geometryBytes(),stats.failed_blobs);
         CHECK(!exterior);CHECK(tunnel);CHECK(!stats.failed_blobs);

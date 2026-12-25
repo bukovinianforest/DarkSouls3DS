@@ -46,6 +46,7 @@ struct CharDrawItem {
     const Mat34* skin;   // valid until the next AnimationSystem::evaluate()
     uint32_t disp_mask;  // optional parts (NpcParam modelDispMask | 0x80000000), 0 = all parts
     float distance;
+    AnimHandle anim;     // what it plays
 };
 
 class CharacterWorld {
@@ -79,6 +80,12 @@ public:
 
     bool setTransform(CharHandle h, const CharTransform& t);
     bool getTransform(CharHandle h, CharTransform* out) const;
+    // The transform in place (null for an invalid handle), good until the instance is destroyed: loops over every
+    // character read it here instead of copying it out.
+    const CharTransform* transform(CharHandle h) const {
+        const Instance* in = get(h);
+        return in ? &in->xf : nullptr;
+    }
     bool setPosition(CharHandle h, const Vec3& p);
     bool setRotation(CharHandle h, const float q[4]);  // normalised internally; zero/NaN rejected
     bool setYaw(CharHandle h, float yaw);
@@ -90,13 +97,40 @@ public:
     // remain valid until cleared or the instance is destroyed. This does not alter its AnimSystem.
     bool setExternalSkinMatrices(CharHandle h, const Mat34* skin, uint32_t bone_count);
     bool setDrawGroups(CharHandle h, const uint32_t groups[4]);  // all zero = visible from everywhere
+    bool setOccluded(CharHandle h, bool occluded);  // the caller knows the camera cannot see it: not drawn, still `visible`
     bool setName(CharHandle h, const char* name);
 
     int model(CharHandle h) const;
-    AnimHandle animation(CharHandle h) const;  // control playback through the AnimationSystem
-    bool visible(CharHandle h) const;          // user flag
-    bool onScreen(CharHandle h) const;         // result of the last updateVisibility()
-    float distance(CharHandle h) const;        // to the eye at the last updateVisibility()
+    AnimHandle animation(CharHandle h) const {  // control playback through the AnimationSystem
+        const Instance* in = get(h);
+        return in ? in->anim : AnimHandle();
+    }
+    // The character an animation instance belongs to, as events name it; invalid when it is nobody's here.
+    CharHandle ofAnimation(AnimHandle a) const {
+        CharHandle h;
+        h.id = anim_ ? anim_->owner(a) : 0;
+        return h;
+    }
+    // A number of the caller's for the character, -1 until set.
+    void setTag(CharHandle h, int tag) {
+        if (Instance* in = get(h)) in->tag = int16_t(tag);
+    }
+    int tag(CharHandle h) const {
+        const Instance* in = get(h);
+        return in ? in->tag : -1;
+    }
+    bool visible(CharHandle h) const {          // user flag
+        const Instance* in = get(h);
+        return in && in->user_visible;
+    }
+    bool onScreen(CharHandle h) const {         // result of the last updateVisibility()
+        const Instance* in = get(h);
+        return in && in->on_screen;
+    }
+    float distance(CharHandle h) const {        // to the eye at the last updateVisibility()
+        const Instance* in = get(h);
+        return in ? in->distance : 0.0f;
+    }
     const char* name(CharHandle h) const;      // "" if none
     bool worldBounds(CharHandle h, float mn[3], float mx[3]) const;  // AABB of the bounding sphere
     // World transform of a bone in the last sampled pose (see AnimationSystem::boneModelTransform).
@@ -109,10 +143,27 @@ public:
 
 private:
     struct Model;
-    struct Instance;
-    Instance* get(CharHandle h);
-    const Instance* get(CharHandle h) const;
+    struct Instance {
+        uint16_t gen = 1;
+        bool live = false;
+        bool user_visible = true;
+        bool on_screen = false;
+        bool occluded = false;
+        int16_t model = -1, tag = -1;
+        AnimHandle anim;
+        const Mat34* external_skin = nullptr;
+        CharTransform xf;
+        uint32_t disp_mask = 0;
+        uint32_t draw_groups[4] = {};
+        float distance = 0.0f;
+        char name[32] = {};
+    };
+    Instance* get(CharHandle h) { return const_cast<Instance*>(static_cast<const CharacterWorld*>(this)->get(h)); }
+    const Instance* get(CharHandle h) const {
+        return handle_slots::find(static_cast<const Instance*>(slots_), max_instances_, h);
+    }
     CharHandle handleOf(uint32_t slot) const;
+    void boundsOf(const Instance& in, float mn[3], float mx[3]) const;
 
     AnimationSystem* anim_ = nullptr;
     Model* models_ = nullptr;

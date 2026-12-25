@@ -82,6 +82,18 @@ def test_real_fev(game_dir):
     assert pcm.shape == (s.length, 1) and np.abs(pcm).max() > 0.1
 
 
+def test_definition_list_may_begin_with_another_projects_sound():
+    """frpg_m12, frpg_m13 and others: the first definition is not in a folder of the project's own name, and a path
+    that opens no list may stand before it."""
+    text = lambda v: struct.pack("<I", len(v) + 1) + v.encode() + b"\0"
+    wave = struct.pack("<II", 0, 100) + text("a.wav") + text("bank") + struct.pack("<II", 7, 1000)
+    listed = [text(f"/{folder}/{name}") + struct.pack("<II", 0, 1) + wave for folder, name in (("frpg_main", "one"), ("frpg_x", "two"))]
+    data = (b"FEV1" + bytes(12) + text("frpg_x") + struct.pack("<I", 0) + text("/frpg_x/stray") +
+            struct.pack("<I", len(listed)) + b"".join(listed))
+    project = SD.read_fev(data)
+    assert [(name, [(w.bank, w.index) for w in waves]) for name, waves in project.defs] == [("one", [("bank", 7)]), ("two", [("bank", 7)])]
+
+
 def test_source_event_alternatives_do_not_duplicate_keys(tmp_path, monkeypatch):
     def event(name, volume=.5, defs=None):
         return SD.FevEvent(name, volume, 1., 40., [0] if defs is None else defs)
@@ -167,3 +179,16 @@ def test_requested_source_bank_fallback(tmp_path, monkeypatch):
     assert rows[0][6] == pytest.approx(.6)
     report = SD.build_sound_bank(tmp_path, ["test"], set(), {1}, 56, path)
     assert report["fev"] == ["test"]  # Unrequested source banks stay unopened.
+
+
+def test_a_streamed_bank_marks_the_samples_read_ahead(tmp_path):
+    coefs = np.zeros(16, np.int16)
+    samples = [(coefs, bytes([i]) * 8, 14) for i in range(3)]
+    events = [SD.BankEvent(3, 0xFFFF, 7, 1.0, 1.0, 10.0, [(0, 100), (2, 100)])]
+    SD.write_bank(tmp_path / "s.dsb", events, samples, ["a", "b", "c"], streamed=True, ahead={2})
+    c = F.read_container((tmp_path / "s.dsb").read_bytes(), F.SOUND_MAGIC, F.SOUND_VERSION)
+    assert c.section("SINF", F.SOUND_INFO)[0][4] == F.SOUND_BANK_STREAMED
+    assert [s[4] for s in c.section("SSMP", F.SOUND_SAMPLE)] == [0, 0, F.SOUND_SAMPLE_KEEP]
+    SD.write_bank(tmp_path / "r.dsb", events, samples, ["a", "b", "c"])
+    c = F.read_container((tmp_path / "r.dsb").read_bytes(), F.SOUND_MAGIC, F.SOUND_VERSION)
+    assert c.section("SINF", F.SOUND_INFO)[0][4] == 0 and not any(s[4] for s in c.section("SSMP", F.SOUND_SAMPLE))

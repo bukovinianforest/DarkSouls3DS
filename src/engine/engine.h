@@ -37,7 +37,9 @@
 
 // collision: static map collision queries (grid / BVH broad phase)
 #include "collision/collision_query.h"
+#include "collision/collision_window.h"  // the tree around one place, for many small questions there
 #include "collision/collision_world.h"
+#include "collision/sight_mask.h"
 
 // navigation: navmesh, A* queries, ladders, agent movement along paths
 #include "nav/agent_motion.h"
@@ -52,10 +54,12 @@
 
 // audio: sound bank playback and ambience (the ndsp backend is platform/audio_3ds.h)
 #include "audio/ambience_system.h"
+#include "audio/sound_places.h"
 #include "audio/audio_system.h"
 
 // rendering data that is platform independent (the PICA200 renderer itself is 3DS-only)
 #include "renderer/fog_curve.h"
+#include "renderer/foliage_sway.h"
 #include "renderer/source_tone.h"
 #include "renderer/picascale/picascale_types.h"       // PicaScale profiles, config keys, present mapping
 #include "renderer/picascale/dynamic_resolution.h"   // PicaScale dynamic resolution controller

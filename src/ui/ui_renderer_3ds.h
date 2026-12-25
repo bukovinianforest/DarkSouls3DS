@@ -75,6 +75,7 @@ private:
     void texQuad(C3D_Tex* tex, float x, float y, float w, float h, int tx, int ty, int tw, int th, uint32_t color);
     void setAdditive(bool on);
     void releaseSkin();
+    int itemCell(uint16_t picture);  // the cell of item_tex_ that holds it, -1: not available
 
     static constexpr uint32_t kMaxSkinPages = 4;
 
@@ -92,6 +93,12 @@ private:
     C3D_Tex skin_tex_[kMaxSkinPages] = {};
     uint32_t skin_tex_count_ = 0;
     int white_page_ = -1, white_x_ = 0, white_y_ = 0;  // a 2x2 texel patch inside util.white
+    // Item pictures of the game's catalogue, read when first drawn; the least recently drawn one makes room.
+    static constexpr int kItemColumns = 4, kItemCells = 16;
+    C3D_Tex item_tex_{};
+    bool item_ok_ = false;
+    struct ItemCell { int picture = -1; uint32_t pass = 0; } item_cells_[kItemCells];
+    uint32_t pass_ = 0;
     UiRenderStats stats_;
 };
 
