@@ -18,8 +18,9 @@ import ctypes
 import meshoptimizer as mo
 import numpy as np
 from meshoptimizer._loader import find_library
+from scipy.spatial import cKDTree
 
-GUARD_VERSION = 3
+GUARD_VERSION = 4
 ZERO_AREA_M2 = 1e-10          # model space; new triangles this small never rasterize and are dropped
 DEFECT_MIN_M2 = 0.01          # orientation / UV-fold area below this is not a violation ...
 DEFECT_RATIO = 0.005          # ... above it, a violation past this share of the kept area ...
@@ -27,6 +28,7 @@ DEFECT_MAX_M2 = 0.5           # ... or past this absolute area (very large meshe
 BORDER_ERROR_RATIO = 2.0      # removed boundary vertex -> nearest kept boundary edge, in units of the error
 BUDGET_RATIO = 0.03           # per map and LOD: instance-weighted triangles and GPU bytes the guard may add
 INDEX_BYTES = 2               # the scene writer stores 16-bit indices
+NEAR = 16                     # segment pieces looked at first for each removed boundary vertex
 BOUNDARY_NOMINAL_M2 = 0.05    # ranking weight of a boundary-only repair (no defect area)
 
 # meshoptimizer 0.22 (MESHOPTIMIZER_VERSION 220, the library the `meshoptimizer` 0.2.30a0 wheel builds):
@@ -75,6 +77,30 @@ def simplify_attributes(positions: np.ndarray, normals: np.ndarray, tris: np.nda
     return dest[:count].reshape(-1, 3).astype(tris.dtype)
 
 
+def simplify_held(positions: np.ndarray, tris: np.ndarray, error_m: float, min_ratio: float, lock_border: bool,
+                  held: np.ndarray, normals: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+    """geometry.simplify_mesh (or, with `normals`, simplify_attributes) with single vertices kept in place. Returns the
+    triangles, possibly none, and the achieved error."""
+    indices = np.ascontiguousarray(tris.reshape(-1), dtype=np.uint32)
+    pos = np.ascontiguousarray(positions, dtype=np.float32)
+    lock = np.ascontiguousarray(held, dtype=np.uint8)
+    dest = np.zeros_like(indices)
+    err = np.zeros(1, dtype=np.float32)
+    f = ctypes.c_float
+    attr, weights = None, None
+    if normals is not None:
+        attr = np.ascontiguousarray(normals, dtype=np.float32)
+        weights = np.full(3, error_m, dtype=np.float32)
+    target = max(3, int(len(indices) * min_ratio) // 3 * 3)
+    opts = (mo.SIMPLIFY_LOCK_BORDER if lock_border else 0) | mo.SIMPLIFY_ERROR_ABSOLUTE
+    count = _attributes_fn()(dest.ctypes.data_as(_P(ctypes.c_uint)), indices.ctypes.data_as(_P(ctypes.c_uint)),
+                             len(indices), pos.ctypes.data_as(_P(f)), len(pos), 12,
+                             None if attr is None else attr.ctypes.data_as(_P(f)), 0 if attr is None else 12,
+                             None if attr is None else weights.ctypes.data_as(_P(f)), 0 if attr is None else 3,
+                             lock.ctypes.data_as(_P(ctypes.c_ubyte)), target, error_m, opts, err.ctypes.data_as(_P(f)))
+    return dest[:count].reshape(-1, 3).astype(tris.dtype), float(err[0])
+
+
 def _keys(tris: np.ndarray, n: int) -> np.ndarray:
     """Rotation-invariant, winding-preserving key per triangle."""
     t = tris.astype(np.int64)
@@ -94,19 +120,35 @@ def _boundary(tris: np.ndarray) -> np.ndarray:
     if len(tris) == 0:
         return np.zeros((0, 2), np.int64)
     e = _edges(tris)
-    uniq, inv, counts = np.unique(e, axis=0, return_inverse=True, return_counts=True)
-    return uniq[counts == 1]
+    n = int(e.max()) + 1
+    key, counts = np.unique(e[:, 0] * n + e[:, 1], return_counts=True)
+    key = key[counts == 1]
+    return np.stack([key // n, key % n], axis=1)
 
 
 def _point_segment_min(points: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    out = np.full(len(points), np.inf)
+    """Distance of each point to the nearest segment. Long segments are cut, the pieces' centres go into a tree: the
+    nearest NEAR centres settle a point unless a farther piece could still reach nearer; those points see every piece."""
+    length = np.linalg.norm(b - a, axis=1)
+    limit = max(float(np.median(length)), float(length.sum()) / (4 * len(a) + 4096), 1e-6)
+    cuts = np.maximum(np.ceil(length / limit), 1).astype(np.int64)
+    owner = np.repeat(np.arange(len(a)), cuts)
+    step = np.arange(len(owner)) - np.repeat(np.cumsum(cuts) - cuts, cuts)
+    centre = a[owner] + (b - a)[owner] * ((step + 0.5) / cuts[owner])[:, None]
     ab = b - a
     ll = np.maximum((ab * ab).sum(1), 1e-30)
-    for i in range(0, len(points), 128):
-        p = points[i:i + 128, None, :]
-        t = np.clip(((p - a[None]) * ab[None]).sum(2) / ll[None], 0.0, 1.0)
-        d = np.linalg.norm(p - (a[None] + t[..., None] * ab[None]), axis=2)
-        out[i:i + 128] = d.min(1)
+
+    def exact(p, segment):
+        t = np.clip(((p - a[segment]) * ab[segment]).sum(-1) / ll[segment], 0.0, 1.0)
+        return np.linalg.norm(p - (a[segment] + t[..., None] * ab[segment]), axis=-1)
+    k = min(NEAR, len(centre))
+    far, index = cKDTree(centre).query(points, k=k)
+    far, index = far.reshape(len(points), k), index.reshape(len(points), k)
+    out = exact(points[:, None, :], owner[index]).min(1)
+    if k < len(centre):
+        half = float((length / cuts).max()) / 2
+        for i in np.nonzero(far[:, -1] - half < out)[0]:
+            out[i] = exact(points[i], np.arange(len(a))).min()
     return out
 
 

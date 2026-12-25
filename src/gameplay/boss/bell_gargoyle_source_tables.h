@@ -12,8 +12,8 @@ constexpr uint32_t kEntryFog=1011990,kEntryFogVfx=1011991,kExitFog=1011992,kExit
 constexpr uint32_t kGameArea=1010800,kSouls=10000,kStandbyClip=7000,kJoinClip=7001,kBarName=5350;
 constexpr float kJoinRatio=0.600000024f;
 constexpr float kHp=833.000000000f,kRadius=1.299999952f,kHeight=2.609999895f,kTurnRate=2.094395102f;
-// NpcParam 535001 SpEffect 5490: one-shot changeHpRate 52 (rounding not native-verified).
-constexpr float kSecondStartHp=400.000000000f;
+// NpcParam 535001 SpEffect 5490: one-shot changeHpRate 52 of the raised maximum (rounding not native-verified).
+constexpr float kSecondStartHp=480.000000000f;
 constexpr float kFirstHome[3]={11.000000000f,48.880001068f,-105.000000000f},kFirstYaw=-0.000000000f;
 constexpr float kSecondHome[3]={15.039999962f,69.760002136f,-132.100006104f},kSecondYaw=0.785398163f;
 constexpr float kStatueHome[3]={6.139999866f,69.760002136f,-132.400024414f},kStatueYaw=-0.785398163f;

@@ -14,6 +14,8 @@ from pathlib import Path
 from .. import ambience, coords
 from ..gameparam import scan_gameparam, npc_display_mask
 from . import event_data as E, item_data as I, npc_data as N
+from .leveling import f32
+from .map_encounters import standing_rates
 from .melee_equipment import defense
 from .sources import Sources, binder_entry_name
 
@@ -311,11 +313,13 @@ def extract(game: Path) -> dict:
     home, yaw = parts[SECOND]['position'], parts[SECOND]['yaw']
     landing = [home[0] + math.cos(yaw) * x + math.sin(yaw) * z, home[1] + y,
                home[2] - math.sin(yaw) * x + math.cos(yaw) * z]
+    # The effect takes its share of the maximum, which the area's strength has raised (gameplay/combat/area_strength.h).
+    whole = int(f32(npcs[535001]['hp'] * standing_rates(npcs[535001], tables['SpEffectParam'].rows)['health'][0]))
     return dict(map=MAP, goal=GOAL, parts=parts, npcs={k: {f: v for f, v in r.items() if not isinstance(v, bytes)}
                                                        for k, r in npcs.items()},
                 thinks={k: {f: v for f, v in r.items() if not isinstance(v, bytes)} for k, r in thinks.items()},
                 defense={k: defense(r, True) for k, r in npcs.items()}, souls=int(area['bonusSoul_single']),
-                join_ratio=ratio, second_hp_removed=int(npcs[535001]['hp'] * effect['changeHpRate'] // 100),
+                join_ratio=ratio, second_start_hp=whole - int(whole * effect['changeHpRate'] // 100),
                 fog_prompt=fog.args['prompt_text'], fogs=fogs, regions=regions, landing=landing,
                 attacks={k: {f: v for f, v in r.items() if not isinstance(v, bytes)} for k, r in attacks.items()},
                 bullets={k: sorted(v) for k, v in bullets.items()}, breath=breath, lots=lots,
@@ -350,8 +354,8 @@ def header(d: dict) -> str:
           f'constexpr uint32_t kGameArea={GAME_AREA},kSouls={d["souls"]},kStandbyClip=7000,kJoinClip=7001,kBarName=5350;',
           f'constexpr float kJoinRatio={f(d["join_ratio"])};',
           f'constexpr float kHp={f(n["hp"])},kRadius={f(n["hitRadius"])},kHeight={f(n["hitHeight"])},kTurnRate={f(n["turnVellocity"] * math.pi / 180)};',
-          f'// NpcParam 535001 SpEffect {SECOND_HP_EFFECT}: one-shot changeHpRate 52 (rounding not native-verified).',
-          f'constexpr float kSecondStartHp={f(n["hp"] - d["second_hp_removed"])};',
+          f'// NpcParam 535001 SpEffect {SECOND_HP_EFFECT}: one-shot changeHpRate 52 of the raised maximum (rounding not native-verified).',
+          f'constexpr float kSecondStartHp={f(d["second_start_hp"])};',
           'constexpr float kFirstHome[3]={' + ','.join(map(f, a['position'])) + f'}},kFirstYaw={f(a["yaw"])};',
           'constexpr float kSecondHome[3]={' + ','.join(map(f, b['position'])) + f'}},kSecondYaw={f(b["yaw"])};',
           'constexpr float kStatueHome[3]={' + ','.join(map(f, d['parts'][STATUE]['position'])) + f'}},kStatueYaw={f(d["parts"][STATUE]["yaw"])};',

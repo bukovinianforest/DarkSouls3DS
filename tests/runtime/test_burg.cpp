@@ -211,8 +211,9 @@ int main(int argc,char**argv){
      found=true;Vec3 feet=vec3(character.instances[i].pos);SurfaceHit support;
      const bool supported=adapter.ground(feet+Vec3(0,.5f,0),1.5f,&support);CHECK(supported);
      if(supported)feet.y=support.point.y;
-     NavLocateResult located;CHECK(locateOnNavmesh(nav,feet,1.5f,2,.75f,filter,&located)!=NavLocate::None);
-     CHECK(located.distance<=.75f);CHECK(std::fabs(located.point.pos.y-feet.y)<=.65f);
+     // c2540_0025 and c2550_0009 stand 0.8-1.1 m off the mesh, with a free floor in between.
+     NavLocateResult located;CHECK(locateHollowStart(nav,adapter,feet,filter,&located));
+     CHECK(located.distance<=1.1f);CHECK(std::fabs(located.point.pos.y-feet.y)<=.65f);
      // Source street NPC 0010 must descend to the combat street without crossing a wall/drop.
      if(!std::strcmp(npc.part,"c2540_0010")) {
        NavLocateResult target;CHECK(locateOnNavmesh(nav,{-16.94f,-13.23f,61.98f},2,4,.75f,filter,&target)!=NavLocate::None);

@@ -97,11 +97,48 @@ void MapSession::releaseSurfaces() { surfaces.shutdown(); }
 void MapSession::closeMusic() {
     boss_music.shutdown(); music_streamer.shutdown();
     if(music_streamer.workerJoined()){freeAmbience(&boss_music_data);freeAmbience(&gargoyle_music_data);}
-    music_track=0;
+    music_track=0;script_music=script_track=script_music_failed=0;
     logf("map teardown: music joined=%u result=%ld",unsigned(music_streamer.workerJoined()),(long)music_streamer.lastJoinResult());
 }
+// After the sound bank and the ambience: the places with a short loop, as loud against the ambient regions as the data
+// say, and what the event script has switched before the sounds were there. `sample_block`: bytes a streamed bank plays from.
+void MapSession::startSoundPlaces(float ambience_master,uint32_t sample_block) {
+    if(ambience.place_count) {
+        SoundPlacesConfig config;
+        config.gain=ambience_master/AudioConfig().master;
+        // A playing wave stays in the block of a streamed bank: most of it is left to everything else.
+        if(sound_bank.info && (sound_bank.info->flags&dsf::kSoundBankStreamed))config.sample_bytes=sample_block/8*3;
+        const bool ready=sound_places.init(&audio,&sound_bank,&ambience,config);
+        logf("sound places: %lu %s, %lu without a sound, at most %lu at once in %lu KiB",(unsigned long)ambience.place_count,
+             ready?"ready":"unavailable",(unsigned long)sound_places.unknown(),(unsigned long)SoundPlaces::kLoops,
+             (unsigned long)(config.sample_bytes/1024));
+    }
+    for(uint32_t i=0;i<silent_sound_count;++i)switchSound(silent_sounds[i],false);
+    if(script_music && ambientSound(script_music))script_music=0;
+}
+// Whether a region or a place of the map has this entity (music does not).
+bool MapSession::ambientSound(int32_t entity) const {
+    for(uint32_t i=0;ambience.entities && i<ambience.emitter_count;++i)if(ambience.entities[i]==entity)return true;
+    for(uint32_t i=0;i<ambience.place_count;++i)if(ambience.places[i].entity==entity)return true;
+    return false;
+}
+// The event script switches a sound; false: not one of the regions and places loaded now.
+bool MapSession::switchSound(int32_t entity,bool on) {
+    uint32_t at=0;
+    while(at<silent_sound_count && silent_sounds[at]!=entity)++at;
+    if(on && at<silent_sound_count)silent_sounds[at]=silent_sounds[--silent_sound_count];
+    else if(!on && at==silent_sound_count) {
+        if(at<kSilentSounds)silent_sounds[silent_sound_count++]=entity;
+        else logf("event script: no room to keep sound %ld switched off",(long)entity);
+    }
+    for(uint32_t i=0;ambience.entities && i<ambience.emitter_count;++i)
+        if(ambience.entities[i]==entity)amb.setEmitterEnabled(i,on);
+    for(uint32_t i=0;i<ambience.place_count;++i)
+        if(ambience.places[i].entity==entity)sound_places.setEnabled(i,on);
+    return ambientSound(entity);
+}
 void MapSession::closeAmbience() {
-    amb.shutdown(); streamer.shutdown();
+    sound_places.shutdown(); amb.shutdown(); streamer.shutdown();
     if(streamer.workerJoined())freeAmbience(&ambience);
     logf("map teardown: ambience joined=%u result=%ld",unsigned(streamer.workerJoined()),(long)streamer.lastJoinResult());
 }
@@ -153,9 +190,9 @@ void MapSession::releaseBreakables() {
     b.system.shutdown();
     if(actors.breakables==&b.system)actors.breakables=nullptr;
     if(b.cell_first || b.on)scene.setBreakableMask(nullptr,0,nullptr,nullptr,nullptr);
-    std::free(b.cell_first);std::free(b.run_order);std::free(b.hide);std::free(b.skin);
+    std::free(b.cell_first);std::free(b.run_order);std::free(b.hide);std::free(b.skin);std::free(b.merged);
     freeBreakables(&b.table);
-    b.cell_first=b.run_order=nullptr;b.hide=nullptr;b.skin=nullptr;b.bits=nullptr;
+    b.cell_first=b.run_order=nullptr;b.hide=nullptr;b.skin=nullptr;b.bits=nullptr;b.merged=nullptr;b.scripted_first=0xFFFFFFFFu;
     b.hide_count=b.skin_bones=b.broken=0;
     for(auto& r:b.treasure_record)r=-1;
     b.on=b.debris=b.skin_logged=b.sound_logged=false;
@@ -170,12 +207,14 @@ void MapSession::detachSpatial() {
     if(camera_bytes)logf("merchant camera released: normal=%lu remaining=%lu",
         (unsigned long)camera_bytes,(unsigned long)adjacent_camera.residentBytes());
     nav_query.shutdown(); navmesh.shutdown(); cameras.shutdown(); col_query.shutdown();
+    player_window.shutdown(); camera_window.shutdown();
 }
 void MapSession::releaseCollision() {
     player_passage.clear();
     fog_barriers.clear();
     gargoyle_barriers.clear();
     player_collision_layers.clear();
+    actors.sight=nullptr; sight.clear();
     freeCollisionBvh(&coll_bvh); world.shutdown(); freeCollision(&coll);
 }
 void MapSession::unbindRenderer() { renderer_.unbindScene(); }

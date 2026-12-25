@@ -36,8 +36,45 @@ static void supportControls() {
         query.shutdown();cw.shutdown();
     }
 }
+// A walker rises one step (0.40 m) in a frame and no more. Flat faces across z: a floor at 0 that ends 5 cm before
+// the first of 'tops' {from x, to x, height}, as floors in the game's maps do.
+static float walkedRise(const float (*tops)[3],unsigned count,float from,float* most) {
+    std::vector<float> v;std::vector<dsf::CollTriangle> tri;
+    const auto face=[&](Vec3 a,Vec3 b,bool walk) { // x and y of an edge, drawn out along z
+        const uint32_t k=uint32_t(v.size()/3);
+        for(const Vec3& p:{Vec3(a.x,a.y,-3),Vec3(a.x,a.y,3),Vec3(b.x,b.y,3),Vec3(b.x,b.y,-3)}){v.push_back(p.x);v.push_back(p.y);v.push_back(p.z);}
+        tri.push_back({{k,k+1,k+2},0,0,uint8_t(walk)});tri.push_back({{k,k+2,k+3},0,0,uint8_t(walk)});
+    };
+    float height=-1;face(Vec3(-3,0,0),Vec3(tops[0][0]-.05f,0,0),true);
+    for(unsigned i=0;i<count;++i) {
+        face(Vec3(tops[i][0],height,0),Vec3(tops[i][0],tops[i][2],0),false);
+        face(Vec3(tops[i][0],tops[i][2],0),Vec3(tops[i][1],tops[i][2],0),true);height=tops[i][2];
+    }
+    std::vector<uint32_t> index;for(uint32_t i=0;i<tri.size();++i)index.push_back(i);
+    uint32_t offsets[2]={0,uint32_t(tri.size())};dsf::CollisionInfo info{};dsf::CollPart part{};CollisionData data;
+    info.grid_origin[0]=info.grid_origin[1]=-10;info.grid_cell=20;info.grid_nx=info.grid_nz=1;
+    data.info=&info;data.parts=&part;data.part_count=1;data.vertices=v.data();data.vertex_count=uint32_t(v.size()/3);
+    data.triangles=tri.data();data.triangle_count=uint32_t(tri.size());data.grid_indices=index.data();data.grid_index_count=uint32_t(index.size());data.grid_offsets=offsets;
+    CollisionWorld cw;CollisionQuery query;EngineWorldCollision world;CHECK(cw.init(&data));CHECK(query.init(&cw));CHECK(world.bind(&query));
+    CharacterController player;player.setStart({from,0,0},0,&world);CHECK(player.grounded());
+    PlayerInput input;input.move_x=1;*most=0;
+    for(unsigned tick=0;tick<60;++tick) {
+        const float before=player.position().y;player.update(input,0,1.f/60,&world);*most=std::fmax(*most,player.position().y-before);
+    }
+    const float y=player.position().y;query.shutdown();cw.shutdown();return y;
+}
+static void liftControls() {
+    float most=0;const float step[1][3]={{0,3,.38f}},stairs[2][3]={{0,.25f,.35f},{.25f,3,.7f}};
+    CHECK(walkedRise(step,1,-.6f,&most)>.37f && most<=.411f);
+    CHECK(walkedRise(stairs,2,-.6f,&most)>.68f && most<=.411f);
+    // The support sphere starts a step above the feet, so inside a wall of 0.45..0.75 m, and reports that start.
+    for(const float height:{.45f,.55f,.65f,.75f,1.2f}) {
+        const float wall[1][3]={{0,3,height}};const float y=walkedRise(wall,1,-.6f,&most);
+        CHECK(std::fabs(y)<.01f && most<.01f);
+    }
+}
 int main(int argc,char** argv){
-    supportControls();
+    supportControls();liftControls();
     CHECK(argc==2);const std::string root=std::string(argv[1])+"/maps/m10_01_00_00/";
     CollisionData data;CollisionBvh bvh;CollisionWorld cw;CollisionQuery query;
     CHECK(loadCollision((root+"collision.dsc").c_str(),&data)==LoadError::None);
@@ -76,6 +113,18 @@ int main(int argc,char** argv){
     for(unsigned tick=0;tick<300;++tick){Vec3 d=exit-player.position();d.y=0;if(length(d)<.05f)break;d=normalize(d);PlayerInput input;input.move_x=d.x;input.move_z=-d.z;player.update(input,0,1.f/60,&world);}
     std::printf("OWNER_COLLISION exit=(%.7f %.7f %.7f) grounded=%u\n",player.position().x,player.position().y,player.position().z,unsigned(player.grounded()));
     CHECK(length(Vec3(player.position().x-exit.x,0,player.position().z-exit.z))<.1f);
+    // Real walls that lifted a walker 0.5-0.9 m in one frame: start x y z and the direction in degrees.
+    const float lifts[][4]={{10.85f,75.49f,-141.14f,294},{10.40f,75.40f,-140.52f,309},{92.96f,-2.60f,-73.28f,30},
+        {58.06f,-13.33f,119.24f,228},{5.33f,-10.02f,63.05f,48}};
+    for(const auto& l:lifts) {
+        CharacterController walker;walker.setStart({l[0],l[1],l[2]},0,&world);CHECK(walker.grounded());float most=0;
+        PlayerInput input;input.move_x=std::sin(l[3]*.01745329f);input.move_z=std::cos(l[3]*.01745329f);
+        for(unsigned tick=0;tick<90;++tick) {
+            const float before=walker.position().y;walker.update(input,0,1.f/60,&world);most=std::fmax(most,walker.position().y-before);
+        }
+        std::printf("OWNER_COLLISION highest rise in a frame %.3f from (%.2f %.2f %.2f)\n",most,l[0],l[1],l[2]);
+        CHECK(most<=.411f);
+    }
     query.shutdown();cw.shutdown();freeCollisionBvh(&bvh);freeCollision(&data);
     CHECK(max_ungrounded<180);std::puts("OWNER_COLLISION supported approach/settle PASS");
 }

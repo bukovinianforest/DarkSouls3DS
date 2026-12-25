@@ -82,9 +82,12 @@ const char* npcAdmissionName(NpcAdmission reason) {
         "height","range","turn","slots","invalid-turn","admitted","occluded","unavailable-clip","ineligible"};
     const unsigned i=unsigned(reason);return i<unsigned(NpcAdmission::Count)?names[i]:"invalid";
 }
-void NpcAttackGroup::update(const NpcState* npcs, const Vec3& player, bool player_alive, float dt, NpcCommand* out) {
+void NpcAttackGroup::update(const int16_t* who, int listed, const NpcState* npcs, const Vec3& the_player, bool the_player_alive,
+                            float dt, NpcCommand* out) {
     if (!(dt >= 0) || !std::isfinite(dt)) dt = 0;
     const NpcAttackSettings& s = settings_;
+    Vec3 player = the_player;  // or whom the NPC at hand fights instead
+    bool player_alive = the_player_alive;
     // swings now within crowd_radius of the player: a new one starts only below max_attackers
     auto near_player = [&](const Vec3& feet, float radius,float height) {
         const float dx = player.x - feet.x, dz = player.z - feet.z;
@@ -97,15 +100,19 @@ void NpcAttackGroup::update(const NpcState* npcs, const Vec3& player, bool playe
                std::isfinite(dot(d,d));
     };
     attackers_ = 0;
-    for (int i = 0; i < count_; i++)
-        if (npc_[i].phase == NpcAttackPhase::Attacking && npcs[i].alive && valid_pose(npcs[i]) &&
-            (npcs[i].source_attack_facing || near_player(npcs[i].feet,std::fmax(s.crowd_radius,npc_[i].reach),npc_[i].height_range)))
+    for (int k = 0; k < listed; k++) {
+        const Npc& n = npc_[who ? who[k] : k];
+        if (n.phase == NpcAttackPhase::Attacking && npcs[k].alive && !npcs[k].own_target && valid_pose(npcs[k]) &&
+            (npcs[k].source_attack_facing || near_player(npcs[k].feet,std::fmax(s.crowd_radius,n.reach),n.height_range)))
             attackers_++;
-    for (int i = 0; i < count_; i++) {
-        Npc& n = npc_[i];
-        const NpcState& in = npcs[i];
+    }
+    for (int k = 0; k < listed; k++) {
+        Npc& n = npc_[who ? who[k] : k];
+        const NpcState& in = npcs[k];
         n.source_recovery=in.source_recovery;
-        NpcCommand& cmd = out[i];
+        player = in.own_target ? in.target : the_player;
+        player_alive = in.own_target ? in.target_alive : the_player_alive;
+        NpcCommand& cmd = out[k];
         cmd.yaw = in.yaw;
         cmd.start = -1;
         cmd.admission=NpcAdmission::None;
@@ -180,7 +187,7 @@ void NpcAttackGroup::update(const NpcState* npcs, const Vec3& player, bool playe
             cmd.yaw = std::remainder(in.yaw + std::fmax(-step, std::fmin(step, diff)), 6.2831853f);
             facing_ready=std::fabs(std::remainder(want-cmd.yaw,6.2831853f))<=s.face_tolerance;
         }
-        if (n.phase != NpcAttackPhase::Turning || !in_reach || attackers_ >= s.max_attackers) {
+        if (n.phase != NpcAttackPhase::Turning || !in_reach || (!in.own_target && attackers_ >= s.max_attackers)) {
             cmd.admission=n.phase==NpcAttackPhase::Cooldown?NpcAdmission::Cooldown:
                           !in_reach?NpcAdmission::Range:NpcAdmission::Slots;continue;
         }
@@ -190,7 +197,7 @@ void NpcAttackGroup::update(const NpcState* npcs, const Vec3& player, bool playe
         enter(n, NpcAttackPhase::Attacking);
         cmd.start = n.attack;
         cmd.admission=NpcAdmission::Admitted;
-        if (in.source_attack_facing || near_player(in.feet,std::fmax(s.crowd_radius,n.reach),n.height_range)) attackers_++;
+        if (!in.own_target && (in.source_attack_facing || near_player(in.feet,std::fmax(s.crowd_radius,n.reach),n.height_range))) attackers_++;
     }
 }
 

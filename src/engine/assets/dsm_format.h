@@ -214,13 +214,17 @@ enum MaterialType : uint8_t {
 enum BlendMode : uint8_t { kBlendOpaque = 0, kBlendAlphaTest = 1, kBlendAlpha = 2, kBlendAdd = 3 };
 enum RenderPass : uint8_t { kPassBackground = 0, kPassOpaque = 1, kPassTransparent = 2, kPassCount = 3 };
 
+// Material.reserved of a scene: the wind of a plant (renderer/foliage_sway.h), 0 = it stands still. The low bits are the
+// level axis, in eighths of half a turn from +x towards +z; the amount is the fourth byte of each vertex normal.
+constexpr uint16_t kSwayMoves = 0x10, kSwayVertical = 0x20;
+
 struct Material {
     uint16_t tex[3];               // diffuse, lightmap, diffuse2 (kNoTexture if unused)
     uint8_t type;                  // MaterialType
     uint8_t blend;                 // BlendMode
     uint8_t cull;                  // 0 = cull back faces, 1 = two-sided
     uint8_t pass;                  // RenderPass
-    uint16_t reserved;
+    uint16_t reserved;             // DSM: kSway*; DSA: display-mask bit + 1
     float lightmap_scale;         // DSM unlit: source RGB gain [0,16], legacy 1; DSA: MTD diffuse (or specular, FORMAT.md) irradiance gain
     char name[32];
 };
@@ -372,12 +376,384 @@ enum : uint32_t {
                                    // skip it unless CollisionFilter::include_zone_only (CollisionWorld::raycast sees it)
     kCollPartFilterShift = 8u,
     kCollPartFilterMask = 0xff00u,
-    kCollPartKnownFlags = 63u | kCollPartFilterMask,
+    kCollPartNeighbour = 64u,      // copied from the neighbour map around a border (converter map_seams.py): solid like
+                                   // the rest, but no floor of this map and no visual zone
+    kCollPartOtherZone = 128u,     // the floor of the map's other zone, which loads by itself (converter map_zones.py)
+    kCollPartKnownFlags = 255u | kCollPartFilterMask,
 };
+// The MSB hit filter stored in CollPart.flags; 0 for object parts and files without source filters.
+constexpr unsigned collPartSourceFilter(uint32_t flags) {
+    return flags & kCollPartSourceFilter ? (flags & kCollPartFilterMask) >> kCollPartFilterShift : 0u;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Collision BVH sidecar (maps/<map>/collision.bvh). Separate file so collision.dsc (read by older
 // runtimes and tools) stays unchanged; bound to one collision.dsc by its meta CRC.
+
+// Enemy placements of a map without a hand-written module (maps/<map>/encounters.dse): MSB characters with
+// their NpcParam and NpcThinkParam values, the attacks, Bullets and item lots they use. Python writer:
+// tools/asset_converter/dsconv/gameplay/map_encounters.py. Positions stay in the characters' INST sections.
+constexpr uint32_t kEncounterMagic = fourcc('D', 'S', 'N', '1');
+constexpr uint16_t kEncounterVersion = 1;
+constexpr uint32_t kSecEncounterNpcs = fourcc('N', 'P', 'C', 'S');
+constexpr uint32_t kSecEncounterAttacks = fourcc('A', 'T', 'K', 'N');
+constexpr uint32_t kSecEncounterShots = fourcc('S', 'H', 'O', 'T');
+constexpr uint32_t kSecEncounterLots = fourcc('L', 'O', 'T', 'S');
+constexpr uint32_t kSecEncounterSlots = fourcc('S', 'L', 'O', 'T');
+constexpr uint32_t kSecEncounterStances = fourcc('S', 'T', 'N', 'C');  // optional
+constexpr uint32_t kSecEncounterBosses = fourcc('B', 'O', 'S', 'S');   // optional
+constexpr uint32_t kSecEncounterHumans = fourcc('H', 'U', 'M', 'N');   // optional
+constexpr uint32_t kSecEncounterSpeakers = fourcc('S', 'P', 'K', 'R'); // optional
+constexpr uint32_t kSecEncounterAnchors = fourcc('A', 'N', 'C', 'H');  // optional
+constexpr uint32_t kSecEncounterSpawners = fourcc('S', 'P', 'W', 'N'); // optional
+constexpr uint32_t kSecEncounterMutes = fourcc('M', 'U', 'T', 'E');    // optional
+constexpr uint32_t kSecEncounterRates = fourcc('R', 'A', 'T', 'E');    // optional
+constexpr uint32_t kSecEncounterHeals = fourcc('H', 'E', 'A', 'L');    // optional
+constexpr uint32_t kSecEncounterBehaviors = fourcc('B', 'H', 'V', 'R'); // optional
+constexpr uint32_t kMaxEncounterAttacks = 15;
+// EncounterNpc.flags: what the map's event script leaves of the character at the first visit, and NpcParam bits.
+constexpr uint32_t kEncounterHidden = 1;    // disabled: its event places it
+constexpr uint32_t kEncounterHeld = 2;      // no gravity or collision: hangs in place until its event
+constexpr uint32_t kEncounterWaits = 4;     // AI off until a region, distance or attack event
+constexpr uint32_t kEncounterNoRespawn = 8; // NpcParam.disableRespawn
+constexpr uint32_t kEncounterAdmirer = 16;  // NpcThinkParam.thinkAttr_doAdmirer
+constexpr uint32_t kEncounterShoots = 32;   // an attack clip fires a Bullet
+constexpr uint32_t kEncounterEvented = 64;  // hidden, but an event of the map can make it appear: placed out of sight
+constexpr uint32_t kEncounterBoss = 128;    // a boss (its row in BOSS), or a character of its fight
+constexpr uint32_t kEncounterProp = 256;    // ... that has no AI: the script alone moves it
+constexpr uint32_t kEncounterHuman = 512;   // an assembled human (its row in HUMN)
+constexpr uint32_t kEncounterSpeaker = 1024; // has a talk script (its row in SPKR)
+constexpr uint32_t kEncounterFriendly = 2048; // fights nobody until an event of the map makes it hostile
+constexpr uint32_t kEncounterHelper = 4096; // called by a white summon sign: hidden until then, fights beside the player
+constexpr uint32_t kEncounterFlies = 8192;  // no gravity (NpcParam.moveType 5, 6, 7, 8 or 10): its clips alone carry it
+constexpr uint32_t kEncounterDrops = 16384; // walks off ledges of the navmesh: its falling clips 7060-7062 are here
+// NpcThinkParam.enableNaviFlg_*: the navmesh polygons it may take (native 0x606B90); Wall ones are anybody's.
+constexpr uint32_t kEncounterNavEdge = 1u<<15, kEncounterNavLargeSpace = 1u<<16, kEncounterNavHole = 1u<<17,
+                   kEncounterNavInSideWall = 1u<<18;
+constexpr uint32_t kEncounterSoftFall = 1u<<19;  // NpcParam.fallDamageDump 75: a quarter of the damage of a fall
+constexpr uint32_t kEncounterNoFall = 1u<<20;    // ... 100: none below 20 m
+constexpr uint32_t kEncounterWays = 1u<<21;      // the five above are filled in (files made before them lack this one)
+struct EncounterNpc {
+    char part[16];
+    char model[8];
+    int32_t entity;       // MSB entity id, -1: none
+    uint32_t key;         // entity id, else the converter's save key of map and part; ascending
+    uint32_t mask, souls, npc, think, goal, offset, idle_clip, flags, attack_count;
+    uint32_t clips[kMaxEncounterAttacks];
+    float hp, defense[7], eye, fov, stamina, stamina_regen, guard, guard_stability, poise, poise_recovery;
+    float radius, height, guard_start, guard_end;
+};
+static_assert(sizeof(EncounterNpc) == 208, "EncounterNpc layout");
+struct EncounterAttack {  // AtkParam_Npc
+    uint32_t id;
+    float physical, stamina, magic, fire, lightning, poise;
+    uint8_t unblockable, attribute, damage_level;
+    uint8_t undodged;     // reaches a player who rolls (isDisableNoDamage)
+};
+static_assert(sizeof(EncounterAttack) == 32, "EncounterAttack layout");
+struct EncounterShot {    // BulletParam; the impact child's sphere is the blast
+    uint32_t bullet, attack, child;
+    float speed, acceleration, max_speed, gravity, range, far_acceleration, far_gravity, lifetime, radius;
+    float launch_pitch;   // degrees
+    float blast_radius, blast_max_radius, blast_spread, blast_lifetime;
+    float homing;         // degrees per second towards the target; its other ranges: enemy_bullet_tables.h
+    uint32_t penetrate;
+};
+static_assert(sizeof(EncounterShot) == 76, "EncounterShot layout");
+struct EncounterLot { uint32_t key, lot, flag, first, count, rarity; };
+struct EncounterSlot { uint32_t category, item, count, weight, flag; };
+// One animation set an enemy can switch to: SpEffectParam.animIdOffset of an effect of the exclusive group 100, which
+// its clips (TAE 66) or the event script give it. `offset`: the set's clip offset, the NpcParam one when the effect has
+// none. Ascending keys; an enemy without rows keeps its NpcParam offset for good.
+struct EncounterStance { uint32_t key, effect, offset, flags; };
+constexpr uint32_t kStanceInitial = 1;      // of NpcParam: on from the start
+constexpr uint32_t kStanceWet = 2;          // of NpcParam, for good, but asleep unless its character stands in a water or a swamp
+// `flag`: set for good when the fight is won (0: none known), `souls`: GameAreaParam bonus of that moment, `name`:
+// NPC_name text (events.dsq holds it as kEventNameText + name), -1: no health bar. Ascending keys.
+struct EncounterBoss { uint32_t key, flag, souls; int32_t name; float turn; };  // turn: NpcParam, degrees per second
+// CharaInitParam of a human: the runtime computes health, stamina, defence and attacks from it (combat/people_source.h).
+struct EncounterHuman {
+    uint32_t key;
+    uint8_t stats[8];     // Attribute order: Vitality, Attunement, Endurance, Strength, Dexterity, Resistance, Intelligence, Faith
+    uint16_t level;
+    uint8_t humanity, reserved;
+    float stamina_regen;  // a second, added by the NpcParam effects
+    uint32_t weapons[4];  // right, second right, left, second left; 0: none
+    uint32_t armor[4];    // head, chest, hands, legs
+    uint32_t spells[5];   // as the player's: the rows of the game's own characters (id + 10000) are copies
+};
+static_assert(sizeof(EncounterHuman) == 72, "EncounterHuman layout");
+struct EncounterSpeaker { uint32_t key, talk; char name[32]; };  // talk: script of the map's talk.dtk
+// An MSB spawner event: brings its dead or absent characters back, one place after the other, while a script leaves it on.
+struct EncounterSpawner {
+    int32_t entity;               // 0: no script names it
+    int32_t limit;                // revivals until the characters are reset, -1: no end
+    uint32_t most;                // alive at once
+    uint32_t least_new, most_new; // at one time
+    float least_wait, most_wait;  // seconds from the moment one is missing
+    uint32_t initial;             // the first ones, which stand at their placements from the start; the rest are away
+    uint32_t place_count, key_count;
+    float places[4][6];           // position, yaw, and the cylinder nobody of the pool may stand in: radius, height (0: none)
+    uint32_t keys[32];
+};
+static_assert(sizeof(EncounterSpawner) == 264, "EncounterSpawner layout");
+// SpEffectParam.addBehaviorJudgeId_condition of an effect the script gives a boss: the attacks of this group (the
+// hundreds of their behaviour judge) never happen again. Ascending keys.
+struct EncounterMute { uint32_t key, effect, group; };
+// What the effects an NpcParam row wears for good multiply: the strength of the area, a black phantom, a summoned helper.
+// Health, stamina and defence of the NPCS rows hold it already, but for an assembled human, whose row the runtime
+// computes. The attacks do not: enemies of one kind and unlike strength share them. Ascending `npc`; no row: nothing.
+struct EncounterRates {
+    uint32_t npc;
+    float health;                 // also of the body parts the event script gives health of their own
+    float stamina;
+    float attack[4], attack_stamina;    // physical, magic, fire, lightning
+    float defense[4];
+    float taken[3];               // of magic, fire and lightning damage, after the defence
+};
+static_assert(sizeof(EncounterRates) == 60, "EncounterRates layout");
+// An effect that clips of the map's characters give (TAE 66) and that mends the one it is on. Ascending effects.
+struct EncounterHeal {
+    uint32_t effect;
+    float share;                  // of the maximum health, at one time
+    float interval, seconds;      // from one time to the next; and how long the effect lasts
+};
+// A BehaviorParam row the event script itself hurts with: a dangerous object (its AtkParam_Npc row) or a shot nobody
+// fires (its Bullet row). Ascending ids.
+struct EncounterBehavior { uint32_t id, attack, bullet, both; };  // both: enemies are hurt too
+// A place without a character that speaks: an altar, a voice behind a wall.
+struct EncounterAnchor { uint32_t talk; float position[3], yaw; char name[32]; };
+
+// Places where the floor of a neighbouring map continues this map's floor (maps/<map>/seams.dsw). All maps share
+// one coordinate system. Python writer: tools/asset_converter/dsconv/map_seams.py; reader: runtime/map_seams.h.
+constexpr uint32_t kSeamMagic = fourcc('D', 'S', 'W', '1');
+constexpr uint16_t kSeamVersion = 1;
+constexpr uint32_t kSecSeams = fourcc('S', 'E', 'A', 'M');
+constexpr uint32_t kSecSeamTriangles = fourcc('T', 'R', 'I', 'S');
+struct MapSeam {
+    uint32_t map;                  // the neighbour's stable identity, area * 100 + block
+    float lo[3], hi[3];            // feet positions this seam covers
+    uint32_t first, count;         // the neighbour's walkable triangles there
+};
+static_assert(sizeof(MapSeam) == 36, "MapSeam layout");
+struct SeamTriangle { float a[3], b[3], c[3]; };
+static_assert(sizeof(SeamTriangle) == 36, "SeamTriangle layout");
+
+// Event script of a map without a hand-written module (maps/<map>/events.dsq): the EMEVD tables of the original with
+// their raw argument bytes, every event start the script can reach, and the placed things its instructions name.
+// Python writer: tools/asset_converter/dsconv/gameplay/map_events.py; reader: gameplay/events/event_data.h.
+constexpr uint32_t kEventMagic = fourcc('D', 'S', 'Q', '1');
+constexpr uint16_t kEventVersion = 1;
+constexpr int32_t kEventNameText = 1 << 28;  // EventText.id of a boss name: its NPC_name id plus this
+constexpr uint32_t kSecEventInfo = fourcc('I', 'N', 'F', 'O');
+constexpr uint32_t kSecEventRows = fourcc('E', 'V', 'N', 'T');
+constexpr uint32_t kSecEventInstructions = fourcc('E', 'I', 'N', 'S');
+constexpr uint32_t kSecEventParameters = fourcc('E', 'P', 'A', 'R');
+constexpr uint32_t kSecEventArguments = fourcc('E', 'A', 'R', 'G');
+constexpr uint32_t kSecEventStarts = fourcc('S', 'T', 'R', 'T');
+constexpr uint32_t kSecEventRegions = fourcc('R', 'E', 'G', 'N');
+constexpr uint32_t kSecEventObjects = fourcc('O', 'B', 'J', 'C');
+constexpr uint32_t kSecEventDummies = fourcc('D', 'U', 'M', 'Y');
+constexpr uint32_t kSecEventClips = fourcc('O', 'C', 'L', 'P');
+constexpr uint32_t kSecEventObjActs = fourcc('O', 'A', 'C', 'T');
+constexpr uint32_t kSecEventLadders = fourcc('L', 'A', 'D', 'R');
+constexpr uint32_t kSecEventSwitches = fourcc('C', 'O', 'L', 'S');
+constexpr uint32_t kSecEventVfx = fourcc('V', 'F', 'X', 'E');
+constexpr uint32_t kSecEventTexts = fourcc('T', 'E', 'X', 'T');
+constexpr uint32_t kSecEventTextData = fourcc('T', 'X', 'T', 'D');
+constexpr uint32_t kSecEventBreakables = fourcc('O', 'B', 'R', 'K');
+constexpr uint32_t kSecEventLifts = fourcc('L', 'I', 'F', 'T');
+constexpr uint32_t kSecEventTravels = fourcc('T', 'R', 'V', 'L');
+constexpr uint32_t kSecEventRiders = fourcc('D', 'B', 'O', 'N'); // may be missing: no point of an object rides a bone
+constexpr uint32_t kSecEventTreasures = fourcc('T', 'R', 'S', 'R'); // may be missing: no treasures
+constexpr uint32_t kSecEventFlags = fourcc('T', 'F', 'L', 'G'); // uint32, ascending: flags forgotten with the map
+constexpr uint32_t kMaxEventArguments = 32;    // of one event start
+constexpr uint32_t kMaxInstructionArguments = 40; // RunEvent: slot, id and the start arguments
+struct EventInfo { uint32_t map, reserved[3]; };
+struct EventRow {
+    uint32_t id, first;            // ascending ids; instructions [first, first + count)
+    uint16_t count;
+    uint8_t rest;                  // 0 continue on rest, 1 restart, 2 end
+    uint8_t conditions;            // most condition slots one run of it can hold
+};
+struct EventInstruction {
+    uint16_t category;
+    uint8_t index, size;           // EMEVD kind category[index]; argument bytes
+    uint32_t arguments;            // offset in EARG, 4-byte aligned
+    uint16_t first_parameter;
+    uint8_t parameters, reserved;
+};
+struct EventParameter { uint8_t write, read, size, reserved; }; // copies start arguments over instruction arguments
+struct EventStart {                // ascending (event id, slot)
+    uint16_t row;
+    uint8_t size;                  // argument bytes
+    uint8_t initial;               // started by the game itself on every load (events 0 and 50)
+    int32_t slot;
+    uint32_t arguments;
+};
+enum : uint32_t { kEventRegionPoint, kEventRegionSphere, kEventRegionCylinder, kEventRegionBox };
+struct EventRegion {               // base-centred box and cylinder, like the original
+    int32_t entity;
+    uint32_t shape;
+    float position[3], axis_x[2], axis_z[2]; // world XZ of its local axes
+    float size[3];                 // box: width, height, depth; cylinder: radius, height; sphere: radius
+};
+constexpr uint16_t kEventObjectActor = 1, kEventObjectChest = 2;
+struct EventObject {
+    int32_t entity;                // -1: named by an ObjAct only
+    char part[16];                 // name of its objs/ instance and of its collision part
+    float position[3], rotation[4];
+    int16_t clip;                  // MSB default animation, -1: none
+    int16_t model;                 // its rows in OCLP, -1: none
+    uint16_t first_dummy, dummies, flags, reserved;
+};
+struct EventDummy { int32_t id; float position[3], forward[3]; int32_t lift; }; // object-local; LIFT row it rides, -1
+struct EventRider { char bone[24]; }; // one a DUMY row: the bone of the object whose pose moves the point, empty: none
+// A part of an object that its clips carry straight up or down (tools/asset_converter/dsconv/lifts.py): a collision
+// part of its own, stored in the bind pose, that stands as high above it as its bone. Gate: the bone also slides or
+// turns, and the part blocks only while the bone is in its bind place. Belt: the bone travels a loop, and the part is a
+// floor only while it is level, on the side where the bone stands upright or (Turned) hangs upside down. Spins: the part
+// turns with its bone about the upright axis through it too (CollisionWorld::setPartTurn).
+constexpr uint32_t kEventLiftGate = 1;
+constexpr uint32_t kEventLiftBelt = 2, kEventLiftTurned = 4, kEventLiftSpins = 8;
+struct EventLift { uint32_t object; float low, high; uint32_t flags; char part[16], bone[24]; };
+constexpr uint32_t kEventClipOpens = 1;
+struct EventClip { uint16_t model, id; float seconds; uint32_t flags; };
+// The state class of an ObjAct (DarkSoulsRemastered.exe 0x315CE0: ObjActOneState, ObjActDoorState,
+// ObjActOneLoopState). Once: always on offer, only a script takes it away. Door: on offer until map_flag is set, from
+// both sides: dummy + 1 with player_clip, the player moved to dummy + 21; dummy with player_clip + 2, moved to
+// dummy + 20. Loop: always on offer, every use turns map_flag over.
+enum EventActKind : uint8_t { kEventActOnce, kEventActDoor, kEventActLoop, kEventActKindMask = 3, kEventActMoves = 4 };
+struct EventObjAct {
+    int32_t id;                    // EMEVD ObjAct id, 0: none
+    uint32_t object;               // OBJC row
+    uint32_t map_flag;             // MSB flag: performed; the object loads in its end pose
+    uint32_t pass_flag;            // qualification not asked for while set
+    int32_t requirement, alternate;// goods id, or SpEffect id by type
+    float distance, player_angle, object_angle; // metres; cosines, -2: any
+    int32_t prompt, failed;        // message ids
+    int16_t object_clip, player_clip, dummy;
+    uint8_t types;                 // requirement type | alternate type << 4: 0 none, 1 goods, 2 SpEffect
+    uint8_t flags;                 // bits 0-1: EventActKind, bit 2: the player moves to the dummy
+    int32_t param;                 // ObjActParam row: how 2005[05], [06] and [14] tell the ObjActs of an object apart
+};
+struct EventBreakable {            // an instance the player can break (ObjectParam); box: its intact body, object-local
+    uint32_t object;               // OBJC row
+    int16_t hp;
+    uint8_t defense, flags;        // BreakableFlags
+    float box_center[3], box_half[3];
+};
+struct EventLadder { int32_t entity; float foot[3]; };
+struct EventSwitch { int32_t entity; char part[16]; }; // a map collision part or map piece an event turns on and off
+struct EventVfx { int32_t entity; uint32_t effect; float position[3], forward[2]; };
+struct EventTravel { int32_t entity; uint32_t map; float position[3], yaw; }; // where a cutscene leaves the player
+constexpr uint32_t kEventTreasureHidden = 1, kEventTreasureChest = 2; // off until 2005[04]; in a chest
+struct EventTreasure {             // MSB treasure on a corpse or in a chest
+    int32_t entity;                // of its part, -1: no script reaches it
+    int32_t object;                // OBJC row of its part, -1
+    uint32_t lots[2];              // ItemLotParam rows, 0: none
+    float position[3];             // its part: where the player takes it
+    float shine[3];                // dummy 90 of the part
+    uint32_t flags;
+};
+struct EventText { int32_t id; uint32_t offset; };
+static_assert(sizeof(EventRow) == 12 && sizeof(EventInstruction) == 12 && sizeof(EventStart) == 12, "event tables layout");
+static_assert(sizeof(EventRegion) == 48 && sizeof(EventObject) == 60 && sizeof(EventDummy) == 32 && sizeof(EventLift) == 56, "event places layout");
+static_assert(sizeof(EventClip) == 12 && sizeof(EventObjAct) == 56 && sizeof(EventVfx) == 28 && sizeof(EventBreakable) == 32 && sizeof(EventTravel) == 24 && sizeof(EventTreasure) == 44, "event objects layout");
+
+// Every item and item lot of the game (items/catalog.dsi), and what only a menu shows of an item
+// (items/details.dsi: read one at a time).
+constexpr uint32_t kItemMagic = fourcc('D', 'S', 'I', '1');
+constexpr uint32_t kItemDetailMagic = fourcc('D', 'S', 'I', '2');
+constexpr uint16_t kItemVersion = 1;
+enum : uint32_t {
+    kSecItems = fourcc('I', 'T', 'E', 'M'),
+    kSecItemNames = fourcc('N', 'A', 'M', 'E'),
+    kSecItemLots = fourcc('L', 'O', 'T', 'R'),
+    kSecItemLotSlots = fourcc('L', 'O', 'T', 'S'),
+    kSecItemPrices = fourcc('S', 'E', 'L', 'L'),      // optional
+    kSecItemCaptions = fourcc('C', 'A', 'P', 'T'),
+    kSecItemIcons = fourcc('I', 'C', 'O', 'N'),
+};
+// EquipParamGoods.goodsType and EquipParamWeapon.weaponCategory in the words of a menu.
+enum ItemRowCategory : uint8_t {
+    kItemConsumable, kItemKey, kItemMaterial, kItemWeapon, kItemShield, kItemArmor, kItemRing, kItemSpell, kItemAmmo,
+    kItemCategoryCount
+};
+struct ItemRow {                   // ascending key
+    uint32_t key;                  // gameplay::inventoryKey of the unimproved item
+    uint32_t name;                 // offset in NAME
+    uint16_t icon;                 // row of ICON
+    uint16_t stack;                // EquipParamGoods.maxNum, 1 for equipment
+    uint8_t category, kind;        // kind: weaponCategory, equipment slot of armour, goodsUseAnim
+    uint16_t sort;
+};
+struct ItemLot { uint32_t id, flag; uint16_t first; uint8_t count, rarity; }; // ascending ItemLotParam id
+struct ItemLotSlot {
+    uint32_t key;                  // 0: this share of the lot gives nothing
+    uint32_t flag;                 // taken once: used instead of the row's
+    uint16_t weight;
+    uint8_t count, luck;           // luck: the weight grows with item discovery
+};
+struct ItemPrice { uint32_t key, souls; };             // sellValue, ascending; improved: only where the base differs
+constexpr uint32_t kItemCaptionBytes = 128;
+constexpr uint32_t kItemIconSize = 32;
+constexpr uint32_t kItemIconWidth = 27, kItemIconHeight = 30;
+static_assert(sizeof(ItemRow) == 16 && sizeof(ItemLot) == 12 && sizeof(ItemLotSlot) == 12, "item catalogue layout");
+
+// Talk scripts of the characters of a map (maps/<map>/talk.dtk): the original's talk ESDs with their conditions as
+// postfix code, the lines they speak, the texts of their lists and the shop rows they open.
+// Python writer: tools/asset_converter/dsconv/gameplay/talk_scripts.py; reader: gameplay/events/talk_script.h.
+constexpr uint32_t kTalkMagic = fourcc('D', 'T', 'K', '1');
+constexpr uint16_t kTalkVersion = 2;
+enum : uint32_t {
+    kSecTalkScripts = fourcc('T', 'A', 'L', 'K'),
+    kSecTalkStates = fourcc('S', 'T', 'A', 'T'),
+    kSecTalkCommands = fourcc('C', 'M', 'D', 'S'),
+    kSecTalkArguments = fourcc('A', 'R', 'G', 'S'),   // int32, of commands
+    kSecTalkTransitions = fourcc('T', 'R', 'N', 'S'),
+    kSecTalkCode = fourcc('C', 'O', 'D', 'E'),        // uint16: TalkCode << 12 | operand
+    kSecTalkConstants = fourcc('C', 'N', 'S', 'T'),   // int32, of conditions
+    kSecTalkLines = fourcc('L', 'I', 'N', 'E'),
+    kSecTalkTexts = fourcc('T', 'E', 'X', 'T'),
+    kSecTalkTextData = fourcc('T', 'X', 'T', 'D'),
+    kSecTalkShop = fourcc('S', 'H', 'O', 'P'),
+};
+struct TalkScript { uint32_t id; uint16_t first_state, states, start, reserved; };   // ascending; states are rows
+struct TalkState { uint16_t id, first_command, first_transition; uint8_t enter, exit, transitions, reserved; };
+struct TalkCommand { uint8_t op, arguments; uint16_t first; };                       // TalkOp
+struct TalkTransition { uint16_t next, code_size; uint32_t code; };                  // no code: always
+struct TalkLine { uint32_t row; int32_t voice; uint32_t text; };                     // ascending TalkParam rows
+struct TalkText { int32_t id; uint32_t offset; };                                    // ascending
+struct TalkShopRow {               // ShopLineupParam, ascending
+    uint32_t row, key;             // gameplay::inventoryKey of what is sold
+    uint32_t price, flag;          // flag: its stock is gone
+    uint32_t trade;                // goods paid besides the souls, 0: none
+    int16_t quantity;              // -1: any number
+    uint8_t trade_count, reserved;
+};
+// A call: arguments << 8 | TalkFunction. Thousandths: a constant that is not whole, times 1000.
+enum TalkCode : uint8_t { kTalkConstant, kTalkCall, kTalkOperator, kTalkThousandths };
+enum TalkOperator : uint8_t { kTalkEqual, kTalkNotEqual, kTalkLess, kTalkLessEqual, kTalkGreater, kTalkGreaterEqual,
+                              kTalkAnd, kTalkOr, kTalkNot, kTalkAdd, kTalkOperatorCount };
+// The commands and functions a script may use, in the order of talk_scripts.py. A command the port has no use for is
+// left out of the file; a function it does not know reads 0.
+enum TalkOp : uint8_t {
+    kTalkSetFlag, kTalkToPlayer, kTalkOneLineHelp, kTalkForceEnd, kTalkAddList, kTalkClearList, kTalkShowList,
+    kTalkCloseList, kTalkOpenDialog, kTalkCloseDialog, kTalkCloseMenu, kTalkRegularShop, kTalkEnhanceShop,
+    kTalkCombineMenuFlag, kTalkChangeShop, kTalkRepairShop, kTalkGiveGoods, kTalkChangeQuantity, kTalkForgive,
+    kTalkChangeStatus, kTalkBreakCovenant, kTalkReplaceGoods, kTalkPriceTag, kTalkPayPrice, kTalkSellShop, kTalkOpCount
+};
+enum TalkFunction : uint8_t {
+    kTalkZero, kTalkDistance, kTalkAngle, kTalkHeight, kTalkSelfDead, kTalkSelfDisabled, kTalkFlag, kTalkDialogResult,
+    kTalkDialogOpen, kTalkMenuOpen, kTalkEnded, kTalkAttacked, kTalkHelpShown, kTalkListResult, kTalkPlayerDead,
+    kTalkPressed, kTalkMayTalk, kTalkHasItem, kTalkPlayerAttacks, kTalkPlayerMoves, kTalkMenuUsed, kTalkSelfHealth,
+    kTalkOtherTalks, kTalkCompareStatus, kTalkStatus, kTalkRankReached, kTalkComparePrice, kTalkPlayerForm, kTalkEquipped,
+    kTalkCompareGoods, kTalkPlayerHealth, kTalkSideAngle, kTalkFunctionCount
+};
+constexpr uint32_t kTalkMaxArguments = 5, kTalkStack = 24;
+static_assert(sizeof(TalkScript) == 12 && sizeof(TalkState) == 10 && sizeof(TalkCommand) == 4 && sizeof(TalkTransition) == 8 &&
+              sizeof(TalkLine) == 12 && sizeof(TalkText) == 8 && sizeof(TalkShopRow) == 24, "talk tables layout");
 
 constexpr uint32_t kBvhMagic = fourcc('D', 'S', 'B', '1');
 constexpr uint16_t kBvhVersion = 1;
@@ -423,6 +799,9 @@ static_assert(sizeof(NavTriangle) == 16, "NavTriangle layout");
 constexpr uint32_t kCharMagic = fourcc('D', 'S', 'A', '1');
 constexpr uint16_t kCharVersion = 1;
 constexpr uint16_t kCharWearableVersion = 2; // Material.reserved: 1..64 except 32; sections unchanged.
+// Version bit of a file whose clips lie in KEYS as the runtime keeps them, without their constant tracks
+// (dsconv.compact_keys): kAnimCompactKeys on such a clip, its sizes in CKYS.
+constexpr uint16_t kCharCompactKeys = 0x100;
 constexpr uint32_t kMaxPalette = 28;      // bone matrices per draw (3 vec4 uniforms each)
 
 enum CharSection : uint32_t {
@@ -447,6 +826,10 @@ enum CharSection : uint32_t {
     kSecCharDummies = fourcc('D', 'M', 'Y', '1'),          // CharDummy array (points the attacks use)
     kSecCharAttacks = fourcc('A', 'T', 'K', '1'),          // CharAttack array (BehaviorParam + AtkParam_Npc)
     kSecCharBodyVolumes = fourcc('B', 'D', 'V', '1'),      // CharHitVolume array (ragdoll bodies, flags 0)
+    // optional, what of the model a frame needs (converter character_levels.py):
+    kSecCharLevels = fourcc('L', 'O', 'D', '1'),           // CharLevel per SkinBatch, once per lighter surface
+    kSecCharBoneSpheres = fourcc('B', 'S', 'P', '1'),      // CharBoneSphere per bone
+    kSecCharClipChannels = fourcc('C', 'K', 'Y', 'S'),     // CharClipChannels per clip (kCharCompactKeys)
 };
 
 struct CharInfo {
@@ -485,9 +868,28 @@ struct SkinBatch {
 };
 static_assert(sizeof(SkinBatch) == 80, "SkinBatch layout");
 
+// A lighter surface of a SkinBatch for farther off: other triangles of the same vertices and palette.
+struct CharLevel {
+    uint32_t index_offset;         // bytes into VDAT
+    uint32_t index_count;          // 0: the draw is left out at this level
+    float stray;                   // metres the level strays from the full surface; one value per level, growing
+};
+static_assert(sizeof(CharLevel) == 12, "CharLevel layout");
+
+// Where the vertices that follow a bone are: a sphere in the bind pose (model space), carried by its skin matrix.
+struct CharBoneSphere {
+    float center[3];
+    float radius;                  // -1: the bone moves no vertex
+};
+static_assert(sizeof(CharBoneSphere) == 16, "CharBoneSphere layout");
+
 constexpr uint32_t kSkinnedStride = 24;  // short4 pos, byte4 normal, ubyte4 bone*3, ubyte4 weight, short2 uv
 
-enum AnimFlags : uint16_t { kAnimLooping = 1, kAnimRootLocked = 2 };
+enum AnimFlags : uint16_t {
+    kAnimLooping = 1, kAnimRootLocked = 2,
+    kAnimExternal = 4,             // no keys in this file: the loader binds those of another character's clip of this id
+    kAnimCompactKeys = 8,          // key_offset is a compact block (CharClipChannels), not rows of AnimKey
+};
 
 struct CharAnim {
     uint32_t id;                   // original animation id (aXX_YYYY -> XXYYYY)
@@ -496,12 +898,19 @@ struct CharAnim {
     float fps;
     float duration;                // seconds
     float trans_scale;             // translation = key.t * trans_scale
-    uint32_t key_offset;           // bytes into KEYS; frame_count * track_count keys
+    uint32_t key_offset;           // bytes into KEYS; frame_count * track_count keys. kAnimExternal: their CRC-32
     uint32_t first_event;
     uint32_t event_count;
     char name[16];
 };
 static_assert(sizeof(CharAnim) == 48, "CharAnim layout");
+
+// A compact clip's block: u16 slots of each track's rotation, then of its translation (0x8000 | n: constant n,
+// else animated n), padded to 8 bytes; the constant rotations (4 int16), frame_count rows of the animated ones; the
+// constant translations (3 int16), frame_count rows of the animated ones.
+struct CharClipChannels {
+    uint16_t rot_animated, pos_animated;
+};
 
 struct AnimKey {
     int16_t q[4];                  // rotation * 32767 (x, y, z, w)
@@ -567,7 +976,8 @@ static_assert(sizeof(CharObjAction) == 48, "CharObjAction layout");
 // the bone's skin matrix places it like a vertex.
 struct CharHitVolume {
     uint16_t bone;
-    uint16_t flags;                // 0 = always; else 1 + the display-mask bit that shows the weapon
+    uint16_t flags;                // HITV: 0 = always, else 1 + the display-mask bit that shows the weapon
+                                   // BDV1: the character's breakable part | RagdollParam.partsHitMaskNo << 8
     float a[3], b[3];
     float radius;
     char name[16];                 // the weapon part (WP_A_0204)
@@ -589,6 +999,8 @@ struct CharCombat {                // the NpcParam row of the model's MSB instan
     uint32_t reserved[4];
 };
 static_assert(sizeof(CharCombat) == 48, "CharCombat layout");
+
+constexpr uint16_t kDummyAhead = 0x8000;  // ref_id bit: one metre ahead of the dummy, along its forward (script anchors, muzzles)
 
 struct CharDummy {                 // a FLVER dummy point an attack names
     uint16_t ref_id;               // its reference id (AtkParam DmyPoly)
@@ -641,9 +1053,11 @@ enum : uint16_t { kSoundAnyMaterial = 0xFFFF };
 
 struct SoundInfo {
     uint32_t event_count, variant_count, sample_count, sample_rate;
-    uint32_t reserved[4];
+    uint32_t flags;                // kSoundBankStreamed
+    uint32_t reserved[3];
 };
 static_assert(sizeof(SoundInfo) == 32, "SoundInfo layout");
+constexpr uint32_t kSoundBankStreamed = 1;  // too large for linear memory: samples are read when they are played
 
 // One playable sound. TAE sound types: 0 ambience, 1 character, 3 object, 5 effect, 8 floor material
 // (`material` = the floor's HKX material % 100, kSoundAnyMaterial = the fallback), 9 armor material
@@ -680,6 +1094,7 @@ struct SoundSample {
     char name[24];                 // original wave name (diagnostics)
 };
 static_assert(sizeof(SoundSample) == 80, "SoundSample layout");
+constexpr uint16_t kSoundSampleKeep = 1;    // of a streamed bank: read ahead (the player's own actions)
 
 // ---------------------------------------------------------------------------------------------
 // Ambience (maps/<map>/ambience.dsb, converter --sound): the MSB's ambient sound regions and the
@@ -694,6 +1109,8 @@ enum : uint32_t {
     kSecAmbienceEmitters = fourcc('A', 'E', 'M', 'T'),
     kSecAmbienceStreams = fourcc('A', 'S', 'T', 'R'),
     kSecAmbienceContexts = fourcc('A', 'C', 'T', 'X'),
+    kSecAmbienceEntities = fourcc('A', 'E', 'N', 'T'),  // optional: an int32_t per emitter, its MSB entity (-1: none)
+    kSecAmbiencePlaces = fourcc('A', 'P', 'L', 'C'),    // optional
 };
 enum : uint8_t { kEmitterPoint = 0, kEmitterSphere = 1, kEmitterBox = 2 };
 
@@ -737,5 +1154,16 @@ struct AmbientContext {
     uint16_t pad;
 };
 static_assert(sizeof(AmbientContext) == 8, "AmbientContext layout");
+
+// A place that sounds by itself with a short looping wave of the map's sound bank (MSB sound type 3).
+struct AmbientPlace {
+    uint32_t sound_id;             // the bank's event (type 3, sound_id)
+    int32_t entity;                // MSB entity, -1: none
+    float centre[3];               // runtime
+    float radius;                  // of a sphere; 0: a point
+    float stop_distance;           // from the region: the game stops the sound there
+    float gain;                    // of the event's sound definition, on top of the bank's volume
+};
+static_assert(sizeof(AmbientPlace) == 32, "AmbientPlace layout");
 
 }  // namespace dsf

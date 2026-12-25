@@ -1,25 +1,32 @@
 """Bounded original Knight creation resources; keeps unrelated gameplay payloads exact."""
 from pathlib import Path
 from .. import formats as F
+from ..player_surface import SURFACE
 
 
 def source_rows(tables):
     classes = {}
-    for name, ident in (("warrior", 3000), ("knight", 3001), ("wanderer", 3002), ("thief", 3003), ("bandit", 3004)):
+    for name, ident in (("warrior", 3000), ("knight", 3001), ("wanderer", 3002), ("thief", 3003), ("bandit", 3004),
+                        ("sorcerer", 3006), ("pyromancer", 3007), ("cleric", 3008)):
         row = tables["CharaInitParam"].rows[ident]
         classes[name] = dict(row=ident, level=row['soulLv'],
             stats=[row[k] for k in ('baseVit','baseWil','baseEnd','baseStr','baseDex','baseDurability','baseMag','baseFai')],
             armor=[row[k] for k in ('equip_Helm','equip_Armer','equip_Gaunt','equip_Leg')],
             hands=[row[k] for k in ('equip_Wep_Right','equip_Wep_Left')],
+            catalyst=row['equip_Subwep_Right'], spell=row['equip_Spell_01'],
             goods=[(row[f'item_{i:02}'],row[f'itemNum_{i:02}']) for i in range(1,11) if row[f'item_{i:02}']>0])
     warrior=classes['warrior']
-    assert warrior==dict(row=3000,level=4,stats=[11,8,12,13,13,11,9,9],armor=[210000,211000,212000,213000],hands=[201000,1450000],goods=[(103,1),(117,1)])
+    assert warrior==dict(row=3000,level=4,stats=[11,8,12,13,13,11,9,9],armor=[210000,211000,212000,213000],hands=[201000,1450000],catalyst=-1,spell=-1,goods=[(103,1),(117,1)])
     knight=classes['knight']
     assert knight['level']==5 and knight['stats']==[14,10,10,11,11,10,9,11]
     assert knight['armor']==[390000,391000,392000,393000] and knight['hands']==[202000,1452000]
     assert knight['goods']==[(103,1),(117,1)]
-    assert classes['wanderer']==dict(row=3002,level=3,stats=[10,11,10,10,14,12,11,8],armor=[360000,361000,362000,363000],hands=[400000,1408000],goods=[(103,1),(117,1)])
-    assert classes['thief']==dict(row=3003,level=5,stats=[9,11,9,9,15,10,12,11],armor=[300000,301000,302000,303000],hands=[103000,1404000],goods=[(2100,1),(103,1),(117,1)])
+    assert classes['wanderer']==dict(row=3002,level=3,stats=[10,11,10,10,14,12,11,8],armor=[360000,361000,362000,363000],hands=[400000,1408000],catalyst=-1,spell=-1,goods=[(103,1),(117,1)])
+    assert classes['thief']==dict(row=3003,level=5,stats=[9,11,9,9,15,10,12,11],armor=[300000,301000,302000,303000],hands=[103000,1404000],catalyst=-1,spell=-1,goods=[(2100,1),(103,1),(117,1)])
+    # Caster classes (creation_source_tables.h, kPackArmor outfits; 900000 is the bare-head placeholder).
+    assert classes['sorcerer']==dict(row=3006,level=3,stats=[8,15,8,9,11,8,15,8],armor=[220000,221000,222000,223000],hands=[100000,1403000],catalyst=1300000,spell=3000,goods=[(3000,1),(103,1),(117,1)])
+    assert classes['pyromancer']==dict(row=3007,level=1,stats=[10,12,11,12,9,12,10,8],armor=[230000,231000,232000,233000],hands=[700000,1406000],catalyst=1330000,spell=4000,goods=[(4000,1),(103,1),(117,1)])
+    assert classes['cleric']==dict(row=3008,level=2,stats=[11,11,9,12,8,11,8,14],armor=[900000,311000,312000,313000],hands=[801000,1400000],catalyst=1361000,spell=5000,goods=[(5000,1),(103,1),(117,1)])
     gifts=[]
     for ident,goods,count,ring in ((2400,0,0,0),(2402,297,10,0),(2403,501,1,0),(2407,0,0,111)):
         r=tables['CharaInitParam'].rows[ident]
@@ -44,7 +51,9 @@ def appearance_geometry(base_bytes, converted_bytes):
     for tag in tags:
         if tag not in base.sections or tag not in extra.sections:raise ValueError(f'missing geometry {tag}')
     writer=F.ContainerWriter(F.CHAR_MAGIC,F.CHAR_VERSION)
-    for tag in base.sections:writer.add_section(tag,*(extra if tag in tags else base).section(tag))
+    for tag in dict.fromkeys((*base.sections,*SURFACE)):
+        source=extra if tag in SURFACE else base
+        if tag in source.sections:writer.add_section(tag,*source.section(tag))
     return writer.build()
 
 

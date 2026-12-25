@@ -77,3 +77,19 @@ def test_unknown_or_invalid_event_refused(monkeypatch, payload, start, end):
     tae = {200:[SimpleNamespace(type=229, params=payload, start=start, end=end)]}
     with pytest.raises(ValueError, match='hearing'):
         H.events(tae, [{'id':1}])
+
+
+def test_tables(game_dir):
+    from dsconv.gameplay import hearing_tables as T
+    data = T.extract(game_dir)
+    clips = {c['clip']: c for c in data['clips']}
+    assert 0 not in clips and clips[200]['type'] == 1 and clips[500]['type'] == 2 and clips[700]['type'] == 4
+    assert clips[700]['start'] == pytest.approx(12/30)
+    listeners = {r['think']: r for r in data['listeners']}
+    assert listeners[120100] == dict(think=120100, action=1, cut=0, ear=10, forget=300)
+    assert all(r['action'] in (1, 2, 3) for r in data['listeners'])
+    assert data['quiet'] == [dict(ring=123, cut=100)] and data['loud']
+    # A skull draws the hollows and the boar's kind, not the silver knights.
+    assert 250 * 10 in data['lured'] and 2410 not in data['lured'] and len(data['lured']) == 40
+    committed = T.__file__.split('/tools/')[0] + '/src/gameplay/ai/hearing_source_tables.h'
+    assert open(committed).read() == T.header(data)

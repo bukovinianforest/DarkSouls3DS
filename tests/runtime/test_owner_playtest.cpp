@@ -105,7 +105,7 @@ public:
         }
         for(int i=0;i<a.actor_count;++i)if(a.actors[i].progression_key==neutral_source::kEntity)index=i;
         check(index>=0,"Crestfallen registered");auto& npc=a.actors[index];
-        check(npc.interaction_only&&!npc.engaged&&npc.aliveForGameplay(),"actual neutral initialization");
+        check(npc.interaction_only&&npc.friendly&&npc.aliveForGameplay(),"actual neutral initialization");
         const auto h=a.world.animation(npc.ch);const auto& data=a.models[npc.model].data;
         const int idle=animationIndex(data,7810);check(idle>=0&&a.anim.clip(h)==idle,"source seated idle");
         VisParams view;view.eye=actorFeet(&a,index)+Vec3(0,1,2);view.draw_distance=80;
@@ -144,6 +144,7 @@ public:
             applyHits(&a,&r.player,persistent.progression,r.gameplayCollision(),hit,&r.combat_log);
             for(unsigned tick=0;tick<180;++tick){r.player.update({},0,1.f/60,&r.gameplayCollision());updateActors(&a,1.f/60,view,c);}
             a.combat.endSwing(a.attack.swing);a.attack=PlayerAttack();
+            for(unsigned tick=0;tick<30;++tick){RuntimeFrame f{};f.dt=1.f/30;f.frame_ms=1000.f/30;f.simulation_steps=2;r.frame=1000+hit*30+tick;r.map_module_.get().interaction(r,f);} // the event script of the map turns him since 282b2e3
         }
         check(npc.health<hp && !npc.interaction_only && NeutralNpcState::hostile(persistent.progression),"real incoming damage reaches source hostility threshold");
         r.player.setStart(feet+forward*1.f,npc.home_yaw+3.14159265f,&r.gameplayCollision());
@@ -153,7 +154,7 @@ public:
             updateHollowAi(&a,r.player,1.f/60,tick,m.navmesh,m.nav_query,m.col_query,r.gameplayCollision(),false);
             updateNpcAttacks(&a,r.player,1.f/60,r.gameplayCollision());
             updateActors(&a,1.f/60,view,c);
-            updateNpcAttackMotion(&a,r.player,m.navmesh,m.col_query);updateNpcSwings(&a);
+            updateNpcAttackMotion(&a,r.player,m.navmesh,m.col_query,1.f/60);updateNpcSwings(&a);
             const auto before=a.hits_taken;
             applyHits(&a,&r.player,persistent.progression,r.gameplayCollision(),tick,&r.combat_log);
             hostile_contacts+=a.hits_taken-before;

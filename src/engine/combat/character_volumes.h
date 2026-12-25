@@ -34,6 +34,8 @@ bool trackVolumeBones(AnimationSystem& anim, int anim_model, const CharacterData
 
 // World position of DMY1 dummy `index` (false if out of range or the pose lacks its bone).
 bool dummyWorldPosition(const CharacterData& c, uint32_t index, const PoseSource& pose, const Mat34& world, Vec3* out);
+// A point of the bind pose's model space that moves with `bone`, as the dummies do.
+bool bindPointWorld(const CharacterData& c, const PoseSource& pose, const Mat34& world, uint32_t bone, const float p[3], Vec3* out);
 // The hit capsules of `attack` in world space (a == b: a sphere); returns the count written (<= 4).
 uint32_t attackVolumes(const CharacterData& c, const dsf::CharAttack& attack, const PoseSource& pose,
                        const Mat34& world, BodyPart out[4]);
@@ -57,6 +59,7 @@ public:
         int swing = -1, channel = -1;
         uint32_t volume_count = 0;
         BodyPart volumes[4];                      // this frame's world volumes
+        BodyPart from[4];                         // where they were last frame (in the window's first frame: the same)
         uint32_t hits = 0;                        // hits this window added
     };
     struct Stats {
@@ -72,13 +75,20 @@ public:
     // sampled. Returns the hits added this frame.
     uint32_t update(CombatWorld& cw, int attacker, const CharacterData& c, int clip, float t0, float t1,
                     const PoseSource& pose, const Mat34& world);
-    void endAll(CombatWorld& cw);  // ends every swing (death, despawn); the next update starts afresh
+    void endAll(CombatWorld& cw) {  // ends every swing (death, despawn); the next update starts afresh
+        if (window_count_) closeAll(cw);
+        prev_valid_ = false;
+        prev_clip_ = -1;
+    }
     uint32_t activeWindows(const Window** out) const {
         *out = windows_;
         return window_count_;
     }
     const dsf::CharAttack* attackOfSwing(int swing) const;  // nullptr if not one of this driver's swings
     const Stats& stats() const { return stats_; }
+    // Bit n: the behaviour judges n00 to n99 open no window.
+    void mute(uint16_t groups) { muted_ = groups; }
+    uint16_t muted() const { return muted_; }
 
 private:
     Window windows_[kMaxWindows];
@@ -95,7 +105,9 @@ private:
     const dsf::CharAttack* recent_attack_[kRecent] = {};
     uint32_t recent_next_ = 0;
     Stats stats_;
+    uint16_t muted_ = 0;
     void close(CombatWorld& cw, uint32_t i);
+    void closeAll(CombatWorld& cw);
 };
 
 // An upright body another character must not walk through (the player as seen by a boss).

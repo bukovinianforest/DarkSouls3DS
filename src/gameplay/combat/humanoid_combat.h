@@ -1,6 +1,7 @@
 #pragma once
 #include "humanoid_profile.h"
 #include "../progression/burg_encounter_tables.h"
+#include "../progression/map_encounters.h"
 #include "../ai/humanoid_motion.h"
 #include "engine/anim/character.h"
 #include <cstring>
@@ -11,6 +12,7 @@ namespace ds::gameplay {
 inline bool sourceHumanoid(uint32_t entity) {return humanoidProfile(entity)!=nullptr;}
 inline const burg_encounter::Npc* sourceHumanoidEncounter(uint32_t entity) {
     if(!sourceHumanoid(entity))return nullptr;
+    if(people::byKey(entity))return map_encounter::byKey(entity);
     if(entity==6001) {
         static const burg_encounter::Npc npc=[] {
             const auto& profile=*humanoidProfile(6001);
@@ -83,12 +85,18 @@ inline const burg_encounter::Npc* sourceHumanoidEncounter(uint32_t entity) {
     return &npc;
 }
 inline float sourceHumanoidAttackCost(uint32_t clip,uint32_t entity=6024) {
+    if(const auto* p=people::byKey(entity)) {
+        const auto* m=p->byClip(clip);
+        return m?m->stamina:-1;
+    }
     if(entity==6001){for(const auto& motion:solaire_source::kCosts)if(motion.clip==clip)return motion.stamina;return -1;}
     if(entity==6270){for(const auto& motion:crestfallen_source::kCosts)if(motion.clip==clip)return motion.stamina;return -1;}
     for(const auto& motion:humanoid_source::kCosts)if(motion.clip==clip)return motion.stamina;
     return -1;
 }
 inline bool sourceHumanoidResourceReady(const CharacterData& data,uint32_t entity=6024) {
+    // A human of the loaded roster: the clip check of its attack list says what it can do.
+    if(people::byKey(entity))return data.bones && data.anims && characterHasEvents(data);
     if(!data.bones || !data.anims || !characterHasEvents(data) || !data.attacks || !data.dummies || !data.hit_volumes || !data.batches)return false;
     int right=-1,left=-1;
     for(unsigned i=0;i<data.bone_count;++i) {

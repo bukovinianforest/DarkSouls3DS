@@ -12,22 +12,53 @@ constexpr uint32_t kSoulGoods = 400;
 constexpr uint32_t kSoulReward = 200;
 constexpr uint32_t kSoulClip = 7501;
 constexpr float kSoulConsumeTime = 1.899999976158142f;
-struct ResourceItem { uint32_t goods, souls, humanity; float heal_fraction; };
+constexpr uint32_t kKeeperSoulClip = 7570;
+constexpr float kKeeperSoulConsumeTime = 1.7666666507720947f;
+// confirm: the use asks Yes/No first (yesNoDialogMessageId).
+struct ResourceItem { uint32_t goods, souls, humanity; float heal_fraction; uint32_t clip; bool confirm; };
 constexpr ResourceItem kResourceItems[] = {
-    {400, 200, 0, 0.0f},
-    {401, 400, 0, 0.0f},
-    {403, 1000, 0, 0.0f},
-    {500, 0, 1, 1.0f},
-    {501, 0, 2, 1.0f},
+    {400, 200, 0, 0.0f, 7501, false},
+    {401, 400, 0, 0.0f, 7501, false},
+    {402, 800, 0, 0.0f, 7501, false},
+    {403, 1000, 0, 0.0f, 7501, false},
+    {404, 2000, 0, 0.0f, 7501, false},
+    {405, 3000, 0, 0.0f, 7501, false},
+    {406, 5000, 0, 0.0f, 7501, false},
+    {407, 8000, 0, 0.0f, 7501, false},
+    {408, 10000, 0, 0.0f, 7501, false},
+    {409, 20000, 0, 0.0f, 7501, false},
+    {700, 8000, 0, 0.0f, 7501, true},
+    {701, 16000, 0, 0.0f, 7501, true},
+    {702, 20000, 0, 0.0f, 7501, true},
+    {703, 12000, 0, 0.0f, 7501, true},
+    {704, 12000, 0, 0.0f, 7501, true},
+    {705, 1200, 0, 0.0f, 7501, true},
+    {706, 12000, 0, 0.0f, 7501, true},
+    {707, 12000, 0, 0.0f, 7501, true},
+    {708, 16000, 0, 0.0f, 7501, true},
+    {709, 12000, 0, 0.0f, 7501, true},
+    {710, 16000, 0, 0.0f, 7501, true},
+    {711, 18000, 0, 0.0f, 7501, true},
+    {500, 0, 1, 1.0f, 7501, false},
+    {501, 0, 2, 1.0f, 7501, false},
+    {390, 0, 5, 1.0f, 7570, true},
+    {391, 0, 5, 1.0f, 7570, true},
+    {392, 0, 5, 1.0f, 7570, true},
+    {393, 0, 5, 1.0f, 7570, true},
+    {394, 0, 5, 1.0f, 7570, true},
+    {395, 0, 5, 1.0f, 7570, true},
+    {396, 0, 5, 1.0f, 7570, true},
 };
 inline const ResourceItem* resourceItem(uint32_t id) {
     for(const auto& item:kResourceItems)if(item.goods==id)return &item;
     return nullptr;
 }
 // Supported open MSB treasures. entity=-1 is original: bind by part name, never invent an ID.
-struct MapTreasure { const char* part; int32_t entity; uint32_t lot, flag, goods, count; float x,y,z; };
+// after: the flag that brings it, 0: always there.
+struct MapTreasure { const char* part; int32_t entity; uint32_t lot, flag, goods, count; float x,y,z; uint32_t after=0; };
 constexpr MapTreasure kMapTreasures[] = {
     {"o0500_0007", -1, 1810070, 51810070, 400, 1, 12.75f, 199.22999572753906f, 58.95000076293945f},
+    {"o0500_0008", 1811650, 1810080, 51810080, 384, 1, -13.649999618530273f, 184.94000244140625f, 47.2599983215332f, 11810000},
 };
 // BulletParam 25000. Aiming and integration policy are not encoded in these fields.
 constexpr float kArrowSpeed = 10.0f;

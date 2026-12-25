@@ -62,8 +62,7 @@ void buildInventory(const UiModel& m, UiDrawList& out) {
     Line sub;
     sub.add(categoryName(info ? info->category : categoryOf(m.catalog, sel->item))).add("   ").quantity(sel->quantity);
     out.text(30, kDetailY + 20, sub.c_str(), kTextDim, kBottomWidth - 38);
-    const char* desc = info ? info->description : "No catalog data for this id.";
-    if (!desc) desc = "No description.";
+    const char* desc = itemDescription(m.catalog, sel->item);
     const char* starts[kDescLines];
     int lengths[kDescLines];
     bool more = false;

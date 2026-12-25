@@ -216,13 +216,58 @@ float CollisionWorld::verticalOffset(uint32_t part) const {
 bool CollisionWorld::setVerticalOffset(uint32_t part, float y) {
     const int slot = verticalSlot(part);
     if (slot < 0 || !ds::isFinite(y)) return false;
-    if (y == vertical_offsets_[slot]) return true;
+    const int turned = turnedSlot(part);
+    if (y == vertical_offsets_[slot] && turned < 0) return true;
     const uint32_t lo = range_first_[part], hi = range_last_[part];
     auto* v = const_cast<float*>(data_->vertices);
     for (uint32_t i = lo; i <= hi; ++i) {
-        if (owner_[i] == part) v[size_t(i)*3+1] = prepared_[part][size_t(i-lo)*3+1] + y;
+        if (owner_[i] != part) continue;
+        const float* from = prepared_[part] + size_t(i-lo)*3;
+        if (turned >= 0) { v[size_t(i)*3] = from[0]; v[size_t(i)*3+2] = from[2]; }
+        v[size_t(i)*3+1] = from[1] + y;
     }
+    if (turned >= 0) turned_[turned] = turned_[--turned_count_];
     vertical_offsets_[slot] = y;
+    return true;
+}
+
+bool CollisionWorld::setPartTurn(uint32_t part, float x, float z, float sine, float cosine, float y) {
+    const int slot = verticalSlot(part);
+    if (slot < 0 || !ds::isFinite(x + z + sine + cosine + y)) return false;
+    int turned = turnedSlot(part);
+    if (turned < 0) {
+        if (turned_count_ >= kMaxTurned) return false;
+        turned = int(turned_count_++);
+    }
+    Turned& t = turned_[turned];
+    t.part = part; t.x = x; t.z = z; t.sine = sine; t.cosine = cosine; t.y = y;
+    float far2 = 0, low = 1e9f, high = -1e9f;
+    const uint32_t lo = range_first_[part], hi = range_last_[part];
+    auto* v = const_cast<float*>(data_->vertices);
+    for (uint32_t i = lo; i <= hi; ++i) {
+        if (owner_[i] != part) continue;
+        const float* from = prepared_[part] + size_t(i-lo)*3;
+        const float dx = from[0] - x, dz = from[2] - z, up = from[1] + y;
+        v[size_t(i)*3] = x + cosine * dx + sine * dz;
+        v[size_t(i)*3+1] = up;
+        v[size_t(i)*3+2] = z - sine * dx + cosine * dz;
+        far2 = std::fmax(far2, dx * dx + dz * dz);
+        low = std::fmin(low, up); high = std::fmax(high, up);
+    }
+    t.radius = std::sqrt(far2) + .01f; t.low = low - .01f; t.high = high + .01f;
+    vertical_offsets_[slot] = y;
+    return true;
+}
+
+bool CollisionWorld::Turned::loadedBox(Vec3* lo, Vec3* hi) const {
+    if (hi->x < x - radius || lo->x > x + radius || hi->z < z - radius || lo->z > z + radius || hi->y < low || lo->y > high)
+        return false;
+    const Vec3 middle = (*lo + *hi) * .5f - Vec3(x, y, z), half = (*hi - *lo) * .5f;
+    const Vec3 at = loadedWay(middle) + Vec3(x, 0, z);
+    const float s = std::fabs(sine), c = std::fabs(cosine);
+    constexpr float kRounding = .002f;
+    const Vec3 reach(c * half.x + s * half.z + kRounding, half.y + kRounding, s * half.x + c * half.z + kRounding);
+    *lo = at - reach; *hi = at + reach;
     return true;
 }
 
@@ -305,7 +350,8 @@ bool CollisionWorld::testTriangle(uint32_t tri, const Vec3& o, const Vec3& d, fl
     return true;
 }
 
-bool CollisionWorld::raycast(const Vec3& o, const Vec3& d, float max_t, RayHit* hit) const {
+bool CollisionWorld::raycast(const Vec3& o, const Vec3& d, float max_t, RayHit* hit,
+                             bool (*skip)(const dsf::CollPart& part)) const {
     if (!data_) return false;
     const auto& in = *data_->info;
     RayHit best;
@@ -334,6 +380,7 @@ bool CollisionWorld::raycast(const Vec3& o, const Vec3& d, float max_t, RayHit* 
                 uint32_t tri = data_->grid_indices[k];
                 if (stamps_[tri] == stamp_) continue;
                 stamps_[tri] = stamp_;
+                if (skip && skip(data_->parts[data_->triangles[tri].part])) continue;
                 tested_++;
                 found |= testTriangle(tri, o, d, max_t, &best);
             }

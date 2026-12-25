@@ -6,4 +6,9 @@
 typedef void (*ds_lua_symbol_visitor)(void* user, const char* name, int written);
 int ds_lua_visit_globals(lua_State* L, int function_index, int recursive,
                          ds_lua_symbol_visitor visitor, void* user);
+/* A chunk that only gives numbers to globals: no function, call or table, and every global it reads is one it
+ * set before. Returns 0 for any other chunk, before the first visit; else passes each global and its number to
+ * `visitor` (which may be null), in the chunk's order. */
+typedef void (*ds_lua_constant_visitor)(void* user, const char* name, lua_Number value);
+int ds_lua_visit_constants(lua_State* L, int function_index, ds_lua_constant_visitor visitor, void* user);
 #endif

@@ -23,7 +23,7 @@ int main(int argc,char** argv) {
     write(broken,true);assert(loadBombFx(argv[2],&data)==LoadError::BadReference && !data.bytes);
     broken=original;broken.resize(broken.size()-1);write(broken,false);assert(loadBombFx(argv[2],&data)!=LoadError::None);
     write(original,false);assert(loadBombFx(argv[2],&data)==LoadError::None);freeBombFx(&data);
-    BombPresentation state;gameplay::ProjectilePool::Shot shots[8]{};Vec3 sounds[8];
+    BombPresentation state;gameplay::ProjectilePool::Shot shots[gameplay::ProjectilePool::kCapacity]{};Vec3 sounds[BombPresentation::kCapacity];
     auto& shot=shots[0];shot.active=true;shot.spec.source_bullet=110;shot.carrier_swing=12;
     assert(state.update(shots,.1f,sounds)==0); // held/in-flight never plays explosion
     shot.detonated=true;shot.position={1,2,3};shot.time=0;
@@ -34,8 +34,9 @@ int main(int argc,char** argv) {
     state.update(shots,3,sounds);assert(state.instances[0].variant==-1);
     shot.active=true;shot.spec.source_bullet=115;shot.carrier_swing=13;
     assert(state.update(shots,0,sounds)==1 && state.instances[0].variant==1);
-    for(unsigned i=0;i<8;++i){shots[i]=shot;shots[i].carrier_swing=100+i;}
-    assert(state.update(shots,0,sounds)==8 && state.overflow==1);
+    // Nine at once: the bombs of an enemy's volley beside a player's, wherever the pool holds them.
+    for(unsigned i=0;i<9;++i){auto& s=shots[i*6];s=shot;s.carrier_swing=100+i;}
+    assert(state.update(shots,0,sounds)==8 && state.overflow==2); // seven places were free, and eight sound
     assert(state.update(shots,0,sounds)==0); // overflow is not retried/replayed
     state=BombPresentation{};for(auto& s:shots)s={};
     assert(state.update(shots,0,sounds)==0 && !state.started && !state.overflow);

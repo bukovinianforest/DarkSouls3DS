@@ -49,18 +49,36 @@ static void menuSchedules(){
 static void saveRoundTripClassWeapon(){
  ProgressionState p;CHECK(p.initializeKnightEquipment());
  CHECK(p.add(inventoryKey(ItemKind::Weapon,100000),1));CHECK(p.equip(EquipmentSlot::RightHand2,100000));CHECK(p.activateHand(false,1));
- CHECK(p.weapon()==100000);const auto snapshot=p.snapshot();CHECK(snapshot.version==17);
+ CHECK(p.weapon()==100000);const auto snapshot=p.snapshot();CHECK(snapshot.version==ProgressionState::Snapshot().version);
  AsylumSaveData data;data.progression=snapshot;unsigned char bytes[AsylumSaveCodec::kMaxEncodedBytes];uint32_t used=0;
  CHECK((used=AsylumSaveCodec::encode(data,bytes,sizeof bytes)));
- AsylumSaveData loaded;CHECK(AsylumSaveCodec::decode(bytes,used,&loaded));CHECK(loaded.progression.version==17);
+ AsylumSaveData loaded;CHECK(AsylumSaveCodec::decode(bytes,used,&loaded));CHECK(loaded.progression.version==ProgressionState::Snapshot().version);
  ProgressionState q;CHECK(q.restore(loaded.progression));
  CHECK(q.equipped(EquipmentSlot::RightHand2)==100000&&q.activeHand(false)==1&&q.weapon()==100000);
  CHECK(q.equipped(EquipmentSlot::RightHand1)==p.equipped(EquipmentSlot::RightHand1)&&q.shield()==p.shield());
  CHECK(near(equippedWeight(q),equippedWeight(p)));
 }
 
+// Rings with a rule of the engine instead of numbers: EquipParamAccessory 117, 124, 128, 138.
+static void ringsWithRules(){
+ ProgressionState p;CHECK(p.initializeKnightEquipment());
+ for(auto id:{117u,123u,124u,128u,138u})CHECK(p.add(inventoryKey(ItemKind::Accessory,id),1));
+ // 117: throwCondition 5, SpEffect 38 (every attack rate 1.3) while a throw lasts.
+ CHECK(equippedCriticalRate(p)==1);CHECK(p.equip(EquipmentSlot::Ring2,117));CHECK(near(equippedCriticalRate(p),1.3f));
+ // 124: sightSearchEnemyCut 70; it makes no difference to the ears, nor 123 to the eyes.
+ CHECK(equippedSight(p)==1 && equippedNoise(p)==1.5f);
+ CHECK(p.equip(EquipmentSlot::Ring1,124));CHECK(near(equippedSight(p),.3f) && equippedNoise(p)==1.5f);
+ CHECK(p.equip(EquipmentSlot::Ring1,123));CHECK(equippedSight(p)==1 && equippedNoise(p)<1.5f);
+ // 128: stateInfo 115, only below a quarter of the load; the walk's class stays.
+ CHECK(p.equip(EquipmentSlot::Ring1,128));CHECK(equippedWeightClass(p)==3 && equippedRollClass(p)==3);
+ for(auto slot:{EquipmentSlot::Head,EquipmentSlot::Chest,EquipmentSlot::Hands,EquipmentSlot::Legs})CHECK(p.equip(slot,0));
+ CHECK(equippedWeightClass(p)==1 && equippedRollClass(p)==kNimbleRollClass);
+ CHECK(p.equip(EquipmentSlot::Ring1,138));CHECK(equippedRollClass(p)==1);
+ CHECK(loadout_source::ring(138)->effect==2200 && loadout_source::ring(138)->supported);
+}
+
 int main(int argc,char**argv){
- menuSchedules();saveRoundTripClassWeapon();
+ menuSchedules();saveRoundTripClassWeapon();ringsWithRules();
  ProgressionState p;CHECK(p.initializeKnightEquipment());const auto inventory=p.snapshot();
  CHECK(near(equippedWeight(p),31));CHECK(equippedWeightClass(p)==3);
  CHECK(p.equip(EquipmentSlot::Head,0));CHECK(near(equippedWeight(p),26.8));
@@ -94,11 +112,11 @@ int main(int argc,char**argv){
  auto mask=equipmentDisplayMask(p);const auto human=playerAppearanceMask(mask,true),hollow=playerAppearanceMask(mask,false);
  CHECK((human&player_body_source::kBodyBits)!=(hollow&player_body_source::kBodyBits));
  CHECK(p.equip(EquipmentSlot::Chest,391000));const auto clothed=playerAppearanceMask(equipmentDisplayMask(p),true);
- CHECK(clothed&(1u<<1));CHECK(!(clothed&(1u<<6)));CHECK(!(clothed&(1u<<9)));
+ CHECK(clothed&(1u<<1));CHECK(!(clothed&(1u<<8)));CHECK(!(clothed&(1u<<11))); // the naked torso, and invisibleFlag40
  // Full source inventory, flags, RNG and stable slot identity survive codec roundtrips.
  p.addSouls(1234);p.setFlag(11810000);p.enterMap(1001);CHECK(p.activateHand(false,1));
  AsylumSaveData data;data.progression=p.snapshot();unsigned char bytes[AsylumSaveCodec::kMaxEncodedBytes];uint32_t used=0;
- CHECK((used=AsylumSaveCodec::encode(data,bytes,sizeof bytes)));CHECK(bytes[4]==13);
+ CHECK((used=AsylumSaveCodec::encode(data,bytes,sizeof bytes)));CHECK(bytes[4]==AsylumSaveCodec::kVersion);
  for(unsigned n=0;n<40;++n){AsylumSaveData loaded;CHECK(AsylumSaveCodec::decode(bytes,used,&loaded));ProgressionState q;CHECK(q.restore(loaded.progression));
   CHECK(q.weapon()==p.weapon()&&q.shield()==p.shield());CHECK(q.equipped(EquipmentSlot::Ring2)==111);CHECK(q.snapshot().loot_rng==p.snapshot().loot_rng);CHECK(q.souls()==1234&&q.flag(11810000));
   CHECK((used=AsylumSaveCodec::encode(loaded,bytes,sizeof bytes)));}

@@ -90,7 +90,7 @@ static void sourceActions(const CharacterData& data) {
     CHECK(!p.startAction(invalid,p.position(),0));
     auto state=inventory();CHECK(!state.selectAmmo(2001000));
     CHECK(state.add(inventoryKey(ItemKind::Weapon,2001000),5));CHECK(state.selectAmmo(2001000));
-    CHECK(state.ammo()==2001000 && state.cycleAmmo() && state.ammo()==2000000);
+    CHECK(state.ammo()==2001000 && state.cycleAmmo(bow_source::AmmoKind::Arrow) && state.ammo()==2000000);
     CHECK(!state.selectAmmo(2005000));
     CHECK(state.selectAmmo(2001000));
     CHECK(equippedKnightArrow(state.weapon(),state.ammo()).source_physical!=equippedKnightArrow(state.weapon(),2000000).source_physical);
@@ -108,7 +108,7 @@ static void sourceActions(const CharacterData& data) {
     CHECK(restored.restore(loaded.progression) && restored.ammo()==2001000);
     CHECK(restored.currentMap()==1801 && restored.quantity(inventoryKey(ItemKind::Weapon,2000000))==3);
     bytes[count-1]^=1;CHECK(!AsylumSaveCodec::decode(bytes,count,&loaded));
-    auto legacy=state.snapshot();legacy.version=7;legacy.ammo=123;
+    auto legacy=state.snapshot();legacy.version=7;legacy.ammo=123;legacy.consumable=201;
     CHECK(restored.restore(legacy));CHECK(restored.ammo()==2000000);
     CHECK(state.add(500,3));CHECK(state.consumeResourceItem(500).consumed);
     CHECK(state.humanity()==1);CHECK(state.setFlag(kAsylumCompletionFlag));CHECK(state.add(201,5));

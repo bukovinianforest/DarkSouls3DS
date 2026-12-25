@@ -38,6 +38,8 @@ public:
     void shutdown();
 
     bool broken(uint32_t index) const;
+    void restore(uint32_t index);  // whole again, with its full hp
+    void destroy(uint32_t index);  // broken without a hit: no event
     int partToBreakable(uint32_t coll_part) const;  // -1 if none
 
     // Each returns the number of props newly broken and appends one BreakEvent per break. When the

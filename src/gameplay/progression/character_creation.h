@@ -48,7 +48,9 @@ inline bool buildCreatedCharacter(const CharacterDraft& d,uint32_t seed,Progress
     for(unsigned i=0;i<8;++i)initial.stats.values[i]=profile.stats[i];
     if(!p.restore(initial))return false;
     if(!p.initializeKnightEquipment())return false; // legacy API name; profile-driven initial loadout
-    // Source starting utility goods; their online/return actions remain unsupported.
+    // A caster class's spell (CharaInitParam item_01, a Magic id as goods) comes first, attuned
+    // (equip_Spell_01); then the source starting utility goods, their online/return actions unsupported.
+    if(profile.spell && (!p.add(profile.spell,1) || !p.attuneSpells(&profile.spell,1)))return false;
     if(!p.add(103,1) || !p.add(117,1))return false;
     if(profile.extra_good && !p.add(profile.extra_good,1))return false;
     const auto& g=*creationGift(d.gift_row);

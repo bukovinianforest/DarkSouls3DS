@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "collision_test_util.h"
+#include "engine/collision/collision_window.h"
 #include "engine/collision/collision_world.h"
 
 using namespace ds;
@@ -333,6 +334,21 @@ struct QueryResult {
     float depths[16] = {};
 };
 
+// blocked() against raycast()'s answer: alone, with the triangle it found as the first guess, with any other one.
+bool sameBlocked(const CollisionQuery& q, const Vec3& from, const Vec3& to, bool hit) {
+    uint32_t by = ~0u, other = uint32_t(std::fabs(from.x) * 977.0f);
+    const bool found = q.blocked(from, to, CollisionFilter(), &by);
+    return found == hit && (by != ~0u) == hit && q.blocked(from, to, CollisionFilter(), &by) == hit &&
+           q.blocked(from, to, CollisionFilter(), &other) == hit && q.blocked(from, to, CollisionFilter()) == hit;
+}
+// The same of rayBlocked(), which is asked with raycast()'s own arguments.
+bool sameRayBlocked(const CollisionQuery& q, const Vec3& from, const Vec3& dir, float distance, bool hit) {
+    uint32_t by = ~0u, other = uint32_t(std::fabs(from.z) * 977.0f);
+    const bool found = q.rayBlocked(from, dir, distance, CollisionFilter(), &by);
+    return found == hit && (by != ~0u) == hit && q.rayBlocked(from, dir, distance, CollisionFilter(), &by) == hit &&
+           q.rayBlocked(from, dir, distance, CollisionFilter(), &other) == hit && q.rayBlocked(from, dir, distance, CollisionFilter()) == hit;
+}
+
 const int kQueryKinds = 6;
 const char* const kKindNames[kQueryKinds] = {"raycast", "raycastAll", "ground", "sweep", "overlap", "depenetration"};
 
@@ -600,6 +616,61 @@ void test_bvh_file(const TestWorld& w, const coltest::TestBvh& tb) {
     world.shutdown();
 }
 
+// Windows over the tree (collision_window.h) give the whole tree's answers to the last bit: every kind of query around
+// boxes at random places, inside them, across their edges and beyond.
+void test_windows(const char* label, const CollisionWorld& world, const CollisionBvh& bvh, int places) {
+    CollisionQueryConfig cfg;
+    cfg.broad_phase = CollisionBroadPhase::Bvh;
+    cfg.bvh = &bvh;
+    CollisionQuery whole, close;
+    CollisionWindow windows[CollisionQuery::kWindows];
+    CCHECK(whole.init(&world, cfg) && close.init(&world, cfg));
+    CCHECK(windows[0].init(bvh, 256) && windows[1].init(bvh, 48));
+    for (uint32_t i = 0; i < CollisionQuery::kWindows; i++) close.setWindow(i, &windows[i]);
+    const CollisionData& d = *world.data();
+    int asked = 0, differ = 0, covered = 0, full = 0;
+    double cells[2] = {};
+    for (int p = 0; p < places; p++) {
+        const auto& t = d.triangles[uint32_t(rnd(0, float(d.triangle_count - 1)))];
+        const Vec3 at = (vec3(d.vertices + 3 * t.v[0]) + vec3(d.vertices + 3 * t.v[1]) + vec3(d.vertices + 3 * t.v[2])) * (1.0f / 3.0f) + rndv(-1, 1);
+        const Vec3 half(rnd(0.1f, 1.2f), rnd(0.1f, 1.6f), rnd(0.1f, 1.2f));
+        CollisionWindow& w = windows[p % 2];
+        w.keep(at - half, at + half, (p % 3) * 0.4f);
+        const bool fits = w.covers(at - half, at + half);
+        full += fits ? 0 : 1;
+        const float reach = p % 5 ? 1.0f : 2.0f;  // now and then across the edges
+        for (int i = 0; i < 48; i++) {
+            QueryCase c;
+            c.kind = i % kQueryKinds;
+            c.backfaces = i % 4 != 0;
+            c.r = rnd(0.02f, 0.45f);
+            const Vec3 in = Vec3(half.x * rnd(-1, 1), half.y * rnd(-1, 1), half.z * rnd(-1, 1)) * reach;
+            const Vec3 to = Vec3(half.x * rnd(-1, 1), half.y * rnd(-1, 1), half.z * rnd(-1, 1)) * reach;
+            c.a = at + in;
+            c.b = c.a + Vec3(0, i % 3 ? rnd(0, 1.3f) : 0.0f, 0);
+            c.d = to - in;
+            if (c.kind == 2) c.r = (i % 2) ? 0.0f : c.r * 0.5f;
+            const QueryResult x = runCase(whole, c);
+            cells[0] += whole.lastStats().cells;
+            const QueryResult y = runCase(close, c);
+            cells[1] += close.lastStats().cells;
+            bool exact;
+            sameResult(x, y, 0.0f, &exact);
+            asked++;
+            covered += w.covers(vmin(vmin(c.a, c.b), c.a + c.d) - Vec3(c.r, c.r, c.r), vmax(vmax(c.a, c.b), c.a + c.d) + Vec3(c.r, c.r, c.r)) ? 1 : 0;
+            differ += exact && sameBlocked(close, c.a, c.a + c.d, whole.blocked(c.a, c.a + c.d, CollisionFilter())) ? 0 : 1;
+        }
+    }
+    printf("%s windows: %d queries (%d inside), %d differ, %d of %d boxes did not fit, nodes per query %.1f -> %.1f\n", label, asked,
+           covered, differ, full, places, cells[0] / asked, cells[1] / asked);
+    CCHECK(differ == 0 && covered > asked / 8 && cells[1] < cells[0]);
+    // A window without room, or without a tree, leaves the queries with the whole tree.
+    CollisionWindow none;
+    none.keep(Vec3(0, 0, 0), Vec3(1, 1, 1), 1);
+    CCHECK(!none.covers(Vec3(0, 0, 0), Vec3(1, 1, 1)) && !none.init(CollisionBvh(), 256) && !none.init(bvh, 1));
+    for (uint32_t i = 0; i < CollisionQuery::kWindows; i++) close.setWindow(i, nullptr);
+}
+
 void test_broad_phases(const CollisionWorld& world, const TestWorld& w, const coltest::TestBvh& tb) {
     (void)w;
     PhaseVariant v[6];
@@ -664,11 +735,13 @@ void test_broad_phases(const CollisionWorld& world, const TestWorld& w, const co
             bool r1 = world.raycast(c.a, c.d * (1.0f / len), len, &rh), r2 = q.raycast(c.a, c.d, len, CollisionFilter(), &ch);
             rays++;
             if (r1 != r2 || (r1 && std::fabs(rh.t - ch.distance) > 1e-4f)) ray_bad++;
+            if (!sameBlocked(q, c.a, c.a + c.d, r2) || !sameRayBlocked(q, c.a, c.d, len, r2)) ray_bad++;
         }
     }
     printf("synthetic bvh vs independent references: %d sweeps (%d bad), %d overlaps (%d bad), %d rays (%d bad)\n", sweeps,
            sweep_bad, overlaps, overlap_bad, rays, ray_bad);
     CCHECK(sweep_bad == 0 && overlap_bad == 0 && ray_bad == 0);
+    test_windows("synthetic", world, tb.bvh, 1500);
 }
 
 void test_real_map_phases(const std::string& real, const CollisionData& c, const CollisionWorld& world) {
@@ -732,6 +805,7 @@ void test_real_map_phases(const std::string& real, const CollisionData& c, const
     printf("collision real bvh: 300 sweeps vs brute force, %d mismatches; file %u B, %u nodes\n", mismatch, bvh.size,
            bvh.node_count);
     CCHECK(mismatch == 0);
+    test_windows("real", world, bvh, 2000);
     freeCollisionBvh(&bvh);
 }
 
@@ -861,6 +935,7 @@ void test_real_map(const std::string& real) {
             if (mismatch < 5) fprintf(stderr, "real ray %d: world %d %.5f query %d %.5f\n", i, r1, r1 ? rh.t : -1.0f, r2, r2 ? ch.distance : -1.0f);
             mismatch++;
         }
+        if (!sameBlocked(q, s0, s0 + dir * 40.0f, r2) || !sameRayBlocked(q, s0, dir, 40, r2)) mismatch++;
     }
     printf("collision real: 500 sweeps + 500 rays vs brute force / CollisionWorld, %d sweep hits, %d mismatches\n", hits, mismatch);
     CCHECK(mismatch == 0);
@@ -959,7 +1034,7 @@ void test_fixture_bvh(const std::string& fixture) {
         };
         CCHECK(withFlags(0) == LoadError::None && withFlags(dsf::kCollPartObject) == LoadError::None &&
                withFlags(dsf::kCollPartObject | dsf::kCollPartDoor) == LoadError::None);
-        CCHECK(withFlags(dsf::kCollPartDoor) == LoadError::BadReference && withFlags(4) == LoadError::BadReference);
+        CCHECK(withFlags(dsf::kCollPartDoor) == LoadError::BadReference && withFlags(1u << 16) == LoadError::BadReference);
         {  // zone-only (GroupSwitch plane): valid only with a source filter of 17
             const uint32_t src17 = dsf::kCollPartSourceFilter | (17u << dsf::kCollPartFilterShift);
             const uint32_t src8 = dsf::kCollPartSourceFilter | (8u << dsf::kCollPartFilterShift);
@@ -967,7 +1042,7 @@ void test_fixture_bvh(const std::string& fixture) {
             CCHECK(withFlags(src8 | dsf::kCollPartZoneOnly) == LoadError::BadReference);
             CCHECK(withFlags(dsf::kCollPartObject | dsf::kCollPartZoneOnly) == LoadError::BadReference);
             CCHECK(withFlags(dsf::kCollPartZoneOnly) == LoadError::BadReference);
-            CCHECK(withFlags(64u) == LoadError::BadReference);
+            CCHECK(withFlags(1u << 16) == LoadError::BadReference);  // no such flag
         }
     }
     CollisionBvh bvh;

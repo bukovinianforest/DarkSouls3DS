@@ -20,7 +20,7 @@ static void persistence(){
  ProgressionState p;p.newGame(7);CHECK(p.initializeKnightEquipment());p.enterMap(1001);
  std::set<uint32_t> keys;uint32_t total_souls=0;
  for(const auto& n:burg_encounter::kNpcs){
-  CHECK(keys.insert(n.key).second);CHECK(n.entity==-1 || n.entity==1010200 || (n.entity==6010 && !std::strcmp(n.part,"c2550_0016")));CHECK(sourceNpcVariant(n.key)==&n.profile);
+  CHECK(keys.insert(n.key).second);CHECK(n.entity==-1 || n.entity==1010200 || n.entity==1010111 || (n.entity==6010 && !std::strcmp(n.part,"c2550_0016")));CHECK(sourceNpcVariant(n.key)&&sourceNpcVariant(n.key)->npc==n.profile.npc);
   CHECK(burgInstanceMatches(n,n.model,n.entity,n.mask|0x80000000u));CHECK(!burgInstanceMatches(n,n.model,n.entity,n.mask));
   CHECK(!burgInstanceMatches(n,!std::strcmp(n.model,"c2550")?"c2500":"c2550",n.entity,n.mask|0x80000000u));CHECK(!burgInstanceMatches(n,n.model,1010906,n.mask|0x80000000u));
   CHECK(p.defeatEnemy(n.key)==n.souls);CHECK(p.defeatEnemy(n.key)==0);CHECK(p.enemyDefeated(n.key));
@@ -59,5 +59,26 @@ static void guardAndGroup() {
  for(unsigned i=0;i<8;++i){CHECK(admitted[i]>0);state[i].alive=false;group.interrupt(int(i));}
  group.update(state,{},true,1.f/60,out);CHECK(group.attackers()==0);for(const auto& command:out)CHECK(command.start<0);
 }
+// The hand-written maps hold bare NpcParam numbers; the area's strength raises them once, and never a row its converter raised.
+static void strength(){
+ namespace A=area_strength;
+ for(const auto& n:burg_encounter::kNpcs){
+  const auto* r=A::byNpc(n.profile.npc);const auto* v=sourceNpcVariant(n.key);CHECK(r&&v&&areaStrength(n.key)==r);
+  CHECK(v->hp==float(int(n.profile.hp*r->health))&&v->stamina==float(int(n.profile.stamina*r->stamina)));
+  for(unsigned i=0;i<7;++i)CHECK(v->defense[i]==n.profile.defense[i]*r->defense[i<4?0:i-3]);
+  CHECK(v->guard==n.profile.guard&&v->poise==n.profile.poise&&v->npc==n.profile.npc&&v->think==n.profile.think&&v->goal==n.profile.goal&&bulletOwner(n.key)==n.key);
+ }
+ for(const auto& n:parish_special::kNpcs)CHECK(!areaStrength(n.key)&&sourceNpcVariant(n.key)==&n.profile);
+ CHECK(!areaStrength(hellkite_source::kEntity)&&!areaStrength(0)&&bulletOwner(0)==0);
+ const auto* taurus=areaStrength(taurus_source::kEntity);const auto* first=areaStrength(bell_gargoyle_source::kFirst);
+ CHECK(taurus&&first&&areaStrength(bell_gargoyle_source::kSecond)==A::byNpc(535001));
+ CHECK(sourceNpcVariant(taurus_source::kEntity)->hp==taurus_source::kHp&&sourceNpcVariant(bell_gargoyle_source::kFirst)->hp==999);
+ // The blow of a shared row is as strong as its owner's area makes it.
+ for(const auto& a:taurus_source::kAttacks){
+  const auto bare=sourceNpcHit(a.id,{}),owned=sourceNpcHit(a.id,{},kNpcPhysicalScale,nullptr,taurus_source::kEntity);
+  CHECK(std::fabs(owned.damage-bare.damage*taurus->attack[0])<=.001f*bare.damage&&std::fabs(owned.stamina_damage-bare.stamina_damage*taurus->attack_stamina)<.01f);
+  CHECK(owned.poise_damage==bare.poise_damage);
+ }
+}
 #include "source_encounter_fixture.inc"
-int main(int argc,char**argv){if(argc!=2)return 2;persistence();guardAndGroup();for(const auto& n:burg_encounter::kNpcs)sourceActor(argv[1],n);std::printf("Burg combat: %u checks, %u failures\n",checks,failures);return failures?1:0;}
+int main(int argc,char**argv){if(argc!=2)return 2;persistence();guardAndGroup();strength();for(const auto& n:burg_encounter::kNpcs)sourceActor(argv[1],n);std::printf("Burg combat: %u checks, %u failures\n",checks,failures);return failures?1:0;}

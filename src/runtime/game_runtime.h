@@ -5,6 +5,7 @@
 #include "gameplay/camera/lock_switch_input.h"
 #include "app/game_app.h"
 #include "actor_integration.h"
+#include "map_tour.h"
 #include "map_session.h"
 #include "persistent_session.h"
 #include "map_manager.h"
@@ -16,6 +17,7 @@ struct CinematicVideoPlayer;  // cinematic_video_player.h
 // Per-frame working record shared by the runtime stages and map module hooks.
 struct RuntimeFrame {
     visuals::FogGateFrame fog_gates{};
+    visuals::TreasureFrame treasures{}; // of a map without a table of its own
     float frame_ms{};
     float dt{};
     uint64_t t0{};
@@ -91,6 +93,13 @@ private:
     float prerenderStep();
     void capturePrerender();
     bool updatePlayer(Frame& frame_state);
+    void updateSeams();                      // walking into a neighbouring map (seams.dsw)
+    void updateZoneSide();                   // standing on a floor of the map's other zone away from its border
+    bool otherZoneFloor(const Vec3& feet);
+    // The event script's own ways: to a place of this map or of another one, and where a death returns to.
+    bool sendPlayer(uint32_t map,const Vec3& position,float yaw);
+    void setRespawnPoint(uint32_t entity);
+    bool updateTour(float dt);
     void decodeEvadeInput(u32 down,u32 held,u32 up,float dt);
     void updateLockAndInteractions(Frame& frame_state);
     bool applyDevelopmentInput(Frame& frame_state);
@@ -121,7 +130,7 @@ private:
     // After gameplay: the active hands' pack requests and one step of a pending pack load
     // (kWeaponPackStepBytes of keys). commitWeaponPacks: at the frame boundary of the deferred
     // texture import (render, before beginFrame), the view rebuild and the release of dropped packs.
-    static constexpr uint32_t kWeaponPackStepBytes=ActorResidency::kWakeReadBudget;
+    static constexpr uint32_t kWeaponPackStepBytes=32u<<10;
     void streamWeaponPacks();
     void commitWeaponPacks();
     // After updateActorResidency: the map module poses object units placed in it; with `budget`
@@ -175,6 +184,10 @@ private:
     bool loadBurgMusic();
     bool openMusicTrack(const AmbienceData& data, uint32_t sound);
     void selectBurgMusic();
+    // The same for the tracks an event script switches (scripted_module.cpp): selectScriptMusic opens the wanted one
+    // while the music is silent. openScriptMusic also runs from initializeAudio, for the first track of the map.
+    void selectScriptMusic();
+    bool openScriptMusic(int32_t entity);
     bool burgMusicEncounter() const;
     void bindRoofWind();
     void gateRoofWind();
@@ -195,6 +208,8 @@ private:
     void updateHiddenTreasures(Frame& frame_state, bool busy);
     bool initializeSessionDiagnostics();
     bool initializeLighting();
+    bool loadMapLight();
+    void switchMapLight();
     using ExtraRemoActor = MapSession::ExtraRemoActor;
     bool device_context_blocked_=true;
     bool world_button_layout_=false;
@@ -235,11 +250,30 @@ private:
     void configurePlayerItems();
     void refreshPlayerStats(bool equipment_change=false);
     bool changePlayerEquipment(const ds::ui::UIAction&);
+    void applyWear();           // the blows of the frame wear what is held and worn
+    void equipmentImproved();   // an improved piece may be worn: its numbers change, its model and moves do not
     bool beginConsumable(uint32_t goods,bool confirmed=false);
+    bool confirmConsumable(uint32_t goods,const char* text); // opens its Yes/No; Yes begins it confirmed
+    void configurePlayerSpells();      // cast clips from the player view (the spell's and the catalyst pack)
+    bool spell_clips_changed_=false;    // the view changed while a cast ran: configure after it
+    bool rolls_changed_=false;          // ... or a roll: the ring's rolls are bound after it
+    void applyPlayerBuffSettings();     // the player's timed effect over the combat settings and attack rate
+    uint32_t player_buff_serial_=0;
+    bool iron_feet_=false;                 // the rolls of Iron Flesh are bound
+    bool player_warded_=false;             // the guard numbers hold Magic Shield's
+    gameplay::PlayerEffects::Movement player_movement_{};  // of the bound movement clips (bindPlayerLocomotion)
+    bool beginSpellCast(uint8_t hand,bool confirmed=false);
+    unsigned playerRollClass()const;       // of the load, or the heaviest under Iron Flesh
+    const char* prepareLauncher(bool left);
+    void drawLauncher(bool left,float yaw);  // 0 left, 1 right catalyst; plays a failed cast with no uses left
     bool commitHomeward(uint32_t destination,uint32_t goods);
+    bool commitWarp(uint32_t bonfire); // the warp clip has taken the player (warp_source_tables.h)
     void recoverHomeward();
     bool homeward_confirmation_=false;
-    uint32_t homeward_confirmation_goods_=0; // Homeward Bone or Darksign awaiting Yes/No
+    int8_t homeward_spell_=-1;             // the Yes/No is about the miracle Homeward, cast from this hand; -1: about goods
+    static constexpr float kSpellReturn=.6f;  // SpEffectParam 580 lasts so long before 581 takes the player away
+    float spell_return_=0;                 // seconds until then
+    uint32_t homeward_confirmation_goods_=0; // goods awaiting Yes/No: Homeward Bone, Darksign, a boss or keeper soul
     visuals::CoatingFrame playerCoatingFrame();
     void releaseLock(LockLoss reason);
     void applyAsylumEffects();
@@ -247,6 +281,8 @@ private:
     bool knight_equipment_ready{};
     bool standard_opening{};
     bool diagnostic_mode{};
+    // New Game's opening film runs on the camera diagnostic; a player sees neither its console text nor the MSB markers.
+    bool playersFilm() const { return diagnostic_mode && cfg.dev_opening && cfg.title_screen; }
     bool is_new3ds{};
     bool ui_ready{};
     char csv_path[192]{};
@@ -277,6 +313,7 @@ private:
     SoulItemUse soul_item_use{};
     EffectItemUse effect_item_use{};
     BombUse bomb_use{};
+    SpellUse spell_use{};
     BowUse bow_use{};
     bool player_equipment_masks{};
     // The weaponPackRefusalMessage ("Weapon not ready", "Not enough memory") posted for the current pack
@@ -293,6 +330,8 @@ private:
     bool startPlayerHandSwitch();
     void advancePlayerHands(float dt,uint32_t previous_clip,float previous_time,bool source_cancel);
     void applyPlayerHandMode();
+    bool bindPlayerLocomotion();        // movement clips of the load, the hands and deep water
+    const gameplay::ailment_source::Floor* playerFloor(); // of the map's floor under the feet, nullptr: a plain one or none
     bool avatar_ready{};
     bool player_appearance_logged{};
     bool rendered_player_human{};
@@ -363,6 +402,8 @@ private:
     RenderStats rstats{};
     uint32_t last_invalid_draw_report{};
     Benchmark bench{};
+    MapTour tour_{};
+    bool tour_died_ = false;
     SpatialBenchResult spatial_bench_results_[64]{};
     struct { uint32_t lines = 0, calls = 0; float total_ms = 0, max_ms = 0; } log_bench;
     float last_flush_ms{};
@@ -374,6 +415,8 @@ private:
     bool screenshot_saved{};
     ds::app::ScreenSnapshot screenshot{};
     uint32_t frame{};
+    static constexpr uint32_t kClosedWayNotice=150; // frames between two messages at a closed border
+    uint32_t closed_way_notice_=0;
     uint32_t detail_fallback_frames{};
     uint8_t streaming_witnesses{};
     uint8_t fog_witnesses{};
@@ -387,6 +430,7 @@ private:
     DeferredLog lock_log{};
     DeferredLog combat_log{};
     uint32_t defense_humanity=UINT32_MAX;
+    uint8_t applied_curse=0xFF; // the state of flag 751 the maximum HP was last built for
     float bonfire_menu_health{};
     uint32_t bonfire_menu_contacts{};
     float dead_time{};
@@ -409,14 +453,18 @@ inline CharacterController& MapModule::playerCharacter(GameRuntime& rt) { return
 inline ThirdPersonCamera& MapModule::followCamera(GameRuntime& rt) { return rt.follow; }
 inline ds::ui::DualScreenUI& MapModule::dualScreen(GameRuntime& rt) { return rt.ui; }
 inline bool MapModule::uiReady(const GameRuntime& rt) { return rt.ui_ready; }
+inline bool MapModule::gamePaused(const GameRuntime& rt) { return rt.paused; }
 inline const WorldCollision& MapModule::collision(const GameRuntime& rt) { return rt.gameplayCollision(); }
 inline CombatInputBuffer& MapModule::combatInput(GameRuntime& rt) { return rt.combat_input; }
-inline bool MapModule::playerUsingItem(const GameRuntime& rt) { return rt.estus_use.active() || rt.soul_item_use.active() || rt.bomb_use.active() || rt.effect_item_use.active(); }
+inline bool MapModule::playerUsingItem(const GameRuntime& rt) { return rt.estus_use.active() || rt.soul_item_use.active() || rt.bomb_use.active() || rt.spell_use.active() || rt.effect_item_use.active(); }
 inline uint32_t MapModule::frameNumber(const GameRuntime& rt) { return rt.frame; }
 inline MapManager* MapModule::mapManager(GameRuntime& rt) { return rt.maps_; }
 inline Renderer& MapModule::renderer(GameRuntime& rt) { return rt.renderer; }
 inline uint32_t MapModule::respawnEntity(const GameRuntime& rt) { return rt.active_respawn_entity; }
 inline void MapModule::saveProgression(GameRuntime& rt, bool force) { rt.saveProgression(force); }
+inline void MapModule::improvedEquipment(GameRuntime& rt) { rt.equipmentImproved(); }
+inline bool MapModule::sendPlayer(GameRuntime& rt, uint32_t map, const Vec3& position, float yaw) { return rt.sendPlayer(map, position, yaw); }
+inline void MapModule::setRespawnPoint(GameRuntime& rt, uint32_t entity) { rt.setRespawnPoint(entity); }
 inline bool MapModule::beginCrowTransfer(GameRuntime& rt, bool arrival) { return rt.beginCrowTransfer(arrival); }
 inline bool MapModule::beginCrowScene(GameRuntime& rt, uint32_t scene) { return rt.beginCrowScene(scene); }
 }

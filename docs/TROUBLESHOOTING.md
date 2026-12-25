@@ -68,7 +68,7 @@ still runs; `build-info.json` records it.
 **Out of memory / the PC becomes unresponsive**: use fewer parallel jobs, for example `--jobs 2`.
 Each converter job needs up to about 1.5 GB of RAM.
 
-**`not enough free space`**: the build needs about 15 GB free on the drive of the checkout. Free
+**`not enough free space`**: the build needs about 28 GB free on the drive of the checkout. Free
 space or use `--work-dir` / `--output` on another drive.
 
 **The build was interrupted**: run the same command again with `--resume`. Steps that completed

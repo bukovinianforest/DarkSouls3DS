@@ -98,6 +98,15 @@ void UiDrawList::sprite(int x, int y, int w, int h, int index, uint32_t tint) {
     }
 }
 
+void UiDrawList::itemPicture(int x, int y, int w, int h, int index, uint32_t tint) {
+    if (index < 0 || w <= 0 || h <= 0) return;
+    if (DrawCmd* c = push(DrawOp::ItemPicture)) {
+        c->x = int16_t(x), c->y = int16_t(y), c->w = int16_t(w), c->h = int16_t(h);
+        c->icon = uint16_t(index);
+        c->color = tint;
+    }
+}
+
 int UiDrawList::skinTextSpan(const UiSkin& skin, SkinFont font, int x, int y, const char* s, int n, uint32_t color,
                              bool ellipsis) {
     if (!s || !skin.valid()) return 0;

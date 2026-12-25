@@ -23,6 +23,7 @@ const char* navMoveResultString(NavMoveResult r) {
         case NavMoveResult::Blocked: return "blocked";
         case NavMoveResult::Separated: return "separated";
         case NavMoveResult::OffMesh: return "off-mesh";
+        case NavMoveResult::Falls: return "falls";
         case NavMoveResult::Invalid: return "invalid";
     }
     return "?";
@@ -127,7 +128,10 @@ NavMoveResult tryMove(const NavMesh& mesh, const CollisionQuery& collision, cons
     // walks over do not count; only a head-on contact blocks (grazing a wall at a corner does not: the
     // navmesh keeps the agent off walls), also one the capsule already touches (an agent that slid
     // along the navmesh edge up to a wall).
-    const bool walk = path.segments[w - 1].type == NavTransition::Walk;
+    // Over a ledge the feet stay on its floor, above the path, until that floor ends.
+    const bool drop = s.falls && (path.segments[w - 1].type == NavTransition::Drop ||
+                                  (w > 1 && path.segments[w - 2].type == NavTransition::Drop));
+    const bool walk = drop || path.segments[w - 1].type == NavTransition::Walk;
     if (walk) {
         const Vec3 mdir(disp.x / hlen, 0, disp.z / hlen);
         const Vec3 a = feet + Vec3(0, s.step_height + s.probe_radius, 0);
@@ -170,8 +174,9 @@ NavMoveResult tryMove(const NavMesh& mesh, const CollisionQuery& collision, cons
     Vec3 np(feet.x + disp.x, feet.y, feet.z + disp.z);
     GroundHit g;
     bool on_ground = false;
-    if (walk && (collision.groundQuery(np, s.ground_up, s.ground_down, 0.0f, &g) ||
-                 (s.ground_radius > 0 && collision.groundQuery(np, s.ground_up, s.ground_down, s.ground_radius, &g)))) {
+    const float down = drop ? s.step_height : s.ground_down;
+    if (walk && (collision.groundQuery(np, s.ground_up, down, 0.0f, &g) ||
+                 (s.ground_radius > 0 && collision.groundQuery(np, s.ground_up, down, s.ground_radius, &g)))) {
         np.y = g.height;
         on_ground = true;
     } else {
@@ -181,6 +186,17 @@ NavMoveResult tryMove(const NavMesh& mesh, const CollisionQuery& collision, cons
         float u = seg2 > 1e-8f ? ((np.x - prev.x) * sx + (np.z - prev.z) * sz) / seg2 : 1.0f;
         u = u < 0 ? 0 : (u > 1 ? 1 : u);
         np.y = prev.y + (target.y - prev.y) * u;
+    }
+    if (drop) {
+        const bool falls = !on_ground && np.y < feet.y - s.step_height;
+        if (falls) np.y = feet.y;
+        if (falls || np.y > path.points[w].y + s.nav_down) {  // the navmesh here is the one below
+            o->feet = np;
+            o->poly = -1;
+            o->moved = hlen;
+            o->on_ground = on_ground;
+            return falls ? NavMoveResult::Falls : NavMoveResult::Moved;
+        }
     }
     // Never off the navmesh, unless the agent already is (spawned or pushed off it): then any step is
     // allowed, the path leads back. An agent pushed off the line of its path may find that line
@@ -250,7 +266,31 @@ bool stepAlongPath(const NavMesh& mesh, const CollisionQuery& collision, const N
     bool ahead = false;
     Vec3 disp = pushOut(feet, dir * step, dir, step, bodies, body_count, s, 1.0f, &hardest, &o.separated_by, &ahead);
     NavMoveResult r = tryMove(mesh, collision, path, w, feet, disp, dxz, f, s, true, &o);
-    if (r != NavMoveResult::Moved && hardest > 0) {
+    if (r == NavMoveResult::Blocked && s.along_walls && hardest <= 0) {
+        // The way touches a leaning rock or a trunk: along its face, to the side that leads on. Straight before it neither does:
+        // then to the side where the way is free a little further.
+        const float nl = std::sqrt(o.block.normal.x * o.block.normal.x + o.block.normal.z * o.block.normal.z);
+        Vec3 along = nl > 1e-3f ? Vec3(-o.block.normal.z / nl, 0, o.block.normal.x / nl) : Vec3(0, 0, 0);
+        if (dot(along, dir) < 0) along = along * -1.0f;
+        NavMoveOutput slid = o;
+        const auto walks = [&](const Vec3& from, const Vec3& by) {
+            return tryMove(mesh, collision, path, w, from, by, dxz, f, s, true, &slid) == NavMoveResult::Moved;
+        };
+        bool found = nl > 1e-3f && dot(along, dir) > 0.15f;
+        for (float aside : {0.6f, 1.0f}) {
+            for (float sign : {1.0f, -1.0f}) {
+                const Vec3 way = along * sign;
+                if (found || nl <= 1e-3f || !walks(feet, way * aside)) continue;
+                const Vec3 there = slid.feet;
+                if (walks(there, dir * 0.3f)) { along = way; found = true; }
+            }
+        }
+        if (found && walks(feet, along * step) && slid.moved > 0.3f * step) {
+            o = slid;
+            r = NavMoveResult::Moved;
+        }
+    }
+    if (r != NavMoveResult::Moved && r != NavMoveResult::Falls && hardest > 0) {
         // Pushed into a wall or off the navmesh: round a body ahead on the left, then straight out of
         // the bodies; if neither works the bodies hold it where it is.
         for (float side : {-1.0f, 0.0f}) {

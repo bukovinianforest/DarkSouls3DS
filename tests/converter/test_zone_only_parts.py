@@ -43,7 +43,9 @@ def test_validator_zone_only_rules():
     assert any('zone-only needs source filter 17' in e for e in errors(4 | (8 << 8) | 32))
     assert errors(1 | 32)
     assert errors(32)
-    assert errors(4 | (17 << 8) | 64)
+    assert errors(4 | (8 << 8) | 64) == []  # a part borrowed from the neighbour map
+    assert errors(4 | (17 << 8) | 128) == []  # a floor of the other zone of a divided map
+    assert errors(4 | (17 << 8) | 1 << 16)
 
 
 def _lift_dsc():

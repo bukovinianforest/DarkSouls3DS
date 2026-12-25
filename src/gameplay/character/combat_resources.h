@@ -5,14 +5,15 @@
 namespace ds::gameplay {
 // DSR RVA2dd220 (player adapter35fbd0). Queried only after the native
 // pre-impact SP<=guard-cost test. These are damage-level/motion thresholds,
-// not damage multipliers. Only the supported one-hand shield path is bound.
+// not damage multipliers.
 inline bool sourceGuardBreakRemovesGuard(unsigned damage_level,unsigned weapon_motion,
-                                        int stamina,bool requirements_met) {
+                                        int stamina,bool requirements_met,bool two_handed=false) {
     if(!requirements_met)return true;
     int threshold=-1000;
     if(damage_level==4)threshold=weapon_motion==47?130:weapon_motion==48?140:200;
     else if(damage_level==6 || damage_level==7)
         threshold=weapon_motion==47?115:weapon_motion==48?125:155;
+    if(two_handed)threshold-=20;
     return stamina<threshold; // native setl: equality retains guard
 }
 

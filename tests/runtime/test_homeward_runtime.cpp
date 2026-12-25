@@ -63,8 +63,8 @@ public:
         auto& r=*host.runtime;r.maps_=&maps;
         for(unsigned i=0;i<60;++i)r.player.update({},0,1.f/60,&r.gameplayCollision());
         assert(r.player.grounded());assert(r.player.resumeHealth(61));
-        auto& effects=persistent.player_.effects();assert(effects.setPoisonResistance(66));
-        effects.poisonContact(120100,true,1,0);assert(effects.poisonBuildup()>0);
+        auto& effects=persistent.player_.effects();assert(effects.setResistance(ds::gameplay::ailment_source::kPoison,66));
+        effects.contact(ds::gameplay::ailment_source::ofAttack(120100),true,1,0);assert(effects.buildup(ds::gameplay::ailment_source::kPoison)>0);
         const auto before=p.snapshot();const Vec3 departure=r.player.position();
         const uint32_t target=homewardDestination(p);assert(target==(mode==2?1020980u:1022960u));
         const auto path=std::filesystem::path(saves)/(mode==9?"retry9/slot.sav":"homeward-"+std::to_string(mode)+".sav");
@@ -73,8 +73,8 @@ public:
         assert(persistent.save_worker.start(path.c_str()));persistent.worker_started_=true;
         if(mode==3){host.missing=true;assert(!r.beginConsumable(330,true));host.missing=false;}
         // Missing source action cannot reserve a transfer or debit the item.
-        auto& data=r.map_.actors.models[r.map_.actors.player_model].data;const auto count=data.anim_count;
-        data.anim_count=0;assert(!r.beginConsumable(330,true));data.anim_count=count;
+        auto& data=const_cast<CharacterData&>(playerView(&r.map_.actors));const auto count=data.anim_count;
+        data.anim_count=unsigned(animationIndex(data,7570));assert(!r.beginConsumable(330,true));data.anim_count=count;
         assert(p.quantity(330)==1 && !maps.pending());
         if(mode==0) {
             assert(r.ui.initialize());r.ui_ready=r.ui_active=true;
@@ -118,12 +118,12 @@ public:
             arrived.maps_=&maps;assert(!arrived.beginConsumable(330,true));
             if(mode>=6 && mode<=8) {
                 assert(p.currentMap()==start && arrived.player.health()<=61 && arrived.player.health()>60);
-                assert(length(arrived.player.position()-departure)<.1f && effects.poisonBuildup()>0);
+                assert(length(arrived.player.position()-departure)<.1f && effects.buildup(ds::gameplay::ailment_source::kPoison)>0);
             } else {
                 Vec3 pos;float yaw;assert(arrived.sceneSpawnPoint(target,&pos,&yaw));
                 assert(p.currentMap()==world_maps::Firelink && arrived.player.grounded());
                 assert(length(arrived.player.position()-pos)<.5f && arrived.player.health()==arrived.player.maxHealth());
-                assert(!effects.poisonBuildup() && !effects.poisoned());
+                assert(!effects.buildup(ds::gameplay::ailment_source::kPoison) && !effects.active(ds::gameplay::ailment_source::kPoison));
                 assert(p.quantity(201)==(mode==2?4u:10u));
             }
             arrived.saveProgression(true);
@@ -149,10 +149,127 @@ public:
         maps.shutdown(host);assert(!host.runtime);
         std::printf("PASS HOMEWARD CPU mode=%u steps=%u maps=%u count=%u saved=1\n",mode,steps,host.generations,p.quantity(330));
     }
+    // With the Lordvessel, from the bonfire of Firelink to the one of the Undead Parish; `lost`: that map went missing
+    // while the clip played.
+    static void runWarp(const char* assets,const char* saves,bool lost) {
+        constexpr uint32_t from=1021960,to=1011964;
+        ds::app::GameApp app;PersistentSession persistent;auto& p=persistent.progression;auto& cfg=app.config();
+        std::strcpy(cfg.data_root,assets);
+        cfg.async=cfg.sound=cfg.ui=cfg.title_screen=cfg.anim_lod=false;cfg.game=cfg.original_ai=true;
+        p.newGame(73);assert(p.initializeKnightEquipment() && p.setFlag(11810002) && p.add(201,5));
+        assert(BonfireController().interact(from,p)==BonfireController::Result::Rested);
+        assert(p.setFlag(bonfire_source::kMenuGate) && p.add(warp_source::kLordvessel,1) && p.setFlag(215) && p.enterMap(world_maps::Firelink));
+        Host host(app,persistent);MapManager maps;
+        assert(maps.request(world_maps::name(world_maps::Firelink)) && maps.process(host)==MapChange::Ready);
+        auto& r=*host.runtime;r.maps_=&maps;
+        const auto path=std::filesystem::path(saves)/(lost?"warp-lost.sav":"warp.sav");
+        std::strcpy(persistent.progression_save_path,path.c_str());persistent.progression_save_enabled=true;
+        assert(persistent.save_worker.start(path.c_str()));persistent.worker_started_=true;
+        for(unsigned i=0;i<60;++i)r.player.update({},0,1.f/60,&r.gameplayCollision());
+        assert(r.player.grounded() && r.active_respawn_entity==1022960);
+        assert(r.initializeSessionDiagnostics()); // the menu's clips
+        const Vec3 departure=r.player.position();auto& menu=r.map_.bonfire_menu;using Stage=BonfireMenu::Stage;
+        unsigned frames=0;
+        const auto step=[&]{
+            RuntimeFrame f{};f.dt=1.f/60;f.frame_ms=1000.f/60;r.frame=++frames;assert(r.updatePlayer(f));
+            r.streamWeaponPacks();r.commitWeaponPacks();releaseResidencyGpu(&r.map_.actors,&r.renderer);
+        };
+        const auto pick=[&](BonfireMenu::Entry entry) {
+            BonfireMenu::Entry rows[BonfireMenu::kMaxEntries];const unsigned n=BonfireMenu::entries(p,rows);
+            unsigned row=0;while(row<n && rows[row]!=entry)++row;
+            assert(row<n);menu.setCursor(row);(void)menu.pick(p,&r.player);
+        };
+        assert(menu.open(from,p,r.player));
+        for(unsigned i=0;i<600 && menu.stage()==Stage::Entering;++i)step();
+        assert(menu.stage()==Stage::Actions && p.flag(200));
+        pick(BonfireMenu::Entry::Warp);assert(menu.stage()==Stage::Places && menu.places(p,nullptr)==1);
+        (void)menu.pick(p,&r.player);assert(menu.stage()==Stage::PlaceConfirm && menu.target()==to);
+        unsigned waited=0;
+        for(;waited<120 && menu.stage()==Stage::PlaceConfirm;++waited){step();(void)menu.choose(0,p,&r.player);}
+        assert(menu.stage()==Stage::Warping && r.player.actionClipId()==warp_source::kClip);
+        const auto& view=playerView(&r.map_.actors);const int clip=animationIndex(view,warp_source::kClip);assert(clip>=0);
+        assert(sourceOpacity(view,unsigned(clip),1)>.99f && sourceOpacity(view,unsigned(clip),3.95f)<.02f);
+        const float health=r.player.health();
+        unsigned steps=0;
+        for(;steps<600 && !maps.pending();++steps) {
+            if(steps==200 && lost)host.missing=true;
+            step();if(lost && menu.stage()!=Stage::Warping)break;
+        }
+        assert(r.player.health()==health);
+        if(lost) {
+            // Refused at the end of the clip: the player is back at the bonfire's side, nothing was lost.
+            assert(!maps.pending() && !persistent.homeward_arrival_ && !persistent.warp_arrival_ && !menu.active());
+            assert(length(r.player.position()-departure)<.5f && p.currentMap()==world_maps::Firelink);
+        } else {
+            assert(maps.pending() && steps>=239 && steps<=242 && persistent.warp_arrival_);
+            const uint32_t place=BonfireController::spawnFor(to);
+            assert(maps.process(host)==MapChange::Ready);auto& arrived=*host.runtime;
+            Vec3 spot;float yaw;assert(arrived.sceneSpawnPoint(place,&spot,&yaw));
+            assert(p.currentMap()==world_maps::Burg && length(arrived.player.position()-spot)<.5f);
+            assert(!persistent.homeward_arrival_ && !persistent.warp_arrival_ && !arrived.map_.bonfire_menu.active());
+            // The respawn point stays at the bonfire of the last rest (warp_source_tables.h).
+            assert(p.restedBonfire()==from && arrived.active_respawn_entity==1022960);
+            maps.shutdown(host);
+        }
+        if(host.runtime)maps.shutdown(host);
+        std::printf("PASS WARP lost=%u pack=%u steps=%u\n",unsigned(lost),waited,steps);
+    }
+    // The miracle Homeward: asked first, the use is spent and the map changes when its cast lets go; without a use nothing happens.
+    static void runMiracle(const char* assets,const char* saves) {
+        constexpr uint32_t kMiracle=5210,kTalisman=1360000,from=1021960;
+        ds::app::GameApp app;PersistentSession persistent;auto& p=persistent.progression;auto& cfg=app.config();
+        std::strcpy(cfg.data_root,assets);
+        cfg.async=cfg.sound=cfg.ui=cfg.title_screen=cfg.anim_lod=false;cfg.game=cfg.original_ai=true;
+        p.newGame(74);assert(p.initializeKnightEquipment() && p.setFlag(11810002));
+        assert(BonfireController().interact(from,p)==BonfireController::Result::Rested);
+        assert(p.add(inventoryKey(ItemKind::Weapon,kTalisman),1) && p.add(kMiracle,1) && p.enterMap(world_maps::Burg));
+        auto wise=p.snapshot();const unsigned was=wise.stats.sum();
+        for(auto& v:wise.stats.values)v=30;
+        wise.stats.level=uint16_t(wise.stats.level+wise.stats.sum()-was);assert(p.restore(wise));
+        assert(p.equipHand(true,kTalisman));assert(p.attuneSpells(&kMiracle,1));assert(p.selectedSpell()==kMiracle);
+        const unsigned uses=p.selectedSpellUses();assert(uses);
+        Host host(app,persistent);MapManager maps;
+        assert(maps.request(world_maps::name(world_maps::Burg)) && maps.process(host)==MapChange::Ready);
+        auto& r=*host.runtime;r.maps_=&maps;
+        const auto path=std::filesystem::path(saves)/"miracle.sav";
+        std::strcpy(persistent.progression_save_path,path.c_str());persistent.progression_save_enabled=true;
+        assert(persistent.save_worker.start(path.c_str()));persistent.worker_started_=true;
+        unsigned frames=0;
+        const auto step=[&]{
+            RuntimeFrame f{};f.dt=1.f/30;f.frame_ms=1000.f/30;r.frame=++frames;assert(r.updatePlayer(f));
+            if(!maps.pending())r.updateCombat(f);
+            r.streamWeaponPacks();r.commitWeaponPacks();releaseResidencyGpu(&r.map_.actors,&r.renderer);
+        };
+        for(unsigned i=0;i<300 && !r.spell_use.ready(kMiracle,0);++i)step();
+        const uint32_t target=homewardDestination(p);assert(target==1022960);
+        assert(r.spell_use.ready(kMiracle,0) && r.ui.initialize());r.ui_ready=r.ui_active=true;
+        const auto press=[&](u32 key) {
+            runtime_hid_host::advance(1.f/30);runtime_hid_host::down=runtime_hid_host::held=key;
+            runtime_hid_host::up=0;RuntimeFrame f{};assert(r.pollInput(f));
+            runtime_hid_host::advance(1.f/30);runtime_hid_host::down=runtime_hid_host::held=0;
+            runtime_hid_host::up=key;assert(r.pollInput(f));runtime_hid_host::up=0;
+        };
+        assert(r.beginSpellCast(0) && r.homeward_confirmation_ && !r.spell_use.active());press(KEY_A); // No
+        assert(!r.homeward_confirmation_ && !r.spell_use.active() && p.selectedSpellUses()==uses);
+        assert(r.beginSpellCast(0));press(KEY_DUP);press(KEY_A);                                      // Yes
+        assert(!r.homeward_confirmation_ && r.spell_use.active() && !maps.pending());
+        r.ui.shutdown();r.ui_ready=r.ui_active=false;
+        unsigned steps=0;
+        for(;steps<300 && !maps.pending();++steps)step();
+        std::printf("MIRACLE steps=%u pending=%u uses=%u of %u\n",steps,unsigned(maps.pending()),unsigned(p.selectedSpellUses()),uses);
+        assert(maps.pending() && p.selectedSpellUses()==uses-1);
+        assert(maps.process(host)==MapChange::Ready);auto& arrived=*host.runtime;
+        assert(p.currentMap()==world_maps::Firelink && arrived.active_respawn_entity==target && !persistent.homeward_arrival_);
+        assert(arrived.player.state()!=CharacterState::Acting && p.selectedSpellUses()==uses-1);
+        maps.shutdown(host);
+        std::puts("PASS MIRACLE");
+    }
 };
 }
 int main(int argc,char** argv) {
     if(argc!=3)return 2;
     setvbuf(stdout,nullptr,_IOLBF,0);std::filesystem::create_directories(argv[2]);
     for(unsigned mode=0;mode<10;++mode)ds::runtime::RuntimeInputHarness::runCase(argv[1],argv[2],mode);
+    for(bool lost:{false,true})ds::runtime::RuntimeInputHarness::runWarp(argv[1],argv[2],lost);
+    ds::runtime::RuntimeInputHarness::runMiracle(argv[1],argv[2]);
 }

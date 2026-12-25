@@ -21,8 +21,8 @@ bool GameRuntime::beginCrowScene(uint32_t scene) {
     char directory[224],path[256];
     // Cutscene 100100 (Parish bell): the cinematic bell o1303 takes the crow's place.
     const bool bell=scene==gameplay::parish_bell_source::kCutscene;
-    // Its far cuts as pre-rendered frames, when the pack is installed: textures before the pose cache.
-    if(bell && !cfg.dev_prerender)openCinematicVideo(scene);
+    // The far cuts of a scene as pre-rendered frames, when its pack is installed: textures before the pose cache.
+    if(!cfg.dev_prerender)openCinematicVideo(scene);
     CharacterData& cinematic_data=bell ? map_.bell_cinematic_data : map_.crow_data;
     CharacterGpu& cinematic_gpu=bell ? map_.bell_cinematic_gpu : map_.crow_gpu;
     const char* cinematic=bell ? "o1303" : "c3510";
@@ -164,9 +164,13 @@ void GameRuntime::drawCrowTransfer(Frame& f) {
         if(i==3)gpu=&map_.crow_nest_gpu;
         CharacterDisplayMask mask=0;
         if(i==0)mask=playerAppearanceMask(equipmentDisplayMask(persistent_.progression),
-                                         persistent_.progression.human());
+                                         persistent_.progression.human(),equippedArmor(persistent_.progression));
         renderer.drawCharacter(*gpu,pose.skin,transformMatrix(pose.root),f.eye,f.camera_view,
                                map_.scene.data().envs[f.env].sh,mask,&rstats);
+        // The player's worn pack armor follows the same pose.
+        if(i==0)for(const auto& armor:map_.actors.armor_packs)if(armor.armor && armor.gpu.data)
+            renderer.drawCharacter(armor.gpu,pose.skin,transformMatrix(pose.root),f.eye,f.camera_view,
+                                   map_.scene.data().envs[f.env].sh,armorPackMask(equippedArmor(persistent_.progression)),&rstats);
     }
 }
 void GameRuntime::updateCrowNest(Frame& f) {

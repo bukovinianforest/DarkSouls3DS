@@ -43,13 +43,14 @@ extern "C" ssize_t __wrap_write(int fd,const void* data,size_t size) {
 }
 extern "C" ssize_t __real_read(int,void*,size_t);
 extern "C" ssize_t __real___read_chk(int,void*,size_t,size_t);
+// read_fault=N fails the N-th read from now (1: the next one).
 extern "C" ssize_t __wrap_read(int fd,void* data,size_t size) {
-    if(read_fault){read_fault=0;errno=EIO;return -1;}
+    if(read_fault && --read_fault==0){errno=EIO;return -1;}
     return __real_read(fd,data,size);
 }
 // Optimized glibc builds may route the bounded stack read through fortify.
 extern "C" ssize_t __wrap___read_chk(int fd,void* data,size_t size,size_t capacity) {
-    if(read_fault){read_fault=0;errno=EIO;return -1;}
+    if(read_fault && --read_fault==0){errno=EIO;return -1;}
     return __real___read_chk(fd,data,size,capacity);
 }
 extern "C" int __real_rename(const char*,const char*);
@@ -67,7 +68,8 @@ int main() {
     uint8_t encoded[AsylumSaveCodec::kMaxEncodedBytes];
     const auto bytes=AsylumSaveCodec::encode(data,encoded,sizeof(encoded));assert(bytes);
     assert(AsylumSaveCodec::saveFile(name,data,&trace));verify(path,1234);
-    assert(count(Op::Open)==3 && count(Op::Open,true)==1); // Expected absent primary.
+    // Slot version guard (primary, .bak, .tmp: all absent), then .tmp, readback, absent primary.
+    assert(count(Op::Open)==6 && count(Op::Open,true)==4);
     assert(count(Op::Write)==1 && count(Op::Read)==2 && count(Op::Close)==2 && count(Op::Rename)==1);
     assert(count(Op::Remove)==0);
     for(const auto& e:events)assert(e.end>=e.start);
@@ -77,7 +79,11 @@ int main() {
         assert(count(Op::Write)==2 && count(Op::Write,true)==unsigned(fault==1));
         unsigned completed=0;for(const auto& e:events)if(e.op==Op::Write)completed+=e.completed;
         assert(completed==bytes);
-        assert(count(Op::Rename)==2 && count(Op::Read)==4);
+        // The guard reads a 6-byte prefix of each slot file present: the primary, and from the
+        // second rotation on the .bak.
+        const unsigned prefixes=1+(fault==2?1:0);
+        unsigned seen=0;for(const auto& e:events)if(e.op==Op::Read && e.requested==6 && e.completed==6)++seen;
+        assert(count(Op::Rename)==2 && count(Op::Read)==4+prefixes && seen==prefixes);
     }
     AsylumSaveCodec::SaveFailure failure;
     using Stage=AsylumSaveCodec::SaveStage;
@@ -93,7 +99,11 @@ int main() {
         assert(failure.stage==Stage::Write && failure.error==(fault==3?ENOSPC:EIO));verify(path,1234);
         assert(count(Op::Write,true)==1 && count(Op::Rename)==0 && count(Op::Remove)==1);
     }
-    events.clear();read_fault=1;
+    events.clear();read_fault=1; // the guard cannot read the primary's prefix: nothing is touched
+    assert(!AsylumSaveCodec::saveFile(name,data,&trace,&failure));
+    assert(failure.stage==Stage::VersionGuard && failure.error==EIO);verify(path,1234);
+    assert(count(Op::Read,true)==1 && count(Op::Rename)==0 && count(Op::Write)==0 && count(Op::Remove)==0);
+    events.clear();read_fault=3; // after the primary and .bak prefixes: the .tmp readback
     assert(!AsylumSaveCodec::saveFile(name,data,&trace,&failure));
     assert(failure.stage==Stage::Readback && failure.error==EIO);verify(path,1234);
     assert(count(Op::Read,true)==1 && count(Op::Rename)==0);

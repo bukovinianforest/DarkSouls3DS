@@ -16,9 +16,13 @@ namespace runtime_host { int character_gpu_live = 0; int character_gpu_uploads =
 // The CPU vertex bytes of the last character upload (copied at the call: the caller may free them after).
 namespace runtime_host { std::vector<uint8_t> last_character_vdat; }
 // Vertex blocks from allocCharacterVertices: live ones, and the last one an upload adopted.
-namespace runtime_host { int character_vertices_live = 0; const uint8_t* last_adopted_vertices = nullptr; }
+namespace runtime_host { int character_vertices_live = 0; const uint8_t* last_adopted_vertices = nullptr; bool adopting = false; }
+// Textures of characters imported one by one from memory.
+namespace runtime_host { int character_textures_from_memory = 0; }
 // A model name whose character upload fails as out of GPU memory (null: none fails).
-namespace runtime_host { const char* fail_character_upload = nullptr; }
+namespace runtime_host { const char* fail_character_upload = nullptr; int character_upload_refusals = 0; }
+// No linear block for a character's vertices: allocCharacterVertices fails.
+namespace runtime_host { bool no_character_vertices = false; }
 namespace ds::app {
 // Normalized HOST HID edges; no emulated physical input-device service.
 DeviceInput InputDevices::scan(){return {hidKeysHeld(),hidKeysDown(),hidKeysUp(),{},false};}
@@ -46,6 +50,15 @@ bool TextureCache::hold(uint32_t){return true;}
 bool TextureCache::beginBackgroundRead(uint32_t,TextureRead*){return false;}
 void TextureCache::finishBackgroundRead(uint32_t,bool,uint32_t){}
 void Ndsp3dsBackend::shutdown(){if(ready_)unexpected("DSP acquired");}
+void Ndsp3dsBackend::streamFrom(const char*,uint32_t,uint32_t){unexpected("DSP stream");}
+bool Ndsp3dsBackend::resident(uint32_t)const{unexpected("DSP resident");}
+void Ndsp3dsBackend::want(uint32_t){unexpected("DSP want");}
+// The streamed bank is not opened by these suites: only its destructor runs.
+void SlotReader::stop(){}
+SlotReader::Stats SlotReader::stats()const{return {};}
+void Ndsp3dsBackend::update(){unexpected("DSP update");}
+bool Ndsp3dsSampleReader::request(uint32_t,uint32_t,uint32_t,uint8_t*){unexpected("sample read");}
+SampleReader::State Ndsp3dsSampleReader::state(uint32_t){unexpected("sample read state");}
 bool Ndsp3dsBackend::upload(const SoundBankData&){unexpected("DSP upload");}
 void Ndsp3dsBackend::release(){unexpected("DSP release");}
 bool Ndsp3dsBackend::start(uint32_t,uint32_t,float,float){unexpected("DSP start");}
@@ -80,24 +93,42 @@ void Renderer::unbindScene(){}
 bool Renderer::setDiagnostics(const RenderDebugSettings&){return false;}
 bool Renderer::setSubmitSplit(uint32_t draws){return !draws;} // no GX queue on the host
 int Renderer::setFastSubmit(int){return 0;} // no citro3d command buffer on the host
-// As beginCharacterUpload: no upload without CPU vertices (released upload data).
+// No upload without CPU vertices (released upload data).
+bool Renderer::beginCharacterUpload(const CharacterData& data,CharacterGpu* gpu,bool adopt){*gpu={};
+    if(!data.vdat || !data.vdat_size){if(adopt)freeCharacterVertices(const_cast<uint8_t*>(data.vdat));return false;}
+    if(::runtime_host::linear_heap) { // as the renderer's: the vertices' block, and the bytes the upload holds
+        if(!adopt && !(gpu->vdat=allocCharacterVertices(data.vdat_size)))return false;
+        gpu->gpu_bytes=data.vdat_size;
+    }
+    if(adopt){gpu->vdat=const_cast<uint8_t*>(data.vdat);::runtime_host::last_adopted_vertices=data.vdat;}
+    gpu->data=&data;
+    ::runtime_host::last_character_vdat.assign(data.vdat,data.vdat+data.vdat_size);++::runtime_host::character_gpu_live;++::runtime_host::character_gpu_uploads;return true;}
+// One texture of the upload: its bytes on the console, no pixels. Those read into memory are counted.
+bool Renderer::importCharacterTexture(const CharacterData& data,uint32_t i,FILE* file,const uint8_t* memory,uint32_t bytes,CharacterGpu* gpu){
+    if(!file && !(memory && bytes))unexpected("texture without a source");
+    if(memory)++::runtime_host::character_textures_from_memory;
+    if(::runtime_host::linear_heap)gpu->gpu_bytes+=data.textures[i].gpu_bytes;
+    return true;}
 bool Renderer::loadCharacter(const CharacterData& data,const char* dir,CharacterGpu* gpu,const CharacterGpu*,const char*){*gpu={};
     if(!data.vdat || !data.vdat_size)return false;
     if(const char* fail=::runtime_host::fail_character_upload) {
         const size_t n=std::strlen(dir),f=std::strlen(fail);
-        if(n>=f+1 && dir[n-f-1]=='/' && !std::strcmp(dir+n-f,fail))return false;
+        if(n>=f+1 && dir[n-f-1]=='/' && !std::strcmp(dir+n-f,fail)){++::runtime_host::character_upload_refusals;return false;}
     }
-    gpu->data=&data;
-    ::runtime_host::last_character_vdat.assign(data.vdat,data.vdat+data.vdat_size);++::runtime_host::character_gpu_live;++::runtime_host::character_gpu_uploads;return true;}
+    if(!beginCharacterUpload(data,gpu,::runtime_host::adopting))return false;
+    if(::runtime_host::linear_heap)for(uint32_t t=0;t<data.texture_count;++t)gpu->gpu_bytes+=data.textures[t].gpu_bytes;
+    return true;}
 uint8_t* Renderer::allocCharacterVertices(uint32_t bytes){
-    auto* p=static_cast<uint8_t*>(std::aligned_alloc(16,(size_t(bytes)+15)&~size_t(15)));
+    if(::runtime_host::no_character_vertices)return nullptr;
+    auto* p=static_cast<uint8_t*>(::runtime_host::linear_heap?::runtime_host::linear_heap->allocate(bytes,16)
+                                                            :std::aligned_alloc(16,(size_t(bytes)+15)&~size_t(15)));
     if(p)++::runtime_host::character_vertices_live;
     return p;}
-void Renderer::freeCharacterVertices(uint8_t* vertices){if(vertices)--::runtime_host::character_vertices_live;std::free(vertices);}
+void Renderer::freeCharacterVertices(uint8_t* vertices){if(vertices)--::runtime_host::character_vertices_live;linearFree(vertices);}
 bool Renderer::loadCharacterAdopting(const CharacterData& data,const char* dir,CharacterGpu* gpu){
-    uint8_t* vertices=const_cast<uint8_t*>(data.vdat);
-    if(!loadCharacter(data,dir,gpu)){freeCharacterVertices(vertices);return false;}
-    gpu->vdat=vertices;::runtime_host::last_adopted_vertices=vertices;return true;}
+    ::runtime_host::adopting=true;const bool ok=loadCharacter(data,dir,gpu);::runtime_host::adopting=false;
+    if(!ok)freeCharacterVertices(const_cast<uint8_t*>(data.vdat));
+    return ok;}
 void Renderer::freeCharacter(CharacterGpu* gpu){if(gpu->data)--::runtime_host::character_gpu_live;freeCharacterVertices(gpu->vdat);*gpu={};}
 void Renderer::waitIdle(){}
 bool Renderer::setWorldLighting(const LightingSystem*){return true;}

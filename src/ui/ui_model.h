@@ -51,6 +51,7 @@ struct UiModel {
     HudState hud;
     DialogueSnapshot dialogue;
     LevelUpSnapshot leveling;
+    ServiceSnapshot service;
     uint8_t level_cursor=0;
     bool level_confirm=false,level_yes=false;
     bool quit_confirm=false,quit_yes=false,quit_requested=false;

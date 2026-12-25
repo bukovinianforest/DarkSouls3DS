@@ -53,6 +53,9 @@ struct FrameSample {
     uint32_t upscale_mode, scale_changes;
     float upscale_cpu_ms;
     uint32_t drs_sample;
+    // World coverage, appended likewise: cells in view and those of them drawn in any detail, the bytes their coarse
+    // forms take together and the geometry budget. A frame that draws half of its view is no fast frame.
+    uint32_t visible_cells, resident_cells, coverage_kb, budget_kb;
 };
 
 class Profiler {

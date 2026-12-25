@@ -17,8 +17,14 @@ bundle do not have a reproducible producer yet.
 - **Cache and `--resume`.** A finished step leaves `complete.json` with its key: a SHA-256 over the
   converter sources (`tools/asset_converter`, `data/gameplay`, `tools/export_crow_transfer.py`), the
   game folder fingerprint, the step's own source code and parameters, and the previous step's key.
-  With `--resume` a step whose key did not change is reused; any change re-runs that step and every
-  later one. Without `--resume` every step runs.
+  The stamp also records the SHA-256 of every overlay file (and of `removed.json`); it is written
+  last, through a rename. With `--resume` a step whose key did not change and whose overlay still
+  holds exactly the recorded files is reused; a missing, extra or changed file, or a stamp without
+  digests (written before they existed), re-runs the step. Any key change re-runs that step and
+  every later one. Without `--resume` every step runs. A step that runs again makes the engine
+  rebuild `<work>/assets/dataset` from the overlays, so the bundle never keeps its old output. The
+  game folder fingerprint is the (path, size) listing of the read folders plus the executable's
+  SHA-256: a same-size edit of a game file is not detected (use `--clean` after editing game files).
 - **Parallelism.** Consecutive steps of one `group` run at the same time (the three base map
   conversions, for example); `--jobs` bounds the total.
 - **Gaps are reported, not hidden.** A step whose input files (`requires`) no earlier step produced
@@ -88,27 +94,38 @@ recorded transition. A step is **verified** when all of them are byte-identical.
 | 37 | `player-base` | port `ports/player_base.py` (`convert_player` with the recorded clip order) | net result of the player chain before the Drake Sword (bundle `8dba5db48cc92933`) | every clip and dummy identical to `8dba`, see below |
 | 38 | `drake-sword` | `gameplay.drake_sword_assembly` | Drake Sword | **verified** (233 of 233) |
 | 39 | `creator` | `gameplay.creator_resources` | creation gear and faces | **verified** (168 of 168) |
-| 40 | `adjacent-visuals` | port `ports/adjacent_visuals.py` (`dsconv.adjacent_visuals.export` on both m10 maps from the same pre-step bundle; one copy name pinned in `ports/adjacent_visuals.json`) | world-visuals 2026-11-28 (`export_adjacent.py`) and the D2 light-row fix 2026-12-04 (`d2_export.py`, `d2_child_dataset.py`) | research replay: the 62 world-visuals textures identical from the recipe's own bundle; both `lighting.dsl` and the ENVL rows identical |
+| 40 | `adjacent-visuals` | port `ports/adjacent_visuals.py` (`dsconv.adjacent_visuals.export` on both m10 maps from the same pre-step bundle; two copy names pinned in `ports/adjacent_visuals.json`) | world-visuals 2026-11-28 (`export_adjacent.py`) and the D2 light-row fix 2026-12-04 (`d2_export.py`, `d2_child_dataset.py`) | research replay: the 62 world-visuals textures identical from the recipe's own bundle; both `lighting.dsl` and the ENVL rows identical |
 | 41 | `burg-lineage` | port `ports/burg_lineage.py` (legacy base with the recorded INST rows of `ports/burg_lineage.json`, the critical/phase 2/kick appends, `burg_restoration.extend_model` per recorded part list, `crossbow_variant` for `c2550`) | milestone 71-74 bases, rc-combat appends, rc31 restoration, Hellkite bridge, gameplay-complete crossbow | standalone: every intermediate version identical to production's; `c2540` = production, `c2500`/`c2550` = the input of `parish-garrison` |
 | 42-44 | `parish-garrison`, `parish-player`, `parish-gate` | `gameplay.parish_*` | Parish courtyard | **verified** (30 of the courtyard's 41 files; the other 11 are `parish-special`'s) |
 | 45 | `skull` | `gameplay.skull_motion_assembly` | Alluring Skull | **verified** (66 of 66) |
 | 46 | `parish-church` | `gameplay.parish_garrison --parts church` | Parish church | **verified** (2 of 2); from scratch after `burg-lineage`: Burg `c2500`/`c2550` identical to production |
 | 47 | `parish-special` | `gameplay.parish_special` | Parish boar and knights | **verified** (13 of 13; of the courtyard's 11 model files 8 identical, the boar `c3460` matches the final bundle, which no longer has its two old textures) |
-| 47b | `bell-video` | copies `data/cinematics/s100100.dsv` (pinned SHA-256 `50208e3f…`, DSV1 header checked) to `maps/m10_01_00_00/cinematics/` | cutscene 100100 far cuts, pre-rendered once in Azahar (2026-12-09) and shipped with the repository (owner decision, 2026-12-16) | byte-identical to the console-verified pack (2026-12-10: 429 frames, none held, blank or skipped) |
-| 48 | `optional-characters` | port `ports/optional_characters.py` (`optional_encounters` + `burg_encounters.convert_assets`, `asylum_return`, `optional_humanoid.convert_oscar`, recorded appends in `ports/character_chains.json`) | milestone 74 optional encounters, rc-combat appends, Asylum return | standalone: 24 of 24 files identical (`c2792` in both maps, `n6024`) |
-| 49 | `firelink-characters` | port `ports/firelink_characters.py` (`firelink_encounters` + `burg_encounters.convert_assets`, merchant `c2510`, humans `n6070`/`n6270` + `neutral_npc`) | firelink-encounters 2026-11-15, milestone 6 humans, rc-phase27 Crestfallen | standalone: 40 of 40 files identical, with the two pins below |
-| 50 | `burg-ladder` | port `ports/burg_ladder.py` (the object half of `gameplay.world_resources`) | kick-down ladder `o1208` | standalone: 2 of 2 identical |
-| 51 | `sound-additions` | port `ports/audio.py additions` (`build_sound_bank` + `add_missing_bank_events`: bomb, resin, Homeward Bone) | consumables 2026-11-27, gameplay-complete 2026-12-04 | Burg and Firelink `sounds.dsb` identical to production after `sound-banks`, `crow-return` and this step (research replay) |
-| 52 | `gargoyle-sounds` | `gameplay.gargoyle_sounds` (`build_sound_bank` over the c5350/c5352 TAE cues of the bundle plus the `gargoyle` entry of `ports/sound_banks.json`, encoded at its `sample_rate` 16000 Hz) | Bell Gargoyles gaps, 2026-12-11 | new production data, no earlier bundle to compare: writes `maps/m10_01_00_00/gargoyle_sounds.dsb` (overlay bank for the Parish roof); the Burg main bank no longer carries the c5350/c5352 cues or the bell 130300002 in the dev pipeline |
-| 53 | `breakables` | `dsconv.breakable_pack` (once per map: `breakable_table` + `breakable_mask.find_runs` + `breakable_collision.append_breakable_parts` + `breakable_debris.export_models`) | breakable objects, 2026-12-10 | new production data, no earlier bundle to compare: writes `breakables.dbk`, `breakables/debris.dpk` and replaces `collision.dsc`/`.bvh` of the three maps |
+| 49 | `bell-video` | copies `data/cinematics/s100100.dsv` (pinned SHA-256 `50208e3f…`, DSV1 header checked) to `maps/m10_01_00_00/cinematics/` | cutscene 100100 far cuts, pre-rendered once in Azahar (2026-12-09) and shipped with the repository (owner decision, 2026-12-16) | byte-identical to the console-verified pack (2026-12-10: 429 frames, none held, blank or skipped) |
+| 50 | `optional-characters` | port `ports/optional_characters.py` (`optional_encounters` + `burg_encounters.convert_assets`, `asylum_return`, `optional_humanoid.convert_oscar`, recorded appends in `ports/character_chains.json`) | milestone 74 optional encounters, rc-combat appends, Asylum return | standalone: 24 of 24 files identical (`c2792` in both maps, `n6024`) |
+| 51 | `firelink-characters` | port `ports/firelink_characters.py` (`firelink_encounters` + `burg_encounters.convert_assets`, merchant `c2510`, humans `n6070`/`n6270` + `neutral_npc`) | firelink-encounters 2026-11-15, milestone 6 humans, rc-phase27 Crestfallen | standalone: 40 of 40 files identical, with the two pins below |
+| 52 | `burg-ladder` | port `ports/burg_ladder.py` (the object half of `gameplay.world_resources`) | kick-down ladder `o1208` | standalone: 2 of 2 identical |
+| 53 | `sound-additions` | port `ports/audio.py additions` (`build_sound_bank` + `add_missing_bank_events`: bomb, resin, Homeward Bone) | consumables 2026-11-27, gameplay-complete 2026-12-04 | Burg and Firelink `sounds.dsb` identical to production after `sound-banks`, `crow-return` and this step (research replay) |
+| 54 | `gargoyle-sounds` | `gameplay.gargoyle_sounds` (`build_sound_bank` over the c5350/c5352 TAE cues of the bundle plus the `gargoyle` entry of `ports/sound_banks.json`, encoded at its `sample_rate` 16000 Hz) | Bell Gargoyles gaps, 2026-12-11 | new production data, no earlier bundle to compare: writes `maps/m10_01_00_00/gargoyle_sounds.dsb` (overlay bank for the Parish roof); the Burg main bank no longer carries the c5350/c5352 cues or the bell 130300002 in the dev pipeline |
+| 55 | `breakables` | `dsconv.breakable_pack` (once per map: `breakable_table` + `breakable_mask.find_runs` + `breakable_collision.append_breakable_parts` + `breakable_debris.export_models`) | breakable objects, 2026-12-10 | new production data, no earlier bundle to compare: writes `breakables.dbk`, `breakables/debris.dpk` and replaces `collision.dsc`/`.bvh` of the three maps |
+| 56 | `people` | `gameplay.map_events`, `gameplay.map_encounters` on the Burg and Firelink | people and talks, 2026-12-23 | new production data: events, models, talks and voices of the people of both maps, by the converters of the data-driven maps. After `breakables`, whose props come from maps without `events.dsq` |
+| 57 | `bounce-clips` | `gameplay.bounce_clips` | reactions to blows, 2026-12-25 | clips 3500 and 3501 of an enemy whose blow bounces off a shield; before `map-sounds`, because the clips have sounds |
+| 58 | `map-sounds` | port `ports/audio.py map-sounds` (`dsconv.map_sounds` `cues`, `projects`; `add_missing_bank_events`, `stream_bank`) | weapon classes 2026-12-15, spells 2026-12-21 and people 2026-12-23, which the recorded cues of steps 24 and 51 predate | every sound that the player's clips and packs, the people, enemies, objects, props and events of a map name, by the rule of the data-driven maps; the earlier events and samples stay as they are. The Burg and Firelink banks are then marked as streamed (512 KiB of linear memory, not 2.1 and 1.8 MB); the Asylum's holds the opening film's cues of up to 10 s, stays resident and gets the player's sounds only |
+| 59 | `items` | `gameplay.item_catalog` | items and upgrades, 2026-12-22 | item catalogue and item lots of the whole game |
+| 60 | `shared-player` | `dsconv.shared_player` | armour packs, 2026-12-21 | moves the player's files that are the same on every map to `chars/c0000`; the class creator reads the armour packs only there |
+| 61-75 | `world-<map>` (15 steps) | `tools/roadmap/convert_all.py --maps <map> --finish <bundle>` | the data-driven maps, 2026-12-21..25 | new production data: everything of one map that runs from the game's own scripts (geometry, light, events, enemies, bosses, objects, water, effects, sounds) |
+| 76 | `map-seams` | `dsconv.map_seams` over every map (`dsconv.map_zones` first when `m10_03` is there) | borders, 2026-12-21 | `seams.dsw` and the neighbour's floor and walls in `collision.dsc`/`.bvh`; it needs the final collision of both sides |
+| - | `unpublished-maps` | - | builds with a part of the maps, 2026-12-25 | only with `--maps`: removes the maps that are not chosen, after the seams |
+| 77 | `out-of-view` | `dsconv.map_sight`, `dsconv.map_clusters` | out-of-view tables, 2026-12-23 | `sight.dss` and `clusters.dct` of every map with a scene, the converted maps included; bound to the final `scene.dsm` and `collision.dsc`, so it stays last. The Asylum held 30 FPS at 11 to 14 of 24 places without `clusters.dct`, with it at all of them |
+| 78 | `crow-videos` | - | crow flight films, 2026-12-25 | only when the two local films exist (see below) |
+| 79 | `compact-keys` | `dsconv.compact_keys` | compact animation keys, 2026-12-25 | always last: animation keys without the channels that never change, 1.26 GB to 0.63 GB over all maps |
 
-`breakables`: the last step of phase 7 and a post-pass over the finished bundle. It reads `scene.dsm` and
+`breakables`: a post-pass over the finished scenes and collisions. It reads `scene.dsm` and
 `collision.dsc` of `m18_01_00_00`, `m10_01_00_00` and `m10_02_00_00` and writes into the overlay, per map,
 `breakables.dbk` (props, the runs of their triangles in the scene's batches, debris models and pieces),
 `collision.dsc` + `collision.bvh` with one collision part per breakable prop appended, and
 `breakables/debris.dpk` (the debris models, DSA + textures). `scene.dsm` is not rewritten. The `.dbk`
 stores the CRCs of the scene and of the NEW collision file, so any step that changes either file after
-`breakables` invalidates it: keep the step last, and re-run it after such a change (it is keyed on the
+`breakables` invalidates it: keep the step after all of those, and re-run it after such a change (it is keyed on the
 bundle it reads). The CLI checks the `.dbk` with `validate_breakables_bytes` before it writes anything;
 `validate_map_dir` checks `breakables.dbk` whenever the file exists and ignores maps without it. Run it by
 hand with `python -m dsconv.breakable_pack --game-dir <game> --map-dir <map> --out-map-dir <out>
@@ -157,6 +174,22 @@ In a build from scratch the 66 player animation files (`c0000*.dsa` in the three
 from the final production bundle only in two `RMIX` rows: clips 7530 and 7570 have no root-motion
 samples, and production stores the unused start index 6166 where the current tools store 0. The
 runtime reads root motion only for clips with at least two samples.
+
+## Which maps a bundle holds
+
+`--maps all` (the default) makes all 18 maps; `--maps none` the three hand-written ones (Asylum, Firelink, Burg), which are
+in every bundle; `--maps m10_00,m10_03,m15_00` adds the named ones. The recipe always converts every map: a border needs the
+collision of both sides, so `map-seams` runs over all of them and `unpublished-maps` takes the rest out afterwards. The
+published neighbour keeps the borrowed strip of floor and the walls behind the border.
+
+The game closes the ways to a map the data does not hold (`PersistentSession::absent`, from the `scene.dsm` files at the
+start): the player is put back at the border with a message, a script whose event leads there does not start, and the list of
+a bonfire leaves its places out.
+
+**The crow's flight.** The far cuts of cutscenes 180125 (Asylum) and 100225 (Firelink) look past the land the Old 3DS can
+hold. `data/cinematics/s180125.dsv` and `s100225.dsv` are films of them, made like the bell's film below with
+`dev_prerender=1;fog_wall=0;draw_distance=480;budget_mb=36` from cut 20 of 180125 and cut 110 of 100225. They are
+git-ignored; without them the game draws those cuts itself and the far land ends in the fog.
 
 ## What is missing for the complete production bundle
 
@@ -268,8 +301,11 @@ Still missing:
    - One Firelink copy, `adj_e8a87318ea6113619c856a7d.t3x`, is named after the hash of the Burg ivy
      texture before the edge fill; the current export would name the same bytes after the filled
      content. `adjacent_visuals.export(names=...)` takes a content sha256 → name map (owner decision,
-     2026-12-09), and `ports/adjacent_visuals.json` pins this one name; the pin applies only to exactly
-     those bytes.
+     2026-12-09), and `ports/adjacent_visuals.json` pins this name; a pin applies only to exactly
+     those bytes. Since the converter chooses the mip filter per texture (`textures.mip_filter`, 2026-12-23),
+     this ivy and the Firelink cliff that the Burg copies (`adj_ab338ba3a3912b304c5c4f98.t3x`) have other
+     bytes: both names are pinned to the new content. A later change of the texture encoding needs new
+     hashes there (`tests/converter/test_adjacent_visuals.py` encodes both and fails until then).
    - The Parish courtyard step already writes production's `scene.dsm` change (two gate chunks
      zeroed) and `collision.bvh`; the Burg `scene.dsm` differs only because its input does.
    - The Burg texture `m15_tree_04_m1b5a95f6a00c31c0.t3x`: production left it without the edge fill

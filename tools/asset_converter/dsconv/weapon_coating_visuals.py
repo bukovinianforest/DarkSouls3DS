@@ -4,6 +4,9 @@ Reuses texture1036 and the shared additive core pass. The selected action59 is
 connected to the FXR root/state graph; this is not a complete FXR interpreter.
 The port's gameplay coating lifetime owns visibility. Other particle layers,
 state evaluators, depth softness and the native fade-out tail are not emulated.
+
+The weapon-buff spells have no such core: their FXR holds particle layers only. They borrow the resin core
+sprite in the colour of their own brightest particle layer (SPELL_COLORS), a port approximation.
 """
 from pathlib import Path
 import argparse
@@ -14,10 +17,18 @@ from .bomb_fxr import Reader, value
 from .flver_reader import read_flver
 from .gameplay.sources import Sources
 from .gameplay.weapon_coating import extract as gameplay_bindings
+from .gameplay.weapon_class_source import rig_model
 from .gameparam import scan_gameparam
 from .player import weapon_parts, held_part_rotations
 from .character import mat4
 from .coords import MIRROR
+
+
+MAX_POINTS=8  # quads of one coated weapon (port limit)
+# Magic id -> RGB of the brightest constant particle colour of its FXR (20278, 20279, 20284, 20255, 20257).
+SPELL_COLORS = {3100: (0.501960814, 0.749019623, 1.0), 3110: (0.431372553, 0.572549045, 1.0),
+                3120: (0.431372553, 0.572549045, 1.0), 5900: (1.0, 0.737254918, 0.368627459),
+                5910: (0.792156875, 0.749019623, 1.0)}
 
 
 def core(r):
@@ -71,16 +82,39 @@ def core(r):
                 path=found[0]['path'])
 
 
+def spread(points):
+    """At most MAX_POINTS of the coating dummies, each next one the farthest from those taken, in source
+    order. A great axe or a halberd has up to 27; every point is an additive quad on the Old 3DS."""
+    if len(points)<=MAX_POINTS:return points
+    p=np.asarray(points);taken=[int(np.argmax(np.linalg.norm(p-p.mean(0),axis=1)))]
+    while len(taken)<MAX_POINTS:
+        taken.append(int(np.argmax(np.min([np.linalg.norm(p-p[i],axis=1)for i in taken],axis=0))))
+    return [points[i]for i in sorted(taken)]
+
+
 def extract(game):
     from soulstruct.containers import Binder
     data=gameplay_bindings(game);src=Sources.open(Path(game));tables,_=scan_gameparam(src.root)
     b=Binder.from_path(src.path('sfx/FRPG_SfxBnd_CommonEffects.ffxbnd.dcx'))
     cores=[]
     for item in data['items']:
+        if item['hidden']:   # the weapon is not drawn, and nothing glows
+            continue
+        if item['spell']:
+            base=next(c for c in cores if c['goods']==311)
+            cores.append(dict(base,goods=item['goods'],fxr=item['fxr'],rgb=list(SPELL_COLORS[item['goods']]),path=[]))
+            continue
         entry=next(e for e in b.entries if e.name.replace('\\','/').endswith(f'/f{item["fxr"]:07d}.ffx'))
         cores.append(dict(goods=item['goods'],fxr=item['fxr'],**core(Reader(entry.data))))
     anchors=[]
+    models={}
     for weapon in data['weapons']:
+        # A whip bends: its points hang on its own bones, which no rigid anchor can follow. The resin works, unseen.
+        if rig_model(weapon):continue
+        model=tables['EquipParamWeapon'].rows[weapon]['equipModelId']
+        if model in models:
+            anchors.append(dict(anchors[models[model]],weapon=weapon));continue
+        models[model]=len(anchors)
         parts,info=weapon_parts(tables['EquipParamWeapon'].rows,[(weapon,'R_Weapon')],src.root/'parts')
         name=parts[0][0];rotation=np.asarray(held_part_rotations(parts,info,tables['EquipParamWeapon'].rows)[name])
         b=Binder.from_path(src.path(f'parts/{name}.partsbnd.dcx'))
@@ -93,8 +127,8 @@ def extract(game):
             point=np.r_[list(d.translate),1.]
             if d.parent_bone_index>=0:point=bind[d.parent_bone_index]@point
             points.append((MIRROR*(rotation@point[:3])).tolist())
-        if not 1<=len(points)<=4:raise ValueError('unreviewed coating attachment count')
-        anchors.append(dict(weapon=weapon,bone='R_Weapon',dummy=206,points=points))
+        if not points:raise ValueError(f'weapon {weapon}: no coating dummy')
+        anchors.append(dict(weapon=weapon,bone='R_Weapon',dummy=206,points=spread(points)))
     return dict(schema=1,cores=cores,anchors=anchors,sources=src.manifest(),
                 gameplay_sources=data['sources'],scope=__doc__)
 
@@ -107,7 +141,7 @@ def header(d):
           'struct Core {uint32_t goods;float width,height,r,g,b,fade;};','inline constexpr Core kCores[]={']
     for c in d['cores']:text.append('    {'+str(c['goods'])+','+','.join(f(x)for x in [c['width'],c['height'],*c['rgb'],c['fade']])+'},')
     text+=['};','inline const Core* core(uint32_t goods){for(const auto& c:kCores)if(c.goods==goods)return &c;return nullptr;}',
-           'inline constexpr unsigned kMaxPoints=4;',
+           f'inline constexpr unsigned kMaxPoints={MAX_POINTS};',
            'struct Anchors {uint32_t weapon;unsigned count;float points[kMaxPoints][3];};','inline constexpr Anchors kAnchors[]={']
     for a in d['anchors']:text.append('    {'+str(a['weapon'])+','+str(len(a['points']))+',{'+','.join('{'+','.join(map(f,p))+'}'for p in a['points'])+'}},')
     text+=['};','inline const Anchors* anchors(uint32_t weapon){for(const auto& a:kAnchors)if(a.weapon==weapon)return &a;return nullptr;}',

@@ -16,6 +16,7 @@ inline bool bindSourceLocomotion(const CharacterData& data,CharacterController& 
     CharacterController::LocomotionClip clips[9]{};
     const unsigned count=family->sprint<0?4:9;
     for(unsigned slot=0;slot<count;++slot) {
+        if(slot>=4 && slot<8 && family->dash[slot-4]<0)continue;
         const uint32_t id=uint32_t(slot<4?family->walk[slot]:slot<8?family->dash[slot-4]:family->sprint)+(two_hand?100000u:0u);
         const dsf::CharAnim* source=nullptr;unsigned index=0;
         for(unsigned i=0;i<data.anim_count;++i)if(data.anims[i].id==id){source=data.anims+i;index=i;break;}
@@ -42,7 +43,7 @@ inline bool bindSourceLocomotion(const CharacterData& data,CharacterController& 
             c.stamina.windows[c.stamina.count++]={start,end,e.params[0]};
         }
         // All reviewed superDash clips suppress regen over their complete cycle.
-        if(slot==8 && (c.stamina.percent(0)!=0 || c.stamina.percent(c.duration-.0001f)!=0))return false;
+        if(slot==8 && family->dash[0]>=0 && (c.stamina.percent(0)!=0 || c.stamina.percent(c.duration-.0001f)!=0))return false;
     }
     if(missing)*missing=0;
     return player.setLocomotionClips(clips,count,locomotion_source::kDashThreshold+locomotion_source::kDashHysteresis,

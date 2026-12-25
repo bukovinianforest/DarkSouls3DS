@@ -6,15 +6,17 @@ replacing files of earlier ones. A step that reads the bundle so far (`reads_bun
 read-only view of it in `<work>/dataset`.
 
 Cache and --resume: a finished step leaves `complete.json` with its key, a SHA-256 over the step's
-definition, the converter sources, the game folder fingerprint and the key of the previous step.
-With --resume a step whose key is unchanged is not run again; any change invalidates that step and
-every later one. Without --resume every step runs.
+definition, the converter sources, the game folder fingerprint and the key of the previous step,
+and the SHA-256 of every overlay file. With --resume a step whose key is unchanged and whose overlay
+still holds exactly those files is not run again; any change invalidates that step and every later
+one. Without --resume every step runs.
 """
 from __future__ import annotations
 
 import hashlib
 import inspect
 import json
+import os
 import shutil
 import threading
 import time
@@ -23,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .platform_utils import BuildError, remove_tree, run
+from .platform_utils import BuildError, remove_tree, run, sha256_file
 
 ROOT = Path(__file__).resolve().parents[2]
 CONVERTER = ROOT / "tools" / "asset_converter"
@@ -194,18 +196,37 @@ class Recipe:
         self.timings: dict[str, float] = {}
         self.reused: list[str] = []
         self.blocked: dict[str, list[str]] = {}
+        self._dataset_stale = False  # a step ran again whose earlier overlay the dataset already holds
 
     def step_dir(self, index: int) -> Path:
         return self.work / "steps" / f"{index + 1:02d}-{self.steps[index].name}"
 
+    def _outputs(self, index: int) -> dict[str, str]:
+        """SHA-256 of every file the step left: its overlay files and its removed.json."""
+        root = self.step_dir(index)
+        files = {p.relative_to(root / "overlay").as_posix(): sha256_file(p)
+                 for p in sorted((root / "overlay").rglob("*")) if p.is_file()} if (root / "overlay").is_dir() else {}
+        if (root / "removed.json").is_file():
+            files["../removed.json"] = sha256_file(root / "removed.json")
+        return files
+
     def _complete(self, index: int) -> bool:
+        """The stamp matches the key and the outputs are byte for byte the ones it recorded."""
         stamp = self.step_dir(index) / "complete.json"
         if not stamp.is_file():
             return False
         try:
-            return json.loads(stamp.read_text(encoding="utf-8")).get("key") == self.keys[index]
+            record = json.loads(stamp.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
+        if record.get("key") != self.keys[index]:
+            return False
+        if record.get("outputs") != self._outputs(index):
+            self.log.warn(f"[{index + 1}/{len(self.steps)}] {self.steps[index].name}: "
+                          + ("its stamp predates output digests" if "outputs" not in record
+                             else "its outputs differ from the ones recorded") + "; running it again")
+            return False
+        return True
 
     def _context(self, index: int) -> StepContext:
         root = self.step_dir(index)
@@ -221,6 +242,7 @@ class Recipe:
             # An earlier producer is not part of the recipe yet: record it and keep going, so one run
             # shows every gap. The bundle contract check fails the build afterwards.
             self.blocked[step.name] = missing
+            self._invalidate_dataset(index)
             if root.exists():
                 remove_tree(root)
             self.log.warn(f"[{index + 1}/{len(self.steps)}] {step.name}: BLOCKED, the bundle lacks "
@@ -230,6 +252,7 @@ class Recipe:
             self.reused.append(step.name)
             self.log.info(f"  [{index + 1}/{len(self.steps)}] {step.name}: reused (inputs unchanged)")
             return
+        self._invalidate_dataset(index)
         if root.exists():
             remove_tree(root)
         (root / "overlay").mkdir(parents=True)
@@ -247,14 +270,23 @@ class Recipe:
         if not files and not removed:
             raise BuildError(f"{step.name}: produced no files")
         self.timings[step.name] = time.monotonic() - started
-        (root / "complete.json").write_text(json.dumps({"key": self.keys[index], "files": len(files),
-                                                        "removed": len(removed),
-                                                        "seconds": round(self.timings[step.name], 1)}, indent=1)
-                                            + "\n", encoding="utf-8")
+        # Written last and renamed into place: a step killed before this point has no stamp.
+        stamp = root / "complete.json"
+        stamp.with_suffix(".tmp").write_text(json.dumps({"key": self.keys[index], "files": len(files),
+                                                         "removed": len(removed),
+                                                         "seconds": round(self.timings[step.name], 1),
+                                                         "outputs": self._outputs(index)}, indent=1)
+                                             + "\n", encoding="utf-8")
+        os.replace(stamp.with_suffix(".tmp"), stamp)
         self.log.info(f"      {len(files)} files{f', {len(removed)} removed' if removed else ''} "
                       f"in {self.timings[step.name]:.0f} s")
 
     # ---------------------------------------------------------------- dataset = overlays applied in order
+    def _invalidate_dataset(self, index: int) -> None:
+        """Step `index` is about to make a new overlay (or none): a dataset that holds its old one is stale."""
+        if index < len(self._state()):
+            self._dataset_stale = True
+
     def _state(self) -> list[str]:
         state = self.dataset.with_name("dataset.state.json")
         try:
@@ -278,15 +310,20 @@ class Recipe:
                 target = self.dataset / rel
                 if target.is_file():
                     target.unlink()
+                    # Nor an empty folder: the game takes a map's empty chars/c0000 for the map's own player.
+                    while (target := target.parent) != self.dataset and not any(target.iterdir()):
+                        target.rmdir()
 
     def _bring_dataset_to(self, count: int) -> None:
         """Make <work>/dataset equal to the first `count` overlays."""
         applied = self._state()
         want = self.keys[:count]
-        if applied != want[:len(applied)]:
+        if applied != want[:len(applied)] or self._dataset_stale:
             if self.dataset.exists():
                 remove_tree(self.dataset)
             applied = []
+            self._dataset_stale = False
+            self.dataset.with_name("dataset.state.json").write_text("[]\n", encoding="utf-8")
         self.dataset.mkdir(parents=True, exist_ok=True)
         for index in range(len(applied), count):
             self._apply(index)

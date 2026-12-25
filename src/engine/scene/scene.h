@@ -10,6 +10,7 @@
 #include "../assets/scene_file.h"
 #include "../math3d.h"
 #include "../renderer/resource_trace.h"
+#include "cluster_table.h"
 
 namespace ds {
 
@@ -204,9 +205,12 @@ struct VisParams {
 
 struct DrawItem {
     uint64_t key;                       // pass | material type | blend | material | chunk (sorted ascending)
-    uint32_t chunk;
-    uint32_t batch;
+    uint32_t chunk : 20;
+    uint32_t first : 12;                // of a batch in runs (cluster_table.h): the first run drawn
+    uint32_t batch : 20;
+    uint32_t runs : 12;                 // and how many; 0 = the whole batch
 };
+static_assert(sizeof(DrawItem) == 16, "DrawItem size");
 
 struct DrawList {
     uint32_t display_groups[4]{}; // the view that selected these items, for source contexts
@@ -221,8 +225,10 @@ struct DrawList {
     uint32_t culled_distance = 0;
     uint32_t not_loaded = 0;
     uint32_t triangles = 0;
+    uint32_t run_triangles = 0;          // triangles per run of DrawItem::first and runs
     uint32_t detail_fallback_chunks = 0; // requested LOD0, only LOD1 resident
     float nearest_detail_fallback = -1.0f;
+    bool from_update = false;            // the streaming update had already picked the chunks in view: culled_* stay 0
 };
 
 class Scene {
@@ -250,9 +256,26 @@ public:
     void preload(const Vec3& eye, const StreamConfig& cfg, StreamStats* stats);
     void unloadAll();
 
+    // Right after an update of the same view (StreamConfig::visibility) it takes over the chunks the update found in view.
     void buildDrawList(const VisParams& p, DrawList* out) const;
+    // Reads clusters.dct (cluster_table.h) of the open scene: buildDrawList then leaves out the runs of triangles outside
+    // the view. nullptr when loaded, else why whole batches stay. close() frees it.
+    const char* loadClusters(const char* path);
+    uint32_t clusterBytes() const { return cluster_bytes_; }
     // -1 active-map context; -2 excluded; >=0 independent adjacent context.
     int chunkContext(uint32_t chunk,const uint32_t groups[4],bool use_groups=true) const;
+    // Takes a part of the map out of view and out of streaming, or puts it back: a map script swaps its map
+    // pieces. The index is the PART row; unknown indices change nothing. open() shows every part.
+    static constexpr uint32_t kMaxHideableParts = 2048;
+    void setPartHidden(uint32_t part, bool hidden) {
+        if (part >= data_.part_count || part >= kMaxHideableParts) return;
+        const uint32_t bit = 1u << (part & 31);
+        seen_valid_ = false;
+        hidden_parts_[part >> 5] = hidden ? hidden_parts_[part >> 5] | bit : hidden_parts_[part >> 5] & ~bit;
+    }
+    bool partHidden(uint32_t part) const {
+        return part < kMaxHideableParts && (hidden_parts_[part >> 5] >> (part & 31) & 1u);
+    }
     bool requiredCoverageReady() const;
     uint32_t requiredCoverageBytes() const;
     // Diagnostic: resident and in-flight geometry by role, relative to the view of the last
@@ -298,6 +321,18 @@ public:
     static void freeDrawList(DrawList* list);
 
 private:
+    void addBatch(DrawList* out, uint64_t key, uint32_t chunk, uint32_t batch, ClusterView* view) const;
+    // The batches of a chunk in view, from the LOD its distance and residency ask for. False: the list is full.
+    bool addChunk(const VisParams& p, uint32_t chunk, float distance2, float lod2, DrawList* out) const;
+    // chunkContext() != -2, without the call for what nearly every chunk is: no contexts, a part that is not hidden.
+    bool chunkShown(uint32_t index, const uint32_t groups[4], bool use_groups) const {
+        const auto& ch = data_.chunks[index];
+        if (data_.chunk_contexts && data_.chunk_contexts[index]) return chunkContext(index, groups, use_groups) != -2;
+        return !partHidden(ch.part) &&
+               (!use_groups || ch.category == dsf::kCatBackground || ch.category == dsf::kCatMarker ||
+                (ch.draw_groups[0] & groups[0]) | (ch.draw_groups[1] & groups[1]) |
+                    (ch.draw_groups[2] & groups[2]) | (ch.draw_groups[3] & groups[3]));
+    }
     bool beginLoad(uint32_t cell, int lod, const StreamConfig& cfg, StreamStats* stats,
                    uint32_t physical_capacity, bool* reclaim_required);
     uint32_t continueLoad(uint32_t budget, const StreamConfig& cfg, StreamStats* stats);  // returns bytes read
@@ -324,22 +359,48 @@ private:
     bool backgroundOnly(uint32_t cell) const;  // has chunks, all dsf::kCatBackground
     void indexBlocks();
     uint32_t blockOf(uint32_t cell) const;
+    // `list`: also notes them, and the background's, for buildDrawList (seen_).
     [[gnu::noinline]] void markVisible(const VisParams& view, float far2, float detail2, uint8_t coarse, uint8_t detail,
-                                       uint32_t first_chunk, uint32_t end_chunk);
+                                       uint32_t first_chunk, uint32_t end_chunk, bool list);
 #ifdef DS_SCENE_SELF_CHECK
     void selfCheckUpdate(const Vec3& eye, const StreamConfig& cfg);
     void selfCheckBlocked(uint32_t cell, int lod, float d, const Vec3& eye, const StreamConfig& cfg,
-                          uint32_t physical_capacity, uint32_t reclaim_count);
+                          uint32_t physical_capacity);
     uint8_t* check_age_ = nullptr;      // the per-cell saturating age the stamps replace
     uint8_t* check_visible_ = nullptr;
 #endif
 
+    // What an update may retire for a better blob: at most one candidate per cell. Which one goes first matters only
+    // when something is retired. Until then an update asks how much is worse than a priority, and the cells of a block
+    // are equally far away: the bytes are summed per block and priority, and those few sums are ordered instead.
     struct ReclaimCandidate {
-        uint32_t cell; float priority;
-        uint64_t prefix_bytes, coverage_prefix_bytes;
-        bool cold_cell;
+        uint32_t cell : 31, cold_cell : 1;
+        float priority;
+    };
+    struct ReclaimGroup {
+        float priority;
+        uint32_t bytes, coverage_bytes; // for other detail, for missing coverage; once ordered, of all groups up to this
     };
     ReclaimCandidate* reclaim_ = nullptr; // one entry per cell, reused; no frame allocations
+    ReclaimGroup* reclaim_groups_ = nullptr; // [0] is worse than anything and holds nothing; at most four per block
+    uint32_t reclaim_count_ = 0, reclaim_group_count_ = 0;
+    void addReclaimable(ReclaimGroup* g, uint32_t cell, bool cold) const {
+        const bool detail = loaded_[cell * 2], coarse = loaded_[cell * 2 + 1];
+        const uint32_t* size = data_.cells[cell].blob_size;
+        if (cold) {
+            g->coverage_bytes += (detail ? size[0] : 0) + (coarse ? size[1] : 0);
+            if (detail && coarse) g->bytes += size[0];
+        } else if (detail && coarse) {
+            // Detail on screen is not reclaimed for other detail: with a tight cache,
+            // near objects would keep swapping between their two LODs.
+            if (!(visible_[cell] & 2)) g->bytes += size[0];
+            g->coverage_bytes += size[0];
+        }
+    }
+    void orderReclaimGroups();            // by priority, with running sums
+    void sortReclaim();                   // the candidates, worst first
+    void regroupReclaim();                // the sums anew from the sorted candidates, by what is resident now
+    const ReclaimGroup& reclaimWorse(float key) const; // the sums of all that is worse than `key`; needs the order
 
     // Optional detail above the largest free block may retire worse detail, one victim per
     // update, in case the freed blocks coalesce. When no worse detail is left and the request
@@ -414,7 +475,8 @@ private:
         uint16_t block;
     };
     uint32_t* block_first_ = nullptr;   // [block_count_ + 1] first cell of each block
-    uint16_t* block_loaded_ = nullptr;  // resident blobs per block
+    uint16_t* block_loaded_ = nullptr;  // [block * 2 + lod] resident blobs per block
+    float* block_distance_ = nullptr;   // [block * 2] this update's cellDistance and boundsDistance; the latter -1 until used
     uint8_t* block_flags_ = nullptr;
     uint32_t* block_min_size_ = nullptr;  // [block * 2 + lod] smallest blob in the block
     uint32_t* block_sets_ = nullptr;    // kBlockSets rows of block_words_ words, one bit per block
@@ -424,6 +486,18 @@ private:
     bool blocks_ready_ = false;
     bool chunks_regular_ = false;       // cell chunk ranges cover every chunk exactly once
     bool required_texture_failure_ = false;
+    uint32_t hidden_parts_[kMaxHideableParts / 32] = {};
+    // The chunks in the view of the last update, in the order of the cells, with their squared distances: the draw list of
+    // the same view needs no second test of every resident chunk. Until a part is hidden or shown.
+    struct SeenChunk { uint32_t chunk; float distance2; };
+    static constexpr uint32_t kMaxSeen = 1536;
+    SeenChunk* seen_ = nullptr;
+    uint32_t seen_count_ = 0, seen_capacity_ = 0;
+    bool seen_valid_ = false;
+    VisParams seen_view_;
+    void* cluster_data_ = nullptr;      // clusters.dct, read by clusters_
+    uint32_t cluster_bytes_ = 0;
+    ClusterTable clusters_;
     uint32_t failed_count_ = 0;         // set entries of failed_
     uint32_t geometry_bytes_ = 0;       // committed + in-flight blob memory
     uint32_t loaded_count_[2] = {0, 0};

@@ -11,8 +11,8 @@ LoadError loadWater(const char* path,WaterData* out) {
     if(error==LoadError::None && h.magic!=dsf::fourcc('D','S','W','1'))error=LoadError::BadMagic;
     if(error==LoadError::None && (h.version!=1 || h.header_size!=sizeof(h)))error=LoadError::BadVersion;
     const uint64_t size=sizeof(h)+uint64_t(h.patches)*sizeof(WaterPatch)+uint64_t(h.vertices)*sizeof(WaterVertex)+uint64_t(h.indices)*2;
-    if(error==LoadError::None && (!h.vertices || h.vertices>4096 || !h.patches || h.patches>128 ||
-       !h.indices || h.indices>32768 || h.indices%3 || h.reserved || size!=h.size || h.size>(1u<<20)))error=LoadError::BadSectionTable;
+    if(error==LoadError::None && (!h.vertices || h.vertices>kMaxWaterVertices || !h.patches || h.patches>kMaxWaterPatches ||
+       !h.indices || h.indices>kMaxWaterIndices || h.indices%3 || h.reserved || size!=h.size || h.size>(1u<<20)))error=LoadError::BadSectionTable;
     if(error!=LoadError::None){fclose(f);return error;}
     uint8_t* bytes=static_cast<uint8_t*>(malloc(h.size));
     if(!bytes){fclose(f);return LoadError::OutOfMemory;}

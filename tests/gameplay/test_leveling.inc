@@ -68,7 +68,7 @@ static void leveling_regression() {
     auto invalid=state.snapshot();invalid.stats.level++;CHECK(!restored.restore(invalid));invalid=state.snapshot();invalid.stats.values[2]=100;CHECK(!restored.restore(invalid));
     CHECK(AsylumSaveCodec::decode(kLevelingLegacyV7,sizeof(kLevelingLegacyV7),&decoded));
     CHECK(restored.restore(decoded.progression) && restored.stats()==original);
-    auto legacy=state.snapshot();legacy.version=9;legacy.stats=stronger;CHECK(restored.restore(legacy));CHECK(restored.stats()==original);
+    auto legacy=state.snapshot();legacy.version=9;legacy.stats=stronger;legacy.consumable=201;CHECK(restored.restore(legacy));CHECK(restored.stats()==original);
     for(unsigned n=0;n<size;++n)CHECK(!AsylumSaveCodec::decode(bytes,n,&decoded));
     // Seated lifecycle across many loops: no transient idle, input leak or forced movement.
     CharacterController::ActionClip enter,seated,reverse,kindle,leave;

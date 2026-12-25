@@ -22,7 +22,7 @@ int main() {
         assert(d.complete() && !d.failed());
         assert(requests==(mode==87?0u:1u));
     }
-    assert(!BurgInputTest::supported(89));
+    assert(!BurgInputTest::rollContactFixture(89));
     Driver invalid;Driver::View v;v.hp=100;
     assert(!invalid.tick(83,0,v).roll && invalid.seconds()==0);
     assert(!invalid.tick(83,.1f,v).roll && invalid.seconds()==0);

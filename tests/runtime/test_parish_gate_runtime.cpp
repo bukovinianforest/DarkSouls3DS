@@ -110,21 +110,21 @@ public:
                 if(found)trigger=at;
             }
             assert(found);
-            assert(ambusher.event_controlled && ai.event_request==0 && !ai.nest_set); // DisableAI
+            assert(ambusher.event_controlled && ai.event_request[0]==0 && !ai.nest_set); // DisableAI
             r.player.setStart({5,18,-25},0,nullptr);tick(0);assert(ambusher.event_controlled);
             if(branch==6) {
                 r.player.setStart(trigger,0,nullptr);tick(0);
-                assert(!ambusher.event_controlled && ai.event_request==src.command && ai.nest_set && length(ai.nest-nest)<.001f);
-                tick(1.f/30);assert(ai.event_request==src.command);
+                assert(!ambusher.event_controlled && ai.event_request[0]==src.command && ai.nest_set && length(ai.nest-nest)<.001f);
+                tick(1.f/30);assert(ai.event_request[0]==src.command);
                 r.player.setStart(wake,0,nullptr);tick(0);
-                assert(!ambusher.event_controlled && ai.event_request==-1 && ai.nest_set);
+                assert(!ambusher.event_controlled && ai.event_request[0]==-1 && ai.nest_set);
                 std::printf("Parish11015112 HOST: nest trigger (%.2f %.2f %.2f) -> AI on, nest (%.2f %.2f %.2f), command 10; wake region (%.2f %.2f %.2f) -> command cleared\n",
                     trigger.x,trigger.y,trigger.z,nest.x,nest.y,nest.z,wake.x,wake.y,wake.z);
             } else {
                 ambusher.attacked_by_player=true;tick(0);ambusher.attacked_by_player=false;
-                assert(!ambusher.event_controlled && ai.event_request==-1 && !ai.nest_set);
-                r.player.setStart(trigger,0,nullptr);tick(0);assert(ai.event_request==-1 && !ai.nest_set); // complete
-                rest();assert(ambusher.event_controlled && ai.event_request==0 && !ai.nest_set);
+                assert(!ambusher.event_controlled && ai.event_request[0]==-1 && !ai.nest_set);
+                r.player.setStart(trigger,0,nullptr);tick(0);assert(ai.event_request[0]==-1 && !ai.nest_set); // complete
+                rest();assert(ambusher.event_controlled && ai.event_request[0]==0 && !ai.nest_set);
                 std::puts("Parish11015112 HOST: contact enables the AI in place; rest re-arms the wait");
             }
             r.shutdown();return {};
@@ -146,7 +146,7 @@ public:
                 int first=0,hits=0;float damaged_hp=hp;
                 for(int i=1;i<=90;++i) {
                     tick(1.f/30);
-                    if(i==1)assert(p.flag(pg::kClosed)&&p.flag(pg::kGuardComplete)&&a.actors[0].event_controlled&&a.enemy_ai[2].event_request==1);
+                    if(i==1)assert(p.flag(pg::kClosed)&&p.flag(pg::kGuardComplete)&&a.actors[0].event_controlled&&a.enemy_ai[2].event_request[0]==1);
                     if(r.player.health()!=damaged_hp){++hits;damaged_hp=r.player.health();first=i;}
                     if(i<15)assert(!hits&&a.actors[1].health==npc);
                 }
@@ -158,14 +158,14 @@ public:
         } else if(branch==2) {
             // Fresh GameRuntime restored CLOSED via real save codec, at the guard's source nest.
             Vec3 nest;assert(a.original_ai.data()->point(1012201,nest));assert(length(actorFeet(&a,0)-nest)<.01f);
-            move(a,2,{8,20,-47});tick(0);assert(a.enemy_ai[2].event_request==1);
+            move(a,2,{8,20,-47});tick(0);assert(a.enemy_ai[2].event_request[0]==1);
             r.player.setStart(use.stand,std::atan2(-use.facing.x,-use.facing.z),&r.gameplayCollision());
             for(int i=0;i<12;++i)r.player.update({},r.player.yaw(),1.f/60,&r.gameplayCollision());
             assert(r.player.grounded());
             RuntimeFrame input{};input.down=KEY_A;mod.interaction(r,input);
             assert(!(input.down&KEY_A)&&r.player.actionClipId()==8000&&!p.flag(pg::kClosed));
             for(int i=0;i<220;++i)tick(1.f/30);
-            verify(false);assert(a.enemy_ai[2].event_request==-1);rest();verify(false);
+            verify(false);assert(a.enemy_ai[2].event_request[0]==-1);rest();verify(false);
         } else if(branch==4) {
             // Source stand to source ObjAct point through production locomotion, nav and collision.
             r.player.setStart({12,18,-19},0,&r.gameplayCollision());

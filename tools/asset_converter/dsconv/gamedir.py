@@ -86,6 +86,23 @@ def detect_game(game_dir: Path) -> GameInfo:
     raise GameDirError(f"no DarkSoulsRemastered.exe or DARKSOULS.exe in {game_dir}")
 
 
+# The game opens another stage's map file, navigation and breakable objects for Darkroot (area 12 block 0) and asks for
+# everything else, models and collision shapes too, by the map's own id: KB 222, 236. So a map is a mix of two folders.
+MAP_FILE_STAGE = {"m12_00_00_00": "m12_00_00_01"}
+
+
+def map_file(map_id: str) -> str:
+    """The map file (MSB) the game opens for a map, from the game's folder. Every step that reads one asks here."""
+    return f"map/MapStudio/{MAP_FILE_STAGE.get(map_id, map_id)}.msb"
+
+
+def playable_maps(root: Path) -> list[str]:
+    """Maps m10..m18 with a map file and map piece models. The m99 test maps are none, nor is a folder that lends another
+    map its map file."""
+    return sorted(p.stem for p in (Path(root) / "map" / "MapStudio").glob("m1[0-8]_*.msb")
+                  if p.stem not in MAP_FILE_STAGE.values() and any((Path(root) / "map" / p.stem).glob("*.flver.dcx")))
+
+
 def find_map_sources(game: GameInfo, map_id: str) -> MapSources:
     if game.edition != "DSR":
         raise GameDirError(
@@ -98,7 +115,8 @@ def find_map_sources(game: GameInfo, map_id: str) -> MapSources:
     area = map_id[:3]
     map_dir = root / "map" / map_id
     area_dir = root / "map" / area
-    msb = root / "map" / "MapStudio" / f"{map_id}.msb"
+    msb = root / map_file(map_id)
+    stage = msb.stem
     missing = [str(p.relative_to(root)) for p in (map_dir, area_dir, msb) if not p.exists()]
     if missing:
         raise GameDirError(f"map {map_id} is incomplete, missing: {', '.join(missing)}")
@@ -115,7 +133,7 @@ def find_map_sources(game: GameInfo, map_id: str) -> MapSources:
 
     hi = map_dir / f"h{map_id[1:]}.hkxbhd"
     lo = map_dir / f"l{map_id[1:]}.hkxbhd"
-    nvm = map_dir / f"{map_id}.nvmbnd.dcx"
+    nvm = root / "map" / stage / f"{stage}.nvmbnd.dcx"
     env = area_dir / f"GI_EnvM_{area}.tpfbhd"
     src = MapSources(
         map_id=map_id, area=area, map_dir=map_dir, msb=msb, flvers=flvers,

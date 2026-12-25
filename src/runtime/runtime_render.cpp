@@ -3,13 +3,31 @@
 #include "gameplay/props/breakable_treasures.h"
 namespace ds::runtime {
 using namespace ds::app;
+// A point of the player's model (bind pose) on a bone of this frame's skin, in the world; the model faces yaw + pi.
+static Vec3 playerPoint(const CharacterController& player,const Mat34& bone,const float (&at)[3]) {
+    const Vec3 q=applyMat34(bone,vec3(at));
+    const float yaw=player.yaw()+float(M_PI),c=std::cos(yaw),s=std::sin(yaw);
+    return player.position()+Vec3(c*q.x+s*q.z,q.y,-s*q.x+c*q.z);
+}
 void GameRuntime::render(Frame& frame_state) {
     // --- render ---------------------------------------------------------------------------
+    switchMapLight();
     if (map_.lighting_on) {
         map_.lighting.update(frame_state.part, frame_state.dt);
+        // Cast Light hangs over the player's shoulder: c0000's dummy 211, 1.829 m up and .153 m behind.
+        // The Skull Lantern lights from the raised left hand; it is asked first, as in the original.
+        Vec3 lamp=player.position()+Vec3(std::sin(player.yaw())*.153f,1.829f,std::cos(player.yaw())*.153f);
+        const bool lantern=lanternRaised(persistent_.progression.shield(),player.guarding()) && map_.actors.player_skin &&
+                           map_.actors.left_hand_bone>=0;
+        if(lantern)lamp=playerPoint(player,map_.actors.player_skin[map_.actors.left_hand_bone],kLanternDummy);
+        map_.lighting.setLamp(game_mode && (lantern || persistent_.player_.effects().lit())?&lamp:nullptr);
+        Renderer::MapLamp on_map;
+        const auto* light=map_.lighting.lamp();
+        if(light)on_map={lamp,{light->color[0],light->color[1],light->color[2]},light->fade_begin,light->fade_end};
+        renderer.setMapLamp(light?&on_map:nullptr);
         renderer.setFogOverride(map_.lighting.worldFog(), map_.lighting.characterFog());
         renderer.setSourceTone(map_.lighting.sourceTone());
-    }
+    } else renderer.setMapLamp(nullptr);
     // A texture read that this frame's streaming update saw finish is imported here
     // (StreamConfig::defer_texture_imports): its copy waits for the GPU's previous frame, as
     // beginFrame does, instead of holding up the frame's CPU work after the update. The GPU wait
@@ -101,6 +119,7 @@ void GameRuntime::render(Frame& frame_state) {
              (unsigned long)frame,unsigned(local_player_visibility.hidden()),frame_state.eye.x,frame_state.eye.y,frame_state.eye.z,
              player.position().x,player.position().y,player.position().z,follow.collisionDistance());
     if(map_.surfaces_ready)map_.surfaces.advance(paused ? 0.0f : frame_state.dt);
+    renderer.advanceSway(paused ? 0.0f : frame_state.dt);
     frame_state.ui_upper_ms=0;
     frame_state.cmdbuf=0;
     RenderStats total{};
@@ -157,6 +176,28 @@ void GameRuntime::capturePrerender() {
          (unsigned long)map_.scene.geometryBytes(),(unsigned long)map_.sstats.visible_cells,(unsigned long)linearSpaceFree());
 }
 
+// The look of a white phantom is the port's own: the original's phantom shader and effect are not recovered.
+static constexpr float kPhantomScene=.45f,kPhantomGlow[3]={.52f,.55f,.60f},kPhantomOpacity=.66f;
+static constexpr float kUnseenOpacity=.4f;  // native 0x32E220: half camouflage draws .2 to .4 of the character
+static bool phantomModel(const Actors& A,int model) {
+    for(int i=0;i<A.helpers.count;++i)if(A.actors[A.helpers.actor[i]].model==model)return true;
+    return false;
+}
+// Drops the treasure glows no pixel can show, before their vertices are built.
+static void dropUnseen(visuals::TreasureFrame* frame,const Mat4& view,const VisParams& vis,float fog_end) {
+    const auto& ahead=view.m[2];                         // the camera looks along -z, and a glow is flat to it
+    unsigned kept=0;
+    for(unsigned i=0;i<frame->count;++i) {
+        const auto& point=frame->points[i];const Vec3& p=point.position;
+        const float depth=-(ahead[0]*p.x+ahead[1]*p.y+ahead[2]*p.z+ahead[3]);
+        if(!(depth>0 && depth<fog_end))continue;
+        const auto& core=visuals::treasure_source::kCores[point.recovery ? 1 : 0];
+        const float reach=(core.width+core.height)*.5f;
+        const float lo[3]={p.x-reach,p.y-reach,p.z-reach},hi[3]={p.x+reach,p.y+reach,p.z+reach};
+        if(vis.frustum.intersectsAabb(lo,hi))frame->points[kept++]=point;
+    }
+    frame->count=kept;
+}
 void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool primary) {
     if(cinematicVideoFrame()) {
         drawCinematicVideo();
@@ -165,6 +206,8 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
     }
     // The second eye redraws the first eye's effect vertices: the GPU may still be reading them.
     map_.surfaces.setReplay(!primary);
+    // What the map's module shows: its effects, treasures, signs and fog walls. Before the first of them is drawn.
+    if(primary && map_.surfaces_ready && game_mode){frame_state.fog_gates={};map_module_.get().prepareVisuals(*this,frame_state);}
     // Per character: the zone's source lighting + torches + key light, or the scene SH as before.
     lighting::CharacterLight char_light;
     auto charSh = [&](const Vec3& feet, bool boss) -> const float(*)[4] {
@@ -217,6 +260,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                     if(map_.crow_transfer.active() && map_.crow_transfer.scene()==100225 && !strcmp(map_.actors.models[mi].name,"n6270"))continue;
                     const Mat34& w = items[k].world;
                     if(island && !islandHolds(Vec3(w.m[0][3],w.m[1][3],w.m[2][3])))continue;
+                    // Its clip fades it: Priscilla unseen, a body going up in souls.
+                    const float shown=ds::gameplay::sourceOpacity(map_.actors.models[mi].data,unsigned(map_.actors.anim.clip(items[k].anim)),
+                                                                  map_.actors.anim.time(items[k].anim));
+                    if(shown<.02f)continue;
                     // Knight attachment bits are an offline packing convention, independent
                     // of NPC source display masks. Other c0000 instances retain their outfit.
                     CharacterDisplayMask display_mask=!strcmp(map_.actors.models[mi].name,"c0000")
@@ -229,9 +276,19 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                             if (slot.player_appearance && slot.skin && slot.skin == items[k].skin)
                                 player_instance = true;
                         if(player_instance)display_mask=equipmentDisplayMask(persistent_.progression);
+                        // A REMO player slot draws no armor pack: keep its body whole instead.
                         display_mask = playerAppearanceMask(display_mask, !player_instance || persistent_.progression.human());
                     }
                     const float(*sh)[4] = charSh(Vec3(w.m[0][3], w.m[1][3], w.m[2][3]), mi == map_.actors.asylum_boss_model);
+                    // A white phantom: pale, half transparent, with a light of its own.
+                    float ghost_sh[3][4];
+                    const bool ghost = phantomModel(map_.actors, mi);
+                    if (ghost) {
+                        for (int c = 0; c < 3; ++c)
+                            for (int j = 0; j < 4; ++j) ghost_sh[c][j] = sh[c][j] * kPhantomScene + (j == 3 ? kPhantomGlow[c] : 0);
+                        sh = ghost_sh;
+                    }
+                    renderer.setCharacterOpacity(ghost ? kPhantomOpacity * shown : shown);
                     if (frame_state.active_camera)
                         renderer.drawCharacter(map_.actors.models[mi].gpu, items[k].skin, items[k].world, frame_state.eye,
                                                frame_state.camera_view, sh, display_mask, &rstats);
@@ -240,15 +297,45 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                                                frame_state.view_yaw, frame_state.view_pitch, sh, display_mask, &rstats);
                 }
         }
+        renderer.setCharacterOpacity(1);
     }
     if(game_mode && !island)drawBreakables(frame_state);
     if(map_.crow_transfer.active())drawCrowTransfer(frame_state);
-    if (game_mode && !map_.crow_transfer.active() && draw_local_player) {
+    // Chameleon: an object of the map stands where the player is.
+    const auto& disguise = map_.actors.disguise;
+    const bool in_disguise = disguise.armor && disguise.gpu.data;
+    if (game_mode && !map_.crow_transfer.active() && draw_local_player && in_disguise) {
+        const float(*sh)[4] = charSh(player.position(), false);
+        if (frame_state.active_camera)
+            renderer.drawCharacter(disguise.gpu, map_.actors.disguise_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                   frame_state.camera_view, sh, kCharacterMaskEnabled, &rstats);
+        else
+            renderer.drawCharacter(disguise.gpu, map_.actors.disguise_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                   frame_state.view_yaw, frame_state.view_pitch, sh, kCharacterMaskEnabled, &rstats);
+    }
+    if (game_mode && !map_.crow_transfer.active() && draw_local_player && !in_disguise) {
         const Model& m = map_.actors.models[map_.actors.player_model];
-        const bool hide_left=persistent_.progression.weapon()==bow_source::kWeapon || persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
+        // Hidden Body and the Ring of Fog (SpEffectVfxParam 8, halfCamouflage).
+        float seen=player.combatSettings().sight < 1 ? kUnseenOpacity : 1.f;
+        // A warp fades the player out (TAE 193 of its clip).
+        if(player.actionClipId()==warp_source::kClip) {
+            const CharacterData& view=playerView(&map_.actors);
+            if(const int clip=animationIndex(view,warp_source::kClip);clip>=0)seen*=sourceOpacity(view,unsigned(clip),player.stateTime());
+        }
+        renderer.setCharacterOpacity(seen);
+        // Hidden Weapon: nothing in the right hand.
+        const auto* coat = coating_source::item(persistent_.player_.effects().coating().goods);
+        const bool bare_hand = coat && coat->hidden;
+        const bool hide_left=heldBow(persistent_.progression.weapon()) || persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
         CharacterDisplayMask equipment_mask=equipmentDisplayMask(persistent_.progression,hide_left);
+        // The Short Bow is also baked into c0000 without its moving limbs: its own model replaces that mesh.
+        const auto& rigs=map_.actors.weapon_rigs;
+        const auto* right_item=supportedEquipment(persistent_.progression.weapon());
+        if(right_item && right_item->display_bit<64 && (rigs[0].posed || bare_hand))equipment_mask&=~(CharacterDisplayMask(1)<<right_item->display_bit);
+        const WornArmor worn = equippedArmor(persistent_.progression);
         if (!strcmp(m.name, "c0000")) {
-            equipment_mask = playerAppearanceMask(equipment_mask, persistent_.progression.human());
+            equipment_mask = playerAppearanceMask(equipment_mask, persistent_.progression.human(),
+                                                  worn);
             if (!player_appearance_logged || rendered_player_human != persistent_.progression.human()) {
                 rendered_player_human = persistent_.progression.human();
                 player_appearance_logged = true;
@@ -281,8 +368,30 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                 renderer.drawCharacter(m.gpu, map_.actors.player_left_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
                                        frame_state.view_yaw, frame_state.view_pitch, sh, left_baked, &rstats);
         }
+        // Worn pack armor (ar_<id>.dsa): its own mesh on the player's skin; the body groups above
+        // already hide what it covers.
+        const CharacterDisplayMask armor_mask = armorPackMask(worn);
+        for (const auto& armor : map_.actors.armor_packs) {
+            if (!armor.armor || !armor.gpu.data) continue;
+            if (frame_state.active_camera)
+                renderer.drawCharacter(armor.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                       frame_state.camera_view, sh, armor_mask, &rstats);
+            else
+                renderer.drawCharacter(armor.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                       frame_state.view_yaw, frame_state.view_pitch, sh, armor_mask, &rstats);
+        }
+        // Bows, crossbows and whips: their own model, already posed on the hand bone.
+        for (unsigned hand = 0; hand < (hide_left ? 1u : 2u); ++hand) {
+            if (!rigs[hand].posed || !rigs[hand].gpu.data || (!hand && bare_hand)) continue;
+            if (frame_state.active_camera)
+                renderer.drawCharacter(rigs[hand].gpu, rigs[hand].skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                       frame_state.camera_view, sh, kCharacterMaskEnabled, &rstats);
+            else
+                renderer.drawCharacter(rigs[hand].gpu, rigs[hand].skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                                       frame_state.view_yaw, frame_state.view_pitch, sh, kCharacterMaskEnabled, &rstats);
+        }
         PlayerPackDraw pack_draws[WeaponPackResidency::kMaxPacks+1];
-        const uint32_t pack_count=playerWeaponPackDraws(&map_.actors,persistent_.progression.weapon(),
+        const uint32_t pack_count=playerWeaponPackDraws(&map_.actors,bare_hand?0:persistent_.progression.weapon(),
             left_item,pack_draws,WeaponPackResidency::kMaxPacks+1);
         for (uint32_t i = 0; i < pack_count; ++i) {
             if (pack_draws[i].left_hand && !left_skin) continue;
@@ -294,10 +403,14 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                 renderer.drawCharacter(*pack_draws[i].gpu, skin, player.position(), player.yaw() + float(M_PI),
                                        frame_state.eye, frame_state.view_yaw, frame_state.view_pitch, sh, pack_draws[i].mask, &rstats);
         }
+        renderer.setCharacterOpacity(1);
     }
     if(map_.surfaces_ready && cfg.water && !island)
         map_.surfaces.drawWater(render_view,frame_state.vp,renderer.settings(),surface_fog,map_.scene.data().info->fog_color,
                            map_.scene.data().envs[frame_state.env].sh,renderer.textures().dummy(),&rstats);
+    // The map's see-through surfaces before everything that glows: most of them are dirt, moss and roots on a solid wall
+    // or floor. None of the two writes depth, so whatever comes later covers what is in front of it.
+    renderer.drawScene(map_.scene,map_.dl,render_view,map_.scene.data().envs[frame_state.env].sh,&rstats,SceneDrawPass::Transparent);
     if(map_.surfaces_ready && map_.lighting_on && !island) {
         uint32_t lit=0;
         for(uint32_t i=0;i<map_.light_data.flame_count;++i)
@@ -309,6 +422,9 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         map_.surfaces.drawBonfires(flames,count,lit,render_view,frame_state.vp,
                                   renderer.settings(),surface_fog,map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
     }
+    if(map_.surfaces_ready && !island)
+        map_.surfaces.drawEffects(render_view,frame_state.vp,renderer.settings(),surface_fog,map_.scene.data().info->fog_color,
+                                  renderer.textures().dummy(),&rstats);
     if(primary && map_.surfaces_ready && game_mode && frame%300u==0) {
         const auto& sf=map_.surfaces.frameInfo();const Vec3 feet=player.position();
         logf("visual submit frame=%lu player=(%.3f %.3f %.3f) shadow_candidates=%lu supported=%lu ground_misses=%lu rejected_sectors=%lu shadow_vertices=%lu first_ground=(%.3f %.3f %.3f) alpha=%.3f water_patches=%lu shadow_queries=%lu clipped_rays=%lu receiver_overflows=%lu",
@@ -320,7 +436,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
              (unsigned long)sf.shadow_queries,(unsigned long)sf.shadow_clipped_rays,(unsigned long)sf.shadow_receiver_overflows);
     }
     if(map_.surfaces_ready && game_mode)
-        map_.surfaces.drawProjectiles(map_.actors.projectiles,render_view,renderer.settings(),surface_fog,
+        map_.surfaces.drawProjectiles(map_.actors.projectiles,map_.actors.soul_masses,render_view,renderer.settings(),surface_fog,
                                       map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
     if(map_.surfaces_ready && game_mode) {
         Mat34 hand{};const Mat34* held=nullptr;auto& a=map_.actors;
@@ -339,11 +455,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         map_.surfaces.drawBombs(a.projectiles,render_view,renderer.settings(),surface_fog,
             map_.scene.data().info->fog_color,renderer.textures().dummy(),held,bomb_use.goods()==297?1:0,bomb_use.elapsed(),&rstats);
     }
-    renderer.drawScene(map_.scene,map_.dl,render_view,map_.scene.data().envs[frame_state.env].sh,&rstats,SceneDrawPass::Transparent);
     if(map_.surfaces_ready && game_mode && map_.surfaces.treasuresReady() && !island) {
         auto& a=map_.actors;
         auto treasures=visuals::treasurePresentation(persistent_.progression,
-            a.starting_cell_corpse && a.world.visible(a.starting_cell_corpse));
+            a.starting_cell_corpse && a.world.visible(a.starting_cell_corpse),frame_state.treasures);
         for(unsigned j=0;j<treasures.count;++j) {
             auto& point=treasures.points[j];if(!point.entity)continue;
             for(int i=0;i<a.actor_count;++i) {
@@ -369,8 +484,6 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         }
         const auto coating=playerCoatingFrame();
         const auto& effect=persistent_.player_.effects().coating();
-        map_.surfaces.drawTreasures(treasures,render_view,renderer.settings(),surface_fog,
-            map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats,coating);
         if(primary && cfg.combat_log && coating.count && frame%120u==0)
             logf("coating visual goods=%lu weapon=%lu dummy206=%u age=%.6f first=(%.6f %.6f %.6f) frame=%lu",
                 (unsigned long)effect.goods,(unsigned long)effect.weapon,coating.count,coating.age,
@@ -388,9 +501,11 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                      (unsigned long)t.entity,(unsigned long)t.lot,unsigned(t.recovery),t.position.x,t.position.y,t.position.z);}
 
         }
+        dropUnseen(&treasures,render_view,frame_state.vp,visuals::fogEnd(renderer.settings()));
+        map_.surfaces.drawTreasures(treasures,render_view,renderer.settings(),surface_fog,
+            map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats,coating);
     }
     if(map_.surfaces_ready && game_mode) {
-        if(primary){frame_state.fog_gates={};map_module_.get().prepareVisuals(*this,frame_state);}
         const auto& gates=frame_state.fog_gates;
         if(!island)map_.surfaces.drawGates(gates,render_view,renderer.settings(),surface_fog,
             map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);

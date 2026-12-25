@@ -29,6 +29,7 @@ void TreasureVisuals::draw(const TreasureFrame& frame,float age,const Mat4& view
         const Vec3 right(view.m[0][0],view.m[0][1],view.m[0][2]),up(view.m[1][0],view.m[1][1],view.m[1][2]);
         used_=treasureVertices(frame,age,right,up,vertices_,kVertices);
         used_+=coatingVertices(coating,right,up,vertices_+used_,kVertices-used_);
+        used_+=signVertices(frame,age,vertices_+used_,kVertices-used_);
         if(used_)GSPGPU_FlushDataCache(vertices_,used_*sizeof(SurfaceVertex));
     }
     const unsigned used=used_;

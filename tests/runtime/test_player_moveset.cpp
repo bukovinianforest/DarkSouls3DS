@@ -4,6 +4,7 @@
 #include "gameplay/testing/player_moveset_input.h"
 #include <cstdio>
 #include <cmath>
+#include <tuple>
 using namespace ds::gameplay;
 static int checks=0,failed=0;
 #define CHECK(x) do{++checks;if(!(x)){++failed;std::fprintf(stderr,"FAIL line%d: %s\n",__LINE__,#x);}}while(0)
@@ -45,6 +46,14 @@ int main(){
     const auto kick=equippedKnightAttack(202000,233100,stats);CHECK(kick.supported && kick.damage==0 && kick.stamina==10 && kick.stamina_damage==70 && kick.damage_level==5);
     const auto jump=equippedKnightAttack(202000,233600,stats);CHECK(jump.supported && jump.stamina==52);
     CombatSettings guard{};applyKnightGuard(202000,&guard,stats,true);CHECK(guard.physical_guard_fraction==.5f);CHECK(guard.source_guard_level==2 && guard.source_guard_requirements_met);
+    // In both hands a dagger and a whip block with their own rows although enableGuard is 0 (it asks about the left hand);
+    // a crossbow and a caestus have no such stance, and in the left hand neither blocks.
+    for(const auto& [id,cut,both]:{std::tuple{100000u,.45f,true},{1600000u,.3f,true},{202000u,.5f,true},{1250000u,0.f,false},{901000u,0.f,false},{1201000u,0.f,false}}) {
+        CombatSettings hold{};applyKnightGuard(id,&hold,stats,true);CHECK(hold.physical_guard_fraction==cut && (hold.source_guard_level!=0)==both);
+        CHECK(twoHandGuard(supportedEquipment(id))==both);
+    }
+    CombatSettings left{};applyKnightGuard(100000,&left,stats);CHECK(left.physical_guard_fraction==0 && left.block_stamina_per_damage==1);
+    CHECK(!twoHandGuard(nullptr));
     CHECK(equippedWeightClass(202000,1452000,stats)==3);CHECK(equippedWeightClass(202000,1452000,stats)==3); // hand mode never removes shield weight
     for(float dt:{1.f/60,1.f/30,1.f/20}){
         HumanoidEquipment h;CHECK(h.configure(.2f,.3f,.4f,.5f));CHECK(h.start(8,-1)==91);

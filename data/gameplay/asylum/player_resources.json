@@ -2,6 +2,7 @@
   "additional_soul_items": [
     {
       "clip": 7501,
+      "confirm": false,
       "consume_time": 1.899999976158142,
       "effect": 3271,
       "esd_machine": 1,
@@ -13,6 +14,19 @@
     },
     {
       "clip": 7501,
+      "confirm": false,
+      "consume_time": 1.899999976158142,
+      "effect": 3272,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 402,
+      "goods_use_anim": 9,
+      "name": "Soul of a Nameless Soldier",
+      "souls": 800
+    },
+    {
+      "clip": 7501,
+      "confirm": false,
       "consume_time": 1.899999976158142,
       "effect": 3273,
       "esd_machine": 1,
@@ -21,6 +35,222 @@
       "goods_use_anim": 9,
       "name": "Large Soul of a Nameless Soldier",
       "souls": 1000
+    },
+    {
+      "clip": 7501,
+      "confirm": false,
+      "consume_time": 1.899999976158142,
+      "effect": 3274,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 404,
+      "goods_use_anim": 9,
+      "name": "Soul of a Proud Knight",
+      "souls": 2000
+    },
+    {
+      "clip": 7501,
+      "confirm": false,
+      "consume_time": 1.899999976158142,
+      "effect": 3275,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 405,
+      "goods_use_anim": 9,
+      "name": "Large Soul of a Proud Knight",
+      "souls": 3000
+    },
+    {
+      "clip": 7501,
+      "confirm": false,
+      "consume_time": 1.899999976158142,
+      "effect": 3276,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 406,
+      "goods_use_anim": 9,
+      "name": "Soul of a Brave Warrior",
+      "souls": 5000
+    },
+    {
+      "clip": 7501,
+      "confirm": false,
+      "consume_time": 1.899999976158142,
+      "effect": 3277,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 407,
+      "goods_use_anim": 9,
+      "name": "Large Soul of a Brave Warrior",
+      "souls": 8000
+    },
+    {
+      "clip": 7501,
+      "confirm": false,
+      "consume_time": 1.899999976158142,
+      "effect": 3278,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 408,
+      "goods_use_anim": 9,
+      "name": "Soul of a Hero",
+      "souls": 10000
+    },
+    {
+      "clip": 7501,
+      "confirm": false,
+      "consume_time": 1.899999976158142,
+      "effect": 3279,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 409,
+      "goods_use_anim": 9,
+      "name": "Soul of a Great Hero",
+      "souls": 20000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3310,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 700,
+      "goods_use_anim": 9,
+      "name": "Soul of Quelaag",
+      "souls": 8000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3311,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 701,
+      "goods_use_anim": 9,
+      "name": "Soul of Sif",
+      "souls": 16000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3312,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 702,
+      "goods_use_anim": 9,
+      "name": "Soul of Gwyn, Lord of Cinder",
+      "souls": 20000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3313,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 703,
+      "goods_use_anim": 9,
+      "name": "Core of an Iron Golem",
+      "souls": 12000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3314,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 704,
+      "goods_use_anim": 9,
+      "name": "Soul of Ornstein",
+      "souls": 12000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3315,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 705,
+      "goods_use_anim": 9,
+      "name": "Soul of the Moonlight Butterfly",
+      "souls": 1200
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3316,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 706,
+      "goods_use_anim": 9,
+      "name": "Soul of Smough",
+      "souls": 12000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3317,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 707,
+      "goods_use_anim": 9,
+      "name": "Soul of Priscilla",
+      "souls": 12000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3318,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 708,
+      "goods_use_anim": 9,
+      "name": "Soul of Gwyndolin",
+      "souls": 16000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3319,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 709,
+      "goods_use_anim": 9,
+      "name": "Guardian Soul",
+      "souls": 12000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3320,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 710,
+      "goods_use_anim": 9,
+      "name": "Soul of Artorias",
+      "souls": 16000
+    },
+    {
+      "clip": 7501,
+      "confirm": true,
+      "consume_time": 1.899999976158142,
+      "effect": 3321,
+      "esd_machine": 1,
+      "esd_state": 15,
+      "goods": 711,
+      "goods_use_anim": 9,
+      "name": "Soul of Manus",
+      "souls": 18000
     }
   ],
   "arrow": {
@@ -205,6 +435,7 @@
     {
       "changeHpRate": -100.0,
       "clip": 7501,
+      "confirm": false,
       "consume_time": 1.899999976158142,
       "effect": 3290,
       "esd_machine": 1,
@@ -224,6 +455,7 @@
     {
       "changeHpRate": -100.0,
       "clip": 7501,
+      "confirm": false,
       "consume_time": 1.899999976158142,
       "effect": 3291,
       "esd_machine": 1,
@@ -234,6 +466,132 @@
       "heroPointDamage": -2,
       "humanity": 2,
       "name": "Twin Humanities",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7570,
+      "confirm": true,
+      "consume_time": 1.7666666507720947,
+      "effect": 3330,
+      "goods": 390,
+      "goods_use_anim": 6,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -5,
+      "humanity": 5,
+      "name": "Fire Keeper Soul",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7570,
+      "confirm": true,
+      "consume_time": 1.7666666507720947,
+      "effect": 3330,
+      "goods": 391,
+      "goods_use_anim": 6,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -5,
+      "humanity": 5,
+      "name": "Fire Keeper Soul",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7570,
+      "confirm": true,
+      "consume_time": 1.7666666507720947,
+      "effect": 3330,
+      "goods": 392,
+      "goods_use_anim": 6,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -5,
+      "humanity": 5,
+      "name": "Fire Keeper Soul",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7570,
+      "confirm": true,
+      "consume_time": 1.7666666507720947,
+      "effect": 3330,
+      "goods": 393,
+      "goods_use_anim": 6,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -5,
+      "humanity": 5,
+      "name": "Fire Keeper Soul",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7570,
+      "confirm": true,
+      "consume_time": 1.7666666507720947,
+      "effect": 3330,
+      "goods": 394,
+      "goods_use_anim": 6,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -5,
+      "humanity": 5,
+      "name": "Fire Keeper Soul",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7570,
+      "confirm": true,
+      "consume_time": 1.7666666507720947,
+      "effect": 3330,
+      "goods": 395,
+      "goods_use_anim": 6,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -5,
+      "humanity": 5,
+      "name": "Fire Keeper Soul",
+      "paramdef_descriptions": {
+        "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
+        "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
+      },
+      "stateInfo": 119
+    },
+    {
+      "changeHpRate": -100.0,
+      "clip": 7570,
+      "confirm": true,
+      "consume_time": 1.7666666507720947,
+      "effect": 3330,
+      "goods": 396,
+      "goods_use_anim": 6,
+      "heal_fraction": 1.0,
+      "heroPointDamage": -5,
+      "humanity": 5,
+      "name": "Fire Keeper Soul",
       "paramdef_descriptions": {
         "changeHpRate": "\u6700\u5927HP\u306e\u4f55%\u5206\u3092\u6bce\u79d2\u52a0\u7b97\uff08\u307e\u305f\u306f\u6e1b\u7b97\uff09\u3059\u308b\u304b\u3092\u8a2d\u5b9a",
         "heroPointDamage": "\u4eba\u9593\u6027\u5024\u306b\u4e0e\u3048\u308b\u30c0\u30e1\u30fc\u30b8\u5024"
@@ -254,6 +612,7 @@
   },
   "map_treasures": [
     {
+      "after": 0,
       "count": 1,
       "entity": -1,
       "flag": 51810070,
@@ -269,6 +628,25 @@
         12.75,
         199.22999572753906,
         58.95000076293945
+      ]
+    },
+    {
+      "after": 11810000,
+      "count": 1,
+      "entity": 1811650,
+      "flag": 51810080,
+      "goods": 384,
+      "lot": 1810080,
+      "part": "o0500_0008",
+      "position_msb": [
+        -13.649999618530273,
+        184.94000244140625,
+        -47.2599983215332
+      ],
+      "position_runtime": [
+        -13.649999618530273,
+        184.94000244140625,
+        47.2599983215332
       ]
     }
   ],

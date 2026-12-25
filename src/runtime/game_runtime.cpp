@@ -2,6 +2,7 @@
 #include "app/linear_phase_log.h"
 #include "crow_return_state.h"
 #include "homeward_return.h"
+#include "bonfire_ui.h"
 namespace ds::runtime {
 using namespace ds::app;
 GameRuntime::GameRuntime(ds::app::GameApp& owner, PersistentSession& persistent)
@@ -43,23 +44,26 @@ bool GameRuntime::activate(uint32_t spawn_entity) {
         if(homewardArrival(persistent_.homeward_arrival_,entry_request_)) {
             // All fallible placement/map activation checks succeeded. Do not
             // invoke a death receipt or light/change the last rested bonfire.
-            active_respawn_entity=persistent_.homeward_arrival_;
-            active_respawn_position=player.position();active_respawn_yaw=player.yaw();
-            active_respawn_source="Homeward source destination";
+            if(!persistent_.warp_arrival_) {
+                active_respawn_entity=persistent_.homeward_arrival_;
+                active_respawn_position=player.position();active_respawn_yaw=player.yaw();
+                active_respawn_source="Homeward source destination";
+            }
             const float healed=player.restoreAtBonfire();
             persistent_.player_.effects().reset();
             persistent_.progression.markPlayerStateChanged();
-            logf("Homeward arrival map=%s spawn=%lu healed=%.9f HP=%.9f Estus=%lu souls=%lu humanity=%lu count=%lu",
-                cfg.map,(unsigned long)active_respawn_entity,healed,player.health(),
+            logf("%s arrival map=%s spawn=%lu healed=%.9f HP=%.9f Estus=%lu souls=%lu humanity=%lu count=%lu",
+                persistent_.warp_arrival_?"Warp":"Homeward",cfg.map,(unsigned long)persistent_.homeward_arrival_,healed,player.health(),
                 (unsigned long)persistent_.progression.quantity(201),(unsigned long)persistent_.progression.souls(),
                 (unsigned long)persistent_.progression.humanity(),(unsigned long)persistent_.progression.quantity(homeward_source::kGoods));
         } else logf("Homeward rollback: departure restored; committed item remains spent");
-        persistent_.homeward_arrival_=0;
+        persistent_.homeward_arrival_=0;persistent_.warp_arrival_=false;
     }
     activated_=true;
     logf("map activated: %s spawn=%lu checkpoint=%lu",cfg.map,(unsigned long)spawn_entity,(unsigned long)active_respawn_entity);
     saveProgression(true);
     map_module_.get().activated(*this);
+    if (playersFilm()) consoleClear();   // what the loading printed
     return true;
 }
 
@@ -104,9 +108,78 @@ void GameRuntime::recoverHomeward() {
         persistent_.progression=persistent_.map_transfer_before_;
         persistent_.homeward_arrival_=0;
         saveProgression(true);
-        if(ui_ready)ui.postMessage("Return failed; bone was used",3.0f,true);
+        if(map_.bonfire_menu.active()){map_.bonfire_menu.interrupt(player);if(ui_ready)showBonfireMenu(ui,map_.bonfire_menu,persistent_.progression);}
+        if(ui_ready)ui.postMessage(persistent_.warp_arrival_?"Warp failed":"Return failed; bone was used",3.0f,true);
+        persistent_.warp_arrival_=false;
         logf("Homeward unavailable after commit: departure retained; no refund");
     }
+}
+void GameRuntime::updateSeams() {
+    if(!map_.seams.count() || !maps_ || maps_->pending() || cfg.dev_tour>0)return;
+    const auto* seam=map_.seams.update(player.position(),gameplayCollision(),&map_.player_collision_layers);
+    const uint32_t map=world_maps::id(cfg.map);
+    if(map_.seams.stopped() && player.health()>0) {  // an invisible wall: this build has no map behind the border
+        player.shortMove(map_.seams.anchor(),player.yaw(),&gameplayCollision(),true);
+        if(ui_ready && (!closed_way_notice_ || frame-closed_way_notice_>kClosedWayNotice)) {
+            closed_way_notice_=frame;
+            ui.postMessage("This area is not in this version",4.f,true);
+            logf("map seam: closed at (%.3f %.3f %.3f)",map_.seams.anchor().x,map_.seams.anchor().y,map_.seams.anchor().z);
+        }
+        return;
+    }
+    if(!map_.seams.near() && persistent_.blocked_seam_map_==map && !world_maps::hasModule(map))persistent_.blocked_seam_map_=0;
+    // Any action is ended like at the lift doorway (burg_module.cpp): the floor of this map is already behind.
+    const auto state=player.state();
+    if(!seam || persistent_.blocked_seam_map_==map || player.health()<=0 || state==CharacterState::Dead || state==CharacterState::Climbing)return;
+    const char* target=world_maps::name(seam->map);
+    if(!target)return;
+    const Vec3 p=player.position(),anchor=map_.seams.anchored()?map_.seams.anchor():p;
+    if(!maps_->requestAdjacent(target,p,player.yaw(),anchor,!persistent_.player_.canTravel()))return;
+    persistent_.blocked_seam_map_=map; // cleared by arriving, or after a failed change by leaving the border
+    logf("map seam: %s -> %s pos=(%.3f %.3f %.3f) yaw=%.3f anchor=(%.3f %.3f %.3f)",cfg.map,target,p.x,p.y,p.z,player.yaw(),
+         anchor.x,anchor.y,anchor.z);
+}
+// A fall or an old save can leave the player on a floor that belongs to the map's other zone (world_maps::otherSide),
+// far from the border where updateSeams() watches.
+bool GameRuntime::otherZoneFloor(const Vec3& p) {
+    SurfaceHit floor;
+    return gameplayCollision().ground(p+Vec3(0,MapSeams::kAbove,0),MapSeams::kAbove+MapSeams::kBelow,&floor) && floor.normal.y>=.65f &&
+           floor.part>=0 && uint32_t(floor.part)<map_.coll.part_count && (map_.coll.parts[floor.part].flags&dsf::kCollPartOtherZone);
+}
+void GameRuntime::updateZoneSide() {
+    const uint32_t map=world_maps::id(cfg.map),other=world_maps::otherSide(map);
+    if(persistent_.refused_zone_map_!=map)persistent_.refused_zone_map_=0;
+    if(!other || persistent_.refused_zone_map_ || map_.seams.near() || !maps_ || maps_->pending() || cfg.dev_tour>0 ||
+       (++map_.zone_tick&15)!=0 || player.health()<=0 || !persistent_.player_.canTravel())return;
+    const Vec3 p=player.position();
+    if(!otherZoneFloor(p))return;
+    persistent_.refused_zone_map_=map;       // until another map runs: one attempt, whatever its outcome
+    const char* target=world_maps::name(other);
+    const bool sent=maps_->requestAdjacent(target,p,player.yaw(),p,false);
+    logf("map zone: %s -> %s pos=(%.3f %.3f %.3f): %s",cfg.map,target,p.x,p.y,p.z,sent?"sent":"refused");
+}
+bool GameRuntime::sendPlayer(uint32_t map,const Vec3& p,float yaw) {
+    const char* target=world_maps::name(map);
+    const bool here=map==world_maps::id(cfg.map);
+    const bool sent=target && player.health()>0 && (here?player.shortMove(p,yaw,&gameplayCollision(),true):
+        maps_ && !maps_->pending() && maps_->requestAdjacent(target,p,yaw,player.position(),true));
+    logf("event script: player -> %s (%.2f %.2f %.2f) yaw=%.2f: %s",target?target:"?",p.x,p.y,p.z,yaw,sent?"sent":"refused");
+    if(!sent || !here)return sent;
+    last_safe_soul_position=player.position();
+    follow.reset(player.position(),player.yaw(),&cameraCollision());
+    preloadMap();fade_in=kFadeIn;
+    return true;
+}
+void GameRuntime::setRespawnPoint(uint32_t entity) {
+    Vec3 position=player.position();float yaw=player.yaw();
+    const uint32_t map=world_maps::checkpointMap(entity);
+    if(!map || (map==world_maps::id(cfg.map) && !sceneSpawnPoint(entity,&position,&yaw))) {
+        logf("event script: respawn point %lu unknown",(unsigned long)entity);return;
+    }
+    // In another map only its number counts: a death goes there by the number (respawn()).
+    active_respawn_entity=entity;active_respawn_position=position;active_respawn_yaw=yaw;
+    active_respawn_source="event script";
+    logf("event script: respawn point %lu",(unsigned long)entity);
 }
 void GameRuntime::run(MapManager& maps) {
     if (!initialized_ || !activated_ || shutting_down_) return;
@@ -144,7 +217,11 @@ void GameRuntime::run(MapManager& maps) {
         if(!crow_frame)updateUi(f);
         render(f);
         finishFrame(f);
-        if(!crow_frame)map_module_.get().afterGameplayFrame(*this,previous_position);
+        if(!crow_frame) {
+            map_module_.get().afterGameplayFrame(*this,previous_position);
+            updateSeams();
+            updateZoneSide();
+        }
         if(!crow_frame && map_.crow_nest.departureReady() && !beginCrowScene(map_.crow_nest.departureScene())) {
             map_.crow_nest.abort(player);
             if(ui_ready)ui.postMessage("Crow cinematic unavailable",4.0f,true);

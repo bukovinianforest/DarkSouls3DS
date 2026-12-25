@@ -11,6 +11,7 @@ import struct
 import zlib
 
 from . import coords
+from .gamedir import map_file
 from .gameparam import scan_gameparam
 
 HEADER=struct.Struct('<4s15I')
@@ -63,7 +64,7 @@ def build(game:Path,out:Path):
     for path in sorted((game/'map/MapStudio').glob('*.msb')):
         map_id=path.stem
         if not (game/'script'/(map_id+'.luabnd.dcx')).is_file():continue
-        msb=MSB.from_path(sourced(path));maps.append(map_id)
+        msb=MSB.from_path(sourced(game/map_file(map_id)));maps.append(map_id)
         for c in msb.characters:
             npc=tables['NpcParam'].rows.get(int(c.character_id));think=tables['NpcThinkParam'].rows.get(int(c.ai_id))
             if not npc or not think or not c.model:

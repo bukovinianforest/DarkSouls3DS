@@ -13,6 +13,7 @@ struct Config {
     float lod1_distance = -1.0f;      // <0: use the value chosen by the converter profile
     float fov = 55.0f;
     float fps = 30.0f;
+    bool catch_up = true;             // a late frame starts at once and the next ones catch up (frame_pacing.h); false: citro3d's limiter
     int budget_mb = 20;
     int stream_kb = 128;              // SD read budget per frame
     bool crc = true;
@@ -62,7 +63,7 @@ struct Config {
     int dev_route_resume = 0; // isolated ordinary save: 1 route/fight/exit, 2 planned boss death/retry first
     int dev_firelink_input = 0; // isolated input: 1 exit/bonfire/Crestfallen, 2 NPC route, 3 death recovery, 4 approach/rest then hand off to HID
     int dev_crow_input = 0; // isolated HID:1/2 films,3 cancel,4/5 partial route,6 ordinary bonfire->nest
-    // 1: pre-render the Parish bell cutscene 100100 (Azahar only; tools/prerender): the cutscene
+    // 1: pre-render a crow or bell cutscene (Azahar only, docs/ASSET_RECIPE.md): the cutscene
     // advances in fixed 1/30 s steps, each held until the view's streaming has settled, and every
     // frame's top screen is written to prerender_root as a PPM. Not for the console.
     int dev_prerender = 0;
@@ -86,13 +87,14 @@ struct Config {
     bool chunk_major = true;          // sort draws by chunk (console: -14% CPU submit vs material order)
     bool front_to_back = false;        // opt-in until the Full graphics A/B is measured on hardware
     int submit_split = 0;             // >0: start the GPU after every N opaque world draws (Renderer::setSubmitSplit); opt-in until measured on hardware
-    int fast_submit = 0;              // 1: world draws write citro3d's command words directly, 2: also compare every pass with citro3d (Renderer::setFastSubmit); opt-in until measured on hardware
+    int fast_submit = 1;              // world and character draws write citro3d's command words directly; 2: also compare every pass with citro3d (Renderer::setFastSubmit), 0: citro3d alone
     bool stereo_overlap = true;       // 3D slider: submit the right eye while the GPU draws the left one (Renderer::setStereoOverlap); 0 waits as before
     bool texture_trilinear = false;   // blend two mip levels on world and character textures; opt-in until measured on hardware
     bool character_vram = true;       // character textures in free VRAM, map textures keep priority; frees linear memory for world geometry
     bool background_textures = true;  // read streamed map textures on the reader thread; a new cell appears once they are ready
     int ai_garbage_kb = 1024;          // Lua AI garbage kept between full collections (~40 ms each); 0 collects after every decision
     float bench = 0.0f;               // >0: automatic tour, seconds measured per waypoint
+    float dev_tour = 0.0f;            // >0: in-game tour of maps/<map>/tour.txt, seconds measured per point (map_tour.h)
     float autoexit = 0.0f;            // >0: quit after this many seconds
     float screenshot_after = 0.0f;     // >0: capture both display buffers once after this many active seconds
     int log_bench = 0;                // >0: logging benchmark, a log line every N frames and four every 10 N

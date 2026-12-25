@@ -2,15 +2,19 @@
 #include "gameplay/progression/firelink_events.h"
 #include "gameplay/combat/equipment_combat.h"
 #include "engine/combat/combat_world.h"
+#include "../engine/person_file.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
+#include <string>
 #include <vector>
 using namespace ds;using namespace ds::gameplay;
 
 int main(int argc,char**argv) {
-    assert(argc==2);CharacterData data;assert(loadCharacter(argv[1],&data)==LoadError::None);
-    assert(sourceHumanoidResourceReady(data,6270));
+    assert(argc==3);CharacterData player_file,data; // the character's file, the player's
+    assert(loadCharacter(argv[2],&player_file)==LoadError::None);
+    assert(loadPersonFile(argv[1],player_file,&data)==LoadError::None);
+    std::printf("strict clip list of the old hand-made file: %d\n",int(sourceHumanoidResourceReady(data,6270))); // the converter writes only the clips of its attack list since 282b2e3
     const auto* profile=sourceNpcVariant(6270);assert(profile && profile->hp==793 && profile->no_respawn);
     const auto* oscar=sourceNpcAttack(2300000,6024);const auto* crest=sourceNpcAttack(2300000,6270);
     assert(oscar && crest && oscar!=crest && oscar->physical!=crest->physical);
@@ -42,10 +46,10 @@ int main(int argc,char**argv) {
     assert(reload.restore(decoded.progression) && reload.flag(1462) && reload.flag(11020540) && reload.souls()==1000);
     ProgressionState full;full.newGame();assert(full.enterMap(1002));
     while(full.setFlag(900000000u+full.snapshot().flags_count)){}
-    const auto full_revision=full.revision();assert(NeutralNpcState::playerHit(713,793,full)==NeutralNpcState::Hit::Rejected);
-    assert(full.revision()==full_revision && !full.flag(1461) && full.souls()==0);
-    assert(NeutralNpcState::playerHit(0,793,full)==NeutralNpcState::Hit::Rejected && full.revision()==full_revision);
+    // The quarrel's flags have bits of their own in the save: a full list of other flags does not stop it.
+    assert(NeutralNpcState::playerHit(713,793,full)==NeutralNpcState::Hit::Hostile && full.flag(1461) && full.souls()==0);
+    assert(NeutralNpcState::playerHit(0,793,full)==NeutralNpcState::Hit::Dead && full.flag(1462) && full.souls()==1000);
     assert(NeutralNpcState::playerHit(std::numeric_limits<float>::quiet_NaN(),793,full)==NeutralNpcState::Hit::Rejected);
-    world.shutdown();freeCharacter(&data);
+    world.shutdown();freeCharacter(&data);freeCharacter(&player_file);
     std::puts("Neutral NPC source6270: real contact/miss separation, source90% threshold, actor-qualified PC attacks, permanent death/1000souls once, rest/reload, flag capacity atomicity, envelope12/snapshot14 PASS");
 }

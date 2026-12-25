@@ -163,6 +163,11 @@ Records defaultRecords() {
         rec.x = pr.x, rec.y = pr.y, rec.w = pr.w, rec.h = pr.h;
         r.places.push_back(rec);
     }
+    // A gauge's end cap closes its plate, as in menu.drb: a shorter gauge moves it left (gaugeLength).
+    const auto endOf = [&](SkinPlace end, SkinPlace plate) {
+        r.places[int(end)].x = int16_t(r.places[int(plate)].x + r.places[int(plate)].w), r.places[int(end)].y = r.places[int(plate)].y;
+    };
+    endOf(SkinPlace::HudHpEnd, SkinPlace::HudHpPlate), endOf(SkinPlace::HudStEnd, SkinPlace::HudStPlate);
     for (int c = 0; c < int(SkinColor::Count); ++c) {
         SkinColorRecord rec{};
         setName(rec.name, skinColorName(SkinColor(c)));
@@ -618,15 +623,18 @@ void originalViewsDrawOnlyFromTheSkin() {
         const bool classic = layout == HudLayout::Classic;
         CHECK(hasSprite(hud, s.spriteIndex(SkinSprite::SlotClusterT)) == classic);
         const UiDrawList& dash = ui.lowerScreen();
-        CHECK(hasSprite(dash, s.spriteIndex(SkinSprite::SlotClusterC)) == !classic);
+        // Adapted: a frame per hand instead of the four-slot cluster (4dffab0).
+        CHECK(!hasSprite(dash, s.spriteIndex(SkinSprite::SlotClusterC)));
+        CHECK(hasSprite(dash, s.spriteIndex(SkinSprite::SlotFrameLC)) == !classic && hasSprite(dash, s.spriteIndex(SkinSprite::SlotFrameRC)) == !classic);
         CHECK(g_news == news);  // no allocation while building any of it
         if (!classic) {
-            // The item slot of the lower cluster selects the next quick item.
-            SkinRect r;
-            CHECK(s.place(SkinPlace::ItemIconC, &r));
-            const HitRegion* h = dash.hitTest(r.x + r.w / 2, r.y + r.h / 2);
+            // Each displayed quick slot selects its own item.
+            const HitRegion* r = findHit(dash, HitKind::QuickSlot, 1);
+            CHECK(r);
+            if (!r) continue;
+            const HitRegion* h = dash.hitTest(r->x + r->w / 2, r->y + r->h / 2);
             CHECK(h && h->kind == HitKind::QuickSlot && h->index == 1);
-            d.tap(r.x + r.w / 2, r.y + r.h / 2);
+            d.tap(r->x + r->w / 2, r->y + r->h / 2);
             const UIAction a = ui.consumeAction();
             CHECK(a.type == UIActionType::SelectItem && a.slot == 1 && a.item == game.equipment().quick[1]);
         }
@@ -841,11 +849,11 @@ void weaponModelIcon() {
     CHECK(ui.model().equipment.slots[int(EquipSlot::RightHand1)].weapon_model == 204);
     CHECK(hasSprite(ui.upperHud(), s.iconSprite(kIconSpaceWeaponModel, 204, IconSize::Top)));
     ui.setPresentation(&s, HudLayout::Adapted);
-    CHECK(hasSprite(ui.lowerScreen(), s.iconSprite(kIconSpaceWeaponModel, 204, IconSize::Cluster)));
+    // Adapted's hand row draws items only (4dffab0); the game itself always knows the item (equipmentFromProgression).
+    CHECK(!hasSprite(ui.lowerScreen(), s.iconSprite(kIconSpaceWeaponModel, 204, IconSize::Cluster)) && hasSprite(ui.lowerScreen(), s.spriteIndex(SkinSprite::SlotFrameRC)));
     // Another model has no icon in the skin: the slot shows the empty plate.
     ui.setEquipment(currentGameEquipment("WP_A_0300"));
     CHECK(!hasSprite(ui.lowerScreen(), s.iconSprite(kIconSpaceWeaponModel, 204, IconSize::Cluster)));
-    CHECK(hasSprite(ui.lowerScreen(), s.spriteIndex(SkinSprite::SlotEmptyC)));
 }
 
 void initShutdownWithSkin() {
@@ -1046,7 +1054,20 @@ void realSkin() {
         CHECK(skinOpsValid(game_ui.upperHud(), s) && skinOpsValid(game_ui.lowerScreen(), s));
         const int icon = s.iconSprite(kIconSpaceWeaponModel, 204,
                                       layout == HudLayout::Classic ? IconSize::Top : IconSize::Cluster);
-        CHECK(hasSprite(layout == HudLayout::Classic ? game_ui.upperHud() : game_ui.lowerScreen(), icon));
+        if (layout == HudLayout::Classic) CHECK(hasSprite(game_ui.upperHud(), icon));
+        // Sweep (triage): every gauge length, every ailment picture, both boss bars and all five screens stay on the display.
+        for (int32_t hp : {1, 2, 5, 50, 100, 594, 1300, 1900, 2600, 99999}) for (int32_t st : {1, 80, 91, 160, 161, 400}) for (int32_t part : {0, 1, 2}) {
+            HudState hud;hud.hp = {hp * part / 2, hp, true};hud.stamina = {st * part / 2, st, true};
+            setBossBar(&hud, true, "Bell Gargoyle", 300, 500);hud.boss2_visible = true;std::snprintf(hud.boss2_name, sizeof(hud.boss2_name), "Bell Gargoyle");hud.boss2_hp = 10;hud.boss2_hp_max = 20;
+            PlayerStatusSnapshot status;status.ailment_buildup = {part * 50, 100, true};status.ailment_kind = uint8_t(part);status.ailments_active = uint8_t(part * 5);status.humanity = {99, 99, true};status.souls = {999999999, 0, true};
+            game_ui.setHud(hud);game_ui.setPlayerStatus(status);
+            CHECK(skinOpsValid(game_ui.upperHud(), s) && inside(game_ui.upperHud(), kTopWidth, kTopHeight));
+        }
+        for (int screen = 1; screen <= kMenuTabCount; ++screen) {
+            game_ui.openMenu(UiScreen(screen));
+            CHECK(inside(game_ui.lowerScreen(), kBottomWidth, kBottomHeight) && !game_ui.lowerScreen().overflowed());
+        }
+        game_ui.closeMenu();
         // Physical M4 regression: souls were saved and awarded, but Adapted hid their HUD plate.
         // Exercise the real gameplay adapter, both layouts, and invalidation after each change.
         PlayerVitals vitals;
@@ -1087,6 +1108,46 @@ void realSkin() {
 
 }  // namespace
 
+
+// The control line names the buttons of what the hands hold: a bow is drawn and aimed, a crossbow fires from its own hand.
+void launcherControls() {
+    using gameplay::EquipmentSlot;
+    constexpr uint32_t kSword=202000,kShield=1452000,kBow=1201000,kCrossbow=1250000;
+    const std::vector<uint8_t> f = makeSkin();
+    UiSkin s;
+    CHECK(s.load(f.data(), f.size()) == SkinError::None);
+    DualScreenUI ui;
+    UiConfig cfg;
+    cfg.catalog = &gameItemCatalog();
+    cfg.skin = &s;
+    CHECK(ui.initialize(cfg));
+    const auto controls = [&](uint32_t right, uint32_t left, const char* line, bool two_hands = false) {
+        gameplay::ProgressionState p;
+        p.newGame();
+        CHECK(p.initializeKnightEquipment());
+        for (uint32_t id : {kBow, kCrossbow, 2000000u, 2100000u})
+            CHECK(p.add(gameplay::inventoryKey(gameplay::ItemKind::Weapon, id), 2));
+        CHECK(p.equip(EquipmentSlot::RightHand1, right) && (!left || p.equip(EquipmentSlot::LeftHand1, left)));
+        EquipmentSnapshot e = equipmentFromProgression(p);
+        e.two_hands = two_hands;
+        ui.setEquipment(e);
+        const bool shown = hasSkinText(ui.lowerScreen(), line);
+        CHECK(shown);
+        if (!shown) std::printf("  right=%u left=%u two hands=%d: no \"%s\"\n", unsigned(right), unsigned(left), int(two_hands), line);
+    };
+    controls(kSword, kShield, "R/Y attack   L guard   B evade");
+    controls(kBow, kShield, "R draw/release - L aim - Y arrows");
+    controls(kCrossbow, kShield, "R shoot   L guard   Y bolts");
+    controls(kSword, kCrossbow, "R/Y attack   L shoot   B evade");
+    controls(kCrossbow, kCrossbow, "R/L shoot   Y bolts   B evade");
+    // Both hands on the right weapon: a sword guards on L whatever the left slot holds, a crossbow fires on either button.
+    // The hand mode alone changes the line.
+    controls(kSword, kCrossbow, "R/Y attack   L guard   B evade", true);
+    controls(kSword, kCrossbow, "R/Y attack   L shoot   B evade");
+    controls(kCrossbow, kShield, "R shoot   L guard   Y bolts");
+    controls(kCrossbow, kShield, "R/L shoot   Y bolts   B evade", true);
+    controls(kCrossbow, kCrossbow, "R/L shoot   Y bolts   B evade", true);
+}
 
 // Task 10: both original layouts have a hit area per hand. Adapted: the lower-screen hand frames
 // themselves; Classic (hand frames on the upper screen): two buttons of their own on the dashboard.
@@ -1172,6 +1233,7 @@ int main(int argc,char** argv) {
     presentationSwitchKeepsSelection();
     originalTouchRegions();
     handSwapBothLayouts();
+    launcherControls();
     skinTextClipsAndWraps();
     noticeExpires();
     weaponModelIcon();

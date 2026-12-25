@@ -120,15 +120,17 @@ static void testPromotion(const char* path, bool async, FILE* capture) {
     CHECK(cell.blob_size[0] > cell.blob_size[1] && cell.blob_size[1] > 0);
     StreamConfig cfg;
     cfg.load_radius = cfg.lod0_radius = cfg.unload_margin = 0;
-    cfg.geometry_budget = cell.blob_size[1]; // Full detail cannot fit: coarse must stay available.
+    // Coarse copies of the cells every view needs (kCellRequiredCoverage) are resident besides the background.
+    const uint32_t required = scene.requiredCoverageBytes();
+    cfg.geometry_budget = cell.blob_size[1] + required; // Full detail cannot fit: coarse must stay available.
     StreamStats stats;
     const Vec3 eye(10000, 10000, 10000);
     scene.preload(eye, cfg, &stats);
     CHECK(!scene.blobLoaded(bg, 0) && scene.blobLoaded(bg, 1));
-    CHECK(scene.geometryBytes() == cell.blob_size[1]);
+    CHECK(scene.geometryBytes() == cell.blob_size[1] + required);
     checkDraw(scene, bg, 1);
     const auto refs = backend.refs;
-    cfg.geometry_budget = cell.blob_size[0] + cell.blob_size[1];
+    cfg.geometry_budget = cell.blob_size[0] + cell.blob_size[1] + required;
     cfg.bytes_per_frame = 64;
     cfg.max_async_starts = 1;
     scene.updateStreaming(eye, cfg, &stats);
@@ -139,7 +141,7 @@ static void testPromotion(const char* path, bool async, FILE* capture) {
     // A final update performs the usual deferred unload if preload ended on the commit frame.
     scene.updateStreaming(eye, cfg, &stats);
     CHECK(!scene.blobLoaded(bg, 1));
-    CHECK(scene.geometryBytes() == cell.blob_size[0]);
+    CHECK(scene.geometryBytes() == cell.blob_size[0] + required);
     CHECK(backend.refs == refs); // Promotion must not release/reacquire cell textures.
     checkDraw(scene, bg, 0, capture);
     for (unsigned i = 0; i < 8; ++i) {

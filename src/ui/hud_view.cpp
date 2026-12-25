@@ -33,7 +33,7 @@ void drawProjectileLines(const HudState& h,UiDrawList& out) {
         out.rect(200,113,1,4,0xFFECECECu);out.rect(200,124,1,4,0xFFECECECu);
         out.rect(200,120,1,1,0xFFECECECu);
     }
-    for(unsigned i=0;i<h.projectile_count && i<8;++i) {
+    for(unsigned i=0;i<h.projectile_count && i<HudState::kProjectiles;++i) {
         const auto& p=h.projectiles[i];
         int n=std::abs(int(p.x1)-p.x0)+std::abs(int(p.y1)-p.y0);n=n<1?1:n>24?24:n;
         for(int k=0;k<=n;++k)out.rect(p.x0+(p.x1-p.x0)*k/n,p.y0+(p.y1-p.y0)*k/n,2,2,0xFFBDD9E7u);
@@ -43,9 +43,15 @@ void drawProjectileLines(const HudState& h,UiDrawList& out) {
 void buildHud(const UiModel& m, UiDrawList& out) {
     const HudState& h = m.hud;
     drawProjectileLines(h,out);
-    if(m.status.poison_buildup.supported && (m.status.poisoned || m.status.poison_buildup.value>0)) {
-        out.text(150,126,m.status.poisoned?"Poisoned":"Poison",kText);
-        if(!m.status.poisoned)drawBar(out,148,140,104,5,m.status.poison_buildup.value,m.status.poison_buildup.max,0xFF82004Bu);
+    const auto& ailment=m.status.ailment_buildup;
+    const bool building=ailment.supported && ailment.value>0;
+    if(m.status.ailments_active) {
+        char text[kAilmentTextBytes];
+        out.text(150,building?112:126,ailmentsActiveText(m.status.ailments_active,text),kText);
+    }
+    if(building) {
+        out.text(150,126,ailmentName(m.status.ailment_kind),kText);
+        drawBar(out,148,140,104,5,ailment.value,ailment.max,0xFF82004Bu);
     }
     if(m.status.humanity.supported) {
         Line amount;amount.add("Humanity ").num(m.status.humanity.value);

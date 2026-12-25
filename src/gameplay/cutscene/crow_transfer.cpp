@@ -75,32 +75,44 @@ bool CrowTransfer::begin(CameraSystem& cameras) {
     else if(!sounds_.load(path))return fail("source sound cues unavailable");
     handle_=cameras.create();
     if(!handle_)return fail("camera allocation failed");
-    for(unsigned i=0;i<cut_count_;++i)
-        if(!loadCut(cuts_[i],i))return false;
-    if(!measureShots())return false;
+    if(!loadPoses() || !measureShots())return false;
     if(!sample() || !camera_.update(0,false,cameras,handle_)) {
         if(state_!=State::Failed)fail("camera/pose setup failed");
         return false;
     }
     cameras.setActive(handle_);state_=State::Playing;return true;
 }
-bool CrowTransfer::loadCut(uint32_t id,unsigned index) {
-    if(index>=cut_count_ || cuts_[index]!=id)return fail("unexpected source cut");
+bool CrowTransfer::loadPoses() {
     const bool bell=scene_==parish_bell_source::kCutscene;
     const char* crow_roots[]={"c0000_0000","c3510_0000","c0000_0018","o8550"};
     const char* bell_roots[]={"c0000_0000","o1303",nullptr,nullptr};
     const char* const* roots=bell ? bell_roots : crow_roots;
     const uint32_t entities[]={0,bell ? parish_bell_source::kBell : scene_/10000==10 ? 1020100u : UINT32_MAX,6270,1811300};
-    for(unsigned i=0;i<4;++i) {
-        auto& pose=poses_[index][i];pose.model=models_[i];
-        if(!pose.model || !(poses_in_cut_[index]>>i&1u) ||
-           (i==1 && ((scene_==180125 && id==5) || (scene_==100230 && id==10))))continue;
-        char path[256];std::snprintf(path,sizeof(path),"%s/cutscene_%lu_%04lu_%s.dca",directory_,
-                                    (unsigned long)scene(),(unsigned long)id,roots[i]);
-        if(!pose.playback.load(path,id,entities[i],pose.model))
+    struct Want { unsigned cut,actor;long bytes; } wants[12];
+    unsigned count=0;
+    char path[256];
+    const auto name=[&](const Want& w) {
+        std::snprintf(path,sizeof(path),"%s/cutscene_%lu_%04lu_%s.dca",directory_,(unsigned long)scene(),
+                      (unsigned long)cuts_[w.cut],roots[w.actor]);
+    };
+    for(unsigned cut=0;cut<cut_count_;++cut)for(unsigned i=0;i<4;++i) {
+        auto& pose=poses_[cut][i];pose.model=models_[i];
+        if(!pose.model || !(poses_in_cut_[cut]>>i&1u) ||
+           (i==1 && ((scene_==180125 && cuts_[cut]==5) || (scene_==100230 && cuts_[cut]==10))))continue;
+        Want& w=wants[count++];w={cut,i,0};name(w);
+        if(FILE* f=std::fopen(path,"rb")) { if(!std::fseek(f,0,SEEK_END))w.bytes=std::ftell(f);std::fclose(f); }
+    }
+    // The largest file first: each is packed into a block of its own and then freed, so the later ones fit into the hole
+    // it leaves. In the order of the cuts the last and largest found 12 MiB free and no 5.4 MiB in one piece.
+    std::sort(wants,wants+count,[](const Want& a,const Want& b) {
+        return a.bytes!=b.bytes ? a.bytes>b.bytes : a.cut!=b.cut ? a.cut<b.cut : a.actor<b.actor;
+    });
+    for(unsigned k=0;k<count;++k) {
+        const Want& w=wants[k];auto& pose=poses_[w.cut][w.actor];name(w);
+        if(!pose.playback.load(path,cuts_[w.cut],entities[w.actor],pose.model))
             return fail(pose.playback.allocationFailed() ? "source pose allocation failed" :
                                                          "exact source skeleton/root binding failed");
-        if(std::strcmp(pose.playback.rootName(),roots[i]))return fail("source actor root mismatch");
+        if(std::strcmp(pose.playback.rootName(),roots[w.actor]))return fail("source actor root mismatch");
         // No lossy simplification; failure keeps the validated ordinary float32 representation.
         pose.playback.compactLossless();
         if(residentBytes()>kMaxResidentBytes)return fail("cinematic cache budget exceeded");

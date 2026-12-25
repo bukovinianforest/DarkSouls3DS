@@ -101,4 +101,7 @@ inline void linearFree(void* p) {
   }
  fakeaudio::bytes-=*q;free(q);
 }
+// No test of these suites opens a streamed bank: alignment is not kept.
+inline void* linearMemAlign(size_t n, size_t) { return linearAlloc(n); }
+inline Result GSPGPU_FlushDataCache(const void*, size_t) { return 0; }
 inline Result DSP_FlushDataCache(const void*, size_t) { return fakeaudio::fail_flush.exchange(false)?-1:0; }

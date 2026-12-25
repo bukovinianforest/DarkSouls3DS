@@ -27,6 +27,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from . import character_levels as L
 from . import coords
 from . import formats as F
 from . import geometry as G
@@ -132,8 +133,11 @@ def tae_full_imports_ds1(data: bytes) -> dict[int, int]:
     return imports
 
 
-def tae_hkx_imports_ds1(data: bytes) -> dict[int, int]:
+def tae_hkx_imports_ds1(data: bytes, skip_empty: bool = False) -> dict[int, int]:
     """Standard mini-header ImportsHKX: import motion only, retaining local events.
+
+    skip_empty leaves out an import flag with source ID -1 (a103.tae has one: the clip keeps its own
+    HKX); without it such a header is an error.
 
     DS1 layout: filename pointer, three byte booleans + padding, signed source ID.
     Type-1 imports deliberately remain the separate full-import contract above.
@@ -163,6 +167,8 @@ def tae_hkx_imports_ds1(data: bytes) -> dict[int, int]:
         if imported:
             source = struct.unpack_from('<i', data, inner+8)[0]
             if source < 0:
+                if skip_empty and source == -1:
+                    continue
                 raise TaeError('negative HKX-only import ID')
             imports[aid] = source
     return imports
@@ -227,10 +233,19 @@ class CharacterResult:
 SPLIT_TPF_SUFFIXES = (".tpf", ".tpf.dcx")
 
 
+def motion_archives(model: str) -> tuple[str, str]:
+    """The file with a character's skeleton, TAE and clips, and the one three of them (c3530, c4510, c5250) keep more
+    clips in: the game loads it later (delayload_<model>_<model>.txt)."""
+    return f"{model}.anibnd.dcx", f"{model}_{model}.anibnd.dcx"
+
+
 def _load_binders(chr_dir: Path, model: str):
     from soulstruct.containers import Binder, TPF
     chrbnd = Binder.from_path(chr_dir / f"{model}.chrbnd.dcx")
-    anibnd = Binder.from_path(chr_dir / f"{model}.anibnd.dcx")
+    first, later = (chr_dir / name for name in motion_archives(model))
+    anibnd = Binder.from_path(first)
+    if later.is_file():
+        anibnd.entries.extend(e for e in Binder.from_path(later).entries if e.name.lower().endswith(".hkx"))
     flver_e = next((e for e in chrbnd.entries if e.name.lower().endswith(".flver")), None)
     if flver_e is None:
         raise ValueError(f"{model}: no FLVER in chrbnd")
@@ -345,12 +360,23 @@ def projectile_dummy_refs(anibnd, anim_ids):
     return refs
 
 
+def grow_radius(dsa: bytes, metres: float) -> bytes:
+    """The same model with a drawing radius `metres` longer: its clips carry it that far from its bind pose."""
+    from .collision_roles import update_crc
+    out = bytearray(dsa)
+    at = F.read_character(dsa).sections["INFO"][0] + struct.calcsize("<8sHH12f")
+    struct.pack_into("<f", out, at, struct.unpack_from("<f", out, at)[0] + metres)
+    update_crc(out)
+    return bytes(out)
+
+
 def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], out_dir: Path,
                       tex_conv: T.Tex3dsConverter, profile: Profile, anim_ids=DEFAULT_ANIMS,
                       binders=None, texture_source=None, texel_scale: float = 4.0,
                       hidden_parts: set[int] | None = None, min_texture_px: int = 0,
                       obj_action: tuple | None = None, combat: dict | None = None,
-                      bind_pose_clip: bool = False, simplify: tuple[float, float] | None = None) -> CharacterResult:
+                      bind_pose_clip: bool = False, simplify: tuple[float, float] | None = None,
+                      skin_filter=None, detail: str = "far", dense_fur: bool = False) -> CharacterResult:
     """chr/<model>.chrbnd + anibnd -> <out_dir>/<model>.dsa and its textures. Animated objects pass
     `binders` (animated_objects.ObjectBinders) instead of a chr directory and `texture_source(stem)` ->
     DDS bytes or None for textures that live in the map's texture library, not in the model's binder.
@@ -358,6 +384,7 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     model's skeleton by bone name, and `hidden_parts` decides '#NN#' meshes at conversion time
     (dropped if NN is in the set, otherwise always drawn) instead of an NPC display mask.
     `min_texture_px` raises the profile's smallest diffuse size (the player is always close).
+    `dense_fur`: what the game blends keeps its cover as a cutout (textures.dense_strands).
     `obj_action` (formats.CHAR_OBJ_ACTION fields) is written as the optional OACT section.
     `combat` (combat_data.combat_sections: the NpcParam row and the BehaviorParam / AtkParam_Npc rows)
     adds optional CMB1, DMY1, ATK1 and BDV1 sections. An assembled humanoid can
@@ -368,7 +395,12 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     `simplify` (error_m, min_ratio[, lock_border=True]; debris models only) reduces every mesh with geometry.simplify_mesh,
     keeping the vertices (bones, weights, UVs) of the surviving triangles; None leaves the triangles alone.
     `binders.geometry_optional` (weapon class packs) accepts a model without drawable meshes and writes
-    empty TEXT/MATL/SBAT/VDAT sections (vertex_bytes 0, zero bounds) instead of raising."""
+    empty TEXT/MATL/SBAT/VDAT sections (vertex_bytes 0, zero bounds) instead of raising.
+    `skin_filter` (model_reduction.Reduction) may replace the skinned meshes before they are split into draws.
+    `detail` (character_levels.choose): "far" writes the surface for nearby and the lightest one (LOD1, with the
+    bones' spheres in BSP1), "own" the full surface and the one for nearby (the player's pieces), "full" the full
+    surface alone (a face in a close-up; debris, which `simplify` reduces itself).
+    """
     from soulstruct.flver import FLVER
     import soulstruct.havok  # noqa: F401
     from soulstruct.havok.fromsoft.darksouls1r import AnimationHKX, SkeletonHKX
@@ -414,6 +446,14 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     fl_index = {b.name: i for i, b in enumerate(fb)}
     arma = flver.get_bone_tree().get_bone_armature_space_transforms()
     bind_model = [mat4(list(t), r[:, :], list(s)) for t, r, s in arma]  # game space
+    # A pose holds no scale. A bone the game keeps at one scale (its FLVER's, and its skeleton's where it has one) carries
+    # its vertices in full size: they leave the bind pose without that scale, and its children stand scaled away from it.
+    kept_scale = [np.linalg.norm(m[:3, :3], axis=0) for m in bind_model]
+    for i, b in enumerate(fb):
+        if np.allclose(kept_scale[i], 1, atol=1e-3) or (
+                b.name in hk_ref and not np.allclose(list(hk_ref[b.name].scale), list(b.scale), atol=0.02)):
+            kept_scale[i] = np.ones(3)          # o2111: its clips play it in another size than it is built
+    bind_rigid = [m if (s == 1).all() else m @ np.diag([*(1 / s), 1]) for m, s in zip(bind_model, kept_scale)]
     eff_parent = []
     for i, b in enumerate(fb):
         if b.name in hk_index:
@@ -439,18 +479,18 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         b = fb[old]
         p = eff_parent[old]
         if p >= 0:
-            local = np.linalg.inv(bind_model[p]) @ bind_model[old]
+            local = np.linalg.inv(bind_rigid[p]) @ bind_rigid[old]
         else:
-            local = bind_model[old]
+            local = bind_rigid[old]
         if b.name in hk_index and p >= 0 and fb[p].name in hk_index and not flver_reference:
             # Animated bone: use the Havok reference pose as its static local (consistent hierarchy).
             ref = hk_ref[b.name]
-            lt = np.array(list(ref.translation), dtype=np.float64)
+            lt = np.array(list(ref.translation), dtype=np.float64) * kept_scale[p]
             lq = np.array([ref.rotation.x, ref.rotation.y, ref.rotation.z, ref.rotation.w])
         else:
             lt = local[:3, 3]
             lq = quat_from_matrix(local[:3, :3] / np.linalg.norm(local[:3, :3], axis=0))
-        inv_bind = S_MIRROR @ np.linalg.inv(bind_model[old])[:3, :] @ np.diag([1, 1, -1, 1])
+        inv_bind = S_MIRROR @ np.linalg.inv(bind_rigid[old])[:3, :] @ np.diag([1, 1, -1, 1])
         bones_out.append(dict(parent=new_of[p] if p >= 0 else -1,
                               track=hk_index.get(b.name, -1),
                               inv_bind=inv_bind, t=mirror_t(lt), q=mirror_q(lq), name=b.name))
@@ -465,13 +505,16 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         if attach is None:
             continue
         dmy = {d.reference_id: np.array([float(v) for v in d.translate]) for d in pf.dummies}
-        if 100 not in dmy or 110 not in dmy or np.linalg.norm(dmy[100] - dmy[110]) < 0.2:
+        # A fist weapon hits with a sphere at one dummy: (its reference, radius).
+        point = getattr(binders, "part_hit_points", {}).get(name)
+        if point is None and (100 not in dmy or 110 not in dmy or np.linalg.norm(dmy[100] - dmy[110]) < 0.2):
             continue  # no blade (the shield's points coincide)
+        first, last, radius = (point[0], point[0], point[1]) if point else (110, 100, BLADE_RADIUS)
         if name in part_rotations:
-            dmy = {ref: part_rotations[name] @ point for ref, point in dmy.items()}
+            dmy = {ref: part_rotations[name] @ at for ref, at in dmy.items()}
         m = bind_model[fl_index[attach]]
-        a, b = (m[:3, :3] @ dmy[110] + m[:3, 3]) * coords.MIRROR, (m[:3, :3] @ dmy[100] + m[:3, 3]) * coords.MIRROR
-        hit_volumes.append((new_of[fl_index[attach]], 0, a, b, BLADE_RADIUS, name))
+        a, b = (m[:3, :3] @ dmy[first] + m[:3, 3]) * coords.MIRROR, (m[:3, :3] @ dmy[last] + m[:3, 3]) * coords.MIRROR
+        hit_volumes.append((new_of[fl_index[attach]], 0, a, b, radius, name))
 
     # --- combat data (optional): attacks, the dummies they use, body volumes, NpcParam ----------
     combat_secs, combat_stats = {}, None
@@ -479,17 +522,28 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         from . import combat_data as CD
         combat_flver = flver
         dummy_part = combat.get('dummy_part')
-        if dummy_part is not None:
-            selected = [(p, attach) for name, p, attach in part_flvers if name == dummy_part]
+        # `dummy_parts` [(part, number added to its references)]: several held weapons share their dummies' numbers.
+        sources, points = combat.get('dummy_parts') or ([(dummy_part, 0)] if dummy_part is not None else []), []
+        for chosen, moved in sources:
+            selected = [(p, attach) for name, p, attach in part_flvers if name == chosen]
             if len(selected) != 1 or selected[0][1] not in fl_index:
-                raise ValueError(f'{model}: combat dummy part {dummy_part} needs one valid attachment')
+                raise ValueError(f'{model}: combat dummy part {chosen} needs one valid attachment')
             part, attach = selected[0]
             bone = fl_index[attach]
-            combat_flver = CD.attached_dummy_source(part, bone, bind_model[bone], part_rotations.get(dummy_part))
+            found = CD.attached_dummy_source(part, bone, bind_model[bone], part_rotations.get(chosen)).dummies
+            points += [SimpleNamespace(**{**vars(d), 'reference_id': d.reference_id + moved}) for d in found]
+        if sources:
+            if combat.get('body_dummies'):   # the body's own points where no weapon has the number
+                taken = {d.reference_id for d in points}
+                points += [d for d in flver.dummies if d.reference_id not in taken]
+            combat_flver = SimpleNamespace(dummies=points)
+            dummy_part = sources[0][0]
         if chrbnd is None and (dummy_part is None or combat.get('export_ragdoll', True)):
             raise ValueError(f"{model}: combat data needs the model's chrbnd or an explicit weapon dummy source without ragdoll")
         # TAE BulletBehavior names a spawn dummy even though BulletParam has no melee hit volume.
         projectile_dummies = projectile_dummy_refs(anibnd, anim_ids)
+        if combat.get('skip_missing_points'):  # c5280 names dummy 52, which its model has not: nothing leaves from there
+            projectile_dummies &= {int(d.reference_id) for d in combat_flver.dummies}
         combat_with_dummies = dict(combat, extra_dummy_refs=projectile_dummies |
                                   set(combat.get('extra_dummy_refs', ())))
         combat_secs, combat_stats = CD.combat_sections(model, chrbnd, combat_flver, fl_index, bind_model, new_of, combat_with_dummies)
@@ -527,6 +581,11 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         for tpf in more:
             for tex in tpf.textures:
                 lib.setdefault(tex.stem.lower(), tex)
+    if chr_dir is not None and wanted - set(lib):  # a person inside a creature (c2711's captives) has everybody's skin
+        from .player import shared_body_tpfs
+        for tpf in shared_body_tpfs(chr_dir.parent):
+            for tex in tpf.textures:
+                lib.setdefault(tex.stem.lower(), tex)
     if texture_source is not None:
         for name in sorted(wanted - set(lib)):
             data = texture_source(name)
@@ -537,6 +596,7 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     pos_all, batches_src = [], []
     mat_keys: dict[tuple, int] = {}
     materials, tex_names = [], []
+    blended = set()          # diffuse textures the game blends and the port cuts out
     material_sources = []
     material_specular = []   # per material: the g_Specular of the mesh that made it
     specular_bases = {}      # (diffuse, specular) -> derived texture (material_source.specular_base_colour)
@@ -577,16 +637,15 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         if game_root is not None else {}
     from pathlib import PureWindowsPath
     for mi, mesh, remap in mesh_list:
-        fs = next((f for f in mesh.face_sets if f.flags == 0), mesh.face_sets[0])
+        fs = next((f for f in mesh.face_sets if f.flags == 0), mesh.face_sets[0])  # the textures' sizes follow it
         tris = fs.triangulate(mesh.can_use_0xffff_separators).astype(np.int64)
         if mesh.invalid_layout or len(tris) == 0:
             skipped.append((mi, "invalid layout" if mesh.invalid_layout else "no triangles"))
             continue
-        # FLVER materials named '#NN#' are optional parts (weapons, shields) shown when bit NN of the
-        # instance's NpcParam modelDispMask is set; everything else is always drawn. Body parts name
-        # them '#NN# <description>' (FC_M_0000: '#15# back of the head').
-        name = mesh.material.name.strip()
-        mm = re.match(r"#(\d+)#", name) if hidden_parts is not None else re.fullmatch(r"#(\d+)#", name)
+        # FLVER materials named '#NN#', often with a description behind it (FC_M_0000: '#15# back of the head'),
+        # are optional parts (weapons, shields, captives) shown when bit NN of the instance's NpcParam
+        # modelDispMask is set; everything else is always drawn.
+        mm = re.match(r"#(\d+)#", mesh.material.name.strip())
         mask_bit = int(mm.group(1)) if mm else -1
         if hidden_parts is not None and mask_bit >= 0:
             if mask_bit in hidden_parts:
@@ -650,6 +709,7 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
             cutout = SimpleNamespace(triangles=tris, positions=pos_rt, alpha_cutout=info.key.blend == F.BLEND_ALPHATEST,
                                      material=SimpleNamespace(key=None))
             tris = G.simplify_mesh(cutout, simplify[0], simplify[1], lock_border=bool(simplify[2]) if len(simplify) > 2 else True)[0].astype(np.int64)
+            detail = "full"
         if chr_dir is not None and hidden_parts is None and mask_bit >= 0:
             # an NPC's optional weapon: hit volume along the mesh, active with its display-mask bit
             blade = mesh_blade(pos_rt, bone_new, weights)
@@ -659,6 +719,8 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         nrm_rt /= np.maximum(np.linalg.norm(nrm_rt, axis=1, keepdims=True), 1e-9)
         uv_gl = np.column_stack([uv[:, 0], 1.0 - uv[:, 1]])
         blend = info.key.blend if info.key.blend != F.BLEND_ALPHA else F.BLEND_ALPHATEST
+        if dense_fur and info.key.blend == F.BLEND_ALPHA:
+            blended.add(info.key.diffuse)
         mtd_name = PureWindowsPath(mesh.material.mat_def_path).name.lower()
         # Some DSR metal keeps its colour in g_Specular over a black g_Diffuse (c3460's armour), which
         # this diffuse-only renderer drew black: draw diffuse + specular with the MTD specular gain.
@@ -692,9 +754,15 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         u.world_area += float(wa.sum())
         u.uv_area += float(uva.sum())
         pos_all.append(pos_rt)
-        batches_src.append(dict(mat=mat_keys[key], pos=pos_rt, nrm=nrm_rt, uv=uv_gl, bones=bone_new,
-                                w=weights, tris=tris))
+        batches_src.append(dict(mat=mat_keys[key], pos=pos_rt, nrm=nrm_rt, uv=uv_gl, bones=bone_new, w=weights,
+                                part=part_name if remap is not None else "",
+                                levels=[tris] * 3 if simplify is not None else L.surfaces(mesh)))
 
+    full_triangles = sum(len(src["levels"][0]) for src in batches_src)
+    full_surface = L.choose(batches_src, detail)
+    if skin_filter is not None:
+        batches_src = skin_filter(batches_src)
+        pos_all = [src["pos"][np.unique(np.concatenate([src["tris"], src["far"]]))] for src in batches_src]
     if not batches_src and not getattr(binders, "geometry_optional", False):
         raise ValueError(f"{model}: no drawable meshes")
     if pos_all:
@@ -705,33 +773,18 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     dq_offset = (mn + mx) / 2
     dq_scale = np.maximum((mx - mn) / 2 / 32767.0, 1e-5)
 
+    far_triangles = sum(len(src["far"]) for src in batches_src)
+    far_stray = L.stray(full_surface, L.corners(batches_src, lambda src: src["far"])) if far_triangles else 0.0
+    if not L.pays(sum(len(src["tris"]) for src in batches_src), far_triangles, far_stray):
+        far_triangles, far_stray, batches_src = 0, 0.0, [{**src, "far": L.NONE} for src in batches_src]
+    spheres = L.bone_spheres(batches_src, len(bones_out)) if batches_src and detail != "full" else []
+
     vparts, iparts, batch_recs = [], [], []
     total_tris = 0
-    for src in batches_src:
-        tris = src["tris"]
-        # Greedy split so every batch references at most MAX_PALETTE bones.
-        start = 0
-        while start < len(tris):
-            pal: list[int] = []
-            pal_set: set[int] = set()
-            end = start
-            while end < len(tris):
-                need = set()
-                for vi in tris[end]:
-                    for k in range(4):
-                        if src["w"][vi, k] > 0:
-                            need.add(int(src["bones"][vi, k]))
-                new = need - pal_set
-                if len(pal_set) + len(new) > F.MAX_PALETTE:
-                    break
-                for bidx in sorted(new):
-                    pal.append(bidx)
-                    pal_set.add(bidx)
-                end += 1
-            if end == start:
-                raise ValueError(f"{model}: a triangle needs more than {F.MAX_PALETTE} bones")
-            sub = tris[start:end]
-            local_tris, vidx = G._optimise(sub, len(src["pos"]))
+    for src in L.by_material(batches_src):
+        for draw in L.draws(src):
+            vidx, near, far = L.indices(draw["tris"], draw["far"], len(src["pos"]))
+            pal = draw["pal"]
             slot = {bidx: k for k, bidx in enumerate(pal)}
             n = len(vidx)
             rec = np.zeros(n, dtype=[("pos", "<i2", 4), ("nrm", "i1", 4), ("bi", "u1", 4), ("bw", "u1", 4), ("uv", "<i2", 2)])
@@ -749,10 +802,9 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
             uv_scale = G._uv_scale(uvv)
             rec["uv"] = np.clip(np.rint(uvv / uv_scale), -32767, 32767).astype(np.int16)
             vparts.append(rec.tobytes())
-            iparts.append(local_tris.astype("<u2").tobytes())
-            batch_recs.append(dict(mat=src["mat"], pal=pal, vcount=n, icount=local_tris.size, uv_scale=uv_scale))
-            total_tris += len(local_tris)
-            start = end
+            iparts.append((near.astype("<u2").tobytes(), far.astype("<u2").tobytes()))
+            batch_recs.append(dict(mat=src["mat"], pal=pal, vcount=n, icount=near.size, far=far.size, uv_scale=uv_scale))
+            total_tris += len(near)
 
     voff = 0
     vdat = bytearray()
@@ -764,11 +816,12 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         voff += len(data)
     vertex_bytes = F.align(len(vdat), 16)
     vdat.extend(b"\0" * (vertex_bytes - len(vdat)))
-    for rec, data in zip(batch_recs, iparts):
-        off = F.align(len(vdat), 4)
-        vdat.extend(b"\0" * (off - len(vdat)))
-        rec["ioff"] = off
-        vdat.extend(data)
+    for level, key in enumerate(("ioff", "far_off")):  # a level's indices lie together
+        for rec, data in zip(batch_recs, iparts):
+            off = F.align(len(vdat), 4)
+            vdat.extend(b"\0" * (off - len(vdat)))
+            rec[key] = off
+            vdat.extend(data[level])
     vdat.extend(b"\0" * (F.align(len(vdat), 16) - len(vdat)))
 
     # --- textures -------------------------------------------------------------------------------
@@ -790,6 +843,8 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         px_per_uv = texel_scale * profile.diffuse_px_per_m * usage[name].metres_per_uv()
         tw, th = T.choose_size(w_, h, px_per_uv, F.TEX_DIFFUSE,
                                dataclasses.replace(profile, diffuse_min=max(profile.diffuse_min, min_texture_px)))
+        if name in blended:
+            img = T.dense_strands(img, tw, th)
         alpha = T.image_has_alpha(img)
         key = T.make_cache_key(None, name, tw, th, alpha, profile.mipmaps, profile.etc1_quality,
                                __import__("hashlib").blake2b(img.tobytes(), digest_size=8).hexdigest())
@@ -840,10 +895,19 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
                 parsed_taes[key] = {}
         return parsed_taes[key].get(local, [])
     n_tracks = len(bones_out) if bind_pose_clip else len(hk_names)
+    # A file has no more tracks than bones: the skeleton of an illusory wall (o4510) also animates its rubble, which
+    # the mesh lacks. Only then the tracks without a bone are left out.
+    kept = None
+    if n_tracks > len(bones_out):
+        kept = sorted({b["track"] for b in bones_out if b["track"] >= 0}) or [0]
+        for b in bones_out:
+            b["track"] = kept.index(b["track"]) if b["track"] >= 0 else -1
+    stored_tracks = n_tracks if kept is None else len(kept)
+    track_scale = [kept_scale[fl_index[hk_names[p]]] if p >= 0 and hk_names[p] in fl_index else np.ones(3) for p in hk_parent]
     ref_local = []
     for name in hk_names:
         r = hk_ref[name]
-        ref_local.append((np.array(list(r.translation)), np.array([r.rotation.x, r.rotation.y, r.rotation.z, r.rotation.w])))
+        ref_local.append((np.array(list(r.translation)) * track_scale[len(ref_local)], np.array([r.rotation.x, r.rotation.y, r.rotation.z, r.rotation.w])))
     root_tracks = [i for i, p in enumerate(hk_parent) if p < 0]
     anim_recs, key_blob, events = [], bytearray(), []
     if bind_pose_clip:
@@ -886,7 +950,7 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
                 hb = track_bones[tr]
                 if hb < 0 or hb >= n_tracks:
                     continue
-                t_arr[f_i, hb] = list(trs.translation)
+                t_arr[f_i, hb] = np.array(list(trs.translation)) * track_scale[hb]
                 q_arr[f_i, hb] = [trs.rotation.x, trs.rotation.y, trs.rotation.z, trs.rotation.w]
         flags = F.ANIM_LOOPING | F.ANIM_ROOT_LOCKED
         for rt in root_tracks:  # play in place
@@ -900,9 +964,11 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         for f_i in range(1, nf):
             flip = (q_arr[f_i] * q_arr[f_i - 1]).sum(1) < 0
             q_arr[f_i, flip] *= -1
+        if kept is not None:
+            t_arr, q_arr = t_arr[:, kept], q_arr[:, kept]
         tmax = float(np.abs(t_arr).max()) if t_arr.size else 1.0
         tscale = max(tmax / 32767.0, 1e-6)
-        keys = np.zeros((nf, n_tracks), dtype=[("q", "<i2", 4), ("t", "<i2", 3), ("pad", "<i2")])
+        keys = np.zeros((nf, t_arr.shape[1]), dtype=[("q", "<i2", 4), ("t", "<i2", 3), ("pad", "<i2")])
         keys["q"] = np.clip(np.rint(q_arr * 32767), -32767, 32767).astype(np.int16)
         keys["t"] = np.clip(np.rint(t_arr / tscale), -32767, 32767).astype(np.int16)
         duration = float(getattr(ac.hkx_animation, "duration", 0.0) or (nf - 1) / 30.0)
@@ -919,8 +985,8 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
     # --- write ----------------------------------------------------------------------------------
     radius = float(np.linalg.norm(np.maximum(np.abs(mn), np.abs(mx)))) * 1.5 + 0.5
     w = F.ContainerWriter(F.CHAR_MAGIC, F.CHAR_WEARABLE_VERSION if any(m[5] >= 32 for m in materials) else F.CHAR_VERSION)
-    w.add_section("INFO", F.CHAR_INFO.pack(F.fixed_str(model, 8), len(bones_out), n_tracks, *mn, *mx, *dq_scale,
-                                           *dq_offset, radius, vertex_bytes, 0, 0, 0, 0), 1)
+    w.add_section("INFO", F.CHAR_INFO.pack(F.fixed_str(model, 8), len(bones_out), stored_tracks, *mn, *mx,
+                                           *dq_scale, *dq_offset, radius, vertex_bytes, 0, 0, 0, 0), 1)
     w.add_section("BONE", b"".join(F.CHAR_BONE.pack(b["parent"], b["track"], *b["inv_bind"].reshape(-1), *b["t"],
                                                     *b["q"], F.fixed_str(b["name"], 24)) for b in bones_out), len(bones_out))
     w.add_section("TEXT", b"".join(F.TEXTURE_ENTRY.pack(F.fixed_str(t.file, 32), t.width, t.height, t.gpu_format,
@@ -934,6 +1000,10 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
                                                      r["icount"], r["uv_scale"],
                                                      *(r["pal"] + [0] * (F.MAX_PALETTE - len(r["pal"]))))
                                    for r in batch_recs), len(batch_recs))
+    if far_triangles:
+        w.add_section("LOD1", b"".join(F.CHAR_LEVEL.pack(r["far_off"], r["far"], far_stray) for r in batch_recs), len(batch_recs))
+    if spheres:
+        w.add_section("BSP1", b"".join(F.CHAR_BONE_SPHERE.pack(*sphere) for sphere in spheres), len(spheres))
     w.add_section("VDAT", bytes(vdat), 1)
     w.add_section("ANIM", b"".join(F.CHAR_ANIM.pack(a["id"], a["frames"], a["flags"], a["fps"], a["duration"],
                                                     a["tscale"], a["koff"], a["ev0"], a["evn"],
@@ -972,7 +1042,8 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         for ev in evs:
             ev_types[ev.type] = ev_types.get(ev.type, 0) + 1
     res.stats = {
-        "model": model, "bones": len(bones_out), "animated_bones": n_tracks, "triangles": total_tris,
+        "model": model, "bones": len(bones_out), "animated_bones": stored_tracks, "triangles": total_tris,
+        "full_triangles": full_triangles, "far_triangles": far_triangles, "far_stray_mm": round(far_stray * 1000, 1),
         "vertices": sum(r["vcount"] for r in batch_recs), "batches": len(batch_recs),
         "max_palette": max((len(r["pal"]) for r in batch_recs), default=0), "materials": len(materials),
         "textures": [{"name": t.name, "size": [t.width, t.height], "gpu_bytes": t.gpu_bytes} for t in tex_results],

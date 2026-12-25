@@ -21,7 +21,8 @@ public:
         assert(p.add(goods,2));assert(p.assignQuickSlot(1,goods));assert(p.selectQuickSlot(1));
         m.lifecycle_.begin();std::strcpy(m.map_id_,cfg.map);assert(r.loadScene());r.initializeActors();assert(r.initializePlayer());
         for(unsigned i=0;i<60;++i)r.player.update({},0,1.f/60,&r.gameplayCollision());
-        assert(r.player.grounded());auto& data=m.actors.models[m.actors.player_model].data;
+        for(unsigned i=0;i<30;++i){RuntimeFrame f{};f.dt=1.f/60;f.frame_ms=1000.f/60;assert(r.updatePlayer(f));} // the people's script sets its saved flags
+        assert(r.player.grounded());auto& data=const_cast<CharacterData&>(playerView(&m.actors));
         const int anim=animationIndex(data,7530);assert(anim>=0);
         const auto count=data.anim_count;data.anim_count=unsigned(anim);
         assert(!r.beginConsumable(goods) && p.quantity(goods)==2);data.anim_count=count;
@@ -90,9 +91,10 @@ public:
             if(mode==2){a.critical.actor=target;a.critical.swing=attack.swing;a.critical.motion=critical;}
             const Vec3 point=feet+Vec3(0,.8f,0);
             assert(a.combat.sweepTarget(attack.swing,npc.combat,point,point,point,point,.2f)==1);
-            const auto elemental=sourceCoatingDamage(coating_source::item(goods),npc.progression_key);
+            const auto elemental=sourceElementalDamage(attack.element,coating_source::item(goods),npc.progression_key);
+            const float cut[3]={float(cuts->magic),float(cuts->fire),float(cuts->lightning)};
             const float physical=sourcePlayerDamage(attack.source_physical,4,npc.progression_key,0);
-            const float expected=mode==3?0:mode==1?physical*(1-source->guard/100)+elemental.guarded(cuts->fire,cuts->lightning):physical+elemental.total();
+            const float expected=mode==3?0:mode==1?physical*(1-source->guard/100)+elemental.guarded(cut):physical+elemental.total();
             applyHits(&a,&r.player,p,r.gameplayCollision(),steps+mode,&r.combat_log,&effects);
             std::printf("contact diagnostic goods=%u entity=%u mode=%u expected=%.9f actual=%.9f identity=%u/%u coat=%u\n",
                 goods,npc.progression_key,mode,expected,500-npc.health,p.weapon(),p.activeHand(false),effects.coating().goods);
@@ -102,7 +104,7 @@ public:
             assert(npc.health==hp && a.combat.sweepTarget(attack.swing,npc.combat,point,point,point,point,.2f)==0);
             a.combat.endSwing(attack.swing);
             std::printf("PASS runtime coating contact goods=%u weapon=%u entity=%u mode=%u defended=%.9f fire=%.9f lightning=%.9f guard_receipts=%u\n",
-                goods,weapon,npc.progression_key,mode,expected,elemental.fire,elemental.lightning,ai.guard.impactSerial());
+                goods,weapon,npc.progression_key,mode,expected,elemental.channel[1],elemental.channel[2],ai.guard.impactSerial());
         }
         a.attack={};a.critical={};
         const auto snapshot=effects.snapshot();assert(effects.restore(snapshot) && !effects.coating().goods);

@@ -11,10 +11,12 @@ from .. import formats as F, player as P, textures as T
 from ..gameparam import scan_gameparam
 from ..profiles import PROFILES
 from ..player_body import NAKED_PARTS, header as body_header
+from ..player_surface import SURFACE
 from ..validate import validate_character_bytes
 from .sources import Sources
 
-GEOMETRY = frozenset(('INFO', 'TEXT', 'MATL', 'SBAT', 'VDAT', 'HITV'))
+GEOMETRY = (*SURFACE, 'HITV')
+OPTIONAL = {'LOD1', 'BSP1'}     # of the triangles they come with: the new model's, or none
 
 
 def replace_geometry(base_bytes, assembly_bytes):
@@ -23,13 +25,13 @@ def replace_geometry(base_bytes, assembly_bytes):
     if (base.section('BONE') != assembly.section('BONE') or
         F.CHAR_INFO.unpack(base.section('INFO')[0])[:3] != F.CHAR_INFO.unpack(assembly.section('INFO')[0])[:3]):
         raise ValueError('equipment assembly must preserve the exact skeleton and animation tracks')
-    if not GEOMETRY <= set(assembly.sections):
+    if not set(GEOMETRY) - OPTIONAL <= set(assembly.sections):
         raise ValueError('equipment assembly lacks required geometry/contact sections')
     writer = F.ContainerWriter(F.CHAR_MAGIC, max(base.version, assembly.version))
-    for tag in base.sections:
-        writer.add_section(tag, *(assembly.section(tag) if tag in GEOMETRY else base.section(tag)))
-    for tag in GEOMETRY - set(base.sections):
-        writer.add_section(tag, *assembly.section(tag))
+    for tag in dict.fromkeys((*base.sections, *GEOMETRY)):
+        source = assembly if tag in GEOMETRY else base
+        if tag in source.sections:
+            writer.add_section(tag, *source.section(tag))
     result = writer.build()
     check = F.read_character(result)
     for tag in base.sections:
@@ -57,7 +59,7 @@ def convert(game, base, output, tex3ds, cache):
     if unexpected or converted.stats['missing_animations']:
         raise ValueError(f"required equipment/body resource skipped: {unexpected}; missing={converted.stats['missing_animations']}")
     visibility = json.loads((assembly / 'c0000-visibility.json').read_text())
-    (output / 'player_body_source_tables.h').write_text(body_header(visibility['groups']))
+    (output / 'player_body_source_tables.h').write_text(body_header(visibility))
     fresh = (assembly / 'c0000.dsa').read_bytes()
     replacements = []
     sha = lambda b: hashlib.sha256(b).hexdigest()

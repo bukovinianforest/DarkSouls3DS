@@ -86,7 +86,7 @@ def build_assets(ctx) -> Path:  # noqa: ANN001 - cli.Context
     from .recipe_steps import describe, production_steps
 
     assert ctx.chain is not None and ctx.python is not None and ctx.game_dir is not None
-    steps = production_steps()
+    steps = production_steps(ctx.args.maps)
     code = manifest.source_tree_digest(ROOT, CODE_DIRS)
     recipe = Recipe(steps, ctx.work / "assets", ctx.game_dir, ctx.game_info, code, ctx.python, ctx.env,
                     ctx.chain.tex3ds, ctx.jobs, ctx.log, ctx.args.resume, stage_cb=ctx.stage)

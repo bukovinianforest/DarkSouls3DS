@@ -1,8 +1,12 @@
 #pragma once
 #include "bell_gargoyle_source_tables.h"
+#include "gameplay/combat/area_strength.h"
 #include "engine/core/finite.h"
 
 namespace ds::gameplay {
+// The part's health takes the area's strength like the body's (native 0x406B70; the same rate for both gargoyles).
+inline constexpr PartDamageProfile kGargoyleTailPart{area_strength::health(bell_gargoyle_source::kTailPart.health,535000),
+    bell_gargoyle_source::kTailPart.damage_correction,bell_gargoyle_source::kTailPart.body_damage_correction};
 // The tail of Bell Gargoyle 1010800 as an NPC part (EMEVD 11015397 slot 0: CreateNPCPart part_health 65,
 // damage_correction 1, body_damage_correction 1 = bell_gargoyle_source::kTailPart). Damage on a tail volume
 // (a body whose RagdollParam partsHitMaskNo is 1, bell_gargoyle_source::kTailVolumes) goes to the part and,
@@ -11,7 +15,7 @@ namespace ds::gameplay {
 // gargoyle lives (the event returns when its health ratio is <= 0) and then calls finish().
 // Pure rule, like HellkiteBattle's tail part; the caller owns the event flag, the clips and the award.
 struct GargoyleTail {
-    void reset(bool cut, const PartDamageProfile& profile = bell_gargoyle_source::kTailPart) {
+    void reset(bool cut, const PartDamageProfile& profile = kGargoyleTailPart) {
         part_.reset(profile, cut);
         pending_ = false;
     }

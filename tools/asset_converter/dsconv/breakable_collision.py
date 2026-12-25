@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import breakables as B, formats as F, object_collision as OC
 from .bvh import build_bvh
+from .gamedir import map_file
 from .object_barrier_overlay import append_barriers
 
 
@@ -82,7 +83,7 @@ def append_breakable_parts(collision_bytes: bytes, entries, obj_dir: Path, msb, 
     if reasons is not None:
         reasons.update(why)
     base = len(F.read_collision(collision_bytes).section("CPRT", F.COLL_PART))
-    result = append_barriers(collision_bytes, objects) if objects else collision_bytes
+    result = append_barriers(collision_bytes, objects, grow=True) if objects else collision_bytes
     bvh, _ = build_bvh(result, leaf_size)
     return result, bvh, [base + k if k >= 0 else -1 for k in object_index]
 
@@ -97,8 +98,8 @@ def main():
     from soulstruct.darksouls1r.maps import MSB
     from .gameparam import scan_gameparam
     name = args.map or args.parent_map_dir.name
-    map_id = B.MAP_IDS[name]
-    msb = MSB.from_path(args.game_dir / f"map/MapStudio/{name}.msb")
+    map_id = B.map_number(name)
+    msb = MSB.from_path(args.game_dir / map_file(name))
     tables, _ = scan_gameparam(args.game_dir)
     entries = B.breakable_table(msb, tables["ObjectParam"].rows, map_id, obj_dir=args.game_dir / "obj")
     parent = (args.parent_map_dir / "collision.dsc").read_bytes()

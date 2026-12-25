@@ -13,9 +13,14 @@
 
 #include "../math3d.h"
 
+namespace dsf {
+struct BvhNode;
+}
+
 namespace ds {
 
 class CollisionWorld;
+class CollisionWindow;
 struct CollisionBvh;
 
 // Broad phase (which triangles reach the exact tests). Results are identical for all of them.
@@ -102,14 +107,27 @@ public:
     bool init(const CollisionWorld* world, const CollisionQueryConfig& cfg);
     void shutdown();
     bool valid() const { return world_ != nullptr; }
+    const CollisionWorld* world() const { return world_; }
     CollisionBroadPhase broadPhase() const { return broad_; }
     uint32_t indexBytes() const;     // memory of the broad phase used (file sections or built arrays)
     uint32_t ownedBytes() const;     // memory this object allocated (stamps, built grid, scratch)
     const char* lastError() const { return error_; }
+    // A window over the tree (collision_window.h): from now on a question that stays inside its box, whoever asks it,
+    // walks the few nodes there, with the same result. The caller keeps and moves it; null: none. The grids use none.
+    static constexpr uint32_t kWindows = 2;
+    void setWindow(uint32_t slot, const CollisionWindow* window) {
+        if (slot < kWindows) windows_[slot] = window;
+    }
 
     // Nearest hit of origin + dir * t, 0 <= t <= max_distance. `dir` need not be normalised.
     bool raycast(const Vec3& origin, const Vec3& dir, float max_distance, const CollisionFilter& filter,
                  CollisionHit* hit) const;
+    // Does any triangle stand between the two points? Stops at the first one it finds, so it costs less than
+    // raycast(). `by` (optional): that triangle; given back with the next question, it is asked first.
+    bool blocked(const Vec3& from, const Vec3& to, const CollisionFilter& filter, uint32_t* by = nullptr) const;
+    // The answer of raycast() without the hit: what blocked() saves, for a caller that has the ray.
+    bool rayBlocked(const Vec3& origin, const Vec3& dir, float max_distance, const CollisionFilter& filter,
+                    uint32_t* by = nullptr) const;
     // Every hit along the ray (one per triangle), sorted by distance then triangle; returns the count
     // written (at most `max`). `total` (optional) receives the number of hits found.
     uint32_t raycastAll(const Vec3& origin, const Vec3& dir, float max_distance, const CollisionFilter& filter,
@@ -172,16 +190,20 @@ private:
     void bvhBox(const Vec3& lo, const Vec3& hi, F&& fn) const;
     template <typename F>
     void bvhSweep(const Vec3& lo, const Vec3& hi, const Vec3& delta, float inflate, const float* limit, F&& fn) const;
+    bool anyHit(const Vec3& from, const Vec3& to, const Vec3& u, const Vec3& way, float distance,
+                const CollisionFilter& filter, uint32_t* by) const;
     void newStamp() const;   // next stamp + cleared stats (one per query)
     void nextStamp() const;  // next stamp only (another pass of the same query)
     bool accept(uint32_t tri, const CollisionFilter& f) const;
     void surfaceOf(uint32_t tri, SurfaceId* s) const;
+    const dsf::BvhNode* nodesFor(const Vec3& lo, const Vec3& hi) const;  // the tree's, or a window's that covers lo..hi
 
     const CollisionWorld* world_ = nullptr;
     CollisionBroadPhase broad_ = CollisionBroadPhase::FileGrid;
     Grid grid_;
     uint32_t* owned_grid_ = nullptr;   // offsets + indices of a built grid
     const CollisionBvh* bvh_ = nullptr;
+    const CollisionWindow* windows_[kWindows] = {};
     const char* error_ = "";
     mutable uint32_t* stamps_ = nullptr;
     mutable uint32_t stamp_ = 0;

@@ -62,7 +62,7 @@ def test_armor_parts(tmp_path):
     rows = {1: row(5, 100, (1, 4)), 2: row(6, 100, (35,)), 3: row(2, 200), 4: row(3, 100), 5: row(1, 300)}
     names, hidden, report = PL.armor_parts(rows, (1, 2, 3), tmp_path)
     assert names == ["HD_A_0100", "LG_M_0100", "BD_A_0200"]  # unisex first, else the male model
-    assert hidden == {1, 4, 35} and report[0] == {"armor": 1, "part": "HD_A_0100", "hides": [1, 4]}
+    assert hidden == {1, 4, 35} and report[0] == {"armor": 1, "part": "HD_A_0100", "slot": 1, "hides": [1, 4]}
     with pytest.raises(ValueError, match="no EquipParamProtector row"):
         PL.armor_parts(rows, (9,), tmp_path)
     with pytest.raises(ValueError, match="not a body part"):

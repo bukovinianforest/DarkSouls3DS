@@ -7,21 +7,24 @@ namespace ds::gameplay {
 // Text advancement remains owned by the dialogue UI, never by audio availability.
 class DialogueVoice {
 public:
-    // Bounded metadata only: Burg's Solaire + merchant + death bank has105
-    // streams. Playback still uses one slot and the same three linear buffers.
-    static constexpr uint32_t kMaxVoices=128;
+    // Bounded metadata only: the bank of Firelink's people and the death voice has
+    // 1053 streams. Playback still uses one slot and the same three linear buffers.
+    static constexpr uint32_t kMaxVoices=2048;
     ~DialogueVoice() { shutdown(); }
     bool init(StreamBackend* backend, const AmbienceData* data) {
         shutdown();
         if (!backend || !backend->slotCount() || !data || !data->emitters || !data->streams ||
             !data->emitter_count || data->emitter_count > kMaxVoices || data->emitter_count != data->stream_count) return false;
+        uint32_t highest=0;
         for (uint32_t i=0; i<data->emitter_count; ++i) {
             const auto& e=data->emitters[i];
             if (!e.sound_id || e.stream >= data->stream_count || !ds::isFinite(e.volume) || e.volume <= 0 || e.volume > 1)
                 return false;
             const auto& s=data->streams[e.stream];
             if (s.channels != 1 || !s.samples || !s.block_count) return false;
-            for (uint32_t j=0; j<i; ++j) if (e.sound_id == data->emitters[j].sound_id) return false;
+            // Ids ascend, the death voice stands last: only one that does not exceed them all can repeat another.
+            if (e.sound_id <= highest) for (uint32_t j=0; j<i; ++j) if (e.sound_id == data->emitters[j].sound_id) return false;
+            if (e.sound_id > highest) highest=e.sound_id;
         }
         backend_=backend; data_=data; starts_=stops_=finished_=failures_=missing_=0;
         return true;

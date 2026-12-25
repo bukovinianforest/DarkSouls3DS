@@ -8,6 +8,7 @@
 //   attack:  int s = combat.beginSwing(player);  while the blade is live: combat.sweep(s, a0, b0, a1, b1, r);
 //            combat.endSwing(s);  then takeHits() -> HitEvent {attacker, target, swing, point, part}
 //   several attacks of one attacker at once (a hammer and its shockwave): beginSwing(attacker, channel)
+//   bullets, as many as fly: beginFreeSwing(attacker), one for each hit list
 //   a large target hit per body part: setBodyParts(id, parts, n) each frame (world-space capsules)
 #pragma once
 
@@ -29,6 +30,7 @@ struct HitEvent {
     int swing = -1;
     Vec3 point;            // between the blade and the target's axis (or body part) at the closest approach
     int part = -1;         // index in the target's body parts, -1 = its upright capsule
+    int tag = -1;          // the sweep's: which of the shapes that share the swing
 };
 
 // Read-only witness of an accepted geometric sweep contact. Optional diagnostic
@@ -54,10 +56,11 @@ struct CombatRayHit {
 
 class CombatWorld {
 public:
-    static constexpr uint32_t kMaxCombatants = 128;  // targets of one swing are kept in a 128-bit set
+    static constexpr uint32_t kMaxCombatants = 256;  // targets of one swing are kept in a set of this many bits
     static constexpr int kSubsteps = 4;            // blade poses tested between two frames
     static constexpr int kMaxSubsteps = 32;
     static constexpr int kSwingChannels = 4;       // concurrent swings per attacker
+    static constexpr int kFreeSwings = 64;         // ... and of all attackers beside those
 
     CombatWorld() = default;
     ~CombatWorld() { shutdown(); }
@@ -73,6 +76,7 @@ public:
     bool valid(int id) const;
     void setPosition(int id, const Vec3& feet);
     void setEnabled(int id, bool enabled);  // a disabled combatant is never hit (dead, invulnerable)
+    void setTeam(int id, uint8_t team);
     bool enabled(int id) const;
     // Source paired actions reserve their two existing combatants. Ordinary
     // sweeps cannot hit either participant while reserved; the reviewed TAE
@@ -102,12 +106,15 @@ public:
     // channel (beginSwing(a) is channel 0). Each target is hit at most once per swing. Returns the
     // swing id (-1 if the attacker or channel is invalid).
     int beginSwing(int attacker, int channel = 0);
+    // A swing beside the attacker's channels, for what flies on while it strikes again. It lasts until endSwing or until
+    // its attacker is removed. -1 when all kFreeSwings run.
+    int beginFreeSwing(int attacker);
     void endSwing(int swing);
     bool swingActive(int swing) const;
     // Tests the blade (radius `radius`) moving from a0-b0 to a1-b1 at `substeps` poses (1..kMaxSubsteps);
-    // returns the hits this call added.
+    // returns the hits this call added. `tag` comes back in them.
     uint32_t sweep(int swing, const Vec3& a0, const Vec3& b0, const Vec3& a1, const Vec3& b1, float radius,
-                   int substeps = kSubsteps);
+                   int substeps = kSubsteps, int tag = -1);
     // Same contact kernel and swing identity; source-qualified actions may test
     // one eligible target without consuming contacts on ineligible characters.
     uint32_t sweepTarget(int swing,int target,const Vec3& a0,const Vec3& b0,const Vec3& a1,const Vec3& b1,
@@ -119,7 +126,9 @@ public:
     void setContactObserver(ContactObserver observer,void* user=nullptr){observer_=observer;observer_user_=user;}
 
 private:
-    uint32_t sweepImpl(int swing,int target,const Vec3&,const Vec3&,const Vec3&,const Vec3&,float,int);
+    uint32_t sweepImpl(int swing,int target,const Vec3&,const Vec3&,const Vec3&,const Vec3&,float,int,int tag);
+    uint64_t* hitSet(int swing);                       // targets that an active swing has hit
+    void setSide(int id);
     struct Slot {
         bool live = false, enabled = true;
         int pair = -1;
@@ -132,7 +141,10 @@ private:
         Vec3 parts_center;                             // bounding sphere of the parts
         float parts_radius = 0.0f;
     };
+    struct FreeSwing { int swing = -1; uint64_t hit[kMaxCombatants / 64] = {}; };
     Slot* slots_ = nullptr;
+    FreeSwing free_[kFreeSwings];
+    uint16_t side_[kMaxCombatants] = {};               // whom a sweep can meet at all: team + 1, 0 nobody
     uint32_t capacity_ = 0;
     HitEvent* events_ = nullptr;
     uint32_t event_capacity_ = 0, event_count_ = 0, dropped_ = 0;

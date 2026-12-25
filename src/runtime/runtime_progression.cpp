@@ -7,6 +7,12 @@ bool GameRuntime::sceneSpawnPoint(uint32_t entity_id, Vec3* position, float* yaw
 }
 
 void GameRuntime::saveProgression(bool force) {
+    if(const uint32_t forgotten=persistent_.progression.takeForgottenDefeat())
+        logf("progression: %u kills since the last rest, the oldest (%lu) gave way and stands again on its map's next load",
+             unsigned(ProgressionState::kMaxDefeatedEnemies),(unsigned long)forgotten);
+    if(const auto lost=persistent_.progression.takeLostDrop();lost.entity)
+        logf("progression: the ground holds no more than %u drops, one was lost: entity=%lu lot=%lu key=%lu count=%lu",
+             unsigned(ProgressionState::kMaxEnemyLoot),(unsigned long)lost.entity,(unsigned long)lost.lot,(unsigned long)lost.key,(unsigned long)lost.count);
     // A failed cinematic map activation must not persist initialization effects
     // from the rejected map. The old map was submitted before the transport.
     if(persistent_.crow_return_arrival_ || persistent_.homeward_arrival_)return;
@@ -173,9 +179,11 @@ void GameRuntime::respawn(const char* why) {
     soul_item_use.cancel();
     effect_item_use.cancel();
     bomb_use.cancel();
+    spell_use.cancel();
     bow_use.cancel();
     map_.actors.map_treasure_hint = -1;
     persistent_.progression.refillEstus(true);
+    persistent_.progression.refillSpells(); // death respawns at the last bonfire: uses refill as at rest
     persistent_.player_.effects().reset();
     if(map_.bonfire_menu.active()){map_.bonfire_menu.interrupt(player);ui.clearDialogue();ui.setLevelUp({});}
     const uint32_t checkpoint_map=world_maps::checkpointMap(active_respawn_entity);
@@ -205,7 +213,7 @@ void GameRuntime::respawn(const char* why) {
     const float presentation_wall_ms=msSince(stage_started);
     stage_started=ticks();
     respawnActors(&map_.actors, &persistent_.progression);
-    map_module_.get().actorsReset(*this);
+    map_module_.get().playerRespawned(*this);
     const float actors_wall_ms=msSince(stage_started);
     stage_started=ticks();
             logBurgActorMemory(map_.actors,"respawn");

@@ -27,18 +27,18 @@ public:
         r.player.setStart(support.point,yaw,&r.gameplayCollision());
         std::printf("HOST rat front fixture=(%.9f %.9f %.9f) support=%d; original actor retained\n",support.point.x,support.point.y,support.point.z,support.part);
         unsigned tick=0,accepted=0;auto& effects=persistent.player_.effects();
-        for(;tick<1800 && !effects.poisoned() && r.player.health()>0;++tick) {
-            const unsigned before=effects.poisonBuildup();RuntimeFrame f{};f.dt=1.f/60;f.simulation_steps=1;r.frame=tick;
+        for(;tick<1800 && !effects.active(ds::gameplay::ailment_source::kPoison) && r.player.health()>0;++tick) {
+            const unsigned before=effects.buildup(ds::gameplay::ailment_source::kPoison);RuntimeFrame f{};f.dt=1.f/60;f.simulation_steps=1;r.frame=tick;
             r.prepareView(f);r.updateCombat(f);
-            if(effects.poisonBuildup()>before || effects.poisoned())++accepted;
+            if(effects.buildup(ds::gameplay::ailment_source::kPoison)>before || effects.active(ds::gameplay::ailment_source::kPoison))++accepted;
             // Taking the drained contact queue twice cannot reapply status.
             const auto after=effects.snapshot();const auto revision=p.revision();
             applyHits(&actors,&r.player,p,r.gameplayCollision(),r.frame,&r.combat_log,&effects);
-            assert(effects.snapshot().poison_tolerance==after.poison_tolerance && effects.poisoned()==bool(after.poison_effect));
+            assert(effects.snapshot().ailments[0].tolerance==after.ailments[0].tolerance && effects.active(ds::gameplay::ailment_source::kPoison)==bool(after.ailments[0].effect));
             assert(p.revision()==revision);assert(!ai.source_ai.error());
             r.player.update({},0,1.f/60,&r.gameplayCollision());
         }
-        assert(effects.poisoned() && accepted==2 && r.player.health()>0);
+        assert(effects.active(ds::gameplay::ailment_source::kPoison) && accepted==2 && r.player.health()>0);
         std::printf("PASS original rat Lua/TAE contact and dedup activated poison: contacts=%u HP=%.9f frame=%u\n",accepted,r.player.health(),tick);
         // Player fixed-step owner is exercised without further NPC updates.
         // This isolates item/clock behavior; native capture must retain live AI.
@@ -46,7 +46,7 @@ public:
         for(unsigned i=0;i<90;++i,++tick) {
             RuntimeFrame f{};f.dt=1.f/60;f.frame_ms=1000.f/60;r.frame=tick;assert(r.updatePlayer(f));
         }
-        assert(effects.poisoned() && r.player.health()<poisoned_hp);
+        assert(effects.active(ds::gameplay::ailment_source::kPoison) && r.player.health()<poisoned_hp);
         ds::ui::DualScreenUI inventory;assert(inventory.initialize());ds::ui::InventorySnapshot items;
         items.count=1;items.entries[0]={ds::ui::goods(271),p.quantity(271)};
         inventory.setInventory(items);inventory.openMenu(ds::ui::UiScreen::Inventory);
@@ -58,7 +58,7 @@ public:
         for(unsigned i=0;i<160;++i,++tick) {
             RuntimeFrame f{};f.dt=1.f/60;f.frame_ms=1000.f/60;r.frame=tick;assert(r.updatePlayer(f));
         }
-        assert(!r.effect_item_use.active() && !effects.poisoned() && !effects.poisonBuildup());
+        assert(!r.effect_item_use.active() && !effects.active(ds::gameplay::ailment_source::kPoison) && !effects.buildup(ds::gameplay::ailment_source::kPoison));
         assert(p.quantity(271)==0 && p.revision()==revision+1);const float cured_hp=r.player.health();
         for(unsigned i=0;i<120;++i,++tick) {
             RuntimeFrame f{};f.dt=1.f/60;f.frame_ms=1000.f/60;r.frame=tick;assert(r.updatePlayer(f));
@@ -68,12 +68,12 @@ public:
         ds::ui::UiSkin skin;char path[1024];std::snprintf(path,sizeof(path),"%s/ui/ui_original.dsu",assets);
         assert(skin.loadFile(path)==ds::ui::SkinError::None);
         ds::ui::DualScreenUI ui;ds::ui::UiConfig config;config.skin=&skin;assert(ui.initialize(config));
-        auto status=ui.model().status;status.poison_buildup={45,66,true};ui.setPlayerStatus(status);
+        auto status=ui.model().status;status.ailment_buildup={45,66,true};ui.setPlayerStatus(status);
         auto hasText=[&](const char* expected){const auto& draw=ui.upperHud();assert(!draw.overflowed());
             for(unsigned i=0;i<draw.count();++i){const auto c=draw.cmd(i);if(c.op==ds::ui::DrawOp::SkinText && !std::strcmp(draw.textAt(c.text),expected))return true;}return false;};
         assert(hasText("Poison"));const auto allocations=ui.stats().allocations;
-        status.poisoned=true;status.poison_buildup.value=0;ui.setPlayerStatus(status);assert(hasText("Poisoned"));
-        status.poisoned=false;ui.setPlayerStatus(status);assert(!hasText("Poisoned") && !hasText("Poison"));
+        status.ailments_active=1;status.ailment_buildup.value=0;ui.setPlayerStatus(status);assert(hasText("Poisoned"));
+        status.ailments_active=0;ui.setPlayerStatus(status);assert(!hasText("Poisoned") && !hasText("Poison"));
         assert(ui.stats().allocations==allocations && !ui.stats().overflows);ui.shutdown();skin.reset();
         std::puts("PASS source HUD buildup/active/cure invalidation, bounded UI allocation");
         r.shutdown();return 0;

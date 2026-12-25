@@ -12,6 +12,8 @@
 //   backend.overlayReserve(sdat_bytes); read SDAT into backend.overlayData();
 //   backend.overlayCommit(meta); audio.attachOverlay(&meta);   // meta from parseSoundBankMeta
 //   leaving: retry audio.detachOverlay() each frame until true, then free `meta`.
+// Streamed bank: a backend whose samples are read when they are played answers resident() for the ones it holds.
+// A sound none of whose variants is held starts within kLateStart of play(), or not at all.
 // Lookup searches the base bank first; overlay event indices follow the base's (base event_count +
 // overlay index), overlay sample indices follow the base's (base sample_count + overlay index).
 #pragma once
@@ -39,6 +41,10 @@ public:
     virtual void setGains(uint32_t voice, float left, float right) = 0;
     virtual void stop(uint32_t voice) = 0;
     virtual bool playing(uint32_t voice) const = 0;
+    // Streamed bank: whether start() has the sample's data now, and a wish to have it soon. update(): once per frame.
+    virtual bool resident(uint32_t) const { return true; }
+    virtual void want(uint32_t) {}
+    virtual void update() {}
     // Optional overlay bank (a backend without it declines). overlayReserve: a block of `bytes` where
     // the hardware reads samples (false if one is already reserved or there is no memory);
     // overlayData: that block (null without one), filled by the caller with the overlay's SDAT;
@@ -63,10 +69,12 @@ struct AudioStats {
     uint32_t missing = 0;    // play() for a sound the bank does not have
     uint32_t culled = 0;     // beyond the event's max distance (not started)
     uint32_t stolen = 0;     // quieter voices given to a new sound
+    uint32_t waited = 0;     // started later, once their sample was read
+    uint32_t late = 0;       // dropped: the sample was not there in time
     uint32_t active = 0;     // after the last update()
 };
 
-enum class AudioAdmission : uint8_t { Unavailable, Missing, Culled, NoVoice, BackendFailed, Started };
+enum class AudioAdmission : uint8_t { Unavailable, Missing, Culled, NoVoice, BackendFailed, Started, Waiting };
 struct AudioPlayTrace {
     AudioAdmission result=AudioAdmission::Unavailable;
     int event=-1,voice=-1,sample=-1;
@@ -106,26 +114,36 @@ public:
 
     // The listener's position and yaw (the camera's; facing (-sin yaw, 0, -cos yaw), right (cos yaw, 0, -sin yaw)).
     void setListener(const Vec3& position, float yaw);
-    // Frees finished voices and re-pans the playing ones to the current listener.
+    // Frees finished voices, re-pans the playing ones to the current listener and starts the sounds that waited.
     void update();
-    AudioLoopHandle playLoop(uint8_t type,uint32_t id,uint16_t material,const Vec3& position);
-    bool moveLoop(AudioLoopHandle handle,const Vec3& position);
+    // `gain` is on top of the event's volume and the master.
+    AudioLoopHandle playLoop(uint8_t type,uint32_t id,uint16_t material,const Vec3& position,float gain=1.0f);
+    bool moveLoop(AudioLoopHandle handle,const Vec3& position,float gain=1.0f);
     bool stopLoop(AudioLoopHandle handle);
 
     // Gains a sound would get now (exposed for tests and tools); false if inaudible.
-    bool gains(const dsf::SoundEvent& e, const Vec3& position, float* left, float* right) const;
+    bool gains(const dsf::SoundEvent& e, const Vec3& position, float* left, float* right, float gain = 1.0f) const;
+    uint32_t freeVoices() const;
     const AudioStats& stats() const { return stats_; }
     const AudioPlayTrace& lastPlay() const { return last_play_; }
 
 private:
+    static constexpr uint32_t kWaiting = 8, kLateStart = 8;  // sounds; frames (0.27 s at 30 FPS)
+    struct Waiting {
+        int event = -1;
+        uint32_t sample = 0;  // of the event's bank
+        Vec3 position;
+        uint32_t frames = 0;
+    };
     struct Voice {
         uint16_t gen=1;
         bool live=false,loop=false;
         int event = -1;
         Vec3 position;
         float level = 0;  // left + right at the last update
+        float gain = 1;   // a loop's own
     };
-    bool startEvent(int event,const Vec3& position,bool loop);
+    bool startEvent(int event,const Vec3& position,bool loop,int sample=-1,float gain=1.0f);
     // The bank holding combined event index `event` (its local index, the bank's first sample index
     // in the backend); null if out of range.
     const SoundBankData* bankOf(int event, uint32_t* local, uint32_t* sample_base) const;
@@ -134,6 +152,8 @@ private:
     const SoundBankData* overlay_ = nullptr;
     AudioConfig cfg_;
     Voice voices_[24];
+    Waiting waiting_[kWaiting];
+    uint32_t waiting_count_ = 0;
     uint32_t voice_count_ = 0;
     Vec3 listener_;
     float yaw_ = 0;

@@ -18,12 +18,16 @@ constexpr uint32_t kContactShadowSectors=12;
 constexpr uint32_t kContactShadowVertices=kContactShadowSectors*9;
 constexpr uint32_t kContactShadowReceivers=256;
 struct ContactShadowInterval {float lo,hi;};
+// A floor triangle as the rays of one footprint meet it: its sides in XZ with the inside on the positive
+// side, and how far inside each of them the footprint's centre is.
+struct ContactShadowFloor {float edge_x[3],edge_z[3],inside[3];};
 // One CPU workspace shared by the instance's sequential casters. Allocated once at load,
 // not on the main thread's per-frame stack and not in GPU linear memory.
 struct ContactShadowScratch {
-    OverlapContact nearby[kContactShadowReceivers];
+    ContactShadowScratch(); // fills `direction`
+    Vec3 direction[kContactShadowSectors];
+    ContactShadowFloor floors[kContactShadowReceivers];
     ContactShadowInterval intervals[kContactShadowReceivers];
-    bool floor[kContactShadowReceivers];
 };
 // A bounded contact footprint on the supporting plane, clipped at walls and tread edges.
 // mesh must be the same CollisionData backing collision. Two spatial queries per caster;

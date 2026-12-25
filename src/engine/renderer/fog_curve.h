@@ -39,6 +39,10 @@ float fogAmount(const FogCurve& c, float z);  // 0 = no fog, 1 = fog colour
 void fogVisibilityLut(const FogCurve& c, float znear, float zfar, float out[kFogLutEntries],
                       FogDepthMode mode=FogDepthMode::Perspective);
 
+// The same table read back at one view depth, for what is faded on the CPU.
+float fogVisibilityAt(const float visibility[kFogLutEntries], float z, float znear, float zfar,
+                      FogDepthMode mode=FogDepthMode::Perspective);
+
 // The engine's own linear fog (RenderSettings fog_near..fog_far, full at fog_far) as a curve.
 FogCurve engineFogCurve(float fog_near, float fog_far, const float color[3]);
 

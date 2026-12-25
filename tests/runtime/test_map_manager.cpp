@@ -4,6 +4,7 @@
 #include "runtime/crow_return_state.h"
 #include "runtime/homeward_return.h"
 #include "gameplay/progression/progression_state.h"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -74,7 +75,7 @@ static void mapPaths() {
     entities[1].pos[0]=4;entities[1].pos[1]=2;entities[1].pos[2]=-5;entities[1].yaw=1.5f;
     ds::Vec3 spawn;float yaw=0;
     CHECK(ds::runtime::findMapSpawn(data,123,&spawn,&yaw));
-    CHECK(spawn.x==4 && spawn.y==2 && spawn.z==-5 && yaw==1.5f);
+    CHECK(spawn.x==4 && spawn.y==2 && spawn.z==-5 && std::fabs(yaw+1.6415927f)<1e-5f); // the player looks where the data's model would
     CHECK(!ds::runtime::findMapSpawn(data,999,&spawn,&yaw));
     CHECK(!ds::runtime::findMapSpawn(data,123,nullptr,&yaw));
 }

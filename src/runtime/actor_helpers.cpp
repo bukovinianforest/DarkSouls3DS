@@ -1,5 +1,8 @@
 #include "actor_integration.h"
+#include "source_boss.h"
 #include "app/app_platform.h"
+#include "gameplay/events/boss_requests.h"
+#include "gameplay/core/player_collision_layers.h"
 namespace ds::runtime {
 using namespace ds::app;
 
@@ -20,7 +23,7 @@ void logBurgActorMemory(const Actors& actors,const char* stage) {
         (unsigned long)linearSpaceFree(),(unsigned long)vramSpaceFree(),(unsigned long)actors.original_ai.collectionThresholdBytes());
     const auto animation=actors.anim.memory();
     logf("%s AI roster storage stage=%s bytes=%lu capacity=%d",map,stage,
-         (unsigned long)actors.original_ai.actorStorageBytes(),burg?kMaxEnemyAi+1:24);
+         (unsigned long)actors.original_ai.actorStorageBytes(),burg?kResidentEnemyAi+1:24);
     logf("%s ownership stage=%s actors_fixed=%lu char_registry=%lu anim_registry=%lu anim_events=%lu skeleton=%lu boundaries=%lu poses=%lu scratch=%lu anim_models=%lu anim_instances=%lu",
         map,stage,(unsigned long)sizeof(Actors),(unsigned long)actors.world.memoryBytes(),
         (unsigned long)animation.registry_bytes,(unsigned long)animation.event_bytes,(unsigned long)animation.skeleton_bytes,
@@ -47,10 +50,15 @@ HollowAiSettings asylumHollowAiSettings(uint32_t entity_id) {
         else if(v->goal==255001)settings.melee=HollowMeleePolicy::Heavy;
         settings.animation_offset=v->offset;
         settings.detection_range=v->eye;settings.field_of_view_degrees=v->fov;
-        if(v->goal==255002 || v->goal==255006 || v->goal==254002) {
+        // The controller needs a positive cone; a blind enemy (NpcThinkParam eye_dist 0) sees nothing beyond 1 cm.
+        if(map_encounter::byKey(entity_id)) {
+            settings.detection_range=std::fmax(v->eye,.01f);settings.field_of_view_degrees=std::fmax(v->fov,.01f);
+        }
+        if(v->goal==255002 || v->goal==255006 || v->goal==254002 || map_encounter::byKey(entity_id)) {
             // Source projectile families use their recorded eye distance and
-            // vertical cone, including the Burg firebomb roofs.
-            settings.vertical_range=v->eye;
+            // vertical cone, including the Burg firebomb roofs. So does every enemy of a
+            // converted map (NpcThinkParam eye_angX): one of Capra's dogs waits 5.5 m above the yard.
+            settings.vertical_range=settings.detection_range;
         }
         if(v->goal==255002 || v->goal==255006) {
             settings.ranged=true;
@@ -85,12 +93,27 @@ bool arrowWindow(const CharacterData& c,int anim,float* time,int* dummy) {
     return false;
 }
 
+void bindSourceRows(const Actor& a) {
+    SourceRows r;
+    const uint32_t key=r.key=a.progression_key;
+    r.revision=map_encounter::g_revision;
+    r.encounter=sourceEncounter(key);r.poise=sourcePoiseEncounter(key);r.variant=sourceNpcVariant(key);
+    r.ear=r.variant?listener(r.variant->think):nullptr;
+    r.hp=asylumHollowHp(key);
+    r.roster=map_encounter::byKey(key)!=nullptr;r.humanoid=sourceHumanoid(key);
+    a.rows=r;
+}
+
 uint32_t actorAnimationId(const Actor& actor,const CharacterData& data,uint32_t base) {
-    if(sourceHumanoid(actor.progression_key) && base==kTargetDeathClip)return 6065;
-    const auto* v=sourceNpcVariant(actor.progression_key);
-    const uint32_t offset=actor.variant_offset!=~0u?actor.variant_offset:v?v->offset:0;
-    if(offset && animationIndex(data,offset+base)>=0)return offset+base;
-    return base;
+    if(actor.kneels) {
+        namespace ev=gameplay::events;
+        if(base==kTargetLightFlinch)return ~0u;              // taken without a flinch
+        base=base==kTargetIdleClip?ev::kKneel:base==kTargetHeavyFlinch?ev::kKneelStruck:base==kTargetDeathClip?ev::kKneelDeath:base;
+    }
+    const SourceRows& rows=sourceRows(actor);
+    if(rows.humanoid && base==kTargetDeathClip)return 6065;
+    const auto* v=rows.variant;
+    return setClip(data,actor.variant_offset!=~0u?actor.variant_offset:v?v->offset:0,base);
 }
 
 bool syncNpcVariant(Actors* actors,EnemyAiRuntime& ai) {
@@ -106,9 +129,98 @@ bool syncNpcVariant(Actors* actors,EnemyAiRuntime& ai) {
     return true;
 }
 
+uint32_t setClip(const CharacterData& data,uint32_t offset,uint32_t base) {
+    return offset && animationIndex(data,offset+base)>=0?offset+base:base;
+}
+bool AnimationSets::wear(uint32_t effect,uint32_t own) {
+    const auto* row=set(effect);
+    if(effect && !row)return false;
+    stance=effect;variant_offset=row?row->offset:own;
+    return true;
+}
+void AnimationSets::reset(uint32_t key,uint32_t own) {
+    stances=gameplay::map_encounter::stances(key,&stance_count);
+    stance_clip=-1;
+    uint32_t first=0;
+    for(uint32_t i=0;i<stance_count;++i)if(stances[i].flags&dsf::kStanceInitial)first=stances[i].effect;
+    if(stances)wear(first,own);
+}
+AnimationSets::Passed AnimationSets::read(const CharacterData& data,int clip,float time) {
+    Passed out;
+    if(clip<0 || uint32_t(clip)>=data.anim_count)return out;
+    const float from=clip==stance_clip && time>=stance_time?stance_time:-1;
+    stance_clip=clip;stance_time=time;
+    const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(clip));
+    for(uint32_t i=0;events && i<data.anims[clip].event_count;++i) {
+        const auto& e=events[i];
+        if(e.start<=from || e.start>time)continue;
+        if((e.type==66 || e.type==67 || e.type==302 || e.type==401) && e.param_size>=4) {
+            uint32_t effect;std::memcpy(&effect,e.params,4);
+            if(set(effect))out.effect=effect;
+        } else if(e.type==233 && e.param_size>=8) {
+            out.parts=0;
+            for(unsigned bit=0;bit<8;++bit)if(e.params[bit])out.parts|=1<<bit;
+        }
+    }
+    return out;
+}
+
+bool setStance(Actors* A,Actor& a,uint32_t effect) {
+    const auto* npc=sourceNpcVariant(a.progression_key);
+    if(!npc || !a.wear(effect,npc->offset))return false;
+    const uint32_t offset=a.variant_offset;
+    if(const int ai=enemyAiForActor(A,int(&a-A->actors));ai>=0) {
+        uint32_t clips[15]{};
+        for(uint32_t k=0;k<15;++k) {
+            const uint32_t clip=actorAnimationId(a,A->models[a.model].data,3000+k);
+            for(int own=0;own<a.attack_count;++own)if(a.attack_clips[own]==clip)clips[k]=clip;
+        }
+        A->enemy_ai[ai].controller.setSourceClips(offset,clips);
+    }
+    return true;
+}
+void resetStance(Actors* A,Actor& a) {
+    const auto* npc=sourceNpcVariant(a.progression_key);
+    a.reset(a.progression_key,npc?npc->offset:0);
+    if(a.stances)setStance(A,a,a.stance);
+}
+void updateStance(Actors* A,Actor& a) {
+    if(!a.stances || a.dormant || !a.visit_enabled)return;
+    const CharacterData& data=A->models[a.model].data;
+    const AnimHandle h=A->world.animation(a.ch);
+    const int clip=A->anim.clip(h);
+    const auto passed=a.read(data,clip,A->anim.time(h));
+    if(passed.effect && passed.effect!=a.stance && setStance(A,a,passed.effect))
+        logf("enemy stance entity=%lu effect=%lu offset=%lu clip=%lu",(unsigned long)a.progression_key,
+             (unsigned long)passed.effect,(unsigned long)a.variant_offset,(unsigned long)data.anims[clip].id);
+    if(passed.parts>=0)A->world.setDisplayMask(a.ch,(data.instances[a.instance].reserved&~255u)|uint32_t(passed.parts));
+}
+void updateWetStance(Actors* A,Actor& a,const Vec3& feet,const CollisionQuery& collision) {
+    const dsf::EncounterStance* row=nullptr;
+    for(uint32_t i=0;i<a.stance_count;++i)if(a.stances[i].flags&dsf::kStanceWet)row=&a.stances[i];
+    if(!row || !collision.world())return;
+    CollisionFilter solid;solid.user=const_cast<CollisionData*>(collision.world()->data()); // a floor somebody can stand on
+    solid.accept=[](uint32_t triangle,void* user) {
+        const auto& c=*static_cast<const CollisionData*>(user);
+        return PlayerCollisionLayers::solidForPlayer(dsf::collPartSourceFilter(c.parts[c.triangles[triangle].part].flags));
+    };
+    CollisionHit hit;
+    const bool found=collision.raycast(feet+Vec3(0,.5f,0),Vec3(0,-1,0),1.3f,solid,&hit);
+    const unsigned material=found?hit.surface.material%100u:0;
+    const bool wet=material>=19 && material<=23;            // native 0x408430: water, slime and swamp
+    if(wet==(a.stance==row->effect) || !setStance(A,a,wet?row->effect:0))return;
+    logf("enemy stance entity=%lu floor=%u offset=%lu",(unsigned long)a.progression_key,material,(unsigned long)a.variant_offset);
+}
+bool stanceFlag(const Actors* A,const Actor& a,int32_t flag) {
+    if(!a.stances)return false;
+    const AnimHandle h=A->world.animation(a.ch);const int clip=A->anim.clip(h);
+    return clip>=0 && gameplay::sourceActionFlag(A->models[a.model].data,unsigned(clip),A->anim.time(h),flag);
+}
+
 uint32_t actorIdleAnimationId(const Actor& actor,const CharacterData& data,bool resting) {
-    const auto* source=sourceNpcVariant(actor.progression_key);
-    if(resting && source && source->idle_clip && animationIndex(data,source->idle_clip)>=0)
+    const auto* source=sourceRows(actor).variant;
+    if(resting && actor.standby>=0 && animationIndex(data,uint32_t(actor.standby))>=0)return uint32_t(actor.standby);
+    if(resting && actor.standby==Actor::kSourceStandby && source && source->idle_clip && animationIndex(data,source->idle_clip)>=0)
         return source->idle_clip;
     return actorAnimationId(actor,data,kTargetIdleClip);
 }
@@ -133,7 +245,7 @@ int npcBlade(const CharacterData& c, uint32_t mask) {
     return -1;
 }
 
-int enemyAiForActor(const Actors* a, int actor) {
+int findEnemyAi(const Actors* a, int actor) {
     for (int i = 0; i < a->enemy_ai_count; i++)
         if (a->enemy_ai[i].actor == actor) return i;
     return -1;
@@ -143,6 +255,7 @@ const char* targetName(const Actors* A, int target) {
     if(target==kHellkiteLockId)return "Hellkite Drake";
     if(target==kTaurusLockId)return "Taurus Demon";
     if(gargoyleOfLock(target)>=0)return "Bell Gargoyle";
+    if(const SourceBoss* b=sourceBossOfLock(A,target))return b->title;
     if (target == kAsylumBossLockId) return "Asylum Demon";
     return target >= 0 && target < A->actor_count ? A->world.name(A->actors[target].ch) : "?";
 }
@@ -152,11 +265,12 @@ void observePlayerCombat(Actors* actors,uint32_t source_mask) {
     // Perception in the FSM still rejects unseen events; Lua owns its own odds/action.
     for(int i=0;i<actors->enemy_ai_count;++i) {
         auto& ai=actors->enemy_ai[i];
-        if(ai.actor>=0 && actors->actors[ai.actor].aliveForGameplay())ai.combat_events_pending|=source_mask;
+        if(ai.actor>=0 && ai.quarrel.foe==kPlayerHome && actors->actors[ai.actor].aliveForGameplay())ai.combat_events_pending|=source_mask;
     }
     actors->asylum_boss_controller.observePlayerCombat(source_mask);
     actors->taurus_controller.observePlayerCombat(source_mask);
     for(auto& g:actors->gargoyles)g.controller.observePlayerCombat(source_mask);
+    for(int i=0;i<actors->boss_count;++i)if(actors->bosses[i].quarrel.foe==kPlayerHome)actors->bosses[i].controller.observePlayerCombat(source_mask);
 }
 
 } // namespace ds::runtime

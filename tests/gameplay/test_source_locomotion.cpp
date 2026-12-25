@@ -18,7 +18,7 @@ struct Flat final:WorldCollision {
  int resolveCapsule(Vec3*p,float,float)const override{if(p->y<0)p->y=0;if(wall)p->x=p->z=0;return 0;}
 };
 static CharacterController player(const CharacterData&d,Flat&w,unsigned weight=3,bool two=false){
- CharacterController p;CombatSettings s;s.native_stamina=true;s.native_regen=45;s.stamina_floor=-50;s.source_movement_class=weight;s.sprint_exhaustion_seconds=3;
+ CharacterController p;CombatSettings s;s.native_stamina=true;s.native_regen=45;s.stamina_floor=-50;s.source_movement_class=weight%locomotion_source::kDeepWater;s.sprint_exhaustion_seconds=3;
  p.setCombatSettings(s);p.setResourceMaximums(100,93);p.setStart({},0,&w);CHECK(bindSourceLocomotion(d,p,weight,two));return p;
 }
 static int find(const CharacterData&d,uint32_t id){for(unsigned i=0;i<d.anim_count;++i)if(d.anims[i].id==id)return int(i);return -1;}
@@ -39,6 +39,42 @@ static void bindings(const CharacterData&d){
   }
   p=player(d,w,weight,two);auto run=input;run.move_z=1;run.run=true;tick(p,w,run,120);CHECK(p.locomotionKind()==(weight==4?1u:3u));CHECK(weight==4?p.stamina()==93:near(p.stamina(),73));
  }
+}
+// MoveParam rows 40 to 55, the floors that wade: a walk alone, and a sprint of their own.
+static void wading(const CharacterData&d){
+ Flat w;PlayerInput input;input.move_z=.5f;unsigned water=0;
+ for(const auto&f:locomotion_source::kFamilies){
+  if(f.weight<=locomotion_source::kDeepWater || f.weight>locomotion_source::kWalkOnly)continue;
+  ++water;const unsigned dry_weight=f.weight-locomotion_source::kDeepWater;
+  for(bool two:{false,true}){
+   auto p=player(d,w,f.weight,two);const unsigned prefix=two?100000:0;
+   tick(p,w,input,1);CHECK(p.locomotionClipId()==prefix+unsigned(f.walk[0]));
+   auto full=input;full.move_z=1;tick(p,w,full,3);CHECK(p.locomotionKind()==1);CHECK(p.locomotionClipId()==prefix+unsigned(f.walk[0]));
+   auto run=full;run.run=true;tick(p,w,run,120);
+   CHECK(p.locomotionKind()==(f.sprint<0?1u:3u));if(f.sprint>=0)CHECK(p.locomotionClipId()==prefix+unsigned(f.sprint));
+   // As far in two seconds as the same load on land goes: never farther.
+   auto land=player(d,w,dry_weight,two);p=player(d,w,f.weight,two);tick(p,w,full,120);tick(land,w,full,120);
+   CHECK(length(p.position())>.2f);CHECK(dry_weight==4 || length(p.position())<length(land.position())*.8f);
+   // Off the shore at a run: the water has none, so the walk goes on.
+   p=player(d,w,dry_weight,two);tick(p,w,full,20);CHECK(bindSourceLocomotion(d,p,f.weight,two));
+   const Vec3 shore=p.position();tick(p,w,full,30);
+   CHECK(ds::isFinite(p.position()) && p.locomotionKind()==1 && length(p.position()-shore)>.2f);
+  }
+ }
+ CHECK(water==4);
+}
+// MoveParam rows 20 to 35, a disguise: nothing but the walk of the load, whatever the player asks for.
+static void disguised(const CharacterData&d){
+ Flat w;unsigned rows=0;
+ for(const auto&f:locomotion_source::kFamilies){
+  if(f.weight<=locomotion_source::kWalkOnly)continue;
+  ++rows;PlayerInput run;run.move_z=1;run.run=true;
+  for(bool two:{false,true}){
+   auto p=player(d,w,f.weight,two);tick(p,w,run,60);
+   CHECK(p.locomotionKind()==1);CHECK(p.locomotionClipId()==(two?100000u:0u)+unsigned(f.walk[0]));CHECK(length(p.position())>.2f);
+  }
+ }
+ CHECK(rows==4);
 }
 static void displacement(const CharacterData&d){
  Flat w;PlayerInput in;in.move_z=.5f;
@@ -76,4 +112,4 @@ static void ownership(const CharacterData&d){
  freeCharacter(&c);CHECK(allocations==releases);CHECK(!c.data);
 }
 int main(int argc,char**argv){if(argc!=2)return 2;CharacterData d;CHECK(loadCharacter(argv[1],&d)==LoadError::None);if(!d.data)return 3;
- bindings(d);displacement(d);stamina(d);ownership(d);freeCharacter(&d);std::printf("source locomotion: %u checks, %u failures; key blocks %u/%u\n",checks,failures,releases,allocations);return failures?1:0;}
+ bindings(d);wading(d);disguised(d);displacement(d);stamina(d);ownership(d);freeCharacter(&d);std::printf("source locomotion: %u checks, %u failures; key blocks %u/%u\n",checks,failures,releases,allocations);return failures?1:0;}

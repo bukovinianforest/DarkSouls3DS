@@ -2,7 +2,7 @@
 
 You need the files from your own build (`dist/` after [BUILD_WINDOWS.md](BUILD_WINDOWS.md) or
 [BUILD_LINUX.md](BUILD_LINUX.md)), a 3DS with custom firmware (for the `.cia`) or the Homebrew
-Launcher (for the `.3dsx`), and about **1.5 GB free** on the SD card.
+Launcher (for the `.3dsx`), and about **2 GB free** on the SD card.
 
 | File | What it is |
 |---|---|

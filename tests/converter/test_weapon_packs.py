@@ -4,6 +4,7 @@ Synthetic tests run everywhere. The real-data tests build packs from the install
 (DS_SOURCE_ROOT), tex3ds and a converted c0000.dsa (WEAPON_PACK_BASE_DSA);
 they skip when any of these is absent.
 """
+import json
 import os
 from pathlib import Path
 
@@ -31,21 +32,27 @@ def _header_rows(path, array):
 
 def test_pack_clip_ids_sorted_unique_and_cover_source_clips():
     from dsconv import weapon_packs as WP
-    for group in S.CLASS_GROUPS:
-        ids = WP.pack_clip_ids(group)
-        if group == WP.SHIELD_GROUP:
-            continue   # mesh only (test_shield_pack_is_mesh_only)
+    for pack, weapons in WP.packs().items():
+        ids = WP.pack_clip_ids(pack)
+        if pack in WP.SHIELD_GROUPS:
+            # Mesh only (test_shield_pack_is_mesh_only), plus the greatshields' own guard clips.
+            assert ids == sorted(WP.SHIELD_PACK_CLIPS.get(pack, ()))
+            continue
         assert ids == sorted(set(ids))
-        for weapon in S.class_weapons(group):
-            for logical in S.PACK_CLIPS:
+        for weapon in weapons:
+            for logical in S.weapon_pack_clips(S.WEAPONS[weapon].motion):
                 source = S.source_clip(weapon, logical)
                 if source is None:
                     continue
-                assert source in ids
-                resolved = S.resolve_import(source)
                 # Common clips (a00..a1x) stay in c0000: the pack never duplicates them.
+                assert (source in ids) == (source // 10000 >= WP.BASE_GROUP_LIMIT), (weapon, logical)
+                resolved = S.resolve_import(source)
                 assert (resolved in ids) == (resolved // 10000 >= WP.BASE_GROUP_LIMIT)
         assert all(clip // 10000 >= WP.BASE_GROUP_LIMIT for clip in ids)
+    # Every weapon of the classes is in exactly one pack, but the ones without a mesh or skeleton of their own.
+    placed = [w for weapons in WP.packs().values() for w in weapons]
+    assert len(placed) == len(set(placed))
+    assert set(placed) == {w for g in S.ENABLED_GROUPS for w in S.class_weapons(g)}
 
 
 def test_pack_clip_ids_examples():
@@ -60,14 +67,11 @@ def test_pack_clip_ids_examples():
 
 def test_pack_covers_existing_generated_rows():
     from dsconv import weapon_packs as WP
-    weapons = set(S.CLASS_GROUPS[23])
+    weapons = set(S.CLASS_GROUPS[23]) & set(WP.pack_weapons(23))
     ids = set(WP.pack_clip_ids(23))
-    motions = [row for row in _header_rows("src/gameplay/combat/equipment_source_tables.h", "kPlayerMotions")
-               if row[10] in weapons]
-    # 25 right-hand rows per weapon, plus (task 9) its left-hand rows 5000/5002/5003.
-    assert len([row for row in motions if row[11] < 5000]) == 25 * len(weapons)
-    assert sorted(row[11] for row in motions if row[11] >= 5000) == sorted(list(S.LEFT_HAND_SELECTOR) * len(weapons))
-    assert {row[0] for row in motions} <= ids
+    rows = {e["id"]: e for e in json.loads((ROOT / WP.EQUIPMENT_DATA).read_text())["equipment"]}
+    assert weapons <= set(rows)
+    assert WP.generated_table_clips(weapons) <= ids
     for array in ("kMotions", "kRiposteMotions"):
         rows = [row for row in _header_rows("src/gameplay/combat/critical_source_tables.h", array)
                 if row[0] in weapons]
@@ -75,26 +79,29 @@ def test_pack_covers_existing_generated_rows():
     # Every enabled class: every generated row of its weapons finds its clip in the pack.
     # The mesh-only shield pack holds no clip: the shields' generated clips (parry) stay in c0000.
     from dsconv.player import is_pack_clip
-    for group in S.ENABLED_GROUPS:
-        clips = WP.generated_table_clips(S.CLASS_GROUPS[group])
-        if group == WP.SHIELD_GROUP:
-            assert WP.pack_clip_ids(group) == [] and not any(is_pack_clip(c) for c in clips)
+    for pack, held in WP.packs().items():
+        clips = WP.generated_table_clips(held)
+        if pack in WP.SHIELD_GROUPS:
+            assert not any(is_pack_clip(c) for c in clips)
         else:
-            assert clips <= set(WP.pack_clip_ids(group))
+            assert {c for c in clips if c // 10000 >= WP.BASE_GROUP_LIMIT} <= set(WP.pack_clip_ids(pack)), pack
 
 
 def test_pack_bits_unique():
     from dsconv import weapon_packs as WP
     from dsconv.player import PLAYER_EQUIPMENT
     baked = {wid for wid, _, _ in PLAYER_EQUIPMENT}
-    for group, weapons in S.CLASS_GROUPS.items():
-        bits = WP.pack_part_bits(group)
-        assert list(bits) == sorted(w for w in S.class_weapons(group) if w not in baked)
-        assert len(set(bits.values())) == len(bits)
+    for pack in WP.packs():
+        bits = WP.pack_part_bits(pack)
+        assert list(bits) == sorted(w for w in WP.pack_weapons(pack) if w not in baked and not S.rig_model(w))
         assert all(0 <= b < 64 and b != 31 for b in bits.values())
-    assert WP.pack_part_bits(23) == {} and WP.pack_part_bits(28) == {}   # every a23/a28 weapon is baked
-    assert WP.pack_part_bits(20) == {100000: 0}
-    assert WP.pack_part_bits(30) == {700000: 0, 701000: 1}     # 705000 deferred (S.DEFERRED_WEAPONS)
+        # Two weapons share a bit exactly when they have the same model.
+        models = {w: S.WEAPONS[w].model for w in bits}
+        assert len(set(bits.values())) == len(set(models.values())), pack
+        assert all((bits[a] == bits[b]) == (models[a] == models[b]) for a in bits for b in bits), pack
+    assert WP.pack_part_bits(20)[100000] == 0
+    assert WP.pack_part_bits(30) == {700000: 0, 701000: 1, 705000: 2}
+    assert WP.pack_part_bits(71) == {101000: 0}
 
 
 def test_shield_pack_is_mesh_only():
@@ -198,7 +205,8 @@ def test_real_bundle_shared_clips_identical():
     """Every clip id stored in more than one wp_aNN.dsa of a converted map is stored identically
     (CompositeCharacter::build refuses the view otherwise)."""
     from dsconv import weapon_packs as WP
-    folders = sorted({p.parent for p in BUNDLE.glob("maps/*/chars/c0000/wp_a*.dsa")})
+    # One folder for every map since the generic maps; each map had its own before.
+    folders = sorted({p.parent for where in ("chars", "maps/*/chars") for p in BUNDLE.glob(f"{where}/c0000/wp_a*.dsa")})
     if not folders:
         pytest.skip(f"no converted weapon packs under {BUNDLE} (set WEAPON_PACK_BUNDLE)")
     total = 0
@@ -246,12 +254,11 @@ def test_real_pack_valid_and_matches_base(real, group):
     assert _anim_ids(data) == WP.pack_clip_ids(group)
 
 
-def test_real_pack_without_new_weapons_has_no_geometry(real):
+def test_real_pack_draws_only_the_weapons_not_baked(real):
+    from dsconv import weapon_packs as WP
     c = F.read_character(real["packs"][23].read_bytes())
-    for tag in ("TEXT", "MATL", "SBAT"):
-        assert c.section(tag)[1] == 0
-    assert c.section("INFO", F.CHAR_INFO)[0][16] == 0
-    assert "HITV" not in c.sections
+    shown = {m[7] for m in c.section("MATL", F.MATERIAL)}
+    assert shown == {b + 1 for b in WP.pack_part_bits(23).values()}
     assert c.version == F.CHAR_VERSION
 
 

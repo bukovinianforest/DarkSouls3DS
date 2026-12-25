@@ -198,3 +198,51 @@ def test_attribute_metric_loads_the_windows_extension_module(tmp_path, monkeypat
     mesh = grid()
     tris = SG.simplify_attributes(mesh.positions, mesh.normals, mesh.triangles, 0.06, 0.08, True)
     assert 0 < len(tris) < len(mesh.triangles)
+
+
+def _post(positions, triangles):
+    n = len(positions)
+    return MeshData(np.asarray(positions, np.float32), np.tile([0.0, 0.0, -1.0], (n, 1)).astype(np.float32), np.ones((n, 4), np.float32),
+                    *(np.zeros((n, 2), np.float32) for _ in range(3)), np.asarray(triangles, np.uint32),
+                    classify('M[DB][L].mtd', {'g_Diffuse': 'bark', 'g_Lightmap': 'light'}, True, 2), 0)
+
+
+def test_the_far_level_takes_back_lost_surface_while_it_is_cheap():
+    """100 m2 of trunk for a few triangles come back; 2 m2 for 40 KB do not, nor a mesh that lost a tenth; the limit holds."""
+    square = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)]
+    trunk = _post(square, [(0, 1, 2), (0, 2, 3)])
+    twig = _post([(x * .1, 0, 0) for x in range(4)], [(0, 1, 2)])
+    whole, half = _option("production", 2, tris=trunk.triangles), _option("production", 1, tris=trunk.triangles[:1])
+    uses = {("trunk", 0): [trunk, 3], ("dear", 0): [trunk, 1], ("kept", 0): [trunk, 1], ("twig", 0): [twig, 1]}
+    near = {("trunk", 0): dict(whole), ("dear", 0): dict(whole, bytes=60000), ("kept", 0): dict(whole),
+            ("twig", 0): _option("production", 1, tris=twig.triangles)}
+    far = {("trunk", 0): dict(half), ("dear", 0): dict(half), ("kept", 0): dict(whole), ("twig", 0): dict(near["twig", 0])}
+    result = dict(far)
+    kept = G._keep_surface(uses, near, result, 1000)
+    assert result["trunk", 0]["path"] == "lod0_surface" and np.array_equal(result["trunk", 0]["tris"], trunk.triangles)
+    assert all(result[k] is far[k] for k in (("dear", 0), ("kept", 0), ("twig", 0)))
+    assert kept["meshes"] == 1 and kept["triangles"] == 3 and kept["surface_m2"] == 150.0 and kept["left"] == 0
+    again = dict(far)
+    assert G._keep_surface(uses, near, again, 40) == dict(meshes=0, surface_m2=0.0, triangles=0, bytes=0, left=1)
+    assert again == far
+
+
+def test_the_forest_keeps_its_trunks_in_the_distance(game_dir, monkeypatch):
+    """Darkroot's largest tree group: with the repair budget alone its far level keeps two thirds of the wood."""
+    from soulstruct.flver import FLVER
+
+    from dsconv.flver_import import load_model
+    model = load_model(FLVER.from_path(game_dir / "map/m12_00_00_00/m2633B0A12.flver.dcx"), "m2633B0")
+    uses = {(model.name, m.mesh_index): [m, 1] for m in model.meshes}
+    uses["ground", 0] = [_post([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]), 700_000]  # the rest of the map, which sets the limit
+    wood = [k for k, (m, _n) in uses.items() if "m12_00_wood" in m.material.key.diffuse and m.material.key.blend == G.F.BLEND_OPAQUE]
+
+    def share(far_surface):
+        lod0, lod1, report = G.guarded_simplification(uses, 0.06, 0.08, False, 0.4, far_surface=far_surface)
+        return (sum(G._surface(uses[k][0], lod1[k]["tris"]) for k in wood) /
+                sum(G._surface(uses[k][0], lod0[k]["tris"]) for k in wood)), report
+    monkeypatch.setattr(SG, "BUDGET_RATIO", 0.0)
+    before, report = share(False)
+    assert before < 0.8 and "far_surface" not in report
+    after, report = share(True)
+    assert after > 0.95 and 0 < report["far_surface"]["triangles"] < 8000

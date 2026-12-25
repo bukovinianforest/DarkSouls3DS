@@ -127,23 +127,27 @@ static void activeHandViews() {
 // EquipParamWeapon leftHandEquipable (kHandRules) also in the left hand (task 9). Shields and the bow
 // stay in their own hand.
 static void equipStageOneItems() {
-    auto p=initial();unsigned right=0,left=0;
+    unsigned right=0,left=0;
     for(const auto& row:combat_source::kEquipment) {
+        auto p=initial();
         CHECK(p.add(inventoryKey(ItemKind::Weapon,row.id),1));
         const auto own=row.left?EquipmentSlot::LeftHand2:EquipmentSlot::RightHand2;
         const auto other=row.left?EquipmentSlot::RightHand2:EquipmentSlot::LeftHand2;
-        if(leftHandWeapon(&row)) {
+        if(!row.left && leftHandItem(&row)) {  // melee weapons, crossbows and whips; bows need both hands
             CHECK(p.equip(other,row.id));CHECK(p.equipped(other)==row.id);
             CHECK(!p.equip(own,row.id));                                     // one owned, already held
             CHECK(p.equip(other,0));
         } else CHECK(!p.equip(other,row.id));
         CHECK(p.equip(own,row.id));CHECK(p.equipped(own)==row.id);
         CHECK(p.equip(own,0));(row.left?left:right)+=1;
-        // pack_group: the class pack holding the clips (0: c0000); pack_bit: mesh bit in that pack.
-        CHECK(row.pack_group==0 || row.pack_group==row.motion);
+        // pack_group: the pack holding the clips (0: c0000), of the class or of the weapon's own special
+        // category (100 and up: class clips and special clips); pack_bit: mesh bit in that pack.
+        CHECK(row.pack_group==0 || row.pack_group==row.motion || row.pack_group==row.special || row.pack_group>=100 ||
+              (weaponBase(row.id)==kSkullLantern && row.pack_group==48));   // the lantern's own clips over a shield's
         CHECK(row.pack_bit==combat_source::kNoPackBit || row.display_bit==combat_source::kNoDisplayBit);
-        CHECK(row.display_bit!=combat_source::kNoDisplayBit || row.pack_bit!=combat_source::kNoPackBit);
-        if(!row.left && row.motion!=44)CHECK(supportedMelee(&row) && row.pack_group==row.motion);
+        CHECK(row.display_bit!=combat_source::kNoDisplayBit || row.pack_bit!=combat_source::kNoPackBit || weaponRigModel(row.id));
+        if(!row.left)CHECK(supportedMelee(&row)!=(rangedWeapon(row.id)!=nullptr) && row.pack_group);
+        CHECK((row.pack_bit==combat_source::kNoPackBit && row.display_bit==combat_source::kNoDisplayBit)==(weaponRigModel(row.id)!=0 && row.id!=1200000));
     }
     CHECK(right>=9 && left>=10);
     // Dagger (a20, not baked into c0000): the new row, drawn from pack wp_a20 bit 0.
@@ -159,6 +163,7 @@ static void equipStageOneItems() {
     CHECK(equipmentDisplayMask(100000,0)==0x80000000u);
     CHECK((equipmentAttachmentBits()&(1ull<<24)) && equipmentAttachmentBits()==equipmentAttachmentBits());
     // The Dagger fights with its own a20 rows (requested ids, the ids the runtime builds).
+    const auto p=initial();
     CHECK(equippedKnightAttackClip(100000,false,0,false)==203000);
     CHECK(equippedKnightAttackClip(100000,true,0,false,true)==204300);
     CHECK(equippedKnightAttack(100000,203800,p.stats()).supported);
@@ -179,8 +184,9 @@ static void catalogEquipFromData() {
         if(info.item.space!=ds::ui::ItemSpace::Weapon || (info.category!=ds::ui::ItemCategory::Weapon &&
            info.category!=ds::ui::ItemCategory::Shield))continue;
         ++weapons;const auto* row=combat_source::equipment(info.item.id);
+        if(magic_source::catalyst(info.item.id)){CHECK(info.caps&ds::ui::kCapEquip);continue;}   // held in either hand, no weapon row
         CHECK(bool(info.caps&ds::ui::kCapEquip)==bool(row));
-        if(row)CHECK(info.equip_mask==(row->left?ds::ui::kEquipShield:leftHandWeapon(row)?
+        if(row)CHECK(info.equip_mask==(row->left?ds::ui::kEquipShield:leftHandItem(row)?
             uint8_t(ds::ui::kEquipWeapon|ds::ui::kEquipLeftWeapon):ds::ui::kEquipWeapon));
         else CHECK(info.equip_mask==0 && info.description && !std::strcmp(info.description,"Equip is not supported in this alpha."));
         if(row && info.description)CHECK(std::strcmp(info.description,"Equip is not supported in this alpha."));
@@ -231,12 +237,12 @@ static void packMaskSelectsOnlyEquipped() {
     for(const auto& row:combat_source::kEquipment) {
         const uint32_t right=row.left?0:row.id,left=row.left?row.id:0;
         if(row.pack_bit==combat_source::kNoPackBit) {
-            for(uint8_t g=0;g<64;++g)CHECK(packDisplayMask(g,right,left)==0);
+            for(unsigned g=0;g<256;++g)CHECK(packDisplayMask(uint8_t(g),right,left)==0);
             continue;
         }
         ++pack_rows;CHECK(row.pack_bit<64 && row.pack_bit!=31 && row.pack_group);
-        for(uint8_t g=0;g<64;++g)
-            CHECK(packDisplayMask(g,right,left)==(g==row.pack_group?(ds::kCharacterMaskEnabled|1ull<<row.pack_bit):0));
+        for(unsigned g=0;g<256;++g)
+            CHECK(packDisplayMask(uint8_t(g),right,left)==(g==row.pack_group?(ds::kCharacterMaskEnabled|1ull<<row.pack_bit):0));
         CHECK((equipmentDisplayMask(right,left)&~ds::kCharacterMaskEnabled)==0);
     }
     CHECK(pack_rows>=1);

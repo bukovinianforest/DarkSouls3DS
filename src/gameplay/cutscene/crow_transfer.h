@@ -63,7 +63,7 @@ public:
     const char* error() const { return error_; }
 private:
     bool begin(CameraSystem& cameras);
-    bool loadCut(uint32_t cut, unsigned index);
+    bool loadPoses();
     bool sample();
     bool measureShots();
     void clearPoses();

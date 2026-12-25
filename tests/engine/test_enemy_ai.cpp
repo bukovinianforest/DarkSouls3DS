@@ -145,6 +145,42 @@ void runEnemyAiTests(int* out_checks, int* out_failures) {
     int starts = 0;
     for (const auto& command : commands) if (command.start >= 0) starts++;
     AICHECK(starts == 3 && attacks.attackers() == 3);
+    // An enemy of a data-driven map: a nest that an event moved, height, and a target that goes behind a wall.
+    for (int kind = 0; kind < 2; ++kind) {
+        const bool original = kind != 0;
+        HollowAiSettings rules;
+        rules.detection_range = 30;
+        if (original) {
+            rules.as_original = true;
+            rules.vertical_range = 30;
+            rules.lose_target_seconds = 20;
+        }
+        HollowAiController c;
+        AICHECK(c.init(rules));
+        c.reset(Vec3(0, 0, 0));
+        HollowAiInput in = inputAt(0, 60);
+        in.home = Vec3(0, 0, kIdleFromNest - 0.5f);
+        AICHECK(c.update(in).state == HollowAiState::Idle);
+        in.home = Vec3(0, 0, kIdleFromNest + 0.5f);
+        AICHECK(c.update(in).state == (original ? HollowAiState::ReturnHome : HollowAiState::Idle));
+        AICHECK(c.update(in).move == original);
+
+        c.reset(Vec3(0, 0, 0));
+        in = inputAt(0, 12);
+        in.player.y = -5;
+        AICHECK(c.update(in).target_visible == original);
+        in.player.y = 0;
+        for (int i = 0; i < 8; ++i) c.update(in);
+        AICHECK(c.state() == HollowAiState::Chase);
+        in.line_of_sight = false;
+        in.player.x = 9;
+        for (int i = 0; i < 20; ++i) c.update(in);
+        AICHECK(c.state() == HollowAiState::Chase && c.lastKnownPlayer().x == (original ? 9.0f : 0.0f));
+        for (int i = 0; i < 20; ++i) c.update(in);
+        AICHECK((c.state() == HollowAiState::Chase) == original);
+        for (int i = 0; i < 170; ++i) c.update(in);
+        AICHECK(c.state() != HollowAiState::Chase);
+    }
     *out_checks += checks;
     *out_failures += failures;
 }

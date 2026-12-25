@@ -8,16 +8,25 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import struct
 from collections.abc import Callable
 from pathlib import Path
 
-from .asset_recipe import CONVERTER, ROOT, Step, StepBlocked, StepContext
+from .asset_recipe import CONVERTER, ROOT, Step, StepBlocked, StepContext, same_file
 from .platform_utils import BuildError, remove_tree
 
 APP = "low/sdmc/3ds/DarkSouls3DS"
 ASYLUM, BURG, FIRELINK = "m18_01_00_00", "m10_01_00_00", "m10_02_00_00"
 MAPS = (ASYLUM, BURG, FIRELINK)
+# The maps that run from the game's own data; m10_03 is the lower Undead Burg, a zone of m10_01 (dsconv.map_zones).
+DATA_MAPS = ("m10_00_00_00", "m10_03_00_00", "m11_00_00_00", "m12_00_00_00", "m12_01_00_00", "m13_00_00_00",
+             "m13_01_00_00", "m13_02_00_00", "m14_00_00_00", "m14_01_00_00", "m15_00_00_00", "m15_01_00_00",
+             "m16_00_00_00", "m17_00_00_00", "m18_00_00_00")
+CONVERT_ALL = ROOT / "tools" / "roadmap" / "convert_all.py"
+SEAM_FILES = ("scene.dsm", "collision.dsc", "collision.bvh", "breakables.dbk")  # dsconv.map_seams reads or rewrites these
+# What moves in a map (dsconv.breakable_pack.sweep_moving_parts): its travel is in collision.bvh, so map_seams needs it too.
+SWEEP_FILES = ("events.dsq", "objs/o1201/o1201.dsa", "objs/o1460/o1460.dsa")
 
 
 def _csv(values) -> str:  # noqa: ANN001
@@ -342,6 +351,9 @@ PLAYER_ORDER = PORTS / "player_clip_order.json"
 # 2026-12-10: 429 frames shown, none held, blank or skipped. Without it the runtime draws the far cuts' fallback.
 BELL_VIDEO = ROOT / "data" / "cinematics" / "s100100.dsv"
 BELL_VIDEO_SHA256 = "50208e3fb1b62e8bbc21b5854313aff07bfe443af7ee0fad577ecb4d7b5e5b03"
+# The far cuts of the crow's flight, pre-rendered by the maintainer (docs/ASSET_RECIPE.md). Not in the repository: without
+# them the game draws those cuts itself, with the far land missing.
+CROW_VIDEOS = {"s180125.dsv": ASYLUM, "s100225.dsv": FIRELINK}
 BELL_VIDEO_HEADER = struct.Struct("<4sIII")  # magic, version, scene, fps (dsconv.cinematic_video.HEADER)
 
 
@@ -353,6 +365,17 @@ def bell_video(ctx: StepContext) -> None:
     if (magic, version, scene, fps) != (b"DSV1", 1, 100100, 30):
         raise BuildError(f"{ctx.step.name}: unexpected DSV header {magic!r} v{version} scene {scene} {fps} fps")
     ctx.take(BELL_VIDEO, f"maps/{BURG}/cinematics/s100100.dsv")
+
+
+def crow_videos(ctx: StepContext) -> None:
+    for name, map_id in CROW_VIDEOS.items():
+        path, scene = BELL_VIDEO.with_name(name), int(name[1:7])
+        if not path.is_file():
+            continue
+        header = BELL_VIDEO_HEADER.unpack(path.read_bytes()[:BELL_VIDEO_HEADER.size])
+        if header != (b"DSV1", 1, scene, 30):
+            raise BuildError(f"{ctx.step.name}: unexpected DSV header {header} in {path}")
+        ctx.take(path, f"maps/{map_id}/cinematics/{name}")
 
 
 def _file_digest(path: Path) -> str:
@@ -589,7 +612,7 @@ def burg_ladder(ctx: StepContext) -> None:
 
 def breakables(ctx: StepContext) -> None:
     # Breakable props: breakables.dbk (runs bound to the final scene.dsm), collision parts appended to
-    # collision.dsc/.bvh, and breakables/debris.dpk. Runs last: the CRCs bind the files of every earlier step.
+    # collision.dsc/.bvh, and breakables/debris.dpk. After every step that writes a scene or a collision: the CRCs bind them.
     for name in (ASYLUM, BURG, FIRELINK):
         out = ctx.scratch(f"breakables-{name}")
         ctx.module("dsconv.breakable_pack", "--game-dir", ctx.game, "--map-dir", ctx.map_dataset(name),
@@ -599,9 +622,147 @@ def breakables(ctx: StepContext) -> None:
             ctx.take(out / "map" / rel, f"maps/{name}/{rel}")
 
 
+def story_objects(ctx: StepContext) -> None:
+    # The few objects Firelink's own events change (lever, lift, ...) as actors: objs/, hidden static draws in scene.dsm and
+    # the rebound breakables.dbk. After `breakables` (it rewrites that file), before `people` and `map-seams` (both read objs/).
+    work = ctx.copy_of(f"maps/{FIRELINK}")
+    ctx.module("dsconv.gameplay.story_objects", "--game-dir", ctx.game, "--map", FIRELINK, "--map-dir", work,
+               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds, "--report", ctx.root / f"{FIRELINK}.story.json")
+    ctx.take_changed(work, f"maps/{FIRELINK}")
+
+
+def people(ctx: StepContext) -> None:
+    # The people of the Burg and Firelink with their events, models, talks and voices, by the converters of the
+    # data-driven maps. After `breakables`: the props are taken from the maps without events.dsq.
+    for map_id in (BURG, FIRELINK):
+        work = ctx.copy_of(f"maps/{map_id}")
+        ctx.module("dsconv.gameplay.map_events", "--game-dir", ctx.game, "--map", map_id, "--map-dir", work,
+                   "--report", ctx.root / f"{map_id}.events.json")
+        ctx.module("dsconv.gameplay.map_encounters", "--game-dir", ctx.game, "--map", map_id, "--map-dir", work,
+                   "--player", work / "chars" / "c0000", "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds,
+                   "--report", ctx.root / f"{map_id}.people.json")
+        # The player's own clips in those events: the oaths and the kneeling.
+        ctx.module("dsconv.gameplay.map_actions", "--game-dir", ctx.game, "--map", map_id, "--map-dir", work)
+        ctx.take_changed(work, f"maps/{map_id}")
+
+
+def bounce_clips(ctx: StepContext) -> None:
+    # After every step that writes an enemy's file, before map_sounds: the clips have sounds of their own.
+    works = {map_id: ctx.copy_of(f"maps/{map_id}/chars") for map_id in MAPS}
+    ctx.module("dsconv.gameplay.bounce_clips", "--game-dir", ctx.game, "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("cache"),
+               *(part for work in works.values() for part in ("--map-dir", work.parent)))
+    for map_id, work in works.items():
+        ctx.take_changed(work, f"maps/{map_id}/chars")
+
+
+def map_sounds(ctx: StepContext) -> None:
+    # After every step that writes a model, a prop or an event script: those name the sounds of a map. The recorded cues
+    # of the banks above predate the weapon classes, the spells and the people.
+    _port_tree(ctx, "audio", "map-sounds", "--game", ctx.game, "--bundle", ctx.dataset)
+
+
+def items(ctx: StepContext) -> None:
+    out = ctx.scratch("items")
+    ctx.module("dsconv.gameplay.item_catalog", "--game-dir", ctx.game, "--out", out)
+    for name in ("catalog.dsi", "details.dsi"):
+        ctx.take(out / name, f"items/{name}")
+
+
+def shared_player(ctx: StepContext) -> None:
+    # chars/c0000: the player's files once for all maps. The class creator reads the armour packs only there. Last: the
+    # steps before read and write the maps' own folders.
+    folders = [f"maps/{map_id}/chars/c0000" for map_id in MAPS]
+    for rel in folders:
+        ctx.copy_of(rel)
+    root = ctx.root / "inplace"
+    ctx.module("dsconv.shared_player", root)
+    ctx.take_tree(root / "chars", "chars")
+    for rel in folders:
+        ctx.take_changed(root / rel, rel)
+
+
+def data_map(map_id: str) -> Step:
+    """A map that runs from the game's own data (runtime/maps/scripted_map): one command line converts all of them."""
+    def run(ctx: StepContext) -> None:
+        out = ctx.scratch("convert")
+        ctx.script(CONVERT_ALL, "--game-dir", ctx.game, "--out", out, "--maps", map_id, "--jobs", 1,
+                   "--finish", ctx.dataset, "--tex3ds", ctx.tex3ds, what=f"{map_id} (log: {out / 'logs'})")
+        ctx.take_tree(out / "low" / "sdmc" / "3ds" / "DarkSouls3DS" / "maps" / map_id, f"maps/{map_id}")
+        remove_tree(out / "low")  # the overlay has it
+    return Step(f"world-{map_id}", 7, run, params={"driver": _file_digest(CONVERT_ALL)}, reads_bundle=True, group="world",
+                weight=4, requires=("chars/c0000/c0000.dsa", f"maps/{FIRELINK}/bombs.bfx"),
+                description=f"{map_id}: geometry, light, events, enemies, objects, water, effects, sounds")
+
+
+def map_seams(ctx: StepContext) -> None:
+    # Where the floors of two maps meet, and the neighbour's walls around that place. It needs the final collision of
+    # both sides, so it runs once for all maps, before a map that is not published is taken out again.
+    source, maps, game = ctx.dataset / "maps", ctx.root / "inplace" / "maps", ctx.game
+    ids = sorted(p.name for p in source.iterdir() if (p / "collision.dsc").is_file())
+    for map_id in ids:
+        (maps / map_id).mkdir(parents=True, exist_ok=True)
+        for name in SEAM_FILES + SWEEP_FILES:
+            if (source / map_id / name).is_file():
+                (maps / map_id / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / map_id / name, maps / map_id / name)
+    if "m10_03_00_00" in ids:
+        game = ctx.scratch("zone-game")
+        ctx.module("dsconv.map_zones", "--game-dir", ctx.game, "--out", game)
+    ctx.module("dsconv.map_seams", "--game-dir", game, "--maps-dir", maps, "--report", ctx.root / "seams.json")
+    for map_id in ids:
+        for path in sorted(p for p in (maps / map_id).iterdir() if p.is_file()):
+            old = source / map_id / path.name
+            if not old.is_file() or not same_file(old, path):
+                ctx.take(path, f"maps/{map_id}/{path.name}")
+
+
+def out_of_view(ctx: StepContext) -> None:
+    # sight.dss and clusters.dct: walls nobody sees through, bounds of small runs of triangles. The game leaves out what
+    # they rule out; both name the collision.dsc and scene.dsm they were made for, so no step after this one writes those.
+    maps = ctx.root / "inplace"
+    ids = sorted(p.parent.name for p in (ctx.dataset / "maps").glob("*/scene.dsm"))
+    for map_id in ids:
+        (maps / map_id).mkdir(parents=True, exist_ok=True)
+        for name in ("scene.dsm", "collision.dsc"):
+            shutil.copyfile(ctx.dataset / "maps" / map_id / name, maps / map_id / name)
+    for module in ("dsconv.map_sight", "dsconv.map_clusters"):
+        ctx.module(module, "--maps-dir", maps)
+    for map_id in ids:
+        ctx.take(maps / map_id / "sight.dss", f"maps/{map_id}/sight.dss")
+        if (maps / map_id / "clusters.dct").is_file():  # no table where it would be too large: that map is drawn by batches
+            ctx.take(maps / map_id / "clusters.dct", f"maps/{map_id}/clusters.dct")
+
+
+def compact_keys(ctx: StepContext) -> None:
+    # The last step: every character file keeps its animation keys without the values that never change (about half the
+    # bytes to store and to read). The converters above read both forms, the game too.
+    out = ctx.scratch("compact")
+    ctx.module("dsconv.compact_keys", ctx.dataset, "--out", out, "--jobs", ctx.jobs)
+    for path in sorted(p for p in out.rglob("*.dsa")):
+        rel = path.relative_to(out)
+        if not same_file(path, ctx.dataset / rel):
+            ctx.take(path, rel.as_posix())
+    remove_tree(out)
+
+
+def unpublished(keep: tuple[str, ...]) -> Callable[[StepContext], None]:
+    def run(ctx: StepContext) -> None:
+        # Its neighbours keep the borrowed floor and walls at the border: the game closes the way there with a message.
+        gone = sorted(p.relative_to(ctx.dataset).as_posix() for p in (ctx.dataset / "maps").rglob("*")
+                      if p.is_file() and p.relative_to(ctx.dataset / "maps").parts[0] not in keep)
+        (ctx.root / "removed.json").write_text(json.dumps(gone, indent=1) + "\n", encoding="utf-8")
+    return run
+
+
 # ------------------------------------------------------------------------------------ the recipe
-def production_steps() -> list[Step]:
-    return [
+def production_steps(maps: tuple[str, ...] = MAPS + DATA_MAPS) -> list[Step]:
+    """`maps`: the maps of the bundle. The three hand-written ones are always in it."""
+    unknown = sorted(set(maps) - set(MAPS + DATA_MAPS))
+    if unknown:
+        raise BuildError(f"no such map: {', '.join(unknown)}")
+    keep = MAPS + tuple(m for m in DATA_MAPS if m in maps)
+    videos = {n: _file_digest(BELL_VIDEO.with_name(n)) for n in CROW_VIDEOS if BELL_VIDEO.with_name(n).is_file()}
+    steps = [
         base_map(ASYLUM), base_map(FIRELINK), base_map(BURG),
         Step("asylum-lighting", 5, asylum_lighting, reads_bundle=True, description="source lighting (m18)"),
         Step("asylum-water", 5, asylum_water, group="asylum-extras", description="water surface (m18)"),
@@ -700,8 +861,43 @@ def production_steps() -> list[Step]:
              description="Bell Gargoyles sound bank gargoyle_sounds.dsb"),
         Step("breakables", 7, breakables, reads_bundle=True,
              requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in ("scene.dsm", "collision.dsc")),
-             description="breakable props: breakables.dbk, collision parts and debris pack (last: binds the final scene and collision)"),
+             description="breakable props: breakables.dbk, collision parts and debris pack (binds the final scene and collision)"),
+        Step("story-objects", 7, story_objects, reads_bundle=True,
+             requires=(f"maps/{FIRELINK}/scene.dsm", f"maps/{FIRELINK}/breakables.dbk"),
+             params={"module": _file_digest(CONVERTER / "dsconv" / "gameplay" / "story_objects.py")},
+             description="the objects Firelink's events change, as actors (lever, lift)"),
+        Step("people", 7, people, reads_bundle=True, requires=PLAYER,
+             description="the people of the Burg and Firelink: events, models, talks and voices"),
+        Step("bounce-clips", 7, bounce_clips, reads_bundle=True,
+             requires=tuple(f"maps/{m}/chars/c2500/c2500.dsa" for m in (ASYLUM, BURG)),
+             description="an enemy's blow bounces off a shield: clips 3500 and 3501"),
+        Step("map-sounds", 7, map_sounds, reads_bundle=True,
+             requires=PLAYER + tuple(f"maps/{m}/{f}" for m in MAPS for f in ("sounds.dsb", "collision.dsc")),
+             params={"port": _file_digest(PORTS / "audio.py"),
+                     "rule": _file_digest(CONVERTER / "dsconv" / "map_sounds.py")},
+             description="every sound that a map's player, people, enemies, objects, props and events ask for"),
+        Step("items", 7, items, description="item catalogue and item lots of the whole game"),
+        Step("shared-player", 7, shared_player, reads_bundle=True, requires=PLAYER,
+             description="the player's files once for all maps (chars/c0000)"),
+        # Every map, published or not: a border needs the collision of both sides.
+        *(data_map(map_id) for map_id in DATA_MAPS),
+        Step("map-seams", 7, map_seams, reads_bundle=True,
+             requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in SEAM_FILES),
+             description="the borders between the maps: seams.dsw and the neighbour's floor and walls there"),
+        Step("unpublished-maps", 7, unpublished(keep), params={"keep": list(keep)}, reads_bundle=True,
+             description="takes out the maps that are not published"),
+        Step("out-of-view", 7, out_of_view, reads_bundle=True,
+             requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in ("scene.dsm", "collision.dsc")),
+             params={n: _file_digest(CONVERTER / "dsconv" / n) for n in ("map_sight.py", "map_clusters.py")},
+             description="what is out of view on every map: sight.dss, clusters.dct"),
+        Step("crow-videos", 7, crow_videos, params=videos,
+             description="the far cuts of the crow's flight, pre-rendered (local files of the maintainer)"),
+        Step("compact-keys", 7, compact_keys, reads_bundle=True, weight=4,
+             params={"compact_keys.py": _file_digest(CONVERTER / "dsconv" / "compact_keys.py")},
+             description="animation keys without the values that never change"),
     ]
+    empty = {"unpublished-maps": len(keep) == len(MAPS + DATA_MAPS), "crow-videos": not videos}
+    return [s for s in steps if not empty.get(s.name)]
 
 
 def describe(steps: list[Step]) -> list[dict]:

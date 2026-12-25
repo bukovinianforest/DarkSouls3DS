@@ -2,6 +2,7 @@
 
 #include "../core/world_collision.h"
 #include "combat_resources.h"
+#include "hit_reactions.h"
 
 namespace ds::gameplay {
 
@@ -67,6 +68,10 @@ struct CombatSettings {
     float death_time = 2.0f;             // s of the death clip; the character stays Dead afterwards
     float physical_guard_fraction = 1.0f; // supported shield physical cut; default preserves existing callers
     float source_defense[7]{}; // neutral/strike/slash/thrust/magic/fire/lightning; selected source loadout
+    float damage_taken=1; // damage cut rate of the worn pieces, on every channel after defense
+    float noise=1; // how loud the player's animations are for enemies (equippedNoise)
+    float sight=1; // how far enemies see the player, a rate of their eye distance (equippedSight, applyPlayerBuff)
+    float channel_taken[4]={1,1,1,1}; // physical/magic/fire/lightning rate of a timed effect (applyPlayerBuff)
     float source_guard[4]{}; // physical/magic/fire/lightning shield fractions
     // Opt in only for the source-bound player. Legacy fixtures/controllers keep
     // their existing public float resource behavior.
@@ -79,6 +84,7 @@ struct CombatSettings {
     uint8_t source_guard_level=0,source_guard_motion=0;
     uint8_t source_guard_weapon_motion=0; // EquipParamWeapon.wepmotionCategory, not guardmotionCategory
     bool source_guard_requirements_met=true; // supported one-hand Knight shields
+    bool source_guard_two_handed=false;
 };
 
 struct HitInfo {
@@ -90,6 +96,11 @@ struct HitInfo {
     float poise_damage = -1; // negative: unsupported source/legacy hit, retain the existing reaction
     int8_t guard_action = -1; // native GetGuardLevelAction (0/1/3/4), -1 retains legacy pose
     int8_t source_damage_level = -1; // source guard-break damage query; negative retains legacy hit policy
+    bool undodged = false;     // AtkParam isDisableNoDamage: a roll or a step does not avoid it
+    bool missile = false;      // a bullet: it does not wear what the guard is held with
+    float push = 0;            // metres the blow slides whom it moves (AtkParam knockbackDist, pushFacing)
+    uint8_t physical = 0;      // AtkParam atkAttribute, for the way to die
+    bool fire = false;         // AtkParam spAttribute 2
 };
 
 enum class HitResult : uint8_t { Ignored, Blocked, GuardBroken, Staggered, Killed, Damaged };
@@ -113,6 +124,10 @@ public:
     // otherwise damage, then a hit reaction (Staggered) or death. On a ladder the character holds on.
     HitResult hit(const HitInfo& hit);
     bool damage(float amount);  // an unblockable hit; false if ignored
+    // What the blows since the last call wear (progression/durability.h): blows on the guard, the ones among them that
+    // broke it, and blows that did damage past it.
+    struct WearContacts { uint8_t guard=0, broken=0, body=0; };
+    WearContacts takeWearContacts() { const auto c=wear_contacts_;wear_contacts_={};return c; }
     bool kill(); // source lethal world events bypass combat guard and roll invulnerability
     // Periodic/environmental HP loss without combat admission or a hit reaction.
     // Lethal loss reuses kill(); runtime still owns the single death receipt.
@@ -145,11 +160,13 @@ public:
         if(s.source_poise && !combat_.source_poise)poise_.reset(s.poise_max);
         if(s.native_stamina && !combat_.native_stamina){stamina_=std::trunc(stamina_);stamina_carry_=0;}
         combat_ = s;
+        plain_death_time_=s.death_time;
     }
     const CombatSettings& combatSettings() const { return combat_; }
     // A moving platform under the player moved by `delta` this frame: shift the feet and the fall start
-    // height with it (no landing, no fall damage). Nothing else changes; non-finite input is ignored.
-    void carry(const Vec3& delta);
+    // height with it (no landing, no fall damage) and turn him by `turn` radians, his action and his roll with him.
+    // Nothing else changes; non-finite input is ignored.
+    void carry(const Vec3& delta, float turn = 0);
     Vec3 position() const { return feet_; }
     float yaw() const { return yaw_; }
     bool grounded() const { return grounded_; }
@@ -170,6 +187,11 @@ public:
     CharacterState state() const { return state_; }
     float stateTime() const { return state_time_; }
     bool invulnerable() const;
+    // Orders of a map script (EMEVD 2004[15], 2004[31]) until taken back or setStart(): nothing hurts him, and no wall or
+    // floor of the map holds him.
+    void setUntouchable(bool on) { untouchable_=on; }
+    void setThroughMap(bool on) { through_map_=on; }
+    bool throughMap() const { return through_map_; }
     const MovementSettings& settings() const { return settings_; }
     // Source MoveParam walk[4], dash[4], superDash. Only the currently bound
     // load/hand family is sampled; immutable keys stay with CharacterData.
@@ -180,6 +202,7 @@ public:
         float distance[kMaxSamples]{};
         StaminaTrack stamina;
     };
+    // 4 clips (walk) or 9 (walk, dash, sprint); all four dash slots without an id: neither the run nor the jump exists.
     bool setLocomotionClips(const LocomotionClip* clips,unsigned count,
                             float dash_enter,float dash_exit,float debit_interval);
     bool sourceLocomotion() const { return locomotion_count_!=0; }
@@ -229,6 +252,10 @@ public:
         float duration = 0;  // seconds
         int count = 0;       // samples of the distance moved along the facing, evenly spaced; 0 = in place
         float distance[kMaxSamples] = {};
+        // A clip that walks round something (the levers of Anor Londo): how far to the left of the facing it started with
+        // and how far turned, at the same samples. Kept by the caller while the clip plays; null: straight ahead.
+        struct Path { float left[kMaxSamples],turn[kMaxSamples]; };
+        const Path* path = nullptr;
         float cancel_time = -1.0f;  // < 0: never (the clip plays to its end)
         float chain_time = -1.0f;   // < 0: never
         float stamina_cost = 0.0f;
@@ -264,6 +291,18 @@ public:
     // Optional source reaction gates; legacy callers still wait reactionTime().
     bool setReactionClip(HitResult reaction,const ActionClip& clip);
     bool setGuardReactionClip(unsigned action,const ActionClip& clip);
+    // The clip the last blow asks for (hit_reactions.h); 0: the blow named none (no source damage level, a ladder), or its
+    // clip is not to be had. The runtime binds it in the frame of the blow, a death as soon as its pack is loaded; until
+    // then the plain reaction plays. A bound clip moves the character along reactionYaw() and gives its gates.
+    uint32_t reactionClipId() const { return state_==CharacterState::Staggered || state_==CharacterState::Dead ? reaction_id_ : 0; }
+    bool reactionBound() const { return reaction_bound_ && reactionClipId(); }
+    float reactionYaw() const { return reaction_yaw_; }
+    float reactionClipTime() const { return std::fmin(1.f,state_time_/reaction_.duration); } // normalized; while bound
+    bool bindReaction(const ActionClip& clip);
+    void refuseReaction() { if(!reaction_bound_)reaction_id_=0; }
+    bool chooseDeath(uint32_t clip); // another way to die (petrified), while its clip is not bound
+    // The character's own blow bounced off a guard: `clip` plays as a reaction and costs `stamina`.
+    bool rebound(uint32_t clip,float stamina);
     bool setGuardStaminaClips(const ActionClip& raise,const ActionClip& loop);
     // A gameplay owner may release only its own action; never clears hit/death states.
     bool cancelAction(uint32_t clip_id);
@@ -336,7 +375,11 @@ private:
     float evadeDistance(const EvadeClip& c, float t) const;
     int selectEvade(const Vec3& direction, float* yaw) const;
     float actionDistance(float t) const;
+    const ActionClip& staggerClip() const { return reaction_bound_?reaction_:last_hit_==HitResult::GuardBroken?guard_break_clip_:stagger_clip_; }
+    void react(const Reaction& reaction,const Vec3& travel,float push);
     static float clipDistance(const ActionClip& clip,float t);
+    static float clipSample(const ActionClip& clip,const float* samples,float t);
+    Vec3 actionAside(float t) const; // how far a path has taken the character off the straight way
     void move(const Vec3& displacement, float dt, const WorldCollision& world, const Body* bodies = nullptr,
               int body_count = 0);
     void changeState(CharacterState state);
@@ -346,6 +389,7 @@ private:
     bool poiseResetHeld() const;
     MovementSettings settings_;
     CombatSettings combat_;
+    float plain_death_time_=2;            // combat_.death_time before a death clip of its own lengthened it
     Vec3 feet_, roll_direction_;
     float yaw_ = 0, velocity_y_ = 0, speed_ = 0;
     float fall_origin_y_=0,landed_height_=0;
@@ -355,12 +399,14 @@ private:
     PoiseState poise_;
     float state_time_ = 0;
     bool exhausted_ = false, grounded_ = false, fall_ready_=false;
+    bool untouchable_=false, through_map_=false;
     float grade_rise_=0, grade_run_=0;  // decayed sums of recent grounded locomotion (surface_speed)
     bool strafing_ = false;
     Vec3 walk_local_;
     float guard_time_ = -1.0f, recoil_ = 0, reaction_time_ = 0.45f;
     HitResult last_hit_ = HitResult::Ignored;
     uint32_t blocked_hit_serial_ = 0;
+    WearContacts wear_contacts_;
     CharacterState state_ = CharacterState::Idle;
     EvadeClip evade_clips_[kMaxEvadeClips];
     int evade_clip_count_ = 0, evade_clip_ = -1;
@@ -370,7 +416,13 @@ private:
     ActionClip action_;
     ActionClip falling_air_,falling_land_;
     uint8_t falling_phase_=0;
-    ActionClip stagger_clip_,guard_break_clip_;
+    ActionClip stagger_clip_,guard_break_clip_,reaction_;
+    uint32_t reaction_id_=0;
+    uint8_t reaction_count_=0;
+    bool reaction_bound_=false;
+    float reaction_yaw_=0;
+    SlideMotion push_;       // of the current reaction or blow on the guard
+    Vec3 push_way_;
     ActionClip guard_hit_clips_[3],guard_raise_clip_,guard_loop_clip_;
     int guard_hit_clip_=-1;
     float guard_hit_time_=0;

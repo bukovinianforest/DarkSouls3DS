@@ -93,3 +93,32 @@ target_compile_definitions(picascale_switch_tests PRIVATE DS_RENDER_DIAGNOSTICS=
 target_compile_options(picascale_switch_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(picascale_switch_tests PRIVATE -fsanitize=address,undefined)
+
+# The player's bending weapons and pack armour (weapon_rig.cpp, weapon_pack_gpu.cpp) on the real Renderer: every texture and
+# vertex block of a piece that was taken off is freed.
+add_executable(player_model_release_tests test_player_model_release.cpp
+    ../../src/runtime/weapon_rig.cpp ../../src/runtime/weapon_pack_gpu.cpp ../../src/runtime/weapon_pack_residency.cpp
+    ../../src/engine/renderer/renderer.cpp
+    ../../src/engine/renderer/texture_cache.cpp ../../src/engine/renderer/fog_curve.cpp
+    ../../src/engine/scene/scene.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/anim/character.cpp ../../src/engine/anim/composite_character.cpp ../../src/engine/anim/pose.cpp
+    ../../src/lighting/lighting_system.cpp ../../src/lighting/lighting_file.cpp ../../src/lighting/lighting_sampler.cpp
+    ${PICASCALE_HOST_SOURCES})
+target_include_directories(player_model_release_tests PRIVATE player_spy gpu_spy ../../src)
+target_compile_definitions(player_model_release_tests PRIVATE DS_RENDER_DIAGNOSTICS=0)
+target_compile_options(player_model_release_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -ffunction-sections -fdata-sections
+    -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(player_model_release_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+# Wind in plants: the uniform per draw through both submission branches (fast_draw_spy.h).
+add_executable(foliage_sway_tests test_foliage_sway.cpp
+    ../../src/engine/renderer/renderer.cpp
+    ../../src/engine/renderer/texture_cache.cpp ../../src/engine/renderer/fog_curve.cpp
+    ../../src/engine/scene/scene.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/anim/character.cpp ../../src/lighting/lighting_system.cpp
+    ../../src/lighting/lighting_file.cpp ../../src/lighting/lighting_sampler.cpp
+    ${PICASCALE_HOST_SOURCES})
+target_include_directories(foliage_sway_tests PRIVATE gpu_spy ../../src)
+target_compile_definitions(foliage_sway_tests PRIVATE DS_RENDER_DIAGNOSTICS=0)
+target_compile_options(foliage_sway_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
+    -include ${CMAKE_CURRENT_SOURCE_DIR}/fast_draw_spy.h -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(foliage_sway_tests PRIVATE -fsanitize=address,undefined)

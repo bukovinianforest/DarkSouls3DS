@@ -24,7 +24,7 @@ struct RuntimeFrame;
 // map-to-map travel. GameRuntime calls these hooks at fixed points of a map
 // session and of each frame and never names a map itself; MapModuleSlot::bind
 // (maps/map_module_registry.cpp) chooses the module for a world_maps identity.
-// A map without a registered module runs the core runtime only.
+// A map without a hand-written module gets ScriptedModule, which runs its original event script.
 //
 // Every hook runs on the main thread. The base versions do nothing, so a
 // module overrides only the points its map needs.
@@ -46,15 +46,20 @@ public:
     virtual bool enterMap(GameRuntime&, gameplay::ProgressionState& next) { (void)next; return true; }
     virtual void activated(GameRuntime&) {}             // entry committed and saved
     virtual void actorsReset(GameRuntime&) {}           // actors restored after respawn or bonfire rest
+    virtual void playerRespawned(GameRuntime& rt) { actorsReset(rt); } // after death, in the same map
     // An object residency unit (actor_residency.h) has just placed its instance: pose it now, before
     // the animation update samples it or a frame draws it (map placement and gameplay updates).
     virtual void residencyObjectsPlaced(GameRuntime&) {}
+    // Audio start: the MSB sound entity of the track this visit may need first (music_<entity>.dsb), 0 for none.
+    virtual int32_t firstMusic(GameRuntime&) { return 0; }
     virtual void shutdown(GameRuntime&) {}              // before map resources are released
 
     // Gameplay frame, in call order. Hooks taking RuntimeFrame may consume input in it.
     virtual bool uiAction(GameRuntime&, const ds::ui::UIAction&) { return false; } // true: consumed
     virtual void uiInput(GameRuntime&, RuntimeFrame&) {}          // menu keys while the UI updates
     virtual void interaction(GameRuntime&, RuntimeFrame&) {}      // map interactions (A button)
+    // The ladder at `foot` can be climbed; `registered`: the core runtime's own tables say so.
+    virtual bool ladderOpen(GameRuntime&, const Vec3& /*foot*/, bool registered) { return registered; }
     virtual void beforeNpcUpdate(GameRuntime&, RuntimeFrame&) {}  // unpaused, before NPC AI
     // unpaused, once per frame after the step count is known and before the player's fixed steps and
     // before anything reads the player position: move moving platforms and carry the rider (dt = steps * 1/60)
@@ -74,6 +79,7 @@ protected:
     static gameplay::ThirdPersonCamera& followCamera(GameRuntime&);
     static ds::ui::DualScreenUI& dualScreen(GameRuntime&);
     static bool uiReady(const GameRuntime&);
+    static bool gamePaused(const GameRuntime&);
     static const gameplay::WorldCollision& collision(const GameRuntime&);
     static gameplay::CombatInputBuffer& combatInput(GameRuntime&);
     static bool playerUsingItem(const GameRuntime&);
@@ -82,6 +88,9 @@ protected:
     static Renderer& renderer(GameRuntime&);  // a model loaded during play (the Bell Gargoyle's tail)
     static uint32_t respawnEntity(const GameRuntime&);
     static void saveProgression(GameRuntime&, bool force);
+    static void improvedEquipment(GameRuntime&);  // GameRuntime::equipmentImproved
+    static bool sendPlayer(GameRuntime&, uint32_t map, const Vec3& position, float yaw);
+    static void setRespawnPoint(GameRuntime&, uint32_t entity);
     static bool beginCrowTransfer(GameRuntime&, bool arrival);
     static bool beginCrowScene(GameRuntime&, uint32_t scene);
 };

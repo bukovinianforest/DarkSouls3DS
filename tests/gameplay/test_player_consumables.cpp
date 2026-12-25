@@ -80,8 +80,21 @@ static void actionCases(const CharacterController::ActionClip& clip) {
  for(unsigned i=0;i<75;++i){c.update({},0,1.f/60,&w.collision);use.update(1.f/60,c);const auto goods=use.takeRelease();if(goods){CHECK(goods==292);CHECK(inv.consume(goods));}}
  CHECK(inv.quantity(292)==1 && inv.quantity(297)==1); // immutable selected goods during action
 }
+// Throwing knives (goods animation type 2): one physical hit on the first body, no blast, straight inside
+// Bullet.dist and falling beyond it.
+static void knives() {
+ for(uint32_t goods:{290u,291u}) {
+  const auto* b=bomb_source::item(goods);CHECK(b && b->style==1 && b->physical>0 && !b->child && b->attribute==3);if(!b)continue;
+  const auto spec=playerBombSpec(*b);CHECK(!spec.hit_bullet && spec.source_physical==b->physical && spec.gravity==0 && spec.far_gravity>0);
+  World w;CombatWorld cw;CHECK(cw.init());const int owner=cw.add({.35f,1.7f,0},{0,0,2});
+  const int near=cw.add({.35f,1.7f,1},{0,0,-3}),far=cw.add({.35f,1.7f,1},{0,0,-5});
+  ProjectilePool pool;CHECK(pool.spawn(cw,owner,{0,1,0},{0,0,-1},spec));unsigned one=0,two=0;
+  for(unsigned i=0;i<90;++i){pool.update(cw,w.query,1.f/30);HitEvent hits[32];const auto count=pool.filterHits(hits,cw.takeHits(hits,32));for(unsigned j=0;j<count;++j){one+=hits[j].target==near;two+=hits[j].target==far;}}
+  CHECK(one==1 && two==0 && pool.detonations()==0 && pool.activeCount()==0);
+ }
+}
 static void contacts() {
- for(const auto& b:bomb_source::kItems)if(!(b.lure>0))for(float dt:{1.f/60,1.f/30,1.f/20}) {
+ for(const auto& b:bomb_source::kItems)if(!(b.lure>0) && !(b.physical>0))for(float dt:{1.f/60,1.f/30,1.f/20}) {
   World w;CombatWorld cw;CHECK(cw.init());const int owner=cw.add({.35f,1.7f,0},{0,0,2});
   const int near=cw.add({.35f,1.7f,1},{0,0,-1}),far=cw.add({.35f,1.7f,1},{.9f,0,-1});
   auto spec=playerBombSpec(b);CHECK(spec.range==0 && spec.minimum_speed==15 && spec.source_physical==0 && spec.source_fire==b.fire);
@@ -163,5 +176,5 @@ int main(int argc,char** argv) {
  std::vector<Mat34> model(c.bone_count),skin(c.bone_count);Vec3 before{},release{};const Mat34 identity{{{1,0,0,0},{0,1,0,0},{0,0,1,0}}};
  evaluatePose(c,index,0,model.data(),skin.data());CHECK(dummyWorldPosition(c,dummy,{nullptr,{},model.data()},identity,&before));
  evaluatePose(c,index,bomb_source::kRelease,model.data(),skin.data());CHECK(dummyWorldPosition(c,dummy,{nullptr,{},model.data()},identity,&release));CHECK(length(release-before)>.1f);
- actionCases(clip);contacts();skull(clip);quickSelection();freeCharacter(&c);std::printf("player consumables: %u checks, %u failures\n",checks,failures);return failures?1:0;
+ actionCases(clip);contacts();knives();skull(clip);quickSelection();freeCharacter(&c);std::printf("player consumables: %u checks, %u failures\n",checks,failures);return failures?1:0;
 }

@@ -57,8 +57,8 @@ def face_texture(mean,data,coeff):
     return rgba
 
 
-def bind_preset(binders, game, tables, ident):
-    if ident not in PRESETS:raise ValueError('unsupported male FaceGen preset')
+def bind_preset(binders, game, tables, ident, *, any_row=False):
+    if ident not in PRESETS and not any_row:raise ValueError('unsupported male FaceGen preset')
     from soulstruct.containers import Binder
     from soulstruct.flver import FLVER
     source_contract(game)

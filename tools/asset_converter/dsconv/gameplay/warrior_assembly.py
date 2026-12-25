@@ -2,8 +2,7 @@
 from pathlib import Path
 import argparse, hashlib, json, shutil
 from .. import formats as F
-
-GEOMETRY=('INFO','TEXT','MATL','SBAT','VDAT')
+from ..player_surface import SURFACE as GEOMETRY
 
 def replace_geometry(base_bytes, geometry_bytes):
     base=F.read_container(base_bytes,F.CHAR_MAGIC,F.CHAR_VERSION)
@@ -11,7 +10,9 @@ def replace_geometry(base_bytes, geometry_bytes):
     if base.section('BONE')!=extra.section('BONE'):raise ValueError('Warrior changed the animation skeleton')
     # No animation/key/root/event/dummy/combat section changes are permitted here.
     writer=F.ContainerWriter(F.CHAR_MAGIC,F.CHAR_WEARABLE_VERSION)
-    for tag in base.sections:writer.add_section(tag,*(extra if tag in GEOMETRY else base).section(tag))
+    for tag in dict.fromkeys((*base.sections,*GEOMETRY)):
+        source=extra if tag in GEOMETRY else base
+        if tag in source.sections:writer.add_section(tag,*source.section(tag))
     return writer.build()
 
 def main():
@@ -37,7 +38,7 @@ def main():
         if groups is not None and groups!=current:raise ValueError('hair/preview changed visibility contract')
         groups=current
         print('converted',hair,preview,flush=True)
-    a.body_header.write_text(header(groups))
+    a.body_header.write_text(header(json.loads((converted[0,False]/'c0000-visibility.json').read_text())))
     stage=a.out/'staging';shutil.copytree(a.base_bundle,stage)
     for folder in sorted(stage.glob('maps/*/chars/c0000')):
         for hair in (0,1):

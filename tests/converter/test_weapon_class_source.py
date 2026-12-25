@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from dsconv.gameplay import weapon_class_source as wcs
+from dsconv.gameplay.weapon_class_extract import LANTERN_GROUP
 
 ROOT = Path(__file__).resolve().parents[2]
 GAMEDATA = Path(os.environ["DS3DS_GAMEDATA"]) if os.environ.get("DS3DS_GAMEDATA") else None
@@ -32,22 +33,35 @@ def _params(db, param):
             db.execute("SELECT row_id, data_json FROM params WHERE param=?", (param,))}
 
 
+def _array_rows(text, array):
+    body = text[text.index(array + "[]"):]
+    lines = body[:body.index("\n};")].split("\n")[1:]
+    return [[f.strip() for f in re.sub(r"\{[^{}]*\}", "x", line.strip()[1:-2]).split(",")]
+            for line in lines if line.strip().startswith("{")]
+
+
 def _existing_motion_rows():
+    """(weapon, logical, clip) of every weapon: kEquipment motion_first/motion_count select its rows
+    (weapons with the same rows share them)."""
     text = MOTION_HEADER.read_text()
-    body = text[text.index("kPlayerMotions[]"):]
-    body = body[:body.index("};")]
+    names = re.findall(r"(\w+)(?:\[\d+\])?\s*[,;]", re.search(r"struct Equipment \{(.*?)\};", text).group(1))
+    motions = _array_rows(text, "kPlayerMotions")
     rows = []
-    for row in re.findall(r"\{([^{}]*)\}", body):
-        fields = [f.strip() for f in row.split(",")]
-        rows.append((int(fields[10]), int(fields[11]), int(fields[0])))  # weapon, logical, clip
+    for item in _array_rows(text, "kEquipment"):
+        assert len(item) == len(names)
+        first, count = (int(item[names.index(n)]) for n in ("motion_first", "motion_count"))
+        rows += [(int(item[0]), int(m[4]), int(m[0])) for m in motions[first:first + count]]
     return rows
 
 
 def test_class_groups_and_enabled_groups():
-    assert wcs.CLASS_GROUPS[30] == (700000, 701000, 705000)
-    assert wcs.ENABLED_GROUPS == (20, 23, 25, 26, 27, 28, 30, 32, 33, 35, 36, 38, 48)
-    assert set(wcs.DEFERRED_WEAPONS) == {705000, 1103000}             # resident poison multiplier, KB 73
-    assert wcs.class_weapons(30) == (700000, 701000) and wcs.class_weapons(38) == (1100000,)
+    assert wcs.CLASS_GROUPS[30] == (700000, 701000, 703000, 704000, 705000)
+    assert wcs.ENABLED_GROUPS == (20, 23, 25, 26, 27, 28, 29, 30, 32, 33, 35, 36, 38, 42,
+                                  43, 44, 46, 47, 48)
+    # The Dark Hand has no mesh: no row, no pack.
+    assert set(wcs.UNSUPPORTED_WEAPONS) == {904000}
+    assert not set(wcs.UNSUPPORTED_WEAPONS) & {w for g in wcs.CLASS_GROUPS for w in wcs.class_weapons(g)}
+    assert wcs.class_weapons(30) == wcs.CLASS_GROUPS[30]
     assert set(wcs.ENABLED_GROUPS) <= set(wcs.CLASS_GROUPS)
     for group, weapons in wcs.CLASS_GROUPS.items():
         assert weapons == tuple(sorted(weapons))
@@ -68,7 +82,7 @@ def test_source_clip_examples():
 
 
 def test_pack_groups():
-    assert wcs.pack_groups(30) == (30, 102)          # 125 belongs to the deferred Gargoyle Tail Axe
+    assert wcs.pack_groups(30) == (30, 102, 125)     # Hand Axe a102, Gargoyle Tail Axe a125
     assert wcs.pack_groups(30)[0] == 30
     assert wcs.pack_groups(23) == (23, 53, 58)
     assert wcs.pack_groups(20) == (20, 72)
@@ -150,10 +164,12 @@ def test_tables_match_gamedata(gamedata):
     for weapon, facts in wcs.WEAPONS.items():
         row = weapons[weapon]
         for name, field in fields.items():
-            assert getattr(facts, name) == row[field], (weapon, name)
-    assert wcs.PARRY_WEAPONS == frozenset(w for w in wcs.WEAPONS if weapons[w]["enableParry"])
-    # In-scope weapons carry no elemental base damage (physical-only formula suffices).
-    assert all(not (f.magic or f.fire or f.lightning) for f in wcs.WEAPONS.values())
+            want = LANTERN_GROUP if name == "motion" and row["lanternWep"] else row[field]
+            assert getattr(facts, name) == want, (weapon, name)
+    assert wcs.PARRY_WEAPONS == frozenset(w for w in wcs.WEAPONS if weapons[w]["enableParry"]) - wcs.PARRY_CLIP_IS_ATTACK
+    # The elemental weapons of the classes; the rating formula has all four channels.
+    assert {w for w, f in wcs.WEAPONS.items() if f.magic or f.fire or f.lightning} == {
+        w for w in wcs.WEAPONS if any(weapons[w][k] for k in ('attackBaseMagic', 'attackBaseFire', 'attackBaseThunder'))}
 
 
 def test_left_hand_and_critical_events_match_gamedata(gamedata):
@@ -165,9 +181,13 @@ def test_left_hand_and_critical_events_match_gamedata(gamedata):
                  for rid, b in _params(gamedata, "BehaviorParam_PC").items()}
     attacks = _params(gamedata, "AtkParam_Pc")
     for weapon, facts in wcs.WEAPONS.items():
-        for logical in wcs.LEFT_HAND_CLIPS[facts.motion]:
+        if weapon in wcs.UNSUPPORTED_WEAPONS:
+            continue
+        # A shield's own strike (a92_5000: judge 405) has no row in the port's tables.
+        # Bows and crossbows strike with nothing: their clips carry TAE2 shots (player_bow).
+        for logical in () if facts.motion in (*wcs.SHIELD_GROUPS, *wcs.RANGED_GROUPS) else wcs.LEFT_HAND_CLIPS[facts.motion]:
             clip = wcs.resolved_clip(weapon, logical)
-            judges = {p["BehaviorJudgeID"] for t, p in events[clip] if t == 307 and p["PCBehaviorType"] == 2}
+            judges = {p["BehaviorJudgeID"] for t, p in events[clip] if t == 307 and p["PCBehaviorType"] in (2, 128)}   # 128: fists
             assert judges == {wcs.LEFT_HAND_JUDGE}, (weapon, logical, clip)
             assert (facts.variation, wcs.LEFT_HAND_JUDGE) in behaviors
         if weapon in wcs.PARRY_WEAPONS:
@@ -175,11 +195,12 @@ def test_left_hand_and_critical_events_match_gamedata(gamedata):
             parry = [p for t, p in events[clip] if t == 1 and p["AttackType"] == 64]
             assert [p["BehaviorJudgeID"] for p in parry] == [wcs.PARRY_JUDGE], weapon
         for critical in wcs.CRITICALS.get(weapon, ()):
-            assert critical.clip == wcs.resolve_import(facts.motion * 10000 + critical.logical)
+            # The special category's clip wins when it has the id (Painting Guardian Sword a56_3400).
+            assert critical.clip == wcs.resolved_clip(weapon, critical.logical)
             judges = tuple(p["BehaviorJudgeID"] for t, p in events[critical.clip] if t == 304)
             assert judges == critical.judges, (weapon, critical.logical)
             for judge, behavior, attack in zip(critical.judges, critical.behaviors, critical.attacks):
                 rid, row = behaviors[(facts.variation, judge)]
                 assert (rid, row["refType"], row["refId"]) == (behavior, 0, attack)
                 assert attacks[attack]["throwFlag"] == 2
-    assert {w for w, f in wcs.WEAPONS.items() if f.motion != 48} == set(wcs.CRITICALS)
+    assert {w for w, f in wcs.WEAPONS.items() if f.motion not in (*wcs.SHIELD_GROUPS, *wcs.RIGGED_GROUPS)} == set(wcs.CRITICALS)

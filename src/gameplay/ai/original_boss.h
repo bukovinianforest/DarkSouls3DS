@@ -15,9 +15,12 @@ public:
     const OriginalGoalCounters& goalCounters()const{return goal_counters_;}
     const OriginalGoalPlan& queuedGoals()const{return pending_;}
     uint8_t queuedCursor()const{return cursor_;}
+    int actor()const{return actor_;}
     void replan(){pending_={};cursor_=0;last_result_=0;}
     // Source attack clips accepted from GOAL params (Asylum Demon/Taurus 3000-3023).
     void setAttackClips(uint16_t first,uint16_t last){attack_first_=first;attack_last_=last;}
+    // Spatial questions of the goals (OriginalAiWorld::query), as the common enemies ask them.
+    void setWorld(void* context,bool (*query)(void*,OriginalAiCall&)){world_context_=context;world_query_=query;}
 private:
     static bool select(void*,const AsylumDemonInput&,AsylumAttackPlan&);
     static bool interrupt(void*,const AsylumDemonInput&,uint32_t,AsylumAttackPlan&,bool&);
@@ -30,6 +33,8 @@ private:
     OriginalAi* vm_=nullptr;
     int actor_=-1,last_result_=0;
     uint32_t entity_=1810800,think_=223200,if_calls_=0;
+    void* world_context_=nullptr;
+    bool (*world_query_)(void*,OriginalAiCall&)=nullptr;
     float seconds_=0;
     bool failed_=false;
     bool activated_=false;

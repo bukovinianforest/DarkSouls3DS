@@ -19,7 +19,8 @@ def test_source_moveparam_contract(game):
     facts=extract(game)
     assert set(REQUIRED_CLIPS)<=set(PLAYER_ANIMS)
     assert len(REQUIRED_CLIPS)==54 and len(set(REQUIRED_CLIPS))==54
-    assert [f['sprint']for f in facts['families']]==[510,760,770,-1]
+    assert [f['sprint']for f in facts['families']]==[510,760,770,-1,550,560,560,-1]+[-1]*4
+    assert all(f['dash']==[-1]*4 for f in facts['families'][4:])   # no run in deep water nor in a disguise
     assert facts['resources']['movement']['dash_threshold']==pytest.approx(.97)
     assert facts['resources']['movement']['dash_hysteresis']==pytest.approx(.01)
     assert 'active MoveParam.superDash' in facts['resources']['stamina']['locomotion_debit_scope']

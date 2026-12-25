@@ -15,6 +15,7 @@ import struct
 import numpy as np
 from soulstruct.base.models.mtd import MTDBND
 
+from . import foliage_sway
 from . import formats as F
 
 
@@ -135,6 +136,21 @@ def tint_texture(image: np.ndarray, rgb) -> np.ndarray:
     return result
 
 
+def wet_tint(tint: np.ndarray, params: dict) -> np.ndarray:
+    """The tint of a surface whose colour comes from two sides: A12_Wet Ground[DSB][L] is an orange diffuse under a blue
+    mirror light ten times as strong, a grey wet rock together. The port draws no mirror light, so such a tint takes the
+    hue of both and keeps the brightness of the diffuse one."""
+    try:
+        mirror = np.asarray(params['g_SpecularMapColor'], dtype=np.float64)
+        power = float(params['g_SpecularMapColorPower'])
+    except (KeyError, TypeError, ValueError):
+        return tint
+    if tint.min() > 0.2 * tint.max() or mirror.shape != (3,) or not np.isfinite(mirror).all() or mirror.min() <= 0 or not power >= 5:
+        return tint
+    both = tint / tint.max() + mirror / mirror.max()
+    return both * tint.mean() / both.mean()
+
+
 def apply_definition(mesh, params: dict) -> dict:
     key = mesh.material.key
     if key is None:
@@ -149,10 +165,15 @@ def apply_definition(mesh, params: dict) -> dict:
     else:
         result['unsupported_blend'] = mode
     result['blend'] = mesh.material.key.blend
+    if getattr(mesh, 'sway', None) is not None and not foliage_sway.moves(params):
+        mesh.sway = None
+        if 'g_WindStrength' in params:
+            result['sway_status'] = 'unsupported wind speed, strength or verticality; the plant stands still'
     try:
         tint = np.asarray(params['g_DiffuseMapColor'], dtype=np.float64) * float(params['g_DiffuseMapColorPower'])
         if tint.shape != (3,) or not np.isfinite(tint).all() or (tint < 0).any():
             raise ValueError('invalid diffuse tint')
+        tint = wet_tint(tint, params)
         result['diffuse_rgb'] = tint.tolist()
         if (tint > 1).any():
             result['diffuse_status'] = 'unsupported HDR gain; legacy RGB retained'

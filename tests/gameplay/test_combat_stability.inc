@@ -126,7 +126,7 @@ static void combatSchedules(const CharacterData& c) {
         phases[i].clip_id=7585+i;phases[i].duration=c.anims[index].duration;
         CHECK(sourceActionWindows(c,index,&phases[i],{},true));
         if(i==1)for(unsigned k=0;k<c.anims[index].event_count;++k) {
-            const auto& e=c.events[c.anims[index].first_event+k];if(e.type==65)consume=e.start;
+            const auto& e=characterClipEvents(c,uint32_t(index))[k];if(e.type==65)consume=e.start;
         }
     }
     uint64_t hashes[5]{};

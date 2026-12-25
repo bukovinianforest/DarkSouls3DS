@@ -2,10 +2,12 @@
 #include "engine/collision/collision_world.h"
 #include "../engine/collision_test_util.h"
 #include "lighting/preview/lighting_views.h"
+#include "plain_contact_shadow.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <random>
 using namespace ds;
 using namespace ds::visuals;
 static unsigned checks=0;
@@ -14,9 +16,21 @@ static ContactShadowScratch scratch;
 static void floor(coltest::TestWorld& w,float x0,float z0,float x1,float z1,float y) {
     w.quad({x0,y,z0},{x0,y,z1},{x1,y,z1},{x1,y,z0});
 }
+// The same shadow, byte for byte, as the plain way to work it out gives.
+static void same(const ContactShadowInfo& r,const SurfaceVertex* v,const ShadowCaster& c,const Vec3& eye,const CollisionQuery& q,
+                 const CollisionData& mesh) {
+    static SurfaceVertex other[kContactShadowVertices];
+    const auto p=plain::buildContactShadow(c,eye,q,mesh,other);
+    CHECK(r.vertices==p.vertices && !std::memcmp(v,other,r.vertices*sizeof(SurfaceVertex)));
+    CHECK(r.grounded==p.grounded && r.queries==p.queries && r.receiver_overflow==p.receiver_overflow);
+    CHECK(r.clipped_rays==p.clipped_rays && r.rejected_sectors==p.rejected_sectors);
+    CHECK(!std::memcmp(&r.alpha,&p.alpha,sizeof(float)) && !std::memcmp(&r.ground,&p.ground,sizeof(Vec3)));
+}
 static ContactShadowInfo make(coltest::TestWorld& w,const ShadowCaster& c,SurfaceVertex* out) {
     w.finish();CollisionWorld world;CHECK(world.init(&w.data));CollisionQuery q;CHECK(q.init(&world));
-    const auto result=buildContactShadow(c,c.feet+Vec3(0,2,-3),q,w.data,scratch,out,kContactShadowVertices);
+    const Vec3 eye=c.feet+Vec3(0,2,-3);
+    const auto result=buildContactShadow(c,eye,q,w.data,scratch,out,kContactShadowVertices);
+    same(result,out,c,eye,q,w.data);
     CHECK(result.queries<=2);CHECK(result.vertices<=kContactShadowVertices);
     CHECK(result.vertices%9==0);
     q.shutdown();world.shutdown();return result;
@@ -119,6 +133,21 @@ int main(int argc,char** argv) {
             CollisionQueryConfig cfg;cfg.bvh=&bvh;cfg.broad_phase=CollisionBroadPhase::Bvh;
             CHECK(accelerated.init(&world,cfg));
         }
+        // Anywhere on walkable ground, at the feet or above, any size of caster, up to the fade distance.
+        std::vector<uint32_t> walkable;
+        for(uint32_t t=0;t<data.triangle_count;++t)if(data.triangles[t].flags&1)walkable.push_back(t);
+        std::mt19937 random(7);std::uniform_real_distribution<float> unit(0,1);unsigned drawn=0,clipped=0;
+        for(unsigned i=0;i<20000;++i) {
+            const auto& t=data.triangles[walkable[random()%walkable.size()]];float a=unit(random),b=unit(random);if(a+b>1){a=1-a;b=1-b;}
+            const Vec3 p0=vec3(data.vertices+3*t.v[0]),p1=vec3(data.vertices+3*t.v[1]),p2=vec3(data.vertices+3*t.v[2]);
+            Vec3 feet=p0+(p1-p0)*a+(p2-p0)*b;if(i%3==0)feet.y+=unit(random)*1.6f-.1f;
+            const ShadowCaster caster{feet,i%4==3 ? 1.5f : i%16==5 ? .1f+2.9f*unit(random) : .65f};
+            const Vec3 eye=feet+Vec3(unit(random)*2-1,unit(random),unit(random)*2-1)*(i%5 ? 5.f : 18.f);
+            const auto& query=accelerated.valid() ? accelerated : q;
+            const auto r=buildContactShadow(caster,eye,query,data,scratch,v,108);same(r,v,caster,eye,query,data);
+            drawn+=r.vertices!=0;clipped+=r.clipped_rays!=0;
+        }
+        CHECK(drawn>10000 && clipped>5000);
         unsigned grounded=0,maxq=0,overflows=0,maxreceivers=0;
         // Real triangle centroids across walkable map geometry, both humanoid and boss footprints.
         const unsigned stride=std::max(1u,data.triangle_count/300u);

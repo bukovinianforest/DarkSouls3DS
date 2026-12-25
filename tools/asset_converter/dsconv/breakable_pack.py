@@ -10,7 +10,9 @@ separate output folder (the source folder is never touched, `scene.dsm` is not r
   breakables/debris.dpk  the debris pack of the map's models (breakable_debris; `debris.pack` in its scratch).
   <report>.json          counts and coverage for the build log.
 
-Run it after every step that may rewrite `scene.dsm` or `collision.dsc`: the CRCs bind the final files.
+Run it after every step that may rewrite `scene.dsm` or `collision.dsc`: the CRCs bind the final files. Only
+`dsconv.map_seams` follows: it copies the neighbour's collision behind the props and keeps the checksum. The step may
+run again on its own result; it then leaves out the props and the borrowed borders of the last run.
 
   python -m dsconv.breakable_pack --game-dir <game> --map-dir <converted map> --out-map-dir <out> \
       --tex3ds <tex3ds> --cache <dir> --report <report.json>
@@ -30,7 +32,9 @@ from . import breakable_debris as BD
 from . import breakable_mask as BM
 from . import breakables as B
 from . import formats as F
+from . import map_seams
 from . import validate as V
+from .gamedir import map_file
 
 NO_COLLISION_PART = 0xFFFFFFFF   # BreakableRecord.coll_part of a prop without usable intact physics
 
@@ -118,8 +122,9 @@ def sweep_moving_parts(collision: bytes, bvh: bytes, map_dir: Path) -> tuple:
     """-> (bvh, {part name: (lowest, highest)}): the travel sweep of every moving part (MOVING_PARTS) that the
     collision holds and whose object DSA the map dir has: the Parish gate o1201_1000 (parish_gate.gate_stroke)
     and the lift platforms o1460_0000_PA/PB (firelink_lift.stroke). A model without its parts (the posed lift
-    copy in the Burg) or parts without the model's DSA sweep nothing."""
-    from . import bvh_sweep
+    copy in the Burg) or parts without the model's DSA sweep nothing. The moving parts of a scripted map are the ones
+    its events.dsq names (lifts)."""
+    from . import bvh_sweep, lifts
     from .gameplay import firelink_lift as FL, parish_gate as PG
     strokes = {"o1201": PG.gate_stroke, "o1460": FL.stroke}
     parts = {p[0].rstrip(b"\0") for p in F.read_collision(collision).section("CPRT", F.COLL_PART)}
@@ -130,9 +135,34 @@ def sweep_moving_parts(collision: bytes, bvh: bytes, map_dir: Path) -> tuple:
             continue
         low, high = strokes[model](dsa.read_bytes())
         travel.update({name: (low, high) for name in names})
+    events = Path(map_dir) / "events.dsq"
+    if events.is_file():
+        travel.update({name: reach for name, reach in lifts.travel(events.read_bytes()).items() if name in parts})
     if not travel:
         return bvh, {}
+    names = [p[0].rstrip(b"\0") for p in F.read_collision(collision).section("CPRT", F.COLL_PART)]
+    leaves = part_leaf_extent(collision, bvh)
+    reach = [(leaves[i][0] + travel[name][0], leaves[i][1] + travel[name][1])
+             for i, name in enumerate(names) if name in travel and i in leaves]
+    if reach:
+        margin = 2 * F.read_container(bvh, F.BVH_MAGIC, F.BVH_VERSION).section("BVHH", F.BVH_HEADER)[0][4]  # its rounding
+        bvh = bvh_sweep.cover_height(bvh, min(r[0] for r in reach) - margin, max(r[1] for r in reach) + margin)
     return bvh_sweep.sweep_parts(collision, bvh, travel), {k.decode(): v for k, v in travel.items()}
+
+
+def only_known_sweeps(collision: bytes, bvh: bytes, map_dir: Path, map_name: str) -> bool:
+    """Whether the input BVH is a plain build with the travel of the map's moving parts, which this step builds again."""
+    from .bvh import build_bvh
+    return sweep_moving_parts(collision, build_bvh(collision, BVH_LEAF_SIZE.get(map_name, 4))[0], map_dir)[0] == bvh
+
+
+def scripted_parts(map_dir: Path) -> frozenset:
+    """The objects of the map's event script (events.dsq): drawn, moved and broken by it."""
+    path = Path(map_dir) / "events.dsq"
+    if not path.is_file():
+        return frozenset()
+    rows = F.read_container(path.read_bytes(), F.EVENT_MAGIC, F.EVENT_VERSION).section("OBJC", F.EVENT_OBJECT)
+    return frozenset(r[1].rstrip(b"\0").decode() for r in rows if r[-2] & F.EVENT_OBJECT_ACTOR)
 
 
 def build_records(entries, part_index, debris_index) -> list:
@@ -153,17 +183,22 @@ def pack_map(game_dir: Path, map_dir: Path, out_map_dir: Path, map_name: str, te
     from .gameparam import scan_gameparam
     started = time.time()
     game_dir, map_dir, out_map_dir = Path(game_dir), Path(map_dir), Path(out_map_dir)
-    if map_name not in B.MAP_IDS:
-        raise PackError(f"{map_name} is not a breakable map")
     if out_map_dir.resolve() == map_dir.resolve():
         raise PackError("--out-map-dir must differ from --map-dir (the source map is read only)")
-    map_id = B.MAP_IDS[map_name]
+    try:
+        map_id = B.map_number(map_name)
+    except ValueError as error:
+        raise PackError(str(error)) from error
     obj_dir = game_dir / "obj"
     scene = (map_dir / "scene.dsm").read_bytes()
     collision = (map_dir / "collision.dsc").read_bytes()
-    msb = MSB.from_path(game_dir / "map" / "MapStudio" / f"{map_name}.msb")
+    given, collision = collision, map_seams.plain(collision)
+    msb = MSB.from_path(game_dir / map_file(map_name))
     params = scan_gameparam(game_dir)[0]["ObjectParam"].rows
-    entries = B.breakable_table(msb, params, map_id, obj_dir=obj_dir, area_events=B.area_fev_events(game_dir, map_id))
+    entries = B.breakable_table(msb, params, map_id, obj_dir=obj_dir, area_events=B.area_fev_events(game_dir, map_id),
+                                scripted=scripted_parts(map_dir))
+    if not entries:
+        return dict(map=map_name, props=0)
 
     verts, tris = BM.placed_geometry(entries, msb, obj_dir)
     runs, mask_report = BM.find_runs(scene, entries, verts, tris)
@@ -175,7 +210,7 @@ def pack_map(game_dir: Path, map_dir: Path, out_map_dir: Path, map_name: str, te
                                                                BVH_LEAF_SIZE.get(map_name, 4))
     bvh, sweeps = sweep_moving_parts(new_collision, bvh, map_dir)
     old_bvh = map_dir / "collision.bvh"
-    if old_bvh.is_file():
+    if old_bvh.is_file() and collision is given and not only_known_sweeps(collision, old_bvh.read_bytes(), map_dir, map_name):
         check_bvh_coverage(collision, old_bvh.read_bytes(), new_collision, bvh)
 
     debris_report, exported = BD.export_models(entries, game_dir, map_name, work_dir / "debris", tex_conv, profile)

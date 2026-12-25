@@ -21,7 +21,7 @@ TRACKS = 2
 
 def _pack_groups():
     # The shield pack (a48) is mesh only: the shield groups a48/a91 keep their clips in c0000.
-    return {g for e in S.ENABLED_GROUPS if e != 48 for g in S.pack_groups(e)}
+    return {g for e in S.packs() if e not in S.SHIELD_GROUPS for g in S.pack_groups(e)}
 
 
 def _ids(data):
@@ -107,12 +107,12 @@ def test_c0000_has_no_class_clips():
     assert PL.PLAYER_COMMON_ANIMS == PL.PLAYER_ANIMS
     # Nothing is lost: the moved clips are exactly the old list's pack-group clips, each in a pack.
     from dsconv import weapon_packs as WP
-    in_packs = {c for e in S.ENABLED_GROUPS for c in WP.pack_clip_ids(e)}
+    in_packs = {c for e in WP.packs() for c in WP.pack_clip_ids(e)}
     assert PL.PLAYER_PACK_ANIMS and set(PL.PLAYER_PACK_ANIMS) <= in_packs
     assert all(c // 10000 in groups for c in PL.PLAYER_PACK_ANIMS)
     assert not set(PL.PLAYER_PACK_ANIMS) & set(PL.PLAYER_COMMON_ANIMS)
-    # Common clips the hands and other systems use stay: guard, parry, bow, Target Shield.
-    assert {0, 1, 100, 485100, 445500, 915100} <= set(PL.PLAYER_ANIMS)
+    # Common clips the hands and other systems use stay: guard, parry, Target Shield. The bow's went to its pack.
+    assert {0, 1, 100, 485100, 915100} <= set(PL.PLAYER_ANIMS) and 445500 not in PL.PLAYER_ANIMS
     assert PL.is_pack_clip(233000) and PL.is_pack_clip(584300) and PL.is_pack_clip(723300)
     assert not PL.is_pack_clip(485100) and not PL.is_pack_clip(915100) and not PL.is_pack_clip(7540)
 
@@ -267,10 +267,10 @@ def test_moved_clips_identical(game_dir, tmp_path):
     tables, _ = GP.scan_gameparam(game_dir)
     conv = T.Tex3dsConverter(tex3ds, tmp_path / "cache", 4)
     paths = WP.convert_enabled_packs(game_dir, tables, tmp_path / "c0000", conv, PROFILES["low"], base_dsa=GOLDEN_DSA)
-    assert [p.name for p in paths] == [f"wp_a{g:02d}.dsa" for g in S.ENABLED_GROUPS]
+    assert [p.name for p in paths] == [f"wp_a{g:02d}.dsa" for g in S.packs()]
     packs = {p: p.read_bytes() for p in paths}
     moved = [c for c in _ids(golden) if PL.is_pack_clip(c)]
-    assert len(moved) == 79
+    assert len(moved) == 83                                 # 79 of the melee classes, 4 of the Short Bow
     for clip in moved:
         holders = [data for data in packs.values() if clip in _ids(data)]
         assert holders, clip

@@ -2,12 +2,22 @@
 #pragma once
 #include <cstdint>
 namespace ds::gameplay::locomotion_source {
+// weight: the class of the load, plus kDeepWater while wading, plus kWalkOnly in a disguise. -1: no such movement.
+constexpr unsigned kDeepWater=10,kWalkOnly=20;
 struct Family { unsigned weight,row; int walk[4],dash[4],sprint; };
 constexpr Family kFamilies[]={
     {1,0,{200,201,202,203},{500,501,502,503},510},
     {2,5,{300,301,302,303},{550,551,552,553},760},
     {3,10,{310,311,312,313},{560,561,562,563},770},
     {4,15,{310,311,312,313},{-1,-1,-1,-1},-1},
+    {11,40,{300,301,302,303},{-1,-1,-1,-1},550},
+    {12,45,{310,311,312,313},{-1,-1,-1,-1},560},
+    {13,50,{310,311,312,313},{-1,-1,-1,-1},560},
+    {14,55,{310,311,312,313},{-1,-1,-1,-1},-1},
+    {21,20,{200,201,202,203},{-1,-1,-1,-1},-1},
+    {22,25,{300,301,302,303},{-1,-1,-1,-1},-1},
+    {23,30,{310,311,312,313},{-1,-1,-1,-1},-1},
+    {24,35,{310,311,312,313},{-1,-1,-1,-1},-1},
 };
 constexpr float kDashThreshold=0.970000029f;
 constexpr float kDashHysteresis=0.010000000f;

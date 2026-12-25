@@ -102,6 +102,59 @@ def test_collision_floor_under_player_start_faces_up(game_dir):
         assert data.tri_flags[top] == 1, "floor must be flagged walkable"
 
 
+def test_collision_body_transform_puts_the_floor_under_the_depths_start(game_dir):
+    """h0007B0's rigid body carries its own transform; the game multiplies the MSB transform by it."""
+    from soulstruct.darksouls1r.maps import MSB
+    from dsconv.collision import load_collision
+    msb = MSB.from_path(game_dir / "map" / "MapStudio" / "m10_00_00_00.msb")
+    bank = game_dir / "map" / "m10_00_00_00" / "h10_00_00_00.hkxbhd"
+    names = frozenset(("h0004B0", "h0007B0", "h0070B0"))
+    plain = load_collision(msb, bank, part_names=names)
+    data = load_collision(msb, bank, part_names=names, body_transforms=True)
+    assert [p.name for p in data.parts] == [p.name for p in plain.parts]
+    index = {p.name: i for i, p in enumerate(data.parts)}
+    # A model whose body sits at the origin keeps its exact bytes.
+    still = data.tri_part == index["h0004B0"]
+    assert np.array_equal(data.vertices[data.triangles[still]], plain.vertices[plain.triangles[still]])
+
+    def heights(d):
+        p = coords.game_point_to_runtime(msb.player_starts[0].translate)
+        v = d.vertices[d.triangles[d.tri_part == index["h0007B0"]]]
+        near = (v[:, :, [0, 2]].min(1) <= p[[0, 2]]).all(1) & (v[:, :, [0, 2]].max(1) >= p[[0, 2]]).all(1)
+        return np.abs(v[near][:, :, 1] - p[1]).max(1)
+
+    assert not len(heights(plain))
+    assert heights(data).min() < 0.02
+    # The rotation is stored in columns: h0070B0 is turned by one degree, not mirrored.
+    part = data.triangles[data.tri_part == index["h0070B0"]]
+    a, b = plain.vertices[part].reshape(-1, 3), data.vertices[part].reshape(-1, 3)
+    c, s = 0.99985, 0.01745
+    turned = np.stack([a[:, 0] * c + a[:, 2] * s, a[:, 1], a[:, 2] * c - a[:, 0] * s], 1)
+    assert np.abs(turned - b).max() < 0.02
+
+
+def test_bare_convex_map_collision_becomes_its_hull(game_dir):
+    from soulstruct.darksouls1r.maps import MSB
+    from dsconv.collision import load_collision
+    msb = MSB.from_path(game_dir / "map" / "MapStudio" / "m13_02_00_00.msb")
+    names = frozenset(p.name for p in msb.collisions if p.model.name.startswith("h9200B2"))
+    data = load_collision(msb, game_dir / "map" / "m13_02_00_00" / "h13_02_00_00.hkxbhd", part_names=names)
+    assert len(data.parts) == len(names) > 0 and len(data.triangles) >= 4 * len(names)
+    v = data.vertices[data.triangles]
+    normal = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    first = data.tri_part == 0
+    assert (np.einsum("ij,ij->i", normal, v.mean(1) - v[first].mean((0, 1)))[first] > 0).all()
+
+
+@pytest.mark.parametrize("map_id,model,mesh", [("m14_00_00_00", "m0302B0", 2), ("m14_01_00_00", "m0091B1", 0)])
+def test_mesh_with_corrupted_positions_is_skipped(game_dir, map_id, model, mesh):
+    from soulstruct.flver import FLVER
+    from dsconv.flver_import import load_model
+    loaded = load_model(FLVER.from_path(game_dir / "map" / map_id / f"{model}A14.flver.dcx"), model)
+    assert (mesh, "vertex positions corrupted in the game file") in [s[:2] for s in loaded.skipped]
+    assert all(np.abs(m.positions).max() < 1e4 for m in loaded.meshes)
+
+
 def test_texture_size_choice():
     from dsconv import formats as F
     from dsconv.profiles import get_profile

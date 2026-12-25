@@ -6,7 +6,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 add_executable(audio_tests test_audio_main.cpp test_audio.cpp ${SRC}/engine/audio/audio_system.cpp
-    ${SRC}/engine/audio/ambience_system.cpp ${SRC}/engine/assets/scene_file.cpp)
+    ${SRC}/engine/audio/ambience_system.cpp ${SRC}/engine/audio/sound_places.cpp ${SRC}/engine/audio/sample_cache.cpp
+    ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(audio_tests PRIVATE ${SRC})
 target_compile_options(audio_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
@@ -30,6 +31,13 @@ target_include_directories(npc_memory_tests PRIVATE ${SRC})
 target_compile_options(npc_memory_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(npc_memory_tests PRIVATE -fsanitize=address,undefined -Wl,--wrap=malloc -Wl,--wrap=realloc)
+
+# Compact character files (dsconv.compact_keys) against their full ones: compact_keys_tests <full root> <compact root>.
+add_executable(compact_keys_tests test_compact_keys.cpp ${SRC}/engine/anim/animation.cpp
+    ${SRC}/engine/anim/pose.cpp ${SRC}/engine/anim/character.cpp ${SRC}/engine/assets/scene_file.cpp)
+target_include_directories(compact_keys_tests PRIVATE ${SRC})
+target_compile_options(compact_keys_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined)
+target_link_options(compact_keys_tests PRIVATE -fsanitize=address,undefined)
 
 add_executable(burg_memory_tests test_burg_memory.cpp
     ${SRC}/engine/scene/scene.cpp ${SRC}/engine/assets/scene_file.cpp)
@@ -67,7 +75,8 @@ add_executable(engine_tests
     test_composite_character.cpp
     ${SRC}/engine/assets/scene_file.cpp
     ${SRC}/engine/audio/ambience_system.cpp
-    ${SRC}/engine/audio/audio_system.cpp
+    ${SRC}/engine/audio/sound_places.cpp
+    ${SRC}/engine/audio/audio_system.cpp ${SRC}/engine/audio/sample_cache.cpp
     ${SRC}/engine/scene/scene.cpp
     ${SRC}/engine/collision/collision_world.cpp
     ${SRC}/engine/collision/collision_query.cpp
@@ -223,13 +232,13 @@ target_compile_options(encounter_replay_bench PRIVATE -O2 -Wall -Wextra -ffast-m
 
 # Real streaming worker with a host DSP recorder: checks buffer clock and channel ownership,
 # not audible hardware output. Keeps the existing async-writer shim unchanged.
-add_executable(music_streamer_tests test_music_streamer.cpp ${SRC}/engine/platform/audio_3ds.cpp)
+add_executable(music_streamer_tests test_music_streamer.cpp ${SRC}/engine/platform/audio_3ds.cpp ${SRC}/engine/platform/slot_reader_3ds.cpp ${SRC}/engine/audio/sample_cache.cpp)
 target_include_directories(music_streamer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fake_audio_3ds ${SRC})
 target_compile_options(music_streamer_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(music_streamer_tests PRIVATE -fsanitize=address,undefined)
 target_link_libraries(music_streamer_tests PRIVATE Threads::Threads)
 
-add_executable(dialogue_voice_tests test_dialogue_voice.cpp ${SRC}/engine/platform/audio_3ds.cpp
+add_executable(dialogue_voice_tests test_dialogue_voice.cpp ${SRC}/engine/platform/audio_3ds.cpp ${SRC}/engine/platform/slot_reader_3ds.cpp ${SRC}/engine/audio/sample_cache.cpp
     ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(dialogue_voice_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fake_audio_3ds ${SRC})
 target_compile_options(dialogue_voice_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
@@ -247,7 +256,7 @@ target_link_options(blob_queue_step_tests PRIVATE -fsanitize=address,undefined)
 target_link_libraries(blob_queue_step_tests PRIVATE Threads::Threads)
 
 add_executable(io_lifecycle_tests test_io_lifecycle.cpp
-    ${SRC}/engine/platform/audio_3ds.cpp ${SRC}/engine/platform/blob_reader_3ds.cpp
+    ${SRC}/engine/platform/audio_3ds.cpp ${SRC}/engine/platform/slot_reader_3ds.cpp ${SRC}/engine/audio/sample_cache.cpp ${SRC}/engine/platform/blob_reader_3ds.cpp
     ${SRC}/engine/platform/async_writer.cpp ${SRC}/engine/platform/async_writer_3ds.cpp
     ${SRC}/gameplay/progression/save_queue.cpp ${SRC}/gameplay/progression/save_worker_3ds.cpp
     ${SRC}/gameplay/progression/progression_state.cpp ${SRC}/gameplay/progression/asylum_events.cpp
@@ -270,7 +279,7 @@ target_link_options(save_file_trace_tests PRIVATE -fsanitize=address,undefined -
 # metadata view and the independent DSP sample copy, including moving/failed realloc paths.
 add_executable(sound_bank_memory_tests test_sound_bank_memory.cpp
     ${SRC}/engine/assets/scene_file.cpp ${SRC}/engine/audio/audio_system.cpp
-    ${SRC}/engine/platform/audio_3ds.cpp)
+    ${SRC}/engine/platform/audio_3ds.cpp ${SRC}/engine/platform/slot_reader_3ds.cpp ${SRC}/engine/audio/sample_cache.cpp)
 target_include_directories(sound_bank_memory_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fake_audio_3ds ${SRC})
 target_compile_options(sound_bank_memory_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
     -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
@@ -294,7 +303,7 @@ add_executable(crow_transfer_tests test_crow_transfer.cpp
     ${SRC}/engine/assets/scene_file.cpp ${SRC}/engine/anim/character.cpp
     ${SRC}/engine/anim/pose.cpp ${SRC}/engine/scene/scene.cpp
     ${SRC}/engine/camera/camera.cpp ${SRC}/engine/collision/collision_world.cpp
-    ${SRC}/engine/audio/audio_system.cpp
+    ${SRC}/engine/audio/audio_system.cpp ${SRC}/engine/audio/sample_cache.cpp
     ${SRC}/gameplay/cutscene/cutscene_controller.cpp
     ${SRC}/gameplay/cutscene/cutscene_camera_diagnostic.cpp
     ${SRC}/gameplay/cutscene/cutscene_sound_playback.cpp
@@ -331,7 +340,7 @@ target_include_directories(bomb_presentation_tests PRIVATE ${SRC})
 target_compile_options(bomb_presentation_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(bomb_presentation_tests PRIVATE -fsanitize=address,undefined)
 
-add_executable(death_audio_tail_tests test_death_audio_tail.cpp ${SRC}/engine/platform/audio_3ds.cpp
+add_executable(death_audio_tail_tests test_death_audio_tail.cpp ${SRC}/engine/platform/audio_3ds.cpp ${SRC}/engine/platform/slot_reader_3ds.cpp ${SRC}/engine/audio/sample_cache.cpp
     ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(death_audio_tail_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fake_audio_3ds ${SRC})
 target_compile_options(death_audio_tail_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined

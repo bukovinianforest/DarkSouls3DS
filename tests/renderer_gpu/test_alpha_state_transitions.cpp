@@ -112,7 +112,7 @@ static int run(const std::string& root,const char* map){
     const float sh[3][4]={{.2f,.1f,.1f,.5f},{.2f,.1f,.1f,.5f},{.2f,.1f,.1f,.5f}};
     // Every ordered pair, inside one submission: the second draw must not inherit the first's alpha state.
     for(int a=0;a<kFamilies;++a)for(int b=0;b<kFamilies;++b){
-        items[0]={0,picks[a].chunk,picks[a].batch};items[1]={0,picks[b].chunk,picks[b].batch};
+        items[0]={0,picks[a].chunk,0,picks[a].batch,0};items[1]={0,picks[b].chunk,0,picks[b].batch,0};  // whole batches
         spy::draws.clear();r.beginFrame();r.drawScene(scene,dl,eye,0,0,sh,nullptr);r.endFrame();
         CHECK(spy::draws.size()==2);
         if(checkDraw(spy::draws[0],a,s.materials[s.batches[picks[a].batch].material])||

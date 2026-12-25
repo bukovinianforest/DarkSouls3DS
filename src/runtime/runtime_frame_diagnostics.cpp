@@ -41,6 +41,10 @@ void GameRuntime::finishFrame(Frame& frame_state) {
     fs.vertices = rstats.vertices;
     fs.visible_chunks = map_.dl.visible_chunks;
     fs.loaded_cells = map_.sstats.loaded_blobs[0] + map_.sstats.loaded_blobs[1];
+    fs.visible_cells = map_.sstats.visible_cells;
+    fs.resident_cells = map_.sstats.resident_visible_cells;
+    fs.coverage_kb = uint32_t(map_.sstats.visible_coverage_bytes / 1024);
+    fs.budget_kb = map_.scfg.geometry_budget / 1024;
     fs.textures = renderer.textures().residentCount();
     fs.linear_free_kb = linearSpaceFree() / 1024;
     fs.vram_free_kb = vramSpaceFree() / 1024;
@@ -54,8 +58,8 @@ void GameRuntime::finishFrame(Frame& frame_state) {
     fs.overlay_ms = last_overlay_ms;
     Vec3 p = frame_state.eye;
     fs.x = p.x; fs.y = p.y; fs.z = p.z;
-    fs.phase = bench.active ? uint32_t(bench.phase) : 0;
-    fs.point = bench.active ? uint32_t(bench.point + 1) : 0;
+    fs.phase = bench.active ? uint32_t(bench.phase) : uint32_t(tour_.phase());
+    fs.point = bench.active ? uint32_t(bench.point + 1) : tour_.number();
     if (renderer.fastSubmit() == 2 && frame % 300 == 0) {  // comparison mode: progress, rarely
         const Renderer::FastSubmitStats& fss = renderer.fastSubmitStats();
         logf("fast submit%s: draws=%llu shortcut=%llu checked_passes=%lu checked_words=%llu mismatched_passes=%lu "

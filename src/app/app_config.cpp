@@ -26,6 +26,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
         else if (!strcmp(key, "draw_distance")) cfg->draw_distance = float(atof(val));
         else if (!strcmp(key, "fov")) cfg->fov = float(atof(val));
         else if (!strcmp(key, "fps")) cfg->fps = float(atof(val));
+        else if (!strcmp(key, "catch_up")) cfg->catch_up = atoi(val) != 0;
         else if (!strcmp(key, "budget_mb")) cfg->budget_mb = atoi(val);
         else if (!strcmp(key, "stream_kb")) cfg->stream_kb = atoi(val);
         else if (!strcmp(key, "crc")) cfg->crc = atoi(val) != 0;
@@ -118,6 +119,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
             cfg->ai_garbage_kb = kb <= 0 ? 0 : kb > 65536 ? 65536 : kb;
         }
         else if (!strcmp(key, "bench")) cfg->bench = float(atof(val));
+        else if (!strcmp(key, "dev_tour")) cfg->dev_tour = float(atof(val));
         else if (!strcmp(key, "autoexit")) cfg->autoexit = float(atof(val));
         else if (!strcmp(key, "screenshot_after")) cfg->screenshot_after = float(atof(val));
         else if (!strcmp(key, "log_bench")) cfg->log_bench = atoi(val);

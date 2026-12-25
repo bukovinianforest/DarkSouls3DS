@@ -20,9 +20,35 @@ struct Preview {
     CharacterData data{};CharacterGpu gpu{};AnimationSystem animation;AnimHandle handle{};
     SceneData empty{};dsf::MapInfo backdrop{};
     unsigned loads=0;uint32_t peak=0;
+    // A caster class's outfit lives in armor packs beside the preview (ar_<id>.dsa, mesh-only, same
+    // skeleton): loaded when such a class is selected, drawn with the preview's skin.
+    struct ArmorPiece {uint32_t id=0;CharacterData data{};CharacterGpu gpu{};};
+    ArmorPiece armor[4];uint16_t armor_class=0;bool armor_ok=false;char armor_dir[256]{};
     explicit Preview(Renderer& r):renderer(r){}
+    void clearArmor() {
+        for(auto& a:armor){renderer.freeCharacter(&a.gpu);freeCharacter(&a.data);a=ArmorPiece();}
+        armor_class=0;armor_ok=false;
+    }
     void clear() {
-        renderer.waitIdle();animation.shutdown();handle={};renderer.freeCharacter(&gpu);freeCharacter(&data);
+        renderer.waitIdle();clearArmor();animation.shutdown();handle={};renderer.freeCharacter(&gpu);freeCharacter(&data);
+    }
+    // The armor packs of `source_class` (none for a c0000 outfit); false when one is missing.
+    bool loadArmor(uint16_t source_class) {
+        if(armor_class==source_class)return armor_ok;
+        renderer.waitIdle();clearArmor();armor_class=source_class;armor_ok=true;
+        const auto* profile=gameplay::creation_source::profile(source_class);
+        if(!profile || profile->armor_bit!=gameplay::creation_source::kPackArmor)return armor_ok;
+        for(unsigned i=0;i<4;++i) {
+            auto& a=armor[i];a.id=profile->armor[i];if(!a.id)continue;
+            char path[300];std::snprintf(path,sizeof(path),"%s/ar_%lu.dsa",armor_dir,(unsigned long)a.id);
+            bool ok=loadCharacter(path,&a.data)==LoadError::None && renderer.loadCharacter(a.data,armor_dir,&a.gpu);
+            for(unsigned t=0;ok && t<a.data.texture_count;++t)ok=a.gpu.tex_ok[t];
+            if(ok)releaseCharacterUploadData(&a.data);
+            armor_ok=armor_ok && ok;
+            ds::app::logf("creation preview armor=%lu result=%s data=%lu gpu=%lu linear_free=%lu",(unsigned long)a.id,
+                ok?"ok":"failed",(unsigned long)a.data.size,(unsigned long)a.gpu.gpu_bytes,(unsigned long)linearSpaceFree());
+        }
+        return armor_ok;
     }
     ~Preview(){clear();renderer.clearCharacterKeyLight();renderer.setSourceTone({});renderer.unbindScene();
         ds::app::logf("creation preview released actors=0 animation_owned=%lu data=%lu gpu=%lu loads=%u peak_owned=%lu linear_free=%lu",
@@ -37,6 +63,9 @@ struct Preview {
         clear();char dir[256],path[300];
         int n=std::snprintf(dir,sizeof(dir),"%s/ui/creator/hair%u",root,hair);
         if(n<0||n>=int(sizeof(dir)))return false;
+        // The outfits of pack armor come from the folder every map shares.
+        n=std::snprintf(armor_dir,sizeof(armor_dir),"%s/chars/c0000",root);
+        if(n<0||n>=int(sizeof(armor_dir)))return false;
         char filename[40];if(!gameplay::playerAppearanceFile(filename,sizeof(filename),0,face))return false;
         std::snprintf(path,sizeof(path),"%s/%s.dsa",dir,filename);
         if(loadCharacter(path,&data)!=LoadError::None || !renderer.loadCharacter(data,dir,&gpu)) {clear();return false;}
@@ -54,11 +83,14 @@ struct Preview {
             (unsigned long)owned,(unsigned long)peak,(unsigned long)linearSpaceFree(),(unsigned long)mallinfo().uordblks);
         return true;
     }
-    bool supports(uint16_t source_class) const {
+    bool supports(uint16_t source_class) {
         const auto* profile=gameplay::creation_source::profile(source_class);if(!profile)return false;
+        // A pack outfit (the caster classes) shows its armor packs; the preview holds no weapon pack,
+        // so its pack weapons and catalyst are not drawn here.
+        if(profile->armor_bit==gameplay::creation_source::kPackArmor)return loadArmor(source_class);
         uint64_t bits=0;for(unsigned i=0;i<data.material_count;++i)if(data.materials[i].reserved && data.materials[i].reserved<=64)bits|=1ull<<(data.materials[i].reserved-1);
         uint64_t required=gameplay::equipmentDisplayMask(profile->weapon,profile->shield)&~kCharacterMaskEnabled;
-        for(auto id:profile->armor)required|=1ull<<gameplay::creation_source::armorBit(id);
+        for(auto id:profile->armor){const int bit=gameplay::creation_source::armorBit(id);if(bit>=0)required|=1ull<<bit;}
         return (bits&required)==required;
     }
     void draw(const CharacterCreator& menu,float dt) {
@@ -68,10 +100,17 @@ struct Preview {
         const float sh[3][4]={{0,.08f,0,.65f},{0,.08f,0,.65f},{0,.08f,0,.65f}};
         const float direction[]={-.4f,.65f,.6f},color[]={.35f,.34f,.32f};renderer.setCharacterKeyLight(direction,color);
         const auto& profile=*gameplay::creation_source::profile(menu.draft().source_class);
-        uint64_t gear=gameplay::equipmentDisplayMask(profile.weapon,profile.shield);
-        for(unsigned i=0;i<4;++i)if(i || menu.helmet())gear|=1ull<<gameplay::creation_source::armorBit(profile.armor[i]);
+        uint64_t gear=gameplay::equipmentDisplayMask(profile.weapon,profile.shield);uint32_t worn[4]{};
+        for(unsigned i=0;i<4;++i)if(i || menu.helmet()) {
+            const int bit=gameplay::creation_source::armorBit(profile.armor[i]);if(bit>=0)gear|=1ull<<bit;
+            worn[i]=profile.armor[i];
+        }
+        const auto pieces=gameplay::wornArmor(worn,4);
         RenderStats stats{};renderer.drawCharacter(gpu,animation.skinMatrices(handle),Vec3(0,0,0),menu.yaw(),eye,0,0,sh,
-            gameplay::playerAppearanceMask(gear,true),&stats);
+            gameplay::playerAppearanceMask(gear,true,pieces),&stats);
+        if(armor_class==profile.id)for(unsigned i=0;i<4;++i)if(armor[i].id && worn[i]==armor[i].id && armor[i].gpu.data)
+            renderer.drawCharacter(armor[i].gpu,animation.skinMatrices(handle),Vec3(0,0,0),menu.yaw(),eye,0,0,sh,
+                                   gameplay::armorPackMask(pieces),&stats);
     }
 };
 }

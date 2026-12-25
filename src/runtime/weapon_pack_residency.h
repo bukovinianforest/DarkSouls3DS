@@ -89,7 +89,8 @@ public:
     WeaponPackResidency& operator=(const WeaponPackResidency&) = delete;
     ~WeaponPackResidency() { releaseMemory(); }
 
-    // The map's pack directory (maps/<map>/chars/c0000) and the key allocator. Releases everything
+    // The map's pack directory (maps/<map>/chars/c0000; a pack that is not there loads from the folder all
+    // maps share, player_files.h) and the key allocator. Releases everything
     // resident first (call at map load, before loadNow); requests stay.
     void configure(const char* pack_dir, const WeaponPackAllocator& allocator);
     // Identical arguments to the last call do nothing (no retry of a failed group, see above).
@@ -156,8 +157,9 @@ private:
         bool rejected = false;    // loaded and pinned, but the view refused it (failed())
         uint32_t serial = 0;      // the load's number, to tell a reused record from its last pack
         uint32_t key_bytes = 0, core_bytes = 0;
-        float ms = 0;             // main-thread time of the load so far
+        float ms = 0, worst_ms = 0;  // main-thread time of the load so far, and of its longest call
         uint16_t updates = 0;     // calls the load took
+        void took(float call_ms) { ms += call_ms; worst_ms = call_ms > worst_ms ? call_ms : worst_ms; updates++; }
         // Out-of-memory retry (kept by beginLoad; cleared with the record): the need recorded at the
         // failure, the current wait, the updates left before the next check and the retries so far.
         bool oom = false;
@@ -186,7 +188,8 @@ private:
     bool isolate(const CharacterData& base, const CharacterData* const* parts, Record* const* owners, uint32_t n);
     bool commitView(const CharacterData& base, bool force);
 
-    char dir_[192] = {};
+    char dir_[192] = {};        // the map's own folder
+    char load_dir_[192] = {};   // the folder of the pack that is loading or loaded last
     WeaponPackAllocator alloc_;
     uint8_t right_ = 0, left_ = 0;
     uint8_t pins_[256] = {};

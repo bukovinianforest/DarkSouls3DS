@@ -28,11 +28,13 @@ def part_volumes(chrbnd, hkx: str, ragdoll_param) -> list[dict]:
         raise ValueError('ragdoll/PWV identities disagree')
     parts = []
     for i, bone in enumerate(rag.skeleton.bones):
+        if rag.boneToRigidBodyMap[i] < 0:
+            continue
         param, _reaction, group, unknown, pad = struct.unpack_from('<hhBBH', pwv, 32 + maps * 4 + anims * 8 + 8 * i)
         if unknown or pad:
             raise ValueError('unreviewed part flags')
         mask = ragdoll_param.rows[param]['partsHitMaskNo'] if param >= 0 else 0
-        parts.append(dict(index=i, bone=bone.name, ragdoll_param=param, group=group, collision_mask=mask))
+        parts.append(dict(index=len(parts), bone=bone.name, ragdoll_param=param, group=group, collision_mask=mask))
     return parts
 
 

@@ -2,7 +2,9 @@
 
 The original bundle used H resources for map collision. The reviewed tower
 parts obstruct the original NVM staircase with foot-IK detail. RC3.1 also binds
-h1110B1 (missing upper approach) and h1050B1 (unsupported doorway seam). Replace complete
+h1110B1 (missing upper approach) and h1050B1 (unsupported doorway seam); h1042B1 is the doorway
+to Sen's Fortress; h1120B1 (a wall by the first room) stands some 20 m from its place in the H bank, whose
+own body transform this map's conversion leaves out. The game moves characters on L resources only (collision.load_collision). Replace complete
 source parts; preserve every other surface, object binding and navigation byte.
 This is an incremental converter, not a runtime collision override or shortcut.
 """
@@ -17,12 +19,14 @@ from ..bvh import write_bvh
 from .sources import Sources
 
 MAP = 'm10_01_00_00'
-PARTS = frozenset(('h1050B1', 'h1110B1', 'h1118B1', 'h1119B1'))
+PARTS = frozenset(('h1042B1', 'h1050B1', 'h1110B1', 'h1118B1', 'h1119B1', 'h1120B1'))
 RATIONALE = {
+    'h1042B1': "L map physics carries the doorway floor to the bridge of Sen's Fortress (m15_00 h0001B0); H foot-IK bank leaves a 1.3 m hole there",
     'h1050B1': 'L map physics closes the original doorway floor seam to h1100B1; H foot-IK bank leaves the capsule centre unsupported',
     'h1110B1': 'L map physics restores NVM-supported upper corridor; H foot-IK bank omits it',
     'h1118B1': 'L map physics follows original tower NVM staircase; H foot-IK detail obstructs it',
     'h1119B1': 'L map physics follows original tower NVM landing; H foot-IK detail obstructs it',
+    'h1120B1': 'L map physics holds the wall at its place; the H resource has a transform of its own and stands in the first room without it',
 }
 UPPER_SUPPORT = ((18.4096, 104.6891, -15.7348),
                  (17.7952, 104.2441, -15.7355), (15.5, 103.3, -15.7377))

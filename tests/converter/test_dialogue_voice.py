@@ -50,8 +50,9 @@ def test_original_firelink_voice_bindings(game_dir):
         assert e.volume==pytest.approx(.5821031928062439)
         assert s.length>0 and w.bank==project=='frpg_sm10'
     with pytest.raises(ValueError,match='got 0'):V.resolve_voices(game_dir/'sound',['frpg_sm10'],[999999999])
-    # frpg.fev repeats event properties without a wave definition; it is not a second binding.
-    assert len(V.resolve_voices(game_dir/'sound',['frpg_sm10','frpg'],[37000000])[0])==1
+    # frpg.fev repeats the binding of the bank's own project; it is not a second one.
+    rows,_=V.resolve_voices(game_dir/'sound',['frpg_sm10','frpg'],[37000000])
+    assert [project for _voice,project,*_rest in rows]==['frpg_sm10']
 
 
 def test_reject_ambiguous_or_layered_binding(tmp_path, monkeypatch):

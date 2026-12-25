@@ -20,7 +20,7 @@ def test_profiles_preserve_original_bindings_and_regions(game_dir,tmp_path):
     assert a==b and first==second
     assert first['sha256']==hashlib.sha256(a).hexdigest()
     h=HEADER.unpack_from(a)
-    assert h[:7]==(b'DSAP',1,64,len(a),476,1852,1626)
+    assert h[:7]==(b'DSAP',1,64,len(a),476,1852,1629)  # three regions of Darkroot only its lent map file has
     assert h[10:13]==(148,192,104) and h[13]==zlib.crc32(a[64:])
     bindings=[BINDING.unpack_from(a,h[8]+i*BINDING.size) for i in range(h[5])]
     binding=next(r for r in bindings if r[0].rstrip(b'\0')==b'm18_01_00_00' and r[3]==1810112)

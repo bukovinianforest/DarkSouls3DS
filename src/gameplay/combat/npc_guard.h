@@ -23,7 +23,7 @@ public:
         two_hand_=mode==HumanoidWeaponMode::RightTwoHand;
         const auto* p=source_?humanoidProfile(source_->entity):nullptr;
         if(!p){mode_bound_=false;return;}
-        cut_=two_hand_?p->sword_guard[0]:p->shield_guard[0];
+        cut_=two_hand_?p->sword_guard[0]:p->shield_guard[0];level_=two_hand_?p->sword_level:p->shield_level;
         stability_=two_hand_?p->sword_stability:p->shield_stability;
     }
     bool native()const{return native_;}
@@ -43,7 +43,7 @@ public:
     }
     void setNativeActive(bool active) {native_active_=native_ && requested_ && stamina_>0 && active;}
     float clock()const{return clock_;}
-    unsigned guardLevel()const{return two_hand_?2:4;}
+    unsigned guardLevel()const{return level_;}
     unsigned guardMotion()const{return two_hand_?2:0;}
     void update(bool requested,bool busy,float dt) {
         if(!source_ || !std::isfinite(dt) || dt<0)return;
@@ -99,6 +99,7 @@ private:
     bool requested_=false;
     bool native_=false,native_active_=false,two_hand_=false,mode_bound_=false;
     float carry_=0,cut_=0,stability_=0;
+    uint8_t level_=4;
     uint32_t impact_serial_=0;
 };
 } // namespace ds::gameplay

@@ -21,7 +21,7 @@ add_executable(gameplay_tests test_gameplay.cpp
     ${SRC}/gameplay/progression/oscar_dialogue.cpp
     ${SRC}/gameplay/boss/asylum_demon_controller.cpp
     ${SRC}/gameplay/character/character_controller.cpp
-    ${SRC}/gameplay/character/player_items.cpp ${SRC}/gameplay/progression/player_effects.cpp
+    ${SRC}/gameplay/character/player_items.cpp ${SRC}/gameplay/character/player_magic.cpp ${SRC}/gameplay/progression/player_effects.cpp
     ${SRC}/gameplay/combat/npc_attack.cpp
     ${SRC}/gameplay/combat/projectiles.cpp
     ${SRC}/engine/combat/combat_world.cpp
@@ -49,7 +49,7 @@ target_link_libraries(gameplay_tests PRIVATE Threads::Threads)
 # or depend on the unrelated, older full-route fixtures.
 add_executable(ranged_gameplay_tests test_ranged.cpp
     ${SRC}/gameplay/character/character_controller.cpp
-    ${SRC}/gameplay/character/player_items.cpp ${SRC}/gameplay/progression/player_effects.cpp
+    ${SRC}/gameplay/character/player_items.cpp ${SRC}/gameplay/character/player_magic.cpp ${SRC}/gameplay/progression/player_effects.cpp
     ${SRC}/gameplay/combat/projectiles.cpp
     ${SRC}/gameplay/props/breakable_system.cpp  # player_melee.h: blade sweep against breakable props
     ${SRC}/gameplay/progression/progression_state.cpp
@@ -61,7 +61,7 @@ add_executable(ranged_gameplay_tests test_ranged.cpp
     ${SRC}/engine/collision/collision_query.cpp
     ${SRC}/engine/anim/character.cpp
     ${SRC}/engine/anim/animation.cpp
-    ${SRC}/engine/anim/pose.cpp
+    ${SRC}/engine/anim/pose.cpp ${SRC}/engine/anim/composite_character.cpp
     ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(ranged_gameplay_tests PRIVATE ${SRC})
 target_compile_options(ranged_gameplay_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
@@ -77,6 +77,17 @@ target_include_directories(projectile_aim_tests PRIVATE ${SRC})
 target_compile_options(projectile_aim_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math -UNDEBUG
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(projectile_aim_tests PRIVATE -fsanitize=address,undefined)
+
+# Volleys, homing and streams of enemies' bullets, by the game's own rows.
+add_executable(volley_tests test_volleys.cpp
+    ${SRC}/gameplay/combat/projectiles.cpp ${SRC}/engine/combat/combat_world.cpp ${SRC}/engine/combat/character_volumes.cpp
+    ${SRC}/engine/anim/animation.cpp ${SRC}/engine/anim/pose.cpp ${SRC}/engine/anim/character.cpp
+    ${SRC}/engine/collision/collision_world.cpp ${SRC}/engine/collision/collision_query.cpp
+    ${SRC}/engine/assets/scene_file.cpp)
+target_include_directories(volley_tests PRIVATE ${SRC})
+target_compile_options(volley_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(volley_tests PRIVATE -fsanitize=address,undefined)
 
 get_target_property(LOADOUT_SOURCES ranged_gameplay_tests SOURCES)
 list(REMOVE_ITEM LOADOUT_SOURCES test_ranged.cpp)
@@ -137,6 +148,13 @@ target_include_directories(quick_items_tests PRIVATE ${SRC})
 target_compile_options(quick_items_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(quick_items_tests PRIVATE -fsanitize=address,undefined)
+# Upgraded weapon and armor ids: options, costs, resolved rows, equip and save.
+add_executable(equipment_upgrade_tests test_equipment_upgrade.cpp ${RPG_SOURCES})
+target_include_directories(equipment_upgrade_tests PRIVATE ${SRC})
+target_compile_options(equipment_upgrade_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(equipment_upgrade_tests PRIVATE -fsanitize=address,undefined)
+
 # Focused armor/ring comparisons, source modifiers and unchanged save contract.
 add_executable(armor_ring_tests test_armor_rings.cpp ${RPG_SOURCES})
 target_include_directories(armor_ring_tests PRIVATE ${SRC})
@@ -157,6 +175,12 @@ target_include_directories(sacrifice_tests PRIVATE ${SRC})
 target_compile_options(sacrifice_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(sacrifice_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(durability_tests test_durability.cpp ${RPG_SOURCES})
+target_include_directories(durability_tests PRIVATE ${SRC})
+target_compile_options(durability_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(durability_tests PRIVATE -fsanitize=address,undefined)
 
 add_executable(trade_death_tests test_trade_death.cpp ${RPG_SOURCES})
 target_include_directories(trade_death_tests PRIVATE ${SRC})
@@ -213,3 +237,25 @@ target_include_directories(gargoyle_tail_tests PRIVATE ${SRC})
 target_compile_options(gargoyle_tail_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(gargoyle_tail_tests PRIVATE -fsanitize=address,undefined)
+
+# Player spells: source tables, catalyst power, spell projectiles, attunement/uses/save, cast timeline.
+add_executable(player_magic_tests test_player_magic.cpp ${SRC}/gameplay/ai/hollow_ai.cpp ${RPG_SOURCES})
+target_include_directories(player_magic_tests PRIVATE ${SRC})
+target_compile_options(player_magic_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(player_magic_tests PRIVATE -fsanitize=address,undefined)
+
+# Talk scripts, a smith's lists and their windows; arguments: a scratch folder and, optional, a converted talk.dtk.
+add_executable(npc_talk_tests test_npc_talk.cpp ${SRC}/runtime/npc_talk.cpp ${SRC}/gameplay/events/talk_script.cpp
+    ${SRC}/gameplay/progression/item_catalog.cpp ${RPG_SOURCES})
+target_include_directories(npc_talk_tests PRIVATE ${SRC})
+target_compile_options(npc_talk_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(npc_talk_tests PRIVATE -fsanitize=address,undefined)
+
+# Reactions to blows: clip by damage level and side, slide, throw, broken guard, ways to die, the weapon's bounce.
+add_executable(hit_reaction_tests test_hit_reactions.cpp ${SRC}/gameplay/character/character_controller.cpp)
+target_include_directories(hit_reaction_tests PRIVATE ${SRC})
+target_compile_options(hit_reaction_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(hit_reaction_tests PRIVATE -fsanitize=address,undefined)

@@ -5,6 +5,8 @@
     additions   --game G --record JSON --bundle B --out DIR  bomb, resin and Homeward Bone events added
                                                            to every map bank of bundle B; an entry with
                                                            "maps" goes only to those maps (breakable props)
+    map-sounds  --game G --bundle B --out DIR              every sound that a map's player, people, enemies,
+                                                           objects, props and events ask for
 
 The recorded inputs (sound_banks.json) are the cue ids, floor materials and FEV project lists that
 production used; the sounds themselves come from the game's FEV/FSB files. Each command writes
@@ -106,9 +108,48 @@ def additions(game: Path, record: dict, bundle: Path, out: Path) -> dict:
     return report
 
 
+def map_sounds(game: Path, bundle: Path, out: Path) -> dict:
+    """Every sound the player, the people, enemies, objects, props and event script of a map ask for and its bank lacks:
+    the rule of the data-driven maps (dsconv.map_sounds), added to the recorded cues. As there, the bank is then marked as
+    streamed, because its samples are too large for linear memory. A bank with samples of more than MAX_SECONDS (the
+    Asylum's: the opening film, cues of up to 10 s on their frame) stays resident and gets the player's sounds only: its
+    linear memory has no room for more."""
+    from dsconv import formats as F, map_sounds as MS
+    from dsconv.pipeline import main_bank_cues
+    from dsconv.sound import (MAX_SECONDS, TYPE_FLOOR, add_missing_bank_events, build_sound_bank, floor_material,
+                              stream_bank)
+
+    armor = _player_armor(game)
+    report = {}
+    for map_id in MAPS:
+        source = bundle / "maps" / map_id
+        base = (source / "sounds.dsb").read_bytes()
+        samples = F.read_container(base, F.SOUND_MAGIC, F.SOUND_VERSION).section("SSMP", F.SOUND_SAMPLE)
+        streamed = all(s[2] <= MAX_SECONDS * s[3] for s in samples)
+        player = source / "chars" / "c0000"
+        own, cues, models = MS.cues(source, player)
+        if not streamed:
+            left = cues - MS.player_cues(player)[1]
+            cues, models = cues - left, set()
+        cues, fevs = main_bank_cues(map_id, cues, MS.projects(map_id, models))
+        triangles = F.read_collision((source / "collision.dsc").read_bytes()).section("CTRI", F.COLL_TRIANGLE)
+        floors = {floor_material(t[4]) for t in triangles}
+        path = out / "all" / f"{map_id}.dsb"
+        built = build_sound_bank(game / "sound", fevs, cues, floors, armor, path, out / "cache")
+        data, added = add_missing_bank_events(base, path.read_bytes())
+        if streamed:
+            data = stream_bank(data, {c for c in own if c[0] != TYPE_FLOOR}, MS.KEEP_BYTES)
+        folder = out / "maps" / map_id
+        folder.mkdir(parents=True)
+        (folder / "sounds.dsb").write_bytes(data)
+        report[map_id] = {"bytes": [len(base), len(data)], "added": added["added_keys"], "streamed": streamed,
+                          "without_definition": built["missing"], "left_out": [] if streamed else sorted(left)}
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("burg-music", "base-banks", "additions"))
+    parser.add_argument("command", choices=("burg-music", "base-banks", "additions", "map-sounds"))
     parser.add_argument("--game", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--record", type=Path)
@@ -121,6 +162,8 @@ def main() -> None:
         report = burg_music(args.game, args.out)
     elif args.command == "base-banks":
         report = base_banks(args.game, record, args.out)
+    elif args.command == "map-sounds":
+        report = map_sounds(args.game, args.bundle, args.out)
     else:
         report = additions(args.game, record, args.bundle, args.out)
     print(json.dumps(report, sort_keys=True))

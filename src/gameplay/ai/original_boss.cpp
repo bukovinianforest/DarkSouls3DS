@@ -8,8 +8,8 @@ namespace {
 // 711-713 jump-steps, each only when the owner reports the source clip.
 bool stepClip(const AsylumDemonInput& in,float clip) {
     if(clip==701)return in.backstep_available;
-    const float clips[]={702,703,711,712,713};
-    for(unsigned i=0;i<5;++i)if(clip==clips[i])return (in.step_clips>>i)&1;
+    const float clips[]={702,703,711,712,713,700,710,720,721,722,723};
+    for(unsigned i=0;i<sizeof(clips)/sizeof(clips[0]);++i)if(clip==clips[i])return (in.step_clips>>i)&1;
     return false;
 }
 }
@@ -43,10 +43,13 @@ OriginalAiInput OriginalBoss::observation(const AsylumDemonInput& in)const {
     o.target_angle=std::remainder(std::atan2(d.x,d.z)-in.boss_yaw,6.28318530718f);
     if(const auto* data=vm_->data())if(const auto* b=data->binding(entity_))o.home=Vec3(b->position[0],b->position[1],b->position[2]);
     o.observe[0]=in.observe_dummy3;o.observe[1]=in.observe_dummy4;
-    o.observe[2]=in.observe_dummy_extra;
+    o.observe[2]=in.observe_dummy_extra;o.observe_mask=in.observe_mask;
     o.known_parts=in.known_parts;o.broken_parts=in.broken_parts;
     o.event_request=in.source_event_request;
+    o.stances=in.stances;o.stance_count=in.stance_count;o.stance=in.stance;
+    o.effects=in.effects;o.target_effects=in.target_effects;
     if(in.source_home_known)o.home=in.source_home;
+    o.friend_known=in.friend_known;o.friend_feet=in.friend_feet;o.friend_distance=in.friend_distance;
     const uint32_t ids[]={1812350,1812351,1812352,1812990,1812996};
     const uint8_t bits[]={Balcony,IndoorLeft,IndoorRight,Arena,Ground};
     for(unsigned i=0;i<5;++i)if(in.regions&bits[i])o.regions[o.region_count++]=ids[i];
@@ -54,13 +57,14 @@ OriginalAiInput OriginalBoss::observation(const AsylumDemonInput& in)const {
     o.can_combo=in.source_combo;o.hit_attack=in.attack_hit;
     o.attacking=in.clip_id>=attack_first_&&in.clip_id<=attack_last_&&!in.clip_finished;
     o.path_failed=in.movement_blocked;o.last_goal_result=last_result_;
-    o.subgoal_count=pending_.count-cursor_;return o;
+    o.subgoal_count=pending_.count-cursor_;o.world_context=world_context_;o.world_query=world_query_;return o;
 }
 bool OriginalBoss::interrupt(void* p,const AsylumDemonInput& in,uint32_t mask,AsylumAttackPlan& out,bool& handled) {
     auto& s=*static_cast<OriginalBoss*>(p);handled=false;if(s.failed_)return false;
     if(!s.activated_)return true; // original Activate establishes attack-distance globals first
+    auto o=s.observation(in);o.interrupts=mask|s.vm_->observe(s.actor_,o);
+    if(!o.interrupts)return true;
     ++s.interrupt_calls_;
-    auto o=s.observation(in);o.interrupts=mask;
     OriginalGoalPlan plan;
     if(!s.vm_->decide(s.actor_,o,plan,true)) {
         s.failed_=true;std::snprintf(s.error_,sizeof(s.error_),"%s",s.vm_->error());return false;
@@ -92,12 +96,14 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
     AsylumAttackPlan c;c.original=true;c.track_target=true;c.act=uint8_t(pending_.action);
     c.turn=pending_.action!=4&&pending_.action!=8&&pending_.action!=9&&pending_.action<12;
     if(cursor_>=pending_.count){c.kind=AsylumSourceAction::Wait;c.seconds=0;out=c;return true;}
-    auto attack=[](uint32_t id){return id==2100||id==2102||id==2104||id==2210||id==2211||id==2220||id==2221||
-                                       id==2250||id==2252||id==2253;};
+    const auto& asked=pending_.goals[cursor_];
+    auto attack=[](uint32_t id){return id==2100||id==2102||id==2103||id==2104||id==2210||id==2211||id==2220||id==2221||
+                                       id==2230||id==2231||id==2250||id==2252||id==2253||id==2254;};
     if(pending_.goals[cursor_].id==2015) {
         const auto& g=pending_.goals[cursor_++];
         if(g.count<5||g.params[1]<0)goto unsupported;
         c.approach=g.params[1];c.track_target=g.params[0]==0;
+        c.face_target=!c.track_target && g.params[2]==0;
         if(!c.track_target && !vm_->point(actor_,int(g.params[0]),observation(in),c.destination,g.event_target))goto unsupported;
         c.kind=AsylumSourceAction::Move;c.seconds=g.life;c.run=g.params[3]==0;
         c.source_life_success=originalGoalTruthy(g,6);
@@ -107,7 +113,7 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
         const auto& g=pending_.goals[cursor_];
         // Independent Attack/ComboAttack children retain their own preparation.
         // Only Repeat/Final extend a currently decoded combo, as for Hollow.
-        if(c.count && g.id!=2210 && g.id!=2211 && g.id!=2252)break;
+        if(c.count && g.id!=2210 && g.id!=2211 && g.id!=2231 && g.id!=2252)break;
         if(g.count<2||g.params[0]<attack_first_||g.params[0]>attack_last_)goto unsupported;
         if(g.params[1]!=0) {
             if(c.count || !vm_->point(actor_,int(g.params[1]),observation(in),c.destination,g.event_target))goto unsupported;
@@ -137,6 +143,14 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
         else if(g.id==2016 && g.count>=2 && g.params[0]==0 && g.params[1]>=0) {
             c.kind=AsylumSourceAction::Leave;c.approach=g.params[1];
         }
+        else if(g.id==2018 && g.count>=3 && g.params[0]==0 && g.params[1]>=0 && g.params[2]>=g.params[1]) {
+            // KeepDist, native 0x60CD10: to the target or away from it until the distance is between the two.
+            const float distance=observation(in).distance;
+            if(distance>=g.params[1] && distance<=g.params[2])return decodePlan(in,out);
+            c.approach=g.params[distance>g.params[2]?2:1];
+            if(distance>g.params[2])c.kind=AsylumSourceAction::Move,c.run=g.count>4 && !originalGoalTruthy(g,4);
+            else c.kind=AsylumSourceAction::Leave;
+        }
         else if(g.id==2017 && g.count>=3 && g.params[0]==0) {
             c.kind=AsylumSourceAction::Side;c.source_side=originalGoalPositive(g,1)?1:-1;
             c.source_life_success=originalGoalPositive(g,4);
@@ -146,7 +160,8 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
     }
     out=c;return true;
 unsupported:
-    failed_=true;std::snprintf(error_,sizeof(error_),"entity %lu unsupported source GOAL at %u; no substituted attack",(unsigned long)entity_,unsigned(cursor_));
+    failed_=true;std::snprintf(error_,sizeof(error_),"entity %lu unsupported source GOAL at %u; no substituted attack (%lu, %.0f)",(unsigned long)entity_,unsigned(cursor_),
+                              (unsigned long)asked.id,double(asked.count?asked.params[0]:0));
     pending_={};cursor_=0;return false;
 }
 }

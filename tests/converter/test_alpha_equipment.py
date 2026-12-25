@@ -40,8 +40,8 @@ def test_real_rows_keep_each_items_parameters(game_dir):
         assert row['motion'] == (48 if row['left'] else 23)
     resources = json.loads((root / 'data/gameplay/asylum/player_resources.json').read_text())
     items = resources['additional_soul_items']
-    # 401: Firelink/Burg corpses; 403: Parish church upper-floor corpse (lot 1010500).
-    assert [(i['goods'], i['effect'], i['souls']) for i in items] == [(401, 3271, 400), (403, 3273, 1000)]
+    # 401: Firelink/Burg corpses; 403: Parish church upper-floor corpse (lot 1010500). The rest lie on the other maps.
+    assert {(401, 3271, 400), (403, 3273, 1000)} <= {(i['goods'], i['effect'], i['souls']) for i in items}
     for item in items:
         goods = tables['EquipParamGoods'].rows[item['goods']]
         effect = tables['SpEffectParam'].rows[goods['refId']]
@@ -103,9 +103,7 @@ LEGACY_BODIES = {
     (CONTEXT_HEADER, 'kParryShields'): (9, '0b1a197c3d1689b6d0647c181842f85eb725f1e61e42eabb71e5d83e395fdae5'),
 }
 TASK9_LEFT_PARRY = {103000, 400000}     # Bandit's Knife, Scimitar: left-hand parry rows (task 9)
-HIT_FIELD_ARRAYS = {'kPlayerMotions', 'kMotions', 'kRiposteMotions'}   # trailing hit index (task 10b)
-WEAPON_FIELD = {'kEquipment': 0, 'kPlayerMotions': 10, 'kPlayerBullets': 0, 'kMotions': 0,
-                'kRiposteMotions': 0, 'kParryShields': 0}
+WEAPON_FIELD = {'kEquipment', 'kPlayerBullets', 'kMotions', 'kRiposteMotions', 'kParryShields'}   # first column: the weapon
 
 
 def _body_lines(path, array):
@@ -114,35 +112,64 @@ def _body_lines(path, array):
     return m.group(1).split('\n')
 
 
+def _fields(line):
+    """The top-level fields of one row, as text (a nested brace is one field)."""
+    body, fields, depth, start = line.strip().removesuffix(',')[1:-1], [], 0, 0
+    for k, c in enumerate(body + ','):
+        depth += (c == '{') - (c == '}')
+        if c == ',' and not depth:
+            fields.append(body[start:k])
+            start = k + 1
+    return fields
+
+
+def _columns(array):
+    declaration = re.search(rf"struct {array} \{{(.*?)\}};", EQUIPMENT_HEADER.read_text()).group(1)
+    return re.findall(r"(\w+)(?:\[\d+\])?\s*[,;]", declaration)
+
+
+def _pre_stage_one_motions():
+    """The kPlayerMotions lines in the 6ec58d6 layout: one row per weapon (the table now shares the rows of
+    weapons that move alike and stores small integers)."""
+    items, motions = (_body_lines(EQUIPMENT_HEADER, a) for a in ('kEquipment', 'kPlayerMotions'))
+    motions = [dict(zip(_columns('PlayerMotion'), _fields(m))) for m in motions if m.strip().startswith('{')]
+    number = lambda m, k: f'{int(m[k]):.9f}f'
+    lines = []
+    for item in items:
+        e = dict(zip(_columns('Equipment'), _fields(item)))
+        if int(e['id']) not in LEGACY:
+            continue
+        for m in motions[int(e['motion_first']):int(e['motion_first']) + int(e['motion_count'])]:
+            if int(m['logical_clip']) in WCS.LEFT_HAND_SELECTOR:
+                continue
+            assert m['hit'] == '0'
+            lines.append('    {' + ','.join((
+                m['clip'], m['judge'], m['behavior'], m['attack'], number(m, 'stamina'), number(m, 'physical_correction'),
+                number(m, 'physical_add'), m['attribute'], number(m, 'stamina_correction'), m['unblockable'], e['id'],
+                m['logical_clip'], number(m, 'poise_correction'), m['damage_level'])) + '},')
+    return lines
+
+
 def test_existing_rows_byte_identical_to_pre_stage_one():
-    """Existing swords, bow and shields keep every generated row; only kEquipment gains the two
-    trailing pack fields. Rows after them belong to new weapons of the enabled groups only."""
-    new = {w for g in WCS.ENABLED_GROUPS for w in WCS.CLASS_GROUPS[g]} - set(LEGACY)
+    """Existing swords, bow and shields keep every generated value: the first columns of each table, in the
+    6ec58d6 text layout, hash to the pinned digests. Rows after them belong to new weapons only."""
+    new = {w for g in WCS.ENABLED_GROUPS for w in WCS.class_weapons(g)} - set(LEGACY)
     for (path, array), (count, digest) in LEGACY_BODIES.items():
-        lines = _body_lines(path, array)
+        lines = _pre_stage_one_motions() if array == 'kPlayerMotions' else _body_lines(path, array)
         old = lines[:count]
-        if array == 'kEquipment':
-            stripped = [re.sub(r',\d+,\d+\},$', '},', line) for line in old]
-            assert all(s != line for s, line in zip(stripped, old)), 'pack fields missing'
-            old = stripped
-        if array in HIT_FIELD_ARRAYS:
-            # Task 10b pin extension (explicit, not a re-hash): PlayerMotion and critical Motion gained a
-            # trailing uint8_t hit; every pinned row is hit 0, so its line ends in ",0}," and is
-            # otherwise the 6ec58d6 line.
+        if array in ('kEquipment', 'kPlayerBullets', 'kBulletLinks'):       # columns added at the end since
+            keep = {'kEquipment': 22, 'kPlayerBullets': 18, 'kBulletLinks': 9}[array]
+            old = [line[:4] + '{' + ','.join(_fields(line)[:keep]) + '},' for line in old]
+        if array in ('kMotions', 'kRiposteMotions'):
+            # Task 10b: the critical Motion gained a trailing uint8_t hit; every pinned row is hit 0.
             stripped = [re.sub(r',0\},$', '},', line) for line in old]
             assert all(s != line for s, line in zip(stripped, old)), 'hit field missing or nonzero'
             old = stripped
         assert hashlib.sha256('\n'.join(old).encode()).hexdigest() == digest, array
         if array in WEAPON_FIELD:
-            fields = [re.sub(r'\{[^{}]*\}', 'x', line.strip()[1:-2]).split(',') for line in lines[count:]]
-            # Task 9 pin extension (explicit): left-hand rows of any left-equippable weapon
-            # (kPlayerMotions logical 5000/5002/5003, after every right-hand row) and the left-hand
-            # parry rows of the pre-stage-1 Bandit's Knife and Scimitar (after the Dagger's).
-            # The pinned rows above them stay byte-identical.
-            if array == 'kPlayerMotions':
-                fields = [f for f in fields if int(f[11]) not in WCS.LEFT_HAND_SELECTOR]
+            # Task 9: the left-hand parry rows of the pre-stage-1 Bandit's Knife and Scimitar follow the Dagger's.
             allowed = new | (TASK9_LEFT_PARRY if array == 'kParryShields' else set())
-            extra = {int(f[WEAPON_FIELD[array]]) for f in fields}
+            extra = {int(_fields(line)[0]) for line in lines[count:]}
             assert extra <= allowed, (array, extra - allowed)
 
 
@@ -151,16 +178,14 @@ def test_stage_one_items_follow_enabled_groups():
     assert [w for w, _, _ in items[:len(LEGACY)]] == list(LEGACY)
     # New items: every weapon of the enabled classes that is not a pre-stage-1 item, ascending id
     # (task 11 enables the classes one by one; with a20/a23/a28 only the Dagger was new).
-    enabled_new = sorted({w for g in WCS.ENABLED_GROUPS for w in WCS.class_weapons(g)} - set(LEGACY))
-    assert [w for w, _, _ in items[len(LEGACY):]] == enabled_new
+    # The items of the first class packs keep their place, then the later ones ascending.
+    enabled_new = {w for g in WCS.ENABLED_GROUPS for w in WCS.class_weapons(g)} - set(LEGACY)
+    first = sorted(set(ME.FIRST_PACK_ITEMS) - set(LEGACY))
+    assert [w for w, _, _ in items[len(LEGACY):]] == first + sorted(enabled_new - set(first))
     assert 100000 in enabled_new
     assert (100000, False, ME.NO_DISPLAY_BIT) in items
-    more = [w for w, _, _ in ME.stage_one_items((20, 23, 28, 30, 48))][len(LEGACY):]
-    # Deferred weapons (WCS.DEFERRED_WEAPONS, e.g. Gargoyle Tail Axe 705000) get no row.
-    assert more == sorted({100000, 700000, 701000} | (set(WCS.CLASS_GROUPS[48]) - set(LEGACY)))
-    assert not set(ME.stage_one_items(tuple(WCS.CLASS_GROUPS))) & {(w, False, ME.NO_DISPLAY_BIT) for w in WCS.DEFERRED_WEAPONS}
-    assert all(left == (WCS.WEAPONS[w].motion == 48)
-               for w, left, _ in ME.stage_one_items(tuple(WCS.CLASS_GROUPS))[len(LEGACY):])
+    assert not {w for w, _, _ in items} & set(WCS.UNSUPPORTED_WEAPONS)
+    assert all(left == (WCS.WEAPONS[w].motion in WCS.SHIELD_GROUPS) for w, left, _ in items[len(LEGACY):])
 
 
 def test_pack_fields():
@@ -168,8 +193,11 @@ def test_pack_fields():
     assert ME.pack_fields(103000) == (20, ME.NO_PACK_BIT)
     assert ME.pack_fields(400000) == (28, ME.NO_PACK_BIT)
     assert ME.pack_fields(1452000) == (0, ME.NO_PACK_BIT)     # baked shield: mesh and clips in c0000
-    assert ME.pack_fields(1200000) == (0, ME.NO_PACK_BIT)     # bow
+    assert ME.pack_fields(1200000) == (81, ME.NO_PACK_BIT)    # bow: clips in a81, its mesh is an animated model
+    assert ME.pack_fields(1600000) == (43, ME.NO_PACK_BIT)    # whip: the same
     assert ME.pack_fields(100000) == (20, pack_part_bits(20)[100000])
+    # A special category that would bloat the class pack has its own: class clips, special clips, its meshes.
+    assert ME.pack_fields(101000) == (71, pack_part_bits(71)[101000])
     assert ME.pack_fields(701000) == (30, pack_part_bits(30)[701000])
     # Shields not baked into c0000: the mesh lives in the mesh-only shield pack wp_a48 (clips stay in c0000).
     assert ME.pack_fields(1405000) == (48, pack_part_bits(48)[1405000])   # Buckler
@@ -186,12 +214,17 @@ def test_pack_fields_agree_with_the_pack_writer():
     for w, left, display_bit in items:
         group, bit = ME.pack_fields(w)
         if bit == ME.NO_PACK_BIT:
+            if WCS.rig_model(w):                                # an animated model, or the Short Bow baked before
+                assert group == WCS.pack_id(w) and (display_bit != ME.NO_DISPLAY_BIT) == (w == 1200000), w
+                continue
             assert display_bit != ME.NO_DISPLAY_BIT, w          # baked: drawn from c0000
             assert group == (0 if left or WCS.WEAPONS.get(w) is None else WCS.WEAPONS[w].motion), w
             continue
         assert display_bit == ME.NO_DISPLAY_BIT, w
-        assert group == WCS.WEAPONS[w].motion and WP.pack_part_bits(group)[w] == bit, w
-        assert (group == WP.SHIELD_GROUP) == left, w
+        facts = WCS.WEAPONS[w]
+        own = WCS.PACK_ID_OVERRIDES.get(facts.special, facts.special)
+        assert group in (facts.motion, own) and WP.pack_part_bits(group)[w] == bit, w
+        assert (group in WP.SHIELD_GROUPS) == left or left, w
     assert WP.pack_clip_ids(WP.SHIELD_GROUP) == []          # mesh only: shield clips stay in c0000
 
 
@@ -225,7 +258,8 @@ def _bullet_tables():
         def __init__(self, rows):
             self.rows = rows
     attack = dict(atkStamCorrection=100, disableGuard=0, atkPhysCorrection=100, atkPhys=0, atkAttribute=0,
-                  atkSuperArmorCorrection=100, dmgLevel=1)
+                  atkSuperArmorCorrection=100, dmgLevel=1, atkMagCorrection=100, atkFireCorrection=100,
+                  atkThunCorrection=100, atkMag=0, atkFire=0, atkThun=0)
     behavior = dict(variationId=7, refType=0, refId=500, stamina=10, mp=0)
     bullet = dict(initVellocity=10, maxVellocity=10, minVellocity=10, accelInRange=0, accelOutRange=0, numShoot=1,
                   shootAngle=0, homingAngle=0, FollowType=0, hitRadiusMax=-1, expDelay=0, isPenetrateMap=False,
@@ -313,13 +347,18 @@ def test_new_weapon_contextual_ids_match_runtime_family():
     needs a kPlayerMotions row with that clip. Every stage-1 weapon outside PLAYER_EQUIPMENT whose
     source clip exists satisfies it with the stored (requested) id."""
     contextual = (3100, 3500, 3600, 3800, 3801, 3810, 3900, 4100, 4500, 4600, 4800, 4801, 4810, 4900)
-    for group, weapons in WCS.CLASS_GROUPS.items():
-        if group == 48:
+    special = set()
+    for group in WCS.CLASS_GROUPS:
+        if group in WCS.SHIELD_GROUPS:
             continue
-        for weapon in set(weapons) - set(LEGACY):
+        for weapon in set(WCS.class_weapons(group)) - set(LEGACY):
             for logical in contextual:
-                clip = WCS.source_clip(weapon, logical)
-                assert clip in (None, WCS.WEAPONS[weapon].motion * 10000 + logical), (weapon, logical, clip)
+                clip, facts = WCS.source_clip(weapon, logical), WCS.WEAPONS[weapon]
+                if clip is not None and clip == facts.special * 10000 + logical:
+                    special.add(facts.special)      # equippedMotionClip: the special category wins
+                    continue
+                assert clip in (None, facts.motion * 10000 + logical), (weapon, logical, clip)
+    assert 130 in special
 
 
 def test_regenerated_headers_match_committed(game_dir):
@@ -357,14 +396,17 @@ LEFT_WEAPONS = (201000, 202000, 103000, 400000, 100000)
 def test_left_hand_motion_rows(game_dir):
     """Every left-hand-equippable weapon of the enabled classes gets one kPlayerMotions row per offset
     (5000/5002/5003): the requested source clip, the single TAE307 (0, 2, 400) PCBehavior of its
-    resolved clip and the (variation, 400) BehaviorParam_PC row. The rows follow every right-hand row,
-    so the pre-stage-1 rows keep their place."""
+    resolved clip and the (variation, 400) BehaviorParam_PC row. They follow the weapon's right-hand rows."""
     data = ME.extract(game_dir)
     motions = data['player_motions']
-    first_left = next(i for i, m in enumerate(motions) if m['logical_clip'] in WCS.LEFT_HAND_SELECTOR)
-    assert all(m['logical_clip'] not in WCS.LEFT_HAND_SELECTOR for m in motions[:first_left])
-    assert all(m['logical_clip'] in WCS.LEFT_HAND_SELECTOR for m in motions[first_left:])
-    left = {(m['weapon'], m['logical_clip']): m for m in motions[first_left:]}
+    left = {}
+    first = {}                          # weapons with equal rows share the rows of the first one (motion_set)
+    for e in data['equipment']:
+        owner = first.setdefault(e['motion_set'], e['id'])
+        rows = [m for m in motions if m['weapon'] == owner]
+        hand = [m['logical_clip'] in WCS.LEFT_HAND_SELECTOR for m in rows]
+        assert hand == sorted(hand), e['id']
+        left |= {(e['id'], m['logical_clip']): m for m in rows if m['logical_clip'] in WCS.LEFT_HAND_SELECTOR}
     variation = {r['id']: r['variation'] for r in data['equipment']}
     for weapon in LEFT_WEAPONS:
         for logical in WCS.LEFT_HAND_SELECTOR:
@@ -391,7 +433,7 @@ def test_hand_rules(game_dir):
     for wid, rule in rules.items():
         raw = tables['EquipParamWeapon'].rows[wid]
         assert rule['left_hand'] == bool(raw['leftHandEquipable'])
-        assert rule['parry'] == bool(raw['enableParry'])
+        assert rule['parry'] == (bool(raw['enableParry']) and wid not in WCS.PARRY_CLIP_IS_ATTACK)
         assert rule['one_hand_motion'] == raw['wepmotionOneHandId']
 
 
@@ -509,29 +551,31 @@ MULTI_HIT = {
 
 
 def test_multi_hit_coverage_every_class_weapon(game_dir):
-    """Generator output for every stage-1 melee weapon of CLASS_GROUPS (not only ENABLED_GROUPS):
-    exactly the reviewed two-behaviour clips are split by hit, the Rapier's plunges stay 'no source
-    clip' gaps (never substituted), every other logical clip has one hit-0 row."""
+    """Generator output for every melee weapon of the classes: each logical clip has its hit-0 row or a gap that
+    says why not, a hit-1 row only ever follows a hit-0 row, and the reviewed two-behaviour clips of the first
+    classes are split exactly as MULTI_HIT says (the Rapier's plunges stay 'no source clip' gaps)."""
     tables, _ = scan_gameparam(game_dir)
     tae = ME.PlayerTae.open(game_dir)
-    for group, weapons in WCS.CLASS_GROUPS.items():
-        if group == ME.SHIELD_GROUP:
+    reviewed = {w for w, _ in MULTI_HIT} | {601000, 700000, 701000, 800000, 1000000}
+    for group in WCS.CLASS_GROUPS:
+        if group in (*ME.SHIELD_GROUPS, *WCS.RANGED_GROUPS):
             continue
-        for wid in weapons:
+        for wid in WCS.class_weapons(group):
             motions, _, gaps = ME.weapon_motions(tables, tae, _class_weapon(wid), [])
             hits = {}
             for m in motions:
                 hits.setdefault(m['logical_clip'], []).append(m['hit'])
-            for (w, logical), kind in MULTI_HIT.items():
-                if w == wid:
-                    assert hits[logical] == ([0, 1] if kind == 'blade' else [0]), (wid, logical)
-            # No clip outside MULTI_HIT gets a hit-1 row (or any hit index but 0).
-            assert all(h == [0] for c, h in hits.items() if (wid, c) not in MULTI_HIT), wid
+            assert all(h in ([0], [0, 1]) for h in hits.values()), wid
+            assert all(g['reason'] for g in gaps), wid
+            assert set(hits) | {g['logical_clip'] for g in gaps} >= set(WCS.MOTION_ROW_CLIPS), wid
+            if wid not in reviewed:
+                continue
+            assert {c for c, h in hits.items() if h == [0, 1]} == {
+                c for (w, c), kind in MULTI_HIT.items() if w == wid and kind == 'blade'}, wid
             area = {g['logical_clip'] for g in gaps if g.get('hit') == 1}
             assert area == {c for (w, c), kind in MULTI_HIT.items() if w == wid and kind == 'area'}, wid
             missing = {g['logical_clip'] for g in gaps if g['reason'] == 'no source clip'}
             assert missing == ({3800, 3801, 3810, 4800, 4801, 4810} if wid == 601000 else set()), wid
-            assert set(hits) | missing == set(WCS.MOTION_ROW_CLIPS), wid
 
 
 class _MultiTae:
@@ -556,8 +600,8 @@ def _multi_tables(second):
                  hit1_DmyPoly2=-1, hit1_Radius=.3, hit2_DmyPoly1=-1, hit2_DmyPoly2=-1, hit2_Radius=0,
                  hit3_DmyPoly1=-1, hit3_DmyPoly2=-1, hit3_Radius=0)
     attack = dict(shape, atkStamCorrection=100, disableGuard=0, atkPhysCorrection=100, atkPhys=0, atkAttribute=0,
-                  atkSuperArmorCorrection=100, dmgLevel=1, atkMag=0, atkFire=0, atkThun=0, atkMagCorrection=0,
-                  atkFireCorrection=0, atkThunCorrection=0, atkStam=0, atkSuperArmor=0, guardAtkRate=0, throwFlag=0,
+                  atkSuperArmorCorrection=100, dmgLevel=1, atkMag=0, atkFire=0, atkThun=0, atkMagCorrection=100,
+                  atkFireCorrection=100, atkThunCorrection=100, atkStam=0, atkSuperArmor=0, guardAtkRate=0, throwFlag=0,
                   hitStopTime=0., guardAtkRateCorrection=100, guardBreakCorrection=100, atkThrowEscapeCorrection=100,
                   knockbackDist=1., atkObj=0, **{f'spEffectId{i}': 0 for i in range(5)})
     behavior = dict(variationId=7, refType=0, stamina=10, mp=0)
@@ -579,25 +623,30 @@ def test_multi_hit_shapes_reviewed_only():
     rows, _, _ = ME.weapon_motions(_multi_tables({}), _MultiTae(blade[::-1]), weapon, [])
     assert [(m['hit'], m['judge']) for m in rows if m['logical_clip'] == 4300] == [(0, 10), (1, 11)]
     area = dict(hit0_DmyPoly2=-1, hit0_Radius=1.6, hit1_DmyPoly1=-1, hit1_Radius=0, atkPhysCorrection=0,
+                atkMagCorrection=0, atkFireCorrection=0, atkThunCorrection=0,
                 atkStamCorrection=0, dmgLevel=2, atkSuperArmorCorrection=100, guardAtkRateCorrection=500)
     rows, _, gaps = ME.weapon_motions(_multi_tables(area), _MultiTae(blade), weapon, [])
     assert [(m['hit'], m['judge']) for m in rows if m['logical_clip'] == 4300] == [(0, 10)]
     assert [(g['logical_clip'], g['hit'], g['judge'], g['form']) for g in gaps] == [(4300, 1, 11, 'poise-carrying sphere')]
     _, _, gaps = ME.weapon_motions(_multi_tables(dict(area, atkSuperArmorCorrection=0)), _MultiTae(blade), weapon, [])
     assert [g['form'] for g in gaps] == ['sphere without poise']
-    # A sphere with any HP, stamina, flat poise/guard, throw, hit-stop or SpEffect channel is unreviewed.
-    for channel in ('atkPhysCorrection', 'atkMagCorrection', 'atkFire', 'atkStam', 'atkStamCorrection',
-                    'atkSuperArmor', 'guardAtkRate', 'throwFlag', 'hitStopTime', 'spEffectId0'):
-        with pytest.raises(ValueError, match='multi-hit'):
+    # Stamina damage on the weapon's own dummies makes it a second weapon hit; one HP channel alone, flat
+    # poise/guard, throw, hit-stop or a SpEffect is unreviewed.
+    rows, _, gaps = ME.weapon_motions(_multi_tables(dict(area, atkStamCorrection=50)), _MultiTae(blade), weapon, [])
+    assert [(m['hit'], m['judge']) for m in rows if m['logical_clip'] == 4300] == [(0, 10), (1, 11)] and not gaps
+    for channel in ('atkPhysCorrection', 'atkMagCorrection', 'atkFire', 'atkSuperArmor', 'guardAtkRate', 'throwFlag', 'hitStopTime', 'spEffectId0'):
+        with pytest.raises(ValueError, match='multi-hit|damage channels differ'):
             ME.weapon_motions(_multi_tables(dict(area, **{channel: 50})), _MultiTae(blade), weapon, [])
     with pytest.raises(ValueError, match='multi-hit'):          # three behaviours
         ME.weapon_motions(_multi_tables({}), _MultiTae(blade + [(1.4, 1.5, 2, 12)]), weapon, [])
     with pytest.raises(ValueError, match='multi-hit'):          # overlapping windows
         ME.weapon_motions(_multi_tables({}), _MultiTae([(.8, 1.3, 0, 10), (1.2, 1.4, 1, 11)]), weapon, [])
-    with pytest.raises(ValueError, match='multi-hit'):          # interleaved: hit 0 again after hit 1
-        ME.weapon_motions(_multi_tables({}), _MultiTae(blade + [(1.5, 1.6, 0, 10)]), weapon, [])
-    with pytest.raises(ValueError, match='multi-hit'):          # a different blade shape
-        ME.weapon_motions(_multi_tables(dict(hit0_Radius=.5)), _MultiTae(blade), weapon, [])
+    # Hit 0 again after hit 1 (a132_4310): two rows and a recorded gap for the third strike.
+    rows, _, gaps = ME.weapon_motions(_multi_tables({}), _MultiTae(blade + [(1.5, 1.6, 0, 10)]), weapon, [])
+    assert [(m['hit'], m['judge']) for m in rows if m['logical_clip'] == 4300] == [(0, 10), (1, 11)]
+    assert [g['logical_clip'] for g in gaps] == [4300]
+    with pytest.raises(ValueError, match='multi-hit'):          # a volume off the weapon's dummies
+        ME.weapon_motions(_multi_tables(dict(hit0_DmyPoly1=90)), _MultiTae(blade), weapon, [])
     # Pre-stage-1 items keep the old rule: a multi-behaviour clip is an error, never a gap.
     with pytest.raises(ValueError):
         ME.weapon_motions(_multi_tables({}), _MultiTae(blade), dict(id=202000, variation=7, motion=23, special=53), [])
@@ -612,19 +661,24 @@ def test_class_kick_rows(game_dir):
     from dsconv.gameplay import player_moveset as PM
     tables, _ = scan_gameparam(game_dir)
     tae = ME.PlayerTae.open(game_dir)
-    groups = tuple(g for g in WCS.CLASS_GROUPS if g != ME.SHIELD_GROUP)
+    groups = tuple(g for g in WCS.CLASS_GROUPS if g not in (*ME.SHIELD_GROUPS, *WCS.RANGED_GROUPS))
     rows = PM.kick_rows(tables, tae, groups)
     clips = [r['clip'] for r in rows]
-    # Pre-stage-1 order first (a23 then a20, the header's), then the other groups ascending.
-    assert clips[:4] == [233100, 234100, 203100, 204100] and clips[4:] == sorted(clips[4:])
-    expected = {g * 10000 + logical for g in groups if g not in (27, 28) for logical in (3100, 4100)}
-    assert set(clips) == expected                               # a27/a28 3100/4100 are TAE1 attacks
+    # Pre-stage-1 order first (a23 then a20, the header's), then the other groups ascending, then the clips of
+    # the special categories. Fists and claws (a42) have no 4100; a27/a28 3100/4100 are TAE1 attacks.
+    assert clips[:4] == [233100, 234100, 203100, 204100]
+    expected = {g * 10000 + logical for g in groups if g not in (27, 28) for logical in (3100, 4100)} - {424100}
+    classes = [c for c in clips if c // 10000 in groups]
+    assert set(classes) == expected and classes[4:] == sorted(classes[4:]) and clips[:len(classes)] == classes
+    owners = {WCS.PACK_ID_OVERRIDES.get(f.special, f.special) for w, f in WCS.WEAPONS.items()} | {f.special for f in WCS.WEAPONS.values()}
+    assert {c // 10000 for c in clips[len(classes):]} <= owners
     for r in rows:
         assert (r['dummy'], r['radius'], r['damage_level']) == (5, .5, 5)
         assert r['start'] == pytest.approx(13 / 30) and r['end'] == pytest.approx(17 / 30)
         assert r['knockback'] == pytest.approx(1.47)
         assert r['judge'] == (410 if r['clip'] % 10000 == 3100 else 420)
-        assert set(r['weapons']) == set(WCS.class_weapons(r['clip'] // 10000))
+        assert set(r['weapons']) == {w for g in groups for w in WCS.class_weapons(g)
+                                     if WCS.source_clip(w, r['clip'] % 10000) == r['clip']}
     by_clip = {r['clip']: r for r in rows}
     assert by_clip[203100]['behavior'] == 102001410 and by_clip[203100]['attack'] == 2000410     # Bandit's Knife row
     assert by_clip[203100]['weapons'][100000] == (102000410, 2000410)                          # Dagger: same attack
@@ -634,6 +688,4 @@ def test_class_kick_rows(game_dir):
     data = PM.extract(game_dir)
     header = [(k['clip'], k['behavior']) for k in data['kicks']]
     assert header[:4] == [(233100, 102301410), (234100, 102301420), (203100, 102001410), (204100, 102001420)]
-    enabled = [g for g in WCS.ENABLED_GROUPS if g not in (20, 23, 28, ME.SHIELD_GROUP)]
-    assert header[4:] == [(by_clip[g * 10000 + lg]['clip'], by_clip[g * 10000 + lg]['behavior'])
-                          for g in enabled for lg in (3100, 4100) if g * 10000 + lg in by_clip]
+    assert header == [(r['clip'], r['behavior']) for r in rows]

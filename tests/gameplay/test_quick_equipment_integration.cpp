@@ -30,7 +30,7 @@ static void save(const char* path) {
     else if(version==12) {
         CHECK(current.size()==original.size()+25);
         CHECK(std::vector<uint8_t>(current.begin()+12,current.end()-25)==std::vector<uint8_t>(original.begin()+12,original.end()));
-        CHECK(data.player_health==-1 && !data.player_effects.poison_effect);
+        CHECK(data.player_health==-1 && !data.player_effects.ailments[0].effect);
     }
     else {
         CHECK(current.size()==original.size()+22+25);

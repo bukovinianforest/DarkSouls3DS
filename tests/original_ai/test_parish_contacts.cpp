@@ -34,7 +34,7 @@ static void boarPlans(const char* root) {
                             npc->profile.admirer,"m10_01_00_00",npc->part));
         bridge.configure(s);
         HollowAiInput in;in.feet=feet;in.home=home;in.player=player;in.player_radius=.32f;
-        in.event_request=request;in.nav_valid[0]=in.nav_valid[1]=true;
+        in.event_request[0]=request;in.nav_valid[0]=in.nav_valid[1]=true;
         HollowMeleePlan plan;
         CHECK(s.source_plan(s.source_context,in,plan));
         if(destination) {

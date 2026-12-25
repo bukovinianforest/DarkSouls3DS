@@ -71,6 +71,10 @@ int main(int argc,char**argv) {
     // may change on a deterministic asset rebuild; fragmentation behaviour must
     // remain identical for any background larger than the one-MiB holes.
     const auto background_bytes=scene.data().cells[0].blob_size[0];
+    // The required coverage (kCellRequiredCoverage, LOD1) is read before the background.
+    unsigned required_blobs=0;for(uint32_t i=0;i<scene.data().cell_count;++i)required_blobs+=bool(scene.data().cells[i].flags&dsf::kCellRequiredCoverage);
+    const uint32_t required=scene.requiredCoverageBytes();
+    std::printf("required coverage: %u cells, %u bytes\n",required_blobs,required);
     CHECK(background_bytes>(1u<<20) && background_bytes<=(4u<<20));
     StreamConfig cfg;cfg.load_radius=cfg.lod0_radius=cfg.unload_margin=0;cfg.geometry_budget=4u<<20;
     StreamStats stats;const Vec3 eye(-47.77f,-21.79f,35.62f);
@@ -82,15 +86,15 @@ int main(int argc,char**argv) {
         CHECK(pool.freeBytes()==16u<<20);CHECK(pool.largest()==1u<<20);
         const unsigned first_attempt=pool.attempts;
         scene.preload(eye,cfg,&stats);
-        CHECK(pool.attempts==first_attempt+1);CHECK(stats.failed_blobs==0);
+        CHECK(pool.attempts==first_attempt+1+required_blobs);CHECK(stats.failed_blobs==0);
         CHECK(scene.lastBlobError()==LoadError::OutOfMemory);CHECK(!scene.blobLoaded(0,0));
-        CHECK(pool.failed_size==background_bytes);CHECK(pool.failed_free==16u<<20);CHECK(pool.failed_largest==1u<<20);
+        CHECK(pool.failed_size==background_bytes);CHECK(pool.failed_free==(16u<<20)-required);CHECK(pool.failed_largest==1u<<20);
         // Repeated frames are bounded and do not blacklist valid source data.
         for(unsigned frame=0;frame<20;++frame){const auto attempts=pool.attempts;scene.updateStreaming(eye,cfg,&stats);CHECK(pool.attempts<=attempts+1);CHECK(stats.failed_blobs==0);}
         for(unsigned i=0;i<32;i+=2)pool.freeGeometry(pins[i]);
-        CHECK(pool.deferredBytes()==16u<<20);CHECK(pool.freeBytes()==16u<<20);
+        CHECK(pool.deferredBytes()==16u<<20);CHECK(pool.freeBytes()==(16u<<20)-required);
         scene.updateStreaming(eye,cfg,&stats);CHECK(!scene.blobLoaded(0,0));
-        pool.fence();CHECK(pool.freeBytes()==DeferredPool::capacity);
+        pool.fence();CHECK(pool.freeBytes()==DeferredPool::capacity-required);
         scene.preload(eye,cfg,&stats);CHECK(scene.blobLoaded(0,0));CHECK(stats.failed_blobs==0);
         CHECK(scene.geometryBytes()<=cfg.geometry_budget);CHECK(pool.failed_size==background_bytes);
         const auto resident=scene.geometryBytes();CHECK(resident>0);

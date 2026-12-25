@@ -52,15 +52,18 @@ def test_source_alignment_root_not_missing_attachment():
 
 
 def test_receivers_do_not_change_boss_bindings():
-    assert receiver_motions('c2500',(0,3000))==(0,3000,2500,12500,9930,19930,2510,12510)
-    assert receiver_motions('c2792',(0,3000))==(0,3000,2500,9930,2510)
-    assert receiver_motions('c2250',(0,3000))==(0,3000)
+    assert receiver_motions('c2500',(0,2000,12000))==(0,2000,12000,2500,12500,2100,12100,2510,12510)
+    assert receiver_motions('c2792',(0,3000))==(0,3000,2500,2100,2510)
+    assert receiver_motions('c2280',(0,3000))==(0,3000,2500)      # a backstab only
+    assert receiver_motions('c3460',(0,3000))==(0,3000,2500,2100) # parried, never riposted
+    for thrown_by_nobody in ('c2250','c2791','c3491','c3501','n6024'):
+        assert receiver_motions(thrown_by_nobody,(0,3000))==(0,3000)
 
 
 def test_local_source_critical_identity(game_dir):
     data=extract(game_dir)
-    assert {r['id'] for r in data['throws']}=={1,12500,12540,12550,12792,12793,13460}
-    assert all(r['DefChrId']!=2250 for r in data['throws'])
+    assert len(data['throws'])==36 and len(data['ripostes'])==31
+    assert {r['id']:r['DefChrId'] for r in data['throws']}=={1:0,13300:3330}|{10000+m:m for m in CA.BACKSTAB_MODELS if m not in (0,3330)}
     boar=next(r for r in data['throws'] if r['id']==13460)
     assert (boar['defSorbDmyId'],boar['atkSorbDmyId'],boar['isSkipSphereCast'])==(230,0,1)
     # Pre-stage-1 attacks, plus (task 11) the backstab attacks of every enabled class weapon.

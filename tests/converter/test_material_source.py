@@ -164,6 +164,20 @@ def test_common_tint_applies_to_both_diffuse_layers_only():
     assert m.material.lightmap_uv==2 and m.material.diffuse2_uv==1
 
 
+def test_a_second_layer_without_a_lightmap_keeps_its_fade():
+    # The mushroom hall under the Great Hollow: [M] ground with g_Diffuse_2 and no g_Lightmap.
+    from dsconv.pipeline import _builtin_image
+    layers={'g_Diffuse':'moss','g_Diffuse_2':'roots'}
+    info=classify('M[DSB][M].mtd',layers,True,2);key=info.key
+    assert (key.type,key.diffuse,key.diffuse2)==(F.MAT_LIGHTMAP_BLEND2,'moss','roots')
+    assert info.diffuse2_uv==1 and key.lightmap.startswith('__')
+    black=_builtin_image(key.lightmap)
+    assert not black[...,:3].any() and (black[...,3]==255).all()
+    assert classify('M[DSB][M].mtd',layers,True,1).key.type==F.MAT_LIT  # a character: one UV set
+    lit=classify('M[DSB][ML].mtd',{**layers,'g_Lightmap':'lm'},True,2).key
+    assert (lit.type,lit.lightmap,lit.diffuse2)==(F.MAT_LIGHTMAP,'lm','')
+
+
 def test_unity_tint_does_not_duplicate_textures():
     m=mesh();key=m.material.key;original=m.colors.copy()
     r=apply_definition(m,{'g_BlendMode':1,'g_DiffuseMapColor':[1,1,1],
@@ -298,3 +312,14 @@ def test_metal_with_a_coloured_diffuse_keeps_the_diffuse_path(game_dir,tmp_path,
     r,names,materials=_convert_character(game_dir,tmp_path,model)
     assert names==textures and [round(m[8],6) for m in materials]==gains
     assert all('colour' not in s for s in r.stats['source_materials'])
+
+
+def test_a_wet_rock_takes_the_hue_of_its_mirror_light_as_well():
+    from dsconv.material_source import wet_tint
+    wet={'g_SpecularMapColor':[.608,.804,1],'g_SpecularMapColorPower':10}
+    orange=np.array([.8,.486,0]);grey=wet_tint(orange,wet)
+    assert grey.mean()==pytest.approx(orange.mean()) and grey.min()>.6*grey.max() and grey[0]>grey[1]>grey[2]
+    for params in ({}, {**wet,'g_SpecularMapColorPower':1}, {**wet,'g_SpecularMapColor':[0,1,1]}):
+        assert wet_tint(orange,params) is orange
+    water=np.array([.13,.15,.2])
+    assert wet_tint(water,wet) is water

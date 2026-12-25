@@ -49,3 +49,14 @@ def test_original_flame_colour():
     source=flame_source(data)
     assert source['color']==pytest.approx([1,143/255,64/255,1])
     assert source['lifetime']==2
+
+
+@pytest.mark.parametrize('map_id,entity,placed',[('m12_00_00_01',1201961,True),('m18_00_00_00',1801960,False)])
+def test_maps_without_own_script_or_known_bonfire(game_dir,tmp_path,monkeypatch,map_id,entity,placed):
+    """m12_00_00_01 uses the script of its block; the Kiln's bonfire is another model and gets no flame."""
+    from types import SimpleNamespace
+    from dsconv import bonfire_visuals as BV, textures as T
+    monkeypatch.setattr(T,'Tex3dsConverter',lambda *a: SimpleNamespace(convert_all=lambda *b: [SimpleNamespace(gpu_bytes=65536)]))
+    records,report=BV.convert(game_dir,map_id,tmp_path,tmp_path,tmp_path)
+    assert [r[3] for r in records]==([entity] if placed else [])
+    assert [o['entity'] for o in report.get('unsupported_objects',[])]==([] if placed else [entity])

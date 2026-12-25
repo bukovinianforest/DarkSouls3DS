@@ -19,6 +19,7 @@ bool AudioSystem::init(AudioBackend* backend, const SoundBankData* bank, const A
     rng_ = cfg.seed ? cfg.seed : 1;
     stats_ = AudioStats();
     last_play_ = {};
+    waiting_count_ = 0;
     return true;
 }
 
@@ -33,6 +34,7 @@ void AudioSystem::shutdown() {
     bank_ = nullptr;
     overlay_ = nullptr;
     voice_count_ = 0;
+    waiting_count_ = 0;
 }
 
 bool AudioSystem::attachOverlay(const SoundBankData* meta) {
@@ -50,6 +52,10 @@ bool AudioSystem::detachOverlay() {
         backend_->stop(i);
         handle_slots::release(v);
     }
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < waiting_count_; i++)
+        if (uint32_t(waiting_[i].event) < first) waiting_[kept++] = waiting_[i];
+    waiting_count_ = kept;
     overlay_ = nullptr;
     return backend_->overlayRelease();
 }
@@ -101,12 +107,18 @@ void AudioSystem::setListener(const Vec3& position, float yaw) {
     yaw_ = yaw;
 }
 
-bool AudioSystem::gains(const dsf::SoundEvent& e, const Vec3& position, float* left, float* right) const {
+uint32_t AudioSystem::freeVoices() const {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < voice_count_; i++) n += voices_[i].live ? 0 : 1;
+    return n;
+}
+
+bool AudioSystem::gains(const dsf::SoundEvent& e, const Vec3& position, float* left, float* right, float gain) const {
     const Vec3 d = position - listener_;
     const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     if (!(dist <= e.max_distance)) return false;  // also NaN
     const float near = e.min_distance > 0.05f ? e.min_distance : 0.05f;
-    const float level = e.volume * cfg_.master * (dist > near ? near / dist : 1.0f);
+    const float level = e.volume * cfg_.master * (dist > near ? near / dist : 1.0f) * gain;
     // equal-power pan from the horizontal direction; centred when very close
     float pan = 0.0f;
     const float hd = std::sqrt(d.x * d.x + d.z * d.z);
@@ -134,24 +146,24 @@ bool AudioSystem::play(uint8_t type, uint32_t id, uint16_t material, const Vec3&
 bool AudioSystem::playEvent(int event, const Vec3& position) {
     return startEvent(event,position,false);
 }
-AudioLoopHandle AudioSystem::playLoop(uint8_t type,uint32_t id,uint16_t material,const Vec3& position) {
+AudioLoopHandle AudioSystem::playLoop(uint8_t type,uint32_t id,uint16_t material,const Vec3& position,float gain) {
     last_play_={};if(!backend_)return {};
     const int event=findEvent(type,id,material);
     if(event<0){last_play_.result=AudioAdmission::Missing;++stats_.missing;return {};}
-    if(!startEvent(event,position,true))return {};
+    if(!startEvent(event,position,true,-1,gain))return {};
     return handle_slots::handleOf<AudioLoopHandle>(voices_,unsigned(last_play_.voice));
 }
-bool AudioSystem::moveLoop(AudioLoopHandle handle,const Vec3& position) {
+bool AudioSystem::moveLoop(AudioLoopHandle handle,const Vec3& position,float gain) {
     auto* v=handle_slots::find(voices_,voice_count_,handle);
     if(!v || !v->loop || !isFinite(position.x) || !isFinite(position.y) || !isFinite(position.z))return false;
-    v->position=position;return true;
+    v->position=position;v->gain=gain;return true;
 }
 bool AudioSystem::stopLoop(AudioLoopHandle handle) {
     auto* v=handle_slots::find(voices_,voice_count_,handle);
     if(!v || !v->loop || !backend_)return false;
     backend_->stop(handle_slots::slotOf(handle.id));handle_slots::release(*v);return true;
 }
-bool AudioSystem::startEvent(int event,const Vec3& position,bool loop) {
+bool AudioSystem::startEvent(int event,const Vec3& position,bool loop,int ready,float gain) {
     last_play_={};last_play_.event=event;
     uint32_t local = 0, sample_base = 0;
     const SoundBankData* bank = backend_ ? bankOf(event, &local, &sample_base) : nullptr;
@@ -159,7 +171,7 @@ bool AudioSystem::startEvent(int event,const Vec3& position,bool loop) {
     if(!isFinite(position.x)||!isFinite(position.y)||!isFinite(position.z))return false;
     const dsf::SoundEvent& e = bank->events[local];
     float l, r;
-    if (!gains(e, position, &l, &r)) {
+    if (!gains(e, position, &l, &r, gain)) {
         last_play_.result=AudioAdmission::Culled;
         stats_.culled++;
         return false;
@@ -169,7 +181,8 @@ bool AudioSystem::startEvent(int event,const Vec3& position,bool loop) {
     int slot = -1;
     for (uint32_t i = 0; i < voice_count_ && slot < 0; i++)
         if (!voices_[i].live) slot = int(i);
-    if (slot < 0) {
+    const bool steal = slot < 0;
+    if (steal) {
         float quietest = l + r;
         for (uint32_t i = 0; i < voice_count_; i++)
             if (voices_[i].level < quietest) {
@@ -177,20 +190,40 @@ bool AudioSystem::startEvent(int event,const Vec3& position,bool loop) {
                 slot = int(i);
             }
         if (slot < 0) {last_play_.result=AudioAdmission::NoVoice;return false;}
+    }
+    // weighted variant
+    uint32_t sample = uint32_t(ready);
+    if (ready < 0) {
+        uint32_t total = 0;
+        for (uint32_t k = 0; k < e.variant_count; k++) total += bank->variants[e.first_variant + k].weight;
+        rng_ ^= rng_ << 13;
+        rng_ ^= rng_ >> 17;
+        rng_ ^= rng_ << 5;
+        uint32_t pick = total ? rng_ % total : 0, k = 0;
+        while (k + 1 < e.variant_count && pick >= bank->variants[e.first_variant + k].weight)
+            pick -= bank->variants[e.first_variant + k++].weight;
+        sample = sample_base + bank->variants[e.first_variant + k].sample;
+        if (!backend_->resident(sample)) {  // read it for the next time; now another one, or this one once it is there
+            backend_->want(sample);
+            const uint32_t missing = sample;
+            for (k = 0; k < e.variant_count && sample == missing; k++)
+                if (backend_->resident(sample_base + bank->variants[e.first_variant + k].sample))
+                    sample = sample_base + bank->variants[e.first_variant + k].sample;
+            if (sample == missing) {
+                last_play_.sample = int(sample);
+                last_play_.result = AudioAdmission::Waiting;
+                if (loop) return false;  // its owner asks again
+                if (waiting_count_ == kWaiting) stats_.late++;
+                else waiting_[waiting_count_++] = {event, sample, position, 0};
+                return true;
+            }
+        }
+    }
+    if (steal) {
         backend_->stop(uint32_t(slot));
         handle_slots::release(voices_[slot]);
         stats_.stolen++;
     }
-    // weighted variant
-    uint32_t total = 0;
-    for (uint32_t k = 0; k < e.variant_count; k++) total += bank->variants[e.first_variant + k].weight;
-    rng_ ^= rng_ << 13;
-    rng_ ^= rng_ >> 17;
-    rng_ ^= rng_ << 5;
-    uint32_t pick = total ? rng_ % total : 0, k = 0;
-    while (k + 1 < e.variant_count && pick >= bank->variants[e.first_variant + k].weight)
-        pick -= bank->variants[e.first_variant + k++].weight;
-    const uint32_t sample = sample_base + bank->variants[e.first_variant + k].sample;
     last_play_.voice=slot;last_play_.sample=int(sample);
     const bool started=loop?backend_->startLoop(uint32_t(slot),sample,l,r):backend_->start(uint32_t(slot),sample,l,r);
     if (!started) {last_play_.result=AudioAdmission::BackendFailed;return false;}
@@ -200,6 +233,7 @@ bool AudioSystem::startEvent(int event,const Vec3& position,bool loop) {
     v.event = event;
     v.position = position;
     v.level = l + r;
+    v.gain = gain;
     stats_.played++;
     return true;
 }
@@ -217,12 +251,28 @@ void AudioSystem::update() {
         float l = 0, r = 0;
         uint32_t local = 0, sample_base = 0;
         const SoundBankData* bank = bankOf(v.event, &local, &sample_base);
-        if (!bank || !gains(bank->events[local], v.position, &l, &r)) l = r = 0;  // moved out of range: silent
+        if (!bank || !gains(bank->events[local], v.position, &l, &r, v.gain)) l = r = 0;  // moved out of range: silent
         backend_->setGains(i, l, r);
         v.level = l + r;
         active++;
     }
     stats_.active = active;
+    backend_->update();
+    const AudioPlayTrace asked = last_play_;
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < waiting_count_; i++) {
+        Waiting w = waiting_[i];
+        if (backend_->resident(w.sample)) {
+            if (startEvent(w.event, w.position, false, int(w.sample))) stats_.waited++;
+        } else if (++w.frames >= kLateStart) {
+            stats_.late++;
+        } else {
+            backend_->want(w.sample);
+            waiting_[kept++] = w;
+        }
+    }
+    waiting_count_ = kept;
+    last_play_ = asked;
 }
 
 }  // namespace ds

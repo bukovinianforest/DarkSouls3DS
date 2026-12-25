@@ -6,6 +6,7 @@
 #include <cstring>
 #ifdef DS_SCENE_SELF_CHECK
 #include <cstdio>
+#include <vector>
 #endif
 
 namespace ds {
@@ -16,6 +17,7 @@ enum : uint8_t {             // block_flags_
     kBlockAlways = 1,        // one always-loaded cell
     kBlockChunksEscape = 2,  // a chunk's bounds leave the cell bounds, so no block-level visibility reject
     kBlockChunkRun = 4,      // the cells' chunks are one contiguous ascending range
+    kBlockBackground = 8,    // a background chunk: in view at any distance and angle
 };
 enum : uint32_t {            // rows of block_sets_
     kSetLoaded,              // a resident blob (kept up to date by commitBlob/unloadBlob)
@@ -25,7 +27,8 @@ enum : uint32_t {            // rows of block_sets_
     kSetVisible,             // this update: a cell has a visibility bit
     kBlockSets,
 };
-constexpr uint32_t kMaxBlockCells = 4096;  // block_loaded_ is 16-bit and a cell has two blobs
+constexpr uint32_t kMaxBlockCells = 4096;  // block_loaded_ is 16-bit
+constexpr uint32_t kBlockGroups = 4;       // different priorities of one block's reclaim candidates (admissionKey)
 constexpr float kSweepLimit = 32000.0f;    // sweep bounds are 16-bit whole metres
 
 inline bool testBit(const uint32_t* set, uint32_t i) { return set[i >> 5] >> (i & 31) & 1; }
@@ -68,7 +71,8 @@ inline bool boxOutside(const Frustum& f, const float* mn, const float* mx) {
 
 inline bool drawItemLess(const DrawItem& a, const DrawItem& b) {
     if (a.key != b.key) return a.key < b.key;
-    return a.chunk != b.chunk ? a.chunk < b.chunk : a.batch < b.batch;
+    if (a.chunk != b.chunk) return a.chunk < b.chunk;
+    return a.batch != b.batch ? a.batch < b.batch : a.first < b.first;
 }
 
 // Sorts by drawItemLess. In the chunk-major order a pass/blend bucket is already ordered once
@@ -127,9 +131,13 @@ LoadError Scene::open(const char* scene_path, SceneBackend* backend, BlobReader*
     visible_ = static_cast<uint8_t*>(calloc(n, 1));
     last_visible_ = static_cast<uint32_t*>(calloc(n, sizeof(uint32_t)));
     reclaim_ = static_cast<ReclaimCandidate*>(calloc(n, sizeof(ReclaimCandidate)));
+    seen_capacity_ = std::min(data_.chunk_count, kMaxSeen);
+    seen_ = static_cast<SeenChunk*>(malloc(sizeof(SeenChunk) * (seen_capacity_ ? seen_capacity_ : 1)));
     // Sized for one block per cell; indexBlocks() returns the unused tail.
+    reclaim_groups_ = static_cast<ReclaimGroup*>(calloc(n + 1, sizeof(ReclaimGroup)));
     block_first_ = static_cast<uint32_t*>(calloc(n + 1, sizeof(uint32_t)));
-    block_loaded_ = static_cast<uint16_t*>(calloc(n, sizeof(uint16_t)));
+    block_loaded_ = static_cast<uint16_t*>(calloc(n * 2, sizeof(uint16_t)));
+    block_distance_ = static_cast<float*>(calloc(n * 2, sizeof(float)));
     block_flags_ = static_cast<uint8_t*>(calloc(n, 1));
     block_min_size_ = static_cast<uint32_t*>(calloc(n * 2, sizeof(uint32_t)));
     block_sets_ = static_cast<uint32_t*>(calloc(size_t(kBlockSets) * ((n + 31) / 32), sizeof(uint32_t)));
@@ -140,7 +148,8 @@ LoadError Scene::open(const char* scene_path, SceneBackend* backend, BlobReader*
     if (check_age_) std::memset(check_age_, 255, n);
 #endif
     if (!file_ || !blobs_ || !loaded_ || !failed_ || !cell_refs_ || !visible_ || !last_visible_ || !reclaim_ ||
-        !block_first_ || !block_loaded_ || !block_flags_ || !block_min_size_ || !block_sets_ || !sweep_) {
+        !reclaim_groups_ || !seen_ || !block_first_ || !block_loaded_ || !block_distance_ || !block_flags_ ||
+        !block_min_size_ || !block_sets_ || !sweep_) {
         err = file_ ? LoadError::OutOfMemory : LoadError::FileNotFound;
         close();
         return err;
@@ -162,8 +171,11 @@ void Scene::close() {
     free(visible_);
     free(last_visible_);
     free(reclaim_);
+    free(reclaim_groups_);
+    free(seen_);
     free(block_first_);
     free(block_loaded_);
+    free(block_distance_);
     free(block_flags_);
     free(block_min_size_);
     free(block_sets_);
@@ -174,6 +186,11 @@ void Scene::close() {
     check_age_ = check_visible_ = nullptr;
 #endif
     reclaim_ = nullptr;
+    reclaim_groups_ = nullptr;
+    reclaim_count_ = reclaim_group_count_ = 0;
+    seen_ = nullptr;
+    seen_count_ = seen_capacity_ = 0;
+    seen_valid_ = false;
     blobs_ = nullptr;
     mask_runs_ = nullptr;
     mask_cell_first_ = mask_run_order_ = nullptr;
@@ -184,6 +201,7 @@ void Scene::close() {
     last_visible_ = nullptr;
     block_first_ = nullptr;
     block_loaded_ = nullptr;
+    block_distance_ = nullptr;
     block_flags_ = nullptr;
     block_min_size_ = nullptr;
     block_sets_ = nullptr;
@@ -194,6 +212,11 @@ void Scene::close() {
     visibility_tick_ = 255;
     failed_count_ = 0;
     required_texture_failure_ = false;
+    memset(hidden_parts_, 0, sizeof(hidden_parts_));
+    clusters_ = ClusterTable();
+    free(cluster_data_);
+    cluster_data_ = nullptr;
+    cluster_bytes_ = 0;
     freeScene(&data_);
     backend_ = nullptr;
 }
@@ -222,11 +245,11 @@ void Scene::indexBlocks() {
                    !std::memcmp(c.aabb_min, data_.cells[end].aabb_min, sizeof(c.aabb_min)) &&
                    !std::memcmp(c.aabb_max, data_.cells[end].aabb_max, sizeof(c.aabb_max))) ++end;
         uint8_t flags = (always ? kBlockAlways : 0) | kBlockChunkRun;
-        uint16_t loaded = 0;
+        uint16_t loaded[2] = {0, 0};
         uint32_t min_size[2] = {~0u, ~0u};
         for (uint32_t j = i; j < end; ++j) {
             const auto& cell = data_.cells[j];
-            loaded += uint16_t(loaded_[j * 2] + loaded_[j * 2 + 1]);
+            for (int lod = 0; lod < 2; ++lod) loaded[lod] = uint16_t(loaded[lod] + loaded_[j * 2 + lod]);
             covered += cell.chunk_count;
             for (int lod = 0; lod < 2; ++lod) min_size[lod] = std::min(min_size[lod], cell.blob_size[lod]);
             max_detail_size_ = std::max(max_detail_size_, cell.blob_size[0]);
@@ -234,13 +257,15 @@ void Scene::indexBlocks() {
                 flags &= uint8_t(~kBlockChunkRun);
             for (uint32_t k = cell.first_chunk; k < cell.first_chunk + cell.chunk_count; ++k) {
                 const auto& ch = data_.chunks[k];
+                if (ch.category == dsf::kCatBackground) flags |= kBlockBackground;
                 for (int axis = 0; axis < 3; ++axis)
                     if (!(ch.aabb_min[axis] >= c.aabb_min[axis] && ch.aabb_max[axis] <= c.aabb_max[axis]))
                         flags |= kBlockChunksEscape;
             }
         }
         block_first_[block_count_] = i;
-        block_loaded_[block_count_] = loaded;
+        block_loaded_[block_count_ * 2] = loaded[0];
+        block_loaded_[block_count_ * 2 + 1] = loaded[1];
         block_flags_[block_count_] = flags;
         block_min_size_[block_count_ * 2] = min_size[0];
         block_min_size_[block_count_ * 2 + 1] = min_size[1];
@@ -256,9 +281,10 @@ void Scene::indexBlocks() {
     std::memset(block_sets_, 0, sizeof(uint32_t) * kBlockSets * block_words_);
     sweep_count_ = 0;
     for (uint32_t b = 0; b < block_count_; ++b) {
-        if (block_loaded_[b]) setBit(block_sets_ + kSetLoaded * block_words_, b);
+        if (block_loaded_[b * 2] || block_loaded_[b * 2 + 1]) setBit(block_sets_ + kSetLoaded * block_words_, b);
         const auto& c = data_.cells[block_first_[b]];
-        const bool in_sweep = block_count_ <= 0x10000 && !(block_flags_[b] & (kBlockAlways | kBlockChunksEscape)) &&
+        const bool in_sweep = block_count_ <= 0x10000 &&
+                              !(block_flags_[b] & (kBlockAlways | kBlockChunksEscape | kBlockBackground)) &&
                               c.aabb_min[0] >= -kSweepLimit && c.aabb_max[0] <= kSweepLimit &&
                               c.aabb_min[2] >= -kSweepLimit && c.aabb_max[2] <= kSweepLimit;
         if (!in_sweep) {
@@ -273,7 +299,10 @@ void Scene::indexBlocks() {
     });
     // open() sized these for one block per cell.
     if (void* p = realloc(block_first_, sizeof(uint32_t) * (n + 1))) block_first_ = static_cast<uint32_t*>(p);
-    if (void* p = realloc(block_loaded_, sizeof(uint16_t) * n)) block_loaded_ = static_cast<uint16_t*>(p);
+    if (void* p = realloc(block_loaded_, sizeof(uint16_t) * 2 * n)) block_loaded_ = static_cast<uint16_t*>(p);
+    if (void* p = realloc(block_distance_, sizeof(float) * 2 * n)) block_distance_ = static_cast<float*>(p);
+    const uint32_t groups = std::min(n * kBlockGroups, data_.cell_count) + 1;
+    if (void* p = realloc(reclaim_groups_, sizeof(ReclaimGroup) * groups)) reclaim_groups_ = static_cast<ReclaimGroup*>(p);
     if (void* p = realloc(block_flags_, n)) block_flags_ = static_cast<uint8_t*>(p);
     if (void* p = realloc(block_min_size_, sizeof(uint32_t) * 2 * n)) block_min_size_ = static_cast<uint32_t*>(p);
     if (void* p = realloc(block_sets_, sizeof(uint32_t) * kBlockSets * block_words_)) block_sets_ = static_cast<uint32_t*>(p);
@@ -283,6 +312,7 @@ void Scene::indexBlocks() {
 int Scene::chunkContext(uint32_t index,const uint32_t groups[4],bool use_groups) const {
     if(index>=data_.chunk_count)return -2;
     const auto& ch=data_.chunks[index];
+    if(partHidden(ch.part))return -2;
     const uint32_t mask=data_.chunk_contexts?data_.chunk_contexts[index]:0;
     auto intersects=[](const uint32_t* a,const uint32_t* b){return (a[0]&b[0])|(a[1]&b[1])|(a[2]&b[2])|(a[3]&b[3]);};
     if(!mask)return !use_groups || ch.category==dsf::kCatBackground || ch.category==dsf::kCatMarker || intersects(ch.draw_groups,groups)?-1:-2;
@@ -351,15 +381,55 @@ uint32_t Scene::blockOf(uint32_t cell) const {
 // Same visibility rules as buildDrawList for chunks [first_chunk, end_chunk). Draw filtering is
 // unchanged; cold sole-copy retirement is restricted to missing current-view coverage.
 void Scene::markVisible(const VisParams& view, float far2, float detail2, uint8_t coarse, uint8_t detail,
-                        uint32_t first_chunk, uint32_t end_chunk) {
+                        uint32_t first_chunk, uint32_t end_chunk, bool list) {
     for (uint32_t i = first_chunk; i < end_chunk; ++i) {
         const auto& ch = data_.chunks[i];
-        if (ch.category == dsf::kCatBackground || !(view.category_mask & (1u << ch.category))) continue;
-        if (chunkContext(i,view.draw_groups,view.use_draw_groups)==-2) continue;
-        const float d2 = distanceToAabbSq(view.eye, ch.aabb_min, ch.aabb_max);
-        if (d2 > far2 || !view.frustum.intersectsAabb(ch.aabb_min, ch.aabb_max)) continue;
-        visible_[ch.cell] |= coarse;
-        if (d2 <= detail2 && ch.batch_count) visible_[ch.cell] |= detail;
+        const bool background = ch.category == dsf::kCatBackground;
+        if ((background && !list) || !(view.category_mask & (1u << ch.category))) continue;
+        if (!chunkShown(i, view.draw_groups, view.use_draw_groups)) continue;
+        float d2 = 0.0f;
+        if (!background) {
+            d2 = distanceToAabbSq(view.eye, ch.aabb_min, ch.aabb_max);
+            if (d2 > far2 || !view.frustum.intersectsAabb(ch.aabb_min, ch.aabb_max)) continue;
+            visible_[ch.cell] |= coarse;
+            if (d2 <= detail2 && ch.batch_count) visible_[ch.cell] |= detail;
+        }
+        if (list) {
+            if (seen_count_ < seen_capacity_) seen_[seen_count_] = {i, d2};
+            ++seen_count_;  // beyond the capacity: buildDrawList tests every resident chunk itself
+        }
+    }
+}
+
+const Scene::ReclaimGroup& Scene::reclaimWorse(float key) const {
+    return *(std::lower_bound(reclaim_groups_ + 1, reclaim_groups_ + reclaim_group_count_, key,
+                              [](const ReclaimGroup& g, float value) { return g.priority > value; }) - 1);
+}
+
+void Scene::orderReclaimGroups() {
+    std::sort(reclaim_groups_ + 1, reclaim_groups_ + reclaim_group_count_,
+              [](const ReclaimGroup& a, const ReclaimGroup& b) { return a.priority > b.priority; });
+    for (uint32_t g = 2; g < reclaim_group_count_; ++g) {
+        reclaim_groups_[g].bytes += reclaim_groups_[g - 1].bytes;
+        reclaim_groups_[g].coverage_bytes += reclaim_groups_[g - 1].coverage_bytes;
+    }
+}
+
+void Scene::sortReclaim() {
+    std::sort(reclaim_, reclaim_ + reclaim_count_, [](const ReclaimCandidate& a, const ReclaimCandidate& b) {
+        return a.priority != b.priority ? a.priority > b.priority : a.cell < b.cell;
+    });
+}
+
+void Scene::regroupReclaim() {
+    reclaim_group_count_ = 1;
+    for (uint32_t r = 0; r < reclaim_count_; ++r) {
+        const auto& victim = reclaim_[r];
+        if (reclaim_group_count_ == 1 || reclaim_groups_[reclaim_group_count_ - 1].priority != victim.priority) {
+            reclaim_groups_[reclaim_group_count_] = reclaim_groups_[reclaim_group_count_ - 1];
+            reclaim_groups_[reclaim_group_count_++].priority = victim.priority;
+        }
+        addReclaimable(&reclaim_groups_[reclaim_group_count_ - 1], victim.cell, victim.cold_cell);
     }
 }
 
@@ -900,7 +970,8 @@ void Scene::commitBlob(uint32_t cell, int lod, uint8_t* blob, StreamStats* stats
     loaded_count_[lod]++;
     if (blocks_ready_) {
         const uint32_t block = blockOf(cell);
-        if (block_loaded_[block]++ == 0) setBit(block_sets_ + kSetLoaded * block_words_, block);
+        ++block_loaded_[block * 2 + uint32_t(lod)];
+        setBit(block_sets_ + kSetLoaded * block_words_, block);
     }
     if (stats) stats->loads_this_frame++;
 }
@@ -919,7 +990,9 @@ void Scene::unloadBlob(uint32_t cell, int lod, StreamStats* stats) {
     loaded_count_[lod]--;
     if (blocks_ready_) {
         const uint32_t block = blockOf(cell);
-        if (--block_loaded_[block] == 0) clearBit(block_sets_ + kSetLoaded * block_words_, block);
+        --block_loaded_[block * 2 + uint32_t(lod)];
+        if (!block_loaded_[block * 2] && !block_loaded_[block * 2 + 1])
+            clearBit(block_sets_ + kSetLoaded * block_words_, block);
     }
     if (--cell_refs_[cell] == 0)
         for (uint32_t k = 0; k < c.texref_count; k++) backend_->releaseTexture(data_.texrefs[c.first_texref + k]);
@@ -1017,6 +1090,8 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
     }
     if (!blocks_ready_) indexBlocks();
     const bool view_driven = cfg.visibility || cfg.prefetch_visibility;
+    seen_count_ = 0;
+    seen_valid_ = false;
     struct ViewPass {
         const VisParams* view;
         float far2, detail2, reject2;
@@ -1038,7 +1113,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
         if (!chunks_regular_)
             for (int k = 0; k < pass_count; ++k)
                 markVisible(*passes[k].view, passes[k].far2, passes[k].detail2, passes[k].coarse, passes[k].detail,
-                            0, data_.chunk_count);
+                            0, data_.chunk_count, false);
     }
     const float near2 = std::max(radiusRejectSq(cfg.load_radius), radiusRejectSq(cfg.lod0_radius));
     uint32_t* const visit = block_sets_ + kSetVisit * block_words_;
@@ -1088,7 +1163,8 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
     // resident cells only, unloading (so the budget is available for nearer blobs) and the
     // reclaim candidates. Each of these reads only the cell's own state, so the order of
     // backend calls is the ascending cell order of the separate passes this replaces.
-    uint32_t reclaim_count = 0;
+    reclaim_count_ = 0;
+    reclaim_group_count_ = 1;
     // Visible cells without any resident LOD (the first few): candidates to preempt a read.
     constexpr int kHoleProbes = 8;
     uint32_t holes[kHoleProbes];
@@ -1108,7 +1184,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                     // Chunk bounds inside the cell bounds are at least as far and as far outside
                     // any frustum plane as the cell bounds, so these rejects only skip chunks
                     // that markVisible would reject.
-                    if (!(flags & kBlockChunksEscape) &&
+                    if (!(flags & (kBlockChunksEscape | kBlockBackground)) &&
                         ((pass.at_eye && !always && xz2 > pass.reject2) ||
                          distanceToAabbSq(pass.view->eye, bounds.aabb_min, bounds.aabb_max) > pass.reject2 ||
                          boxOutside(pass.view->frustum, bounds.aabb_min, bounds.aabb_max))) continue;
@@ -1116,7 +1192,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                         // One call for the whole block when its chunks are one range.
                         const auto& last = data_.cells[(flags & kBlockChunkRun) ? end - 1 : i];
                         markVisible(*pass.view, pass.far2, pass.detail2, pass.coarse, pass.detail,
-                                    data_.cells[i].first_chunk, last.first_chunk + last.chunk_count);
+                                    data_.cells[i].first_chunk, last.first_chunk + last.chunk_count, pass.coarse == 1);
                         if (flags & kBlockChunkRun) break;
                     }
                     tested = true;
@@ -1132,32 +1208,61 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                         holes[hole_count++] = i;
                 }
         }
+        const uint16_t* const resident = block_loaded_ + b * 2;  // kept up to date by unloadBlob
         if (wanted_block) setBit(wanted_set, b);
-        if (!block_loaded_[b]) continue;
+        else if (!resident[0] && !resident[1]) continue;
         const float d = cellDistance(first, eye);
-        // wanted() with the unload margin, for cells that are not always loaded
-        const bool keep[2] = {d <= cfg.lod0_radius + cfg.unload_margin, d <= cfg.load_radius + cfg.unload_margin};
-        for (uint32_t i = first; i < end; ++i)
-            for (int lod = 0; lod < 2; lod++)
-                if (loaded_[i * 2 + lod] && (always ? !wanted(i, lod, d, cfg, cfg.unload_margin)
-                                                    : !(keep[lod] || lookaheadWanted(i, lod, cfg))))
-                    unloadBlob(i, lod, stats);
-        if ((bounds.flags&dsf::kCellAlwaysLoaded) || !block_loaded_[b]) continue;
         float distance = -1.0f;  // 3D, shared by the block; computed for its first candidate
+        block_distance_[b * 2] = d;
+        block_distance_[b * 2 + 1] = distance;
+        if (!resident[0] && !resident[1]) continue;
+        // wanted() with the unload margin; a radius that keeps the block needs no look at its cells
+        const bool leave[2] = {resident[0] && (always || !(d <= cfg.lod0_radius + cfg.unload_margin)),
+                               resident[1] && (always || !(d <= cfg.load_radius + cfg.unload_margin))};
+        if (leave[0] || leave[1])
+            for (uint32_t i = first; i < end; ++i)
+                for (int lod = 0; lod < 2; lod++)
+                    if (leave[lod] && loaded_[i * 2 + lod] && (always ? !wanted(i, lod, d, cfg, cfg.unload_margin)
+                                                                      : !lookaheadWanted(i, lod, cfg)))
+                        unloadBlob(i, lod, stats);
+        // Candidates: cells with both LODs, and cold ones; a required-coverage cell (a block of its own) is never cold.
+        const bool cools = view_driven && !always;
+        if ((bounds.flags & dsf::kCellAlwaysLoaded) || !(cools ? resident[0] || resident[1] : resident[0] && resident[1])) continue;
+        const uint32_t block_groups = reclaim_group_count_;
+        int key_bits = -1;  // of keys[], which depend on nothing else within a block
+        float keys[2] = {0, 0};
+        bool has_coarse_key = false;
         for (uint32_t v = first; v < end; ++v) {
-            const auto& cell=data_.cells[v];
-            const bool any=loaded_[v*2] || loaded_[v*2+1];
+            const bool detail = loaded_[v * 2], coarse = loaded_[v * 2 + 1];
+            if (!detail && !coarse) continue;
+            const uint8_t bits = visible_[v];
             // Brief camera reversals retain the sole copy. Only missing current
             // coverage may reclaim cold cells; optional detail/prefetch may not.
-            const bool cold=!(cell.flags&dsf::kCellRequiredCoverage) && any && view_driven && !(visible_[v]&5) && visibility_tick_-last_visible_[v]>=30;
-            const bool fallback=loaded_[v*2] && loaded_[v*2+1] && cell.blob_size[0];
-            if(cold || fallback) {
-                if(distance<0)distance=boundsDistance(first,eye);
-                float priority=loadPriority(v,0,distance,cfg);
-                if(cold && loaded_[v*2+1])priority=std::min(priority,loadPriority(v,1,distance,cfg));
-                reclaim_[reclaim_count++]={v,priority,0,0,cold};
+            const bool cold = cools && !(bits & 5) && visibility_tick_ - last_visible_[v] >= 30;
+            if (!cold && !(detail && coarse && data_.cells[v].blob_size[0])) continue;
+            if (key_bits != bits) {
+                if (distance < 0) block_distance_[b * 2 + 1] = distance = boundsDistance(first, eye);
+                keys[0] = admissionKey(0, bits, distance, cfg);
+                key_bits = bits;
+                has_coarse_key = false;
             }
+            float priority = keys[0];
+            if (cold && coarse) {
+                if (!has_coarse_key) keys[1] = admissionKey(1, bits, distance, cfg);
+                has_coarse_key = true;
+                priority = std::min(priority, keys[1]);
+            }
+            uint32_t g = block_groups;
+            while (g < reclaim_group_count_ && reclaim_groups_[g].priority != priority) ++g;
+            if (g - block_groups == kBlockGroups) --g;  // only without a finite view: NaN is never found again
+            else if (g == reclaim_group_count_) reclaim_groups_[reclaim_group_count_++] = {priority, 0, 0};
+            addReclaimable(&reclaim_groups_[g], v, cold);
+            reclaim_[reclaim_count_++] = {v, cold, priority};
         }
+    }
+    if (cfg.visibility) {
+        seen_view_ = *cfg.visibility;
+        seen_valid_ = chunks_regular_ && seen_count_ <= seen_capacity_;
     }
 #ifdef DS_SCENE_SELF_CHECK
     selfCheckUpdate(eye, cfg);
@@ -1179,33 +1284,28 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
     uint32_t budget = cfg.bytes_per_frame;
     int new_jobs = 0;
     int evictions_left = std::max(1, cfg.max_async_starts);
-    auto updateReclaimPrefixes = [&]() {
-        uint64_t bytes=0,coverage_bytes=0;
-        for (uint32_t r=0;r<reclaim_count;++r) {
-            auto& victim=reclaim_[r];const auto v=victim.cell;
-            if(victim.cold_cell) {
-                for(int lod=0;lod<2;++lod)if(loaded_[v*2+lod])coverage_bytes+=data_.cells[v].blob_size[lod];
-                if(loaded_[v*2] && loaded_[v*2+1])bytes+=data_.cells[v].blob_size[0];
-            } else if(loaded_[v*2] && loaded_[v*2+1]) {
-                // Detail on screen is not reclaimed for other detail: with a tight cache,
-                // near objects would keep swapping between their two LODs.
-                if(!(visible_[v]&2))bytes+=data_.cells[v].blob_size[0];
-                coverage_bytes+=data_.cells[v].blob_size[0];
-            }
-            victim.prefix_bytes=bytes;victim.coverage_prefix_bytes=coverage_bytes;
-        }
+    // What the candidates hold is the residency of the moment they are first consulted, and again after a retirement;
+    // blobs committed in between do not count. The sums are of the pass above: only a queued read committed before that
+    // moment makes them stale. They are ordered on first use, as a settled update never asks.
+    bool reclaim_fixed = false, reclaim_stale = false, reclaim_ordered = false, reclaim_sorted = false;
+    auto sortVictims = [&]() {
+        if (!reclaim_sorted) sortReclaim();
+        reclaim_sorted = true;
     };
-    // Ordered on first use: a settled update never consults the candidates. This must still
-    // happen before any blob is committed or retired below, because the byte prefixes are the
-    // residency at this point.
-    bool reclaim_ordered = false;
-    auto orderReclaim = [&]() {
-        if (reclaim_ordered) return;
+    auto regroupVictims = [&]() {
+        sortVictims();
+        regroupReclaim();
         reclaim_ordered = true;
-        std::sort(reclaim_, reclaim_ + reclaim_count, [](const ReclaimCandidate& a, const ReclaimCandidate& b) {
-            return a.priority != b.priority ? a.priority > b.priority : a.cell < b.cell;
-        });
-        updateReclaimPrefixes();
+    };
+    auto fixReclaim = [&]() {
+        if (!reclaim_fixed && reclaim_stale) regroupVictims();
+        reclaim_fixed = true;
+    };
+    auto worseThan = [&](float key) -> const ReclaimGroup& {
+        fixReclaim();
+        if (!reclaim_ordered) orderReclaimGroups();
+        reclaim_ordered = true;
+        return reclaimWorse(key);
     };
     // need: the contiguous size of a coverage request above the largest free block, else 0.
     // grown: the last retirement for such a request only grew a block that does not fit it yet.
@@ -1213,7 +1313,8 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
     auto reclaimWorseDetail = [&](uint32_t protected_cell,float priority,bool coverage,uint32_t need) {
         grown = false;
         if(evictions_left<=0)return false;
-        orderReclaim();
+        fixReclaim();
+        sortVictims();
         auto retire = [&](uint32_t r) {
             const auto& victim=reclaim_[r];const auto v=victim.cell;
             if(v==protected_cell || (!coverage && victim.cold_cell && !(loaded_[v*2] && loaded_[v*2+1])) ||
@@ -1225,7 +1326,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                 // only the backend's existing completed-GPU fence frees storage.
                 unloadBlob(v,lod,stats);--evictions_left;retired=true;
             }
-            if(retired)updateReclaimPrefixes();
+            if(retired)regroupVictims();
             return retired;
         };
         if(coverage && need) {
@@ -1247,7 +1348,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                 if(v==protected_cell || !loaded_[v*2+lod] || (!reclaim_[c].cold_cell && !loaded_[v*2+1]))return -1;
                 return lod;
             };
-            for(;r<reclaim_count && reclaim_[r].priority>priority && probes<kReleaseProbes;++r) {
+            for(;r<reclaim_count_ && reclaim_[r].priority>priority && probes<kReleaseProbes;++r) {
                 const int lod=firstBlob(r);
                 if(lod<0)continue;
                 const uint32_t k=reclaim_[r].cell*2+uint32_t(lod);
@@ -1256,7 +1357,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
             const bool known=probes && backend_->geometryReleaseBlocks(blob,probes,block);
             for(uint32_t k=0;k<probes;++k)
                 if((size[k]>=need || (known && block[k]>=need)) && retire(probe[k]))return true;
-            for(;r<reclaim_count && reclaim_[r].priority>priority;++r) {
+            for(;r<reclaim_count_ && reclaim_[r].priority>priority;++r) {
                 const int lod=firstBlob(r);
                 if(lod>=0 && data_.cells[reclaim_[r].cell].blob_size[lod]>=need && retire(r))return true;
             }
@@ -1267,7 +1368,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                 if(grow<probes && retire(probe[grow]))return grown=true;
             }
         }
-        for(uint32_t r=0;r<reclaim_count && reclaim_[r].priority>priority;++r)
+        for(uint32_t r=0;r<reclaim_count_ && reclaim_[r].priority>priority;++r)
             if(retire(r))return true;
         return false;
     };
@@ -1304,7 +1405,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
     };
     while (budget > 0) {
         if (pending_.async) {
-            orderReclaim();
+            fixReclaim();
             // A texture read may leave its import to the frame boundary only while no hole can start.
             const bool hole_ready = pending_.texture >= 0 && pending_.defer_imports && !pending_.import_ready &&
                                     hole_count > 0 && holeReady();
@@ -1319,6 +1420,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
             continue;
         }
         // The queued reads' commits count with the pending read's against max_async_starts.
+        reclaim_stale |= queued_count_ != 0;
         if (queued_count_ && pollQueued(stats, &new_jobs, std::max(1, cfg.max_async_starts))) break;
         if (may_preempt && pending_.cell >= 0 && parked_.cell < 0 && parkable() && holeReady()) {
             // Synchronous reads stop between slices: park this one with its progress and CRC.
@@ -1333,24 +1435,26 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
             // Cells of a block share their bounds, hence both distances and, for equal
             // visibility bits, the admission key. The reclaim candidates are fixed during a scan.
             float cached_key[2] = {0, 0};
-            const ReclaimCandidate* cached_end[2] = {nullptr, nullptr};
-            auto reclaimEnd = [&](int lod, float key) {
-                if (!cached_end[lod] || key != cached_key[lod]) {
-                    orderReclaim();
+            const ReclaimGroup* cached_worse[2] = {nullptr, nullptr};
+            auto worse = [&](int lod, float key) -> const ReclaimGroup& {
+                if (!cached_worse[lod] || key != cached_key[lod]) {
                     cached_key[lod] = key;
-                    cached_end[lod] = std::lower_bound(reclaim_, reclaim_ + reclaim_count, key,
-                        [](const ReclaimCandidate& r, float value) { return r.priority > value; });
+                    cached_worse[lod] = &worseThan(key);
                 }
-                return cached_end[lod];
+                return *cached_worse[lod];
             };
             for (uint32_t b = nextBit(wanted_set, 0, block_count_); b < block_count_;
                  b = nextBit(wanted_set, b + 1, block_count_)) {
                 const uint32_t first = block_first_[b], block_end = block_first_[b + 1];
+                if (block_loaded_[b * 2] == block_end - first && block_loaded_[b * 2 + 1] == block_end - first) continue;
                 const bool always = block_flags_[b] & kBlockAlways;
-                const float d = (data_.cells[first].flags&dsf::kCellAlwaysLoaded) ? -1.0f : cellDistance(first, eye);
+                const float d = (data_.cells[first].flags&dsf::kCellAlwaysLoaded) ? -1.0f : block_distance_[b * 2];
                 // wanted() without a margin, for cells that are not always loaded
                 const bool in_radius[2] = {d <= cfg.lod0_radius, d <= cfg.load_radius};
-                float distance = -1.0f;
+                float distance = block_distance_[b * 2 + 1];
+                auto measure = [&]() {
+                    if (distance < 0) block_distance_[b * 2 + 1] = distance = boundsDistance(first, eye);
+                };
                 float keys[2] = {0, 0};
                 int key_bits[2] = {-1, -1};
                 // A cell without visibility bits has the block's key for a LOD and requests
@@ -1361,20 +1465,20 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                 bool blocked[2] = {false, false};
                 if (!always && max_detail_size_ <= physical_capacity)
                     for (int lod = 0; lod < 2; lod++) {
-                        blocked[lod] = !in_radius[lod];
+                        // Out of reach, or all there: nothing to evaluate either way.
+                        blocked[lod] = !in_radius[lod] || block_loaded_[b * 2 + lod] == block_end - first;
                         const uint32_t size = block_min_size_[b * 2 + lod];
                         if (blocked[lod] || uint64_t(geometry_bytes_) + size <= cfg.geometry_budget) continue;
-                        if (distance < 0) distance = boundsDistance(first, eye);
+                        measure();
                         keys[lod] = admissionKey(lod, 0, distance, cfg);
                         key_bits[lod] = 0;
-                        const auto* end = reclaimEnd(lod, keys[lod]);
-                        blocked[lod] = cfg.geometry_budget - std::min(cfg.geometry_budget, geometry_bytes_) +
-                                       (end == reclaim_ ? 0 : (end - 1)->prefix_bytes) < size;
+                        blocked[lod] = uint64_t(cfg.geometry_budget - std::min(cfg.geometry_budget, geometry_bytes_)) +
+                                       worse(lod, keys[lod]).bytes < size;
                     }
                 if (blocked[0] && blocked[1] && !testBit(visible_set, b)) {
 #ifdef DS_SCENE_SELF_CHECK
                     for (uint32_t i = first; i < block_end; i++)
-                        for (int lod = 0; lod < 2; lod++) selfCheckBlocked(i, lod, d, eye, cfg, physical_capacity, reclaim_count);
+                        for (int lod = 0; lod < 2; lod++) selfCheckBlocked(i, lod, d, eye, cfg, physical_capacity);
 #endif
                     continue;
                 }
@@ -1384,7 +1488,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                         if (loaded_[k] || failed_[k] || (int(i) == parked_.cell && lod == parked_.lod)) continue;
                         if (blocked[lod] && !visible_[i]) {
 #ifdef DS_SCENE_SELF_CHECK
-                            selfCheckBlocked(i, lod, d, eye, cfg, physical_capacity, reclaim_count);
+                            selfCheckBlocked(i, lod, d, eye, cfg, physical_capacity);
 #endif
                             continue;
                         }
@@ -1395,7 +1499,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                         if (always) {
                             keys[lod] = loadPriority(i, lod, boundsDistance(i,eye), cfg);
                         } else if (key_bits[lod] != visible_[i]) {
-                            if (distance < 0) distance = boundsDistance(first, eye);
+                            measure();
                             keys[lod] = admissionKey(lod, visible_[i], distance, cfg);
                             key_bits[lod] = visible_[i];
                         }
@@ -1407,9 +1511,8 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                              std::find(waiting, waiting + waiting_count, i) != waiting + waiting_count))
                             continue;
                         if(size>physical_capacity) {
-                            const auto* end=reclaimEnd(lod,key);
-                            const uint64_t reclaimable=end==reclaim_ ? 0 :
-                                (coverage?(end-1)->coverage_prefix_bytes:(end-1)->prefix_bytes);
+                            const auto& reclaim=worse(lod,key);
+                            const uint64_t reclaimable=coverage?reclaim.coverage_bytes:reclaim.bytes;
                             const bool held=!coverage && capacityHeld(i,lod,key,size,physical_capacity,reclaimable,eye);
                             if(!reclaimable || held) {
                                 // Keep the coarse copy; no lower-priority detail may be displaced.
@@ -1420,9 +1523,9 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                         if (uint64_t(geometry_bytes_) + size > cfg.geometry_budget) {
                             // Detail preserves every sole copy. Missing current-view coarse
                             // coverage may also retire strictly worse, cold off-screen cells.
-                            const auto* end = reclaimEnd(lod, key);
-                            const uint64_t available = cfg.geometry_budget - std::min(cfg.geometry_budget, geometry_bytes_) +
-                                (end == reclaim_ ? 0 : (coverage?(end-1)->coverage_prefix_bytes:(end-1)->prefix_bytes));
+                            const auto& reclaim = worse(lod, key);
+                            const uint64_t available = uint64_t(cfg.geometry_budget - std::min(cfg.geometry_budget, geometry_bytes_)) +
+                                (coverage ? reclaim.coverage_bytes : reclaim.bytes);
                             if (available < size) {if(stats && coverage)++stats->visible_budget_blocks;continue;}
                         }
                         if (key < best_d) {
@@ -1463,7 +1566,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                 break; // continue promotion next frame; do not refill the reclaimed space
             }
             bool reclaim_required = false;
-            orderReclaim();
+            fixReclaim();
             if (!beginLoad(uint32_t(best), best_lod, cfg, stats,physical_capacity,&reclaim_required)) {
                 // The logical budget does not guarantee an allocatable linear-RAM block:
                 // characters, textures and fragmentation share the physical heap. Reclaim only
@@ -1486,7 +1589,7 @@ void Scene::updateStreaming(const Vec3& eye, const StreamConfig& cfg, StreamStat
                 queueCoverage(holes, hole_count, cfg.bytes_per_frame - size, eye, cfg);
             continue;  // empty blobs commit now or read textures; async jobs are polled above; else read below
         }
-        orderReclaim();
+        fixReclaim();
         uint32_t n = continueLoad(budget, cfg, stats);
         if (stats) stats->bytes_read += n;
         budget = n >= budget ? 0 : budget - n;
@@ -1554,7 +1657,7 @@ void Scene::selfCheckUpdate(const Vec3& eye, const StreamConfig& cfg) {
         for (int k = 0; k < 2; ++k)
             if (const VisParams* view = k ? cfg.prefetch_visibility : cfg.visibility)
                 markVisible(*view, view->draw_distance * view->draw_distance, view->lod1_distance * view->lod1_distance,
-                            uint8_t(k ? 4 : 1), uint8_t(k ? 8 : 2), 0, data_.chunk_count);
+                            uint8_t(k ? 4 : 1), uint8_t(k ? 8 : 2), 0, data_.chunk_count, false);
         std::swap(visible_, check_visible_);
         for (uint32_t i = 0; i < data_.cell_count; ++i) {
             if (visible_[i] != check_visible_[i]) selfCheckFail("visibility bits", i);
@@ -1562,6 +1665,23 @@ void Scene::selfCheckUpdate(const Vec3& eye, const StreamConfig& cfg) {
             else if (check_age_[i] < 255) ++check_age_[i];
             if ((visibility_tick_ - last_visible_[i] >= 30) != (check_age_[i] >= 30)) selfCheckFail("visibility age", i);
         }
+    }
+    {   // The sums by block and priority must be those of the sorted candidates one by one.
+        std::vector<ReclaimCandidate> victims(reclaim_, reclaim_ + reclaim_count_);
+        std::vector<ReclaimGroup> groups(reclaim_groups_, reclaim_groups_ + reclaim_group_count_);
+        if (reclaim_group_count_ > std::min(block_count_ * kBlockGroups, data_.cell_count) + 1) selfCheckFail("reclaim groups", reclaim_group_count_);
+        sortReclaim();
+        orderReclaimGroups();
+        ReclaimGroup sum{0.0f, 0, 0};
+        for (uint32_t r = 0; r < reclaim_count_; ++r) {
+            addReclaimable(&sum, reclaim_[r].cell, reclaim_[r].cold_cell);
+            if (r + 1 < reclaim_count_ && reclaim_[r + 1].priority == reclaim_[r].priority) continue;
+            const float below = r + 1 < reclaim_count_ ? reclaim_[r + 1].priority : -1e30f;
+            const auto& worse = reclaimWorse(below);
+            if (worse.bytes != sum.bytes || worse.coverage_bytes != sum.coverage_bytes) selfCheckFail("reclaim sums", reclaim_[r].cell);
+        }
+        std::copy(victims.begin(), victims.end(), reclaim_);
+        std::copy(groups.begin(), groups.end(), reclaim_groups_);
     }
     uint32_t failed = 0;
     for (uint32_t b = 0; b < block_count_; ++b) {
@@ -1585,7 +1705,7 @@ void Scene::selfCheckUpdate(const Vec3& eye, const StreamConfig& cfg) {
                 if (cell.blob_size[lod] < block_min_size_[b * 2 + lod] || (lod == 0 && cell.blob_size[0] > max_detail_size_))
                     selfCheckFail("block blob sizes", i);
         }
-        if (loaded != block_loaded_[b]) selfCheckFail("block residency", first);
+        if (loaded != uint32_t(block_loaded_[b * 2]) + block_loaded_[b * 2 + 1]) selfCheckFail("block residency", first);
         if ((loaded != 0) != testBit(block_sets_ + kSetLoaded * block_words_, b)) selfCheckFail("resident block set", first);
         if (loaded && !visited) selfCheckFail("resident block not visited", first);
     }
@@ -1595,17 +1715,15 @@ void Scene::selfCheckUpdate(const Vec3& eye, const StreamConfig& cfg) {
 // A blob the candidate scan does not evaluate: it must be unwanted, or fail the budget test
 // of the full path without a capacity event or a coverage count.
 void Scene::selfCheckBlocked(uint32_t cell, int lod, float d, const Vec3& eye, const StreamConfig& cfg,
-                             uint32_t physical_capacity, uint32_t reclaim_count) {
+                             uint32_t physical_capacity) {
     const uint32_t size = data_.cells[cell].blob_size[lod];
     if (loaded_[cell * 2 + lod] || failed_[cell * 2 + lod] || !wanted(cell, lod, d, cfg, 0.0f) || size > cfg.geometry_budget) return;
-    if (visible_[cell]) selfCheckFail("skipped candidate is visible", cell);
+    // Without a view the bits are an earlier update's and decide nothing.
+    if ((cfg.visibility || cfg.prefetch_visibility) && visible_[cell]) selfCheckFail("skipped candidate is visible", cell);
     if (size > physical_capacity) selfCheckFail("skipped candidate exceeds the backend capacity", cell);
     if (!(uint64_t(geometry_bytes_) + size > cfg.geometry_budget)) selfCheckFail("skipped candidate fits the budget", cell);
     const float key = loadPriority(cell, lod, boundsDistance(cell, eye), cfg);
-    const auto* end = std::lower_bound(reclaim_, reclaim_ + reclaim_count, key,
-        [](const ReclaimCandidate& r, float value) { return r.priority > value; });
-    const uint64_t available = cfg.geometry_budget - std::min(cfg.geometry_budget, geometry_bytes_) +
-        (end == reclaim_ ? 0 : (end - 1)->prefix_bytes);
+    const uint64_t available = uint64_t(cfg.geometry_budget - std::min(cfg.geometry_budget, geometry_bytes_)) + reclaimWorse(key).bytes;
     if (!(available < size)) selfCheckFail("skipped candidate can reclaim enough", cell);
 }
 #endif
@@ -1639,33 +1757,154 @@ void Scene::freeDrawList(DrawList* list) {
     *list = DrawList();
 }
 
+const char* Scene::loadClusters(const char* path) {
+    clusters_ = ClusterTable();
+    free(cluster_data_);
+    cluster_data_ = nullptr;
+    cluster_bytes_ = 0;
+    FILE* f = fopen(path, "rb");
+    if (!f) return "no file";
+    const char* error = "cut short";
+    if (!fseek(f, 0, SEEK_END)) {
+        const long size = ftell(f);
+        if (size > 0 && size <= long(ClusterTable::kMaxBytes) && !fseek(f, 0, SEEK_SET)) {
+            cluster_data_ = malloc(size_t(size));
+            if (!cluster_data_) error = "no memory";
+            else if (fread(cluster_data_, 1, size_t(size), f) == size_t(size)) error = clusters_.parse(cluster_data_, uint32_t(size), data_);
+        }
+    }
+    fclose(f);
+    if (!error) {
+        cluster_bytes_ = uint32_t(sizeof(ClusterTable::Header) + (data_.batch_count + 1) * 4 + clusters_.first[data_.batch_count] * 6);
+        return nullptr;
+    }
+    clusters_ = ClusterTable();
+    free(cluster_data_);
+    cluster_data_ = nullptr;
+    return error;
+}
+
+// The runs of the batch that are in view; a full list drops the rest, like whole batches.
+void Scene::addBatch(DrawList* out, uint64_t key, uint32_t chunk, uint32_t batch, ClusterView* view) const {
+    const uint32_t all = data_.batches[batch].index_count / 3;
+    if (!view) {
+        out->items[out->count++] = {key, chunk, 0, batch, 0};
+        out->triangles += all;
+        return;
+    }
+    const uint32_t begin = clusters_.first[batch], runs = clusters_.first[batch + 1] - begin;
+    const uint8_t* box = clusters_.bounds + size_t(begin) * 6;
+    for (uint32_t i = 0; i < runs; ++i, box += 6) {
+        if (!view->visible(box)) continue;
+        // One hidden run between two visible ones costs the GPU less than another draw costs the CPU: only two end it.
+        const uint32_t start = i;
+        uint32_t end = i + 1;
+        while (++i < runs && i - end < 2) {
+            box += 6;
+            if (view->visible(box)) end = i + 1;
+        }
+        --i;
+        if (out->count >= out->capacity) return;
+        const bool whole = start == 0 && end == runs;
+        out->items[out->count++] = {key, chunk, whole ? 0 : start, batch, whole ? 0 : end - start};
+        out->triangles += std::min(end * clusters_.triangles, all) - start * clusters_.triangles;
+    }
+}
+
+bool Scene::addChunk(const VisParams& p, uint32_t chi, float d2, float lod2, DrawList* out) const {
+    const auto& ch = data_.chunks[chi];
+    const bool background = ch.category == dsf::kCatBackground;
+    const bool has0 = loaded_[ch.cell * 2], has1 = loaded_[ch.cell * 2 + 1];
+    // LOD: full detail when close and resident; otherwise the far LOD; otherwise whatever is resident.
+    const int lod = (has0 && (d2 <= lod2 || !has1)) ? 0 : (has1 ? 1 : 0);
+    const uint32_t first = lod ? ch.lod1_first_batch : ch.first_batch;
+    const uint32_t count = lod ? ch.lod1_batch_count : ch.batch_count;
+    if (count == 0) return true;
+    out->visible_chunks++;
+    out->lod1_chunks += uint32_t(lod);
+    const float dist = std::sqrt(d2);
+    if (!background && lod == 1 && !has0 && d2 <= lod2) {
+        ++out->detail_fallback_chunks;
+        if (out->nearest_detail_fallback < 0 || dist < out->nearest_detail_fallback)
+            out->nearest_detail_fallback = dist;
+    }
+    ClusterView runs;
+    ClusterView* view = clusters_ && !background && runs.begin(p.frustum, ch.aabb_min, ch.aabb_max) ? &runs : nullptr;
+    for (uint32_t bi = first; bi < first + count; bi++) {
+        if (out->count >= out->capacity) return false;  // full: draw what fits, still in order
+        const auto& b = data_.batches[bi];
+        const auto& m = data_.materials[b.material];
+        uint64_t key;
+        if (m.pass == dsf::kPassBackground) {
+            // No depth test for the far background: draw the largest (farthest) layers first.
+            float ext = std::max(ch.aabb_max[0] - ch.aabb_min[0], ch.aabb_max[2] - ch.aabb_min[2]);
+            uint32_t far_first = 0xFFFFu - uint32_t(std::min(ext, 65535.0f));
+            key = (uint64_t(far_first) << 32) | (uint64_t(b.material) << 16);
+        } else if (m.pass == dsf::kPassTransparent) {
+            // Back to front: larger distance first.
+            uint32_t far_first = 0xFFFFu - uint32_t(std::min(dist * 64.0f, 65535.0f));
+            key = (uint64_t(m.pass) << 62) | (uint64_t(far_first) << 32) | (uint64_t(b.material) << 16);
+        } else if (p.front_to_back) {
+            // Quantized near distance orders opaque chunks for early depth
+            // rejection. Within each chunk retain material grouping. No draw
+            // is removed; transparent/background keys above are unchanged.
+            const uint64_t depth = uint64_t(std::min(dist * 8.0f, 4095.0f));
+            key = (uint64_t(m.pass) << 62) | (uint64_t(m.blend) << 60) | (depth << 48) |
+                  (uint64_t(std::min<uint32_t>(chi, 0xFFFFFFu)) << 24) |
+                  (uint64_t(m.type) << 20) | b.material;
+        } else if (p.chunk_major) {
+            key = (uint64_t(m.pass) << 62) | (uint64_t(m.blend) << 60) | (uint64_t(chi) << 28) |
+                  (uint64_t(m.type) << 24) | b.material;
+        } else {
+            key = (uint64_t(m.pass) << 62) | (uint64_t(m.type) << 58) | (uint64_t(m.blend) << 56) |
+                  (uint64_t(b.material) << 32) | chi;
+        }
+        addBatch(out, key, chi, bi, view);
+    }
+    return true;
+}
+
 void Scene::buildDrawList(const VisParams& p, DrawList* out) const {
     memcpy(out->display_groups,p.draw_groups,sizeof(out->display_groups));out->use_draw_groups=p.use_draw_groups;
     out->count = out->visible_chunks = out->lod1_chunks = out->culled_frustum = out->culled_groups = 0;
     out->culled_distance = out->not_loaded = out->triangles = 0;
+    out->run_triangles = clusters_.triangles;
     out->detail_fallback_chunks = 0;
     out->nearest_detail_fallback = -1.0f;
     float dd2 = p.draw_distance * p.draw_distance;
     float lod2 = p.lod1_distance * p.lod1_distance;
+    // What markVisible() tests, but for the order of opaque draws.
+    const VisParams& seen = seen_view_;
+    out->from_update = seen_valid_ && !std::memcmp(&p.frustum, &seen.frustum, sizeof(p.frustum)) && p.eye.x == seen.eye.x &&
+                       p.eye.y == seen.eye.y && p.eye.z == seen.eye.z && p.draw_distance == seen.draw_distance &&
+                       p.lod1_distance == seen.lod1_distance && p.use_draw_groups == seen.use_draw_groups &&
+                       !std::memcmp(p.draw_groups, seen.draw_groups, sizeof(p.draw_groups)) && p.category_mask == seen.category_mask;
+    if (out->from_update) {
+        for (uint32_t i = 0; i < seen_count_; ++i) {
+            const uint32_t cell = data_.chunks[seen_[i].chunk].cell;
+            if ((loaded_[cell * 2] || loaded_[cell * 2 + 1]) && !addChunk(p, seen_[i].chunk, seen_[i].distance2, lod2, out)) break;
+        }
+        sortDrawItems(out->items, out->count, out->capacity);
+        return;
+    }
     uint32_t block = 0;  // the block that starts at or after ci
     for (uint32_t ci = 0; ci < data_.cell_count; ci++) {
         if (blocks_ready_ && ci == block_first_[block]) {
-            if (!block_loaded_[block]) {  // jump to the next block with a resident blob, if any
+            if (!testBit(block_sets_ + kSetLoaded * block_words_, block)) {  // on to the next block with a resident blob, if any
                 block = nextBit(block_sets_ + kSetLoaded * block_words_, block + 1, block_count_);
                 ci = block_first_[block] - 1;
                 continue;
             }
             ++block;
         }
-        bool has0 = loaded_[ci * 2], has1 = loaded_[ci * 2 + 1];
-        if (!has0 && !has1) continue;
+        if (!loaded_[ci * 2] && !loaded_[ci * 2 + 1]) continue;
         const auto& cell = data_.cells[ci];
         for (uint32_t chi = cell.first_chunk; chi < cell.first_chunk + cell.chunk_count; chi++) {
             const auto& ch = data_.chunks[chi];
             if (!(p.category_mask & (1u << ch.category))) continue;
-            bool background = ch.category == dsf::kCatBackground;
-            if(chunkContext(chi,p.draw_groups,p.use_draw_groups)==-2){++out->culled_groups;continue;}
-            float d2 = background ? 0.0f : distanceToAabbSq(p.eye, ch.aabb_min, ch.aabb_max);
+            const bool background = ch.category == dsf::kCatBackground;
+            if (!chunkShown(chi, p.draw_groups, p.use_draw_groups)) { ++out->culled_groups; continue; }
+            const float d2 = background ? 0.0f : distanceToAabbSq(p.eye, ch.aabb_min, ch.aabb_max);
             if (d2 > dd2) {
                 out->culled_distance++;
                 continue;
@@ -1674,51 +1913,7 @@ void Scene::buildDrawList(const VisParams& p, DrawList* out) const {
                 out->culled_frustum++;
                 continue;
             }
-            // LOD: full detail when close and resident; otherwise the far LOD; otherwise whatever is resident.
-            int lod = (has0 && (d2 <= lod2 || !has1)) ? 0 : (has1 ? 1 : 0);
-            uint32_t first = lod ? ch.lod1_first_batch : ch.first_batch;
-            uint32_t count = lod ? ch.lod1_batch_count : ch.batch_count;
-            if (count == 0) continue;
-            out->visible_chunks++;
-            out->lod1_chunks += uint32_t(lod);
-            out->triangles += lod ? ch.lod1_triangle_count : ch.triangle_count;
-            float dist = std::sqrt(d2);
-            if (!background && lod == 1 && !has0 && d2 <= lod2) {
-                ++out->detail_fallback_chunks;
-                if (out->nearest_detail_fallback < 0 || dist < out->nearest_detail_fallback)
-                    out->nearest_detail_fallback = dist;
-            }
-            for (uint32_t bi = first; bi < first + count; bi++) {
-                if (out->count >= out->capacity) goto sort_items;  // full: draw what fits, still in order
-                const auto& b = data_.batches[bi];
-                const auto& m = data_.materials[b.material];
-                uint64_t key;
-                if (m.pass == dsf::kPassBackground) {
-                    // No depth test for the far background: draw the largest (farthest) layers first.
-                    float ext = std::max(ch.aabb_max[0] - ch.aabb_min[0], ch.aabb_max[2] - ch.aabb_min[2]);
-                    uint32_t far_first = 0xFFFFu - uint32_t(std::min(ext, 65535.0f));
-                    key = (uint64_t(far_first) << 32) | (uint64_t(b.material) << 16);
-                } else if (m.pass == dsf::kPassTransparent) {
-                    // Back to front: larger distance first.
-                    uint32_t far_first = 0xFFFFu - uint32_t(std::min(dist * 64.0f, 65535.0f));
-                    key = (uint64_t(m.pass) << 62) | (uint64_t(far_first) << 32) | (uint64_t(b.material) << 16);
-                } else if (p.front_to_back) {
-                    // Quantized near distance orders opaque chunks for early depth
-                    // rejection. Within each chunk retain material grouping. No draw
-                    // is removed; transparent/background keys above are unchanged.
-                    const uint64_t depth = uint64_t(std::min(dist * 8.0f, 4095.0f));
-                    key = (uint64_t(m.pass) << 62) | (uint64_t(m.blend) << 60) | (depth << 48) |
-                          (uint64_t(std::min<uint32_t>(chi, 0xFFFFFFu)) << 24) |
-                          (uint64_t(m.type) << 20) | b.material;
-                } else if (p.chunk_major) {
-                    key = (uint64_t(m.pass) << 62) | (uint64_t(m.blend) << 60) | (uint64_t(chi) << 28) |
-                          (uint64_t(m.type) << 24) | b.material;
-                } else {
-                    key = (uint64_t(m.pass) << 62) | (uint64_t(m.type) << 58) | (uint64_t(m.blend) << 56) |
-                          (uint64_t(b.material) << 32) | chi;
-                }
-                out->items[out->count++] = {key, chi, bi};
-            }
+            if (!addChunk(p, chi, d2, lod2, out)) goto sort_items;
         }
     }
 sort_items:

@@ -93,6 +93,25 @@ def test_npc_weapon_hit_volumes():
         assert 0.6 < length < 1.1, (flags, length)
 
 
+@pytest.mark.parametrize("model, groups", [
+    ("c2711", {0, 1}),        # the golem's two captives, each shown by its event (2004[26])
+    ("c2900", {0, 1, 2, 3}),  # a skeleton holds what its NpcParam says, not all four weapons
+])
+def test_a_group_keeps_its_number_whatever_follows_it(game_dir, tmp_path, model, groups):
+    """'#01#' and '#01# <description>' are the same optional part of an enemy: drawn with bit 1 of its display mask."""
+    from types import SimpleNamespace
+
+    from dsconv.profiles import get_profile
+    textures = SimpleNamespace(convert_all=lambda jobs, _out: [
+        SimpleNamespace(name=j.name, file=f"{j.name[:20]}.t3x", width=64, height=64, gpu_format=12, mip_levels=0,
+                        has_alpha=False, kind=0, gpu_bytes=2048, edge_fill=None) for j in jobs])
+    result = CH.convert_character(game_dir / "chr", model, [(model, (0, 0, 0), 0.0, (~0 & 0xFFFFFFFF,) * 4, 1, 1 << 31)], tmp_path,
+                                  textures, get_profile("low"), ())
+    assert not result.stats["skipped_meshes"]
+    c = F.read_container((tmp_path / f"{model}.dsa").read_bytes(), F.CHAR_MAGIC, F.CHAR_VERSION)
+    assert {m[7] - 1 for m in c.section("MATL", F.MATERIAL)} == groups | {-1}   # -1: always drawn
+
+
 def test_root_motion_of_the_backstep(game_dir, tmp_path):
     """The extracted motion goes to the optional RMIX/RMOT sections, mirrored into runtime model space:
     the Hollow's backstep (701) moves 2.44 m backwards (-z, the bind pose faces +z) over its 1.67 s."""

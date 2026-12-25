@@ -3,6 +3,7 @@
 // moves the two bound platform parts, switches the gate parts and carries the rider. The Burg draws
 // the same object in the Parish doorway, posed from the flags only. Values: firelink_lift_source.h.
 #include "firelink_module.h"
+#include "platform_pose.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/progression/firelink_lift.h"
 
@@ -12,7 +13,6 @@ namespace fs = gameplay::firelink_lift_source;
 namespace fl = gameplay::firelink_lift;
 namespace {
 constexpr uint32_t kReferencePose = UINT32_MAX;  // FirelinkLift::clip before the first activation (bind pose)
-constexpr uint32_t kMaxLiftTracks = 16;          // o1460 has 12 bones, all tracked
 
 bool isRide(uint32_t clip) {
     return clip == fs::kClipFirstDown || clip == fs::kClipAUp || clip == fs::kClipADown;
@@ -28,34 +28,13 @@ int findPart(const CollisionData& c, const char* name) {
     return found;
 }
 
-int findBone(const CharacterData& d, const char* name) {
-    for (uint32_t i = 0; i < d.bone_count; ++i)
-        if (!std::strncmp(d.bones[i].name, name, sizeof(d.bones[i].name))) return int(i);
-    return -1;
-}
-
-// Model-space y of `bone` at clip time t with its parent chain composed (parish_gate::gateHeight reads
-// one track under an identity root; here every o1460 bone hangs below the root o1460).
+// Model-space y of `bone` at clip time t (parish_gate::gateHeight reads one track under an identity root; here every
+// o1460 bone hangs below the root o1460).
 bool boneHeight(const CharacterData& d, int clip, float t, int bone, float* y) {
-    if (!d.info || !d.bones || bone < 0 || uint32_t(bone) >= d.bone_count || d.info->track_count > kMaxLiftTracks ||
-        !ds::isFinite(t))
-        return false;
-    ClipSample sample;
-    if (!sampleClip(d, clip, t, false, &sample)) return false;
-    LocalTq local[kMaxLiftTracks];
-    sampleLocals(sample, d.info->track_count, local);
-    Mat34 m{};
-    bool first = true;
-    for (int b = bone; b >= 0; b = d.bones[b].parent) {
-        const auto& src = d.bones[b];
-        if (src.parent >= b || src.track >= int(d.info->track_count)) return false;  // parents precede children
-        const Mat34 l = src.track >= 0 ? mat34FromTq(local[src.track].t, local[src.track].q)
-                                       : mat34FromTq(src.local_t, src.local_q);
-        m = first ? l : mul34(l, m);
-        first = false;
-    }
+    Mat34 m;
+    if (!boneModel(d, clip, t, bone, &m)) return false;
     *y = m.m[1][3];
-    return ds::isFinite(*y);
+    return true;
 }
 
 // Platform offsets (bone y - kBindY) of `clip` at `t`; the reference pose is the bind (offset 0).

@@ -18,8 +18,28 @@
 
 #include "../audio/ambience_system.h"
 #include "../audio/audio_system.h"
+#include "../audio/sample_cache.h"
+#include "slot_reader_3ds.h"
 
 namespace ds {
+
+// SampleReader over a SlotReader: whole samples into the block the DSP reads.
+class Ndsp3dsSampleReader : public SampleReader {
+public:
+    bool start(const char* path) { return reader_.start(path); }
+    void stop() { reader_.stop(); }  // waits for the read in flight
+    bool request(uint32_t slot, uint32_t offset, uint32_t bytes, uint8_t* dst) override;
+    State state(uint32_t slot) override;
+    SlotReader::Stats stats() const { return reader_.stats(); }
+
+private:
+    struct Target {
+        uint8_t* data = nullptr;
+        uint32_t bytes = 0;
+    };
+    SlotReader reader_;
+    Target target_[SampleCache::kReads];
+};
 
 class Ndsp3dsBackend : public AudioBackend {
 public:
@@ -38,6 +58,14 @@ public:
     uint32_t voiceCount() const override { return ready_ ? kVoices : 0; }
     bool upload(const SoundBankData& bank) override;
     void release() override;
+    // Streamed bank (kSoundBankStreamed): call before the upload() of its metadata. The samples then come from
+    // `path` (SDAT at `sdat_offset`) into a block of `block_bytes`, or of half of it when there is no more memory.
+    void streamFrom(const char* path, uint32_t sdat_offset, uint32_t block_bytes);
+    bool resident(uint32_t sample) const override;
+    void want(uint32_t sample) override;
+    void update() override;
+    const SampleCache& cache() const { return cache_; }
+    SlotReader::Stats readStats() const { return sample_reader_.stats(); }
     bool start(uint32_t voice, uint32_t sample, float left, float right) override;
     bool startLoop(uint32_t voice,uint32_t sample,float left,float right) override;
     void setGains(uint32_t voice, float left, float right) override;
@@ -50,6 +78,19 @@ public:
 
 private:
     bool startVoice(uint32_t voice,uint32_t sample,float left,float right,bool loop);
+    void unpinLater(uint32_t voice);
+    // A sample whose cleared buffer the DSP may still read until kDrainFrames have passed.
+    struct Draining {
+        uint32_t sample = 0;
+        u32 frame = 0;
+        bool on = false;
+    };
+    SampleCache cache_;
+    Ndsp3dsSampleReader sample_reader_;
+    const char* stream_path_ = nullptr;
+    uint32_t stream_offset_ = 0, stream_block_ = 0;
+    uint32_t pinned_[kVoices] = {};       // the streamed sample a voice plays, plus 1; 0: none
+    Draining draining_[kVoices * 2];
     void clearVoice(uint32_t voice);  // ndspChnWaveBufClear + the bookkeeping of what may still be read
     bool ready_ = false;
     const SoundBankData* bank_ = nullptr;

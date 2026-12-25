@@ -88,11 +88,17 @@ public:
             case CharacterState::Rolling:
                 request_ = {player.evadeClipId() ? player.evadeClipId() : clips_.evade, player.evadeClipTime(), true}; break;
             case CharacterState::Staggered: {
+                if(player.reactionBound()){request_={player.reactionClipId(),player.reactionClipTime(),true};break;}
                 const bool broken = player.lastHit() == HitResult::GuardBroken && clips_.guard_break;
                 request_ = {broken ? clips_.guard_break : clips_.stagger, player.stateTime() / player.reactionTime(), true};
                 break;
             }
             case CharacterState::Dead:
+                if(player.reactionBound()){request_={player.reactionClipId(),player.reactionClipTime(),true};break;}
+                // The clip of this death is still on its way from the card: the flinch, held where the body is off balance.
+                if(player.reactionClipId()) {
+                    request_={clips_.stagger,std::fmin(.4f,player.stateTime()/player.combatSettings().stagger_time),true};break;
+                }
                 request_ = {clips_.death, player.stateTime() / player.combatSettings().death_time, true}; break;
             case CharacterState::Jumping: {
                 const float t = player.stateTime();

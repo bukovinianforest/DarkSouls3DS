@@ -5,6 +5,7 @@
 #include <cstring>
 #include <initializer_list>
 #include "engine/collision/collision_query.h"
+#include "engine/collision/collision_window.h"
 #include "engine/collision/collision_world.h"
 
 namespace ds::gameplay {
@@ -186,7 +187,7 @@ int StaticWorldCollision::resolveCapsule(Vec3* feet, float radius, float height)
 }
 
 bool EngineWorldCollision::bind(const CollisionQuery* query) {
-    accept_=nullptr;filter_user_=nullptr;
+    accept_=nullptr;filter_user_=nullptr;window_=nullptr;
     query_ = query && query->valid() ? query : nullptr;
     return query_ != nullptr;
 }
@@ -198,6 +199,11 @@ bool EngineWorldCollision::setTriangleFilter(bool (*accept)(uint32_t, void*), vo
 
 bool EngineWorldCollision::valid() const { return query_ && query_->valid(); }
 
+void EngineWorldCollision::prepare(const Vec3& lo, const Vec3& hi) const {
+    QueryTimer timer(clock_, query_ticks_);
+    if (window_) window_->keep(lo, hi, window_margin_);
+}
+
 bool EngineWorldCollision::raycast(const Vec3& origin, const Vec3& direction, float distance, SurfaceHit* hit) const {
     QueryTimer timer(clock_, query_ticks_);
     if (!valid()) return false;
@@ -206,6 +212,13 @@ bool EngineWorldCollision::raycast(const Vec3& origin, const Vec3& direction, fl
     if (!query_->raycast(origin, direction, distance, filter, &h)) return false;
     if (hit) *hit = {h.distance, h.point, h.normal, int(h.surface.part)};
     return true;
+}
+
+bool EngineWorldCollision::blocked(const Vec3& origin, const Vec3& direction, float distance, uint32_t* by) const {
+    QueryTimer timer(clock_, query_ticks_);
+    if (!valid()) return false;
+    CollisionFilter filter;filter.accept=accept_;filter.user=filter_user_;filter.skip_part_flags=skip_part_flags_;
+    return query_->rayBlocked(origin, direction, distance, filter, by);
 }
 
 int EngineWorldCollision::resolveCapsule(Vec3* feet, float radius, float height) const {

@@ -1,4 +1,5 @@
 #include "weapon_pack_residency.h"
+#include "player_files.h"
 
 #include <3ds.h>
 #include <cstdio>
@@ -146,18 +147,20 @@ void WeaponPackResidency::unpin(uint8_t group) {
 LoadError WeaponPackResidency::beginLoad(Record& r) {
     r.key_bytes = r.core_bytes = 0;
     failed_key_request_ = 0;
-    r.ms = 0;
+    r.ms = r.worst_ms = 0;
     r.updates = 0;
     loading_ = &r;
     const uint64_t started = svcGetSystemTick();
-    char path[256];
-    const int length = std::snprintf(path, sizeof(path), "%s/wp_a%02u.dsa", dir_, unsigned(r.group));
+    char file[24], path[256];
+    std::snprintf(file, sizeof(file), "wp_a%02u.dsa", unsigned(r.group));
+    if (!playerFileDir(dir_, file, load_dir_, sizeof(load_dir_))) load_dir_[0] = 0;
+    const int length = load_dir_[0] ? std::snprintf(path, sizeof(path), "%s/%s", load_dir_, file) : 0;
+    stream_.deferCore();  // a file's first 100 KB are read in steps like its keys
     const bool own_scratch = alloc_.allocate_scratch && alloc_.release_scratch;
     const LoadError result = length <= 0 || size_t(length) >= sizeof(path) ? LoadError::BadReference :
         stream_.begin(path, allocateKeys, alloc_.release_keys, this, own_scratch ? alloc_.allocate_scratch : mallocScratch,
                       own_scratch ? alloc_.release_scratch : freeScratch, nullptr, true);
-    r.ms += msSince(started);
-    r.updates++;
+    r.took(msSince(started));
     if (result != LoadError::None) finishLoad(r, result);
     else r.state = State::Streaming;
     return result;
@@ -168,8 +171,7 @@ void WeaponPackResidency::stepLoad(Record& r, uint32_t byte_budget) {
     CharacterData out;
     bool done = false;
     const LoadError result = stream_.step(byte_budget, &out, &done);
-    r.ms += msSince(started);
-    r.updates++;
+    r.took(msSince(started));
     if (result != LoadError::None) {
         finishLoad(r, result);
     } else if (done) {
@@ -199,10 +201,10 @@ void WeaponPackResidency::finishLoad(Record& r, LoadError result) {
     // What a retry needs at least to get as far: the key bytes this attempt held, the block it could
     // not get and its scratch block (all released now; scratch is 0 when begin failed before it).
     const uint64_t need = uint64_t(r.key_bytes) + failed_key_request_ + scratch;
-    logf("weapon pack: load group=%u file=%s/wp_a%02u.dsa result=%s key_bytes=%lu core_bytes=%lu vdat_released=%lu scratch=%lu key_section=%lu ms=%.3f updates=%u",
-         unsigned(r.group), dir_, unsigned(r.group), loadErrorString(result), (unsigned long)r.key_bytes,
+    logf("weapon pack: load group=%u file=%s/wp_a%02u.dsa result=%s key_bytes=%lu core_bytes=%lu vdat_released=%lu scratch=%lu key_section=%lu ms=%.3f worst_ms=%.3f updates=%u",
+         unsigned(r.group), load_dir_, unsigned(r.group), loadErrorString(result), (unsigned long)r.key_bytes,
          (unsigned long)r.core_bytes, (unsigned long)vdat_released, (unsigned long)scratch,
-         (unsigned long)stream_.keySectionBytes(), double(r.ms), unsigned(r.updates));
+         (unsigned long)stream_.keySectionBytes(), double(r.ms), double(r.worst_ms), unsigned(r.updates));
     if (result == LoadError::None && r.key_bytes && stream_.keySectionBytes()) {
         loaded_key_bytes_ += r.key_bytes;
         loaded_key_section_ += stream_.keySectionBytes();

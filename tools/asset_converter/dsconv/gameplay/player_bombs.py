@@ -1,6 +1,7 @@
 """Finite player thrown-goods bindings: original Goods/Bullet/AtkParam/SpEffect and c0000 TAE.
 
-Firebomb/Black Firebomb (goods animation type 3, Lob) and Alluring Skull (type 2, Throw).
+Firebomb/Black Firebomb (goods animation type 3, Lob), Alluring Skull and the throwing knives (type 2, Throw).
+The poison of the Poison Throwing Knife (its Bullet's SpEffect) has no receiver on enemies yet: the knife only cuts.
 c0000 ESD machine 1 selects state 4 (clip 7550) for type 3 and state 3 (clip 7540) for type 2.
 The existing converter owns geometry, dummy transforms, HKX keys and events.
 No item placements or source payloads are generated here.
@@ -64,6 +65,23 @@ def extract(game):
         lifetime=b["life"],radius=b["hitRadius"],pitch=b["shootAngleXZ"],
         blast=0.0,blast_max=0.0,spread=0.0,life=c["life"],fire=0.0,stamina=0.0,poise=0.0,level=0,
         unblockable=False,style=1,lure=c["life"]))
+    for goods in (290, 291):
+        g = tables["EquipParamGoods"].rows[goods]
+        b = tables["Bullet"].rows[g["refId"]]
+        a = tables["AtkParam_Pc"].rows[b["atkId_Bullet"]]
+        if (g["goodsUseAnim"] != 2 or g["refCategory"] != 1 or not g["isConsume"] or b["HitBulletID"] != -1 or
+            b["isPenetrate"] or b["isPenetrateMap"] or b["numShoot"] != 1 or a["atkPhys"] <= 0 or
+            a["atkMag"] or a["atkFire"] or a["atkThun"]):
+            raise ValueError("Unreviewed player throwing knife dependency")
+        rows.append(dict(goods=goods,bullet=g["refId"],child=0,attack=b["atkId_Bullet"],
+            speed=b["initVellocity"],minimum=b["minVellocity"],maximum=b["maxVellocity"],
+            acceleration=b["accelOutRange"],gravity=b["gravityOutRange"],range=b["dist"],
+            lifetime=b["life"],radius=b["hitRadius"],pitch=b["shootAngleXZ"],
+            blast=0.0,blast_max=0.0,spread=0.0,life=0.0,fire=0.0,stamina=a["atkStam"],poise=a["atkSuperArmor"],
+            level=a["dmgLevel"],unblockable=a["disableGuard"],style=1,lure=0.0,
+            physical=a["atkPhys"],attribute=a["atkAttribute"] if a["atkAttribute"] != 253 else b["atkAttribute"],
+            near_acceleration=b["accelInRange"],near_gravity=b["gravityInRange"],homing=b["homingAngle"],
+            homing_begin=b["homingBeginDist"],homing_stop=b["hormingStopRange"]))
     root=Path(__file__).resolve().parents[4]
     ids=set()
     for path in (root/"src/gameplay").rglob("*tables.h"):
@@ -80,12 +98,16 @@ def header(data):
              "constexpr Style kStyles[]={"]
     lines += [f"{{{s['clip']},{s['dummy']},{s['cue']:.9f}f}}," for s in data['styles']]
     lines += ["};",
+             "// physical and below: a throwing knife, a shot of its own with no child; near_*: Bullet accel/gravityInRange;",
+             "// homing: degrees per second toward the locked target.",
              "// lure: life of an unarmed child whose SpEffect is the lure (stateInfo 176); 0 = none.",
-             "struct Item { uint32_t goods,bullet,child,attack; float speed,minimum,maximum,acceleration,gravity,range,lifetime,radius,pitch,blast,blast_max,spread,life,fire,stamina,poise; uint8_t level; bool unblockable; uint8_t style; float lure; };",
+             "struct Item { uint32_t goods,bullet,child,attack; float speed,minimum,maximum,acceleration,gravity,range,lifetime,radius,pitch,blast,blast_max,spread,life,fire,stamina,poise; uint8_t level; bool unblockable; uint8_t style; float lure;",
+             "    float physical=0; uint8_t attribute=4; float near_acceleration=0,near_gravity=0,homing=0,homing_begin=0,homing_stop=0; };",
              "constexpr Item kItems[]={"]
     for r in data['items']:
         keys=('speed','minimum','maximum','acceleration','gravity','range','lifetime','radius','pitch','blast','blast_max','spread','life','fire','stamina','poise')
-        lines.append("{"+','.join(str(r[k]) for k in ('goods','bullet','child','attack'))+','+','.join(f"{r[k]:.9f}f" for k in keys)+f",{r['level']},{'true' if r['unblockable'] else 'false'},{r['style']},{r['lure']:.9f}f"+"},")
+        lines.append("{"+','.join(str(r[k]) for k in ('goods','bullet','child','attack'))+','+','.join(f"{r[k]:.9f}f" for k in keys)+f",{r['level']},{'true' if r['unblockable'] else 'false'},{r['style']},{r['lure']:.9f}f"+
+                     (f",{r['physical']:.9f}f,{r['attribute']},"+','.join(f"{r[k]:.9f}f" for k in ('near_acceleration','near_gravity','homing','homing_begin','homing_stop')) if 'physical' in r else '')+"},")
     lines += ["};", "inline const Item* item(uint32_t id) { for(const auto& x:kItems)if(x.goods==id)return &x;return nullptr; }",
               "struct Guard { uint32_t npc; float cut; };", "constexpr Guard kGuards[]={"]
     lines += [f"{{{x['npc']},{x['cut']:.9f}f}}," for x in data['guards']]

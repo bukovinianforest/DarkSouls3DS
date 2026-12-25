@@ -181,7 +181,7 @@ int main(int argc,char** argv) {
             }
             freeCharacter(&data);
         }
-        CHECK(extra==80 && boss128==127+boss_extended);
+        CHECK(extra==82 && boss128==127+boss_extended);
         std::printf("real assets: %u new sound cues and %u preserved boss128 cues resolve\n",extra,boss128);
         audio.shutdown();freeSoundBank(&bank);
     }

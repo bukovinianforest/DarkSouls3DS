@@ -39,7 +39,7 @@ LoadError loadFogGates(const char* path,FogGateData* out) {
         for(unsigned j=0;j<i;++j)if(d.gates[j].entity==g.entity)e=LoadError::BadReference;
         float v[38];memcpy(v,reinterpret_cast<const uint8_t*>(&g)+8,sizeof(v));
         for(float x:v)if(!isFinite(x)||std::fabs(x)>10000)e=LoadError::BadReference;
-        if(g.width<=0||g.width>10||g.height<=0||g.height>10||g.life!=5||g.interval!=1||
+        if(g.width<=0||g.width>kMaxFogSide||g.height<=0||g.height>kMaxFogSide||g.life!=5||g.interval!=1||
            g.smoke_life!=5||g.smoke_interval<.0833f||g.smoke_interval>1||g.smoke_scale<=0||g.smoke_scale>2||
            g.shade<0||g.shade>1||g.smoke_shade<0||g.smoke_shade>1||g.smoke_alpha_time<=0||g.smoke_alpha_time>g.smoke_life||
            g.alpha_time[0]!=0||g.alpha_time[3]!=g.life)e=LoadError::BadReference;
@@ -108,6 +108,16 @@ unsigned fogGateVertices(const FogGateSource& g,float age,bool smoke,Vec3 right,
             v.color[0]=v.color[1]=v.color[2]=byte(shade);v.color[3]=byte(opacity);v.uv[0]=uv[k][0];v.uv[1]=uv[k][1];}
     }
     return used;
+}
+bool fogGateInView(const FogGateSource& g,const Mat4& view,float zfar) {
+    const float* p=g.position;const auto& m=view.m[2]; // the camera looks along -z
+    const float depth=-(m[0]*p[0]+m[1]*p[1]+m[2]*p[2]+m[3]);
+    const float sheet=std::fabs(g.sheet_y)+(g.width+g.height)*.5f;
+    const float speed=std::fabs(g.smoke_speed[0])*(std::fabs(g.smoke_speed[1])+std::fabs(g.smoke_speed[2])); // see range()
+    const float smoke=std::fabs(g.smoke_y)+(g.smoke_size[0]+g.smoke_size[1]+g.smoke_size[2])*.5f+speed*g.smoke_life+
+        g.smoke_scale*std::fmax(g.smoke_growth[0],g.smoke_growth[1]);
+    const float reach=std::fmax(sheet,smoke);
+    return depth>-reach && depth<zfar+reach;
 }
 unsigned fogVeilVertices(const FogGateSource& g,const FogProfile& profile,float age,unsigned layer,SurfaceVertex* out,unsigned capacity,float flow[4]) {
     if(!out || !flow || capacity<6 || layer>=5 || !isFinite(age) || age<0)return 0;

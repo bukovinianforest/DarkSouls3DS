@@ -18,7 +18,7 @@ bool GameRuntime::prepareSession() {
     }
     standard_opening= !cfg.dev_boss_arena && world_maps::is(cfg.map,world_maps::Asylum) && cfg.game &&
                                   !cfg.dev_start_cell && !cfg.dev_opening && cfg.dev_cutscene == 0 &&
-                                  !cfg.has_start && !cfg.dev_ai_autoplay && !persistent_.progression.flag(11810002);
+                                  !cfg.has_start && !cfg.dev_ai_autoplay && !persistent_.progression.flag(11810002) && cfg.dev_tour<=0;
     if (standard_opening) {
         // Normal first entry follows the source cinematic path; successful completion is saved.
         cfg.dev_opening = true;

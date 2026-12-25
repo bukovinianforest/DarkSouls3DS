@@ -25,6 +25,10 @@ struct Unit {
     // geometry budget leaves its bytes to the streamed world while it is far
     // (residencyGeometryClaim). Its map module poses it at each wake (residencyObjectsPlaced).
     bool object;
+    // A boss of a hand-written arena (BossActor, no Actor): like an object it follows distance with the whole roster
+    // held, takes no awake-limit slot and leaves its bytes to the streamed world while the player is far. Its claim
+    // starts before its wake, which needs far more room than the streamed world leaves free.
+    bool arena=false;
 };
 inline constexpr Unit kUnits[]={
     // Upper Burg: at least 74 m from the tower knight and 90 m from the Parish courtyard.
@@ -39,13 +43,21 @@ inline constexpr Unit kUnits[]={
     {1001,"c2793",55.f,70.f,0,false},
     {1001,"c3460",55.f,70.f,0,false},
     // Parish: the two Balder Knights by the church (one DSA, two NpcParam motion families) and
-    // the Berenike Knight under it.
-    {1001,"c2560",55.f,70.f,0,false},
+    // the Berenike Knight under it. All 673 KiB of the Balders' keys in linear memory: the people of Burg (their
+    // models without clips, their talk) take 0.5 MB of the normal heap, which kept this last unit asleep.
+    {1001,"c2560",55.f,70.f,1u<<20,false},
     {1001,"c2570",55.f,70.f,0,false},
+    // Andre, the smith under the church: he only speaks, one idle clip.
+    {1001,"c2640",55.f,70.f,0,false},
     // The Firelink lift drawn in the Parish doorway (o1460_0000, posed from the lift flags; its
     // 351 KiB mesh): the radii of the Berenike Knight in the same room. Its bounds span
     // 150 m of height (y -44.5..105.8), so they, not its origin at the shaft's foot, give the distance.
     {1001,"o1460",55.f,70.f,0,true},
+    // The Taurus Demon on his tower and the Bell Gargoyles on the church roof: 1.4 and 2.5 MB of linear memory. The fog
+    // is opaque at 32 m; the rest is the time a wake takes at a run (Azahar: 4.1 and 7.5 s with the streamed world's
+    // blocks to free first).
+    {1001,"c2250",58.f,70.f,8u<<20,false,true},
+    {1001,"c5350",62.f,74.f,8u<<20,false,true},
 };
 // Units awake at once on a map (a wake in progress counts; object units do not). The nearest
 // needed units wake first; when the limit is reached, the farthest quiet unit sleeps for a nearer one.
@@ -58,7 +70,7 @@ inline constexpr MapLimit kLimits[]={
 };
 // Placement groups: members of models the whole map keeps resident (c2500, c2550) that sleep by
 // placement, nearest member first and one per update. A sleeping member has no instance, combat
-// volume or Lua environment: about 45 KB of normal heap each (its copy of the shared AI modules)
+// volume or Lua environment: about 10 KB of normal heap each (its copy of the shared AI functions)
 // plus its pose. Its slot, HP, death and loot state stay. Units wake first: a group waits while a
 // needed unit sleeps.
 struct Group {

@@ -6,14 +6,15 @@ namespace ds::gameplay {
 // the existing port ledger encoding is retained for previously saved purchases.
 struct MerchantTransaction {
     enum class Result : uint8_t { Bought, Invalid, NoSouls, SoldOut, Capacity };
-    static constexpr unsigned kLedgerSlots = 8;
+    static constexpr unsigned kLedgerSlots = 8;     // ids of one row; a larger stock runs on into those of the next rows
+    static constexpr int kMaxStock = 16;            // the most is 13 (row 6420); the rows after 4407 and 6420 are unlimited
     static constexpr uint32_t kLedgerBase = 0x6f000000u;
     static constexpr uint32_t stockLedger(unsigned row, unsigned sold) {
         return kLedgerBase + row*kLedgerSlots + sold;
     }
     template<class Row> static bool valid(const Row& item) {
-        return item.category<=3 && item.quantity>=-1 && item.quantity<=int(kLedgerSlots) &&
-            item.row<=(UINT32_MAX-kLedgerBase-(kLedgerSlots-1))/kLedgerSlots;
+        return item.category<=3 && item.quantity>=-1 && item.quantity<=kMaxStock &&
+            item.row<=(UINT32_MAX-kLedgerBase-(kMaxStock-1))/kLedgerSlots;
     }
     template<class Row> static unsigned remaining(const Row& item,const ProgressionState& p) {
         if(!valid(item))return 0;

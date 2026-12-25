@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "gameplay/progression/progression_state.h"
 #include "gameplay/character/player_items.h"
 #include "gameplay/character/bomb_source_tables.h"
@@ -124,14 +125,21 @@ int main(int argc,char** argv) {
  auto bad=p.snapshot();bad.active_quick=255;CHECK(!q.restore(bad));bad=p.snapshot();bad.quick_items[3]=9999;CHECK(!q.restore(bad));
  bad=p.snapshot();bad.quick_items[3]=292;CHECK(!q.restore(bad));bad=p.snapshot();bad.consumable=201;CHECK(!q.restore(bad));
  // Freeze the immediately previous wire layout, recalculate CRC, decode through legacy path.
- std::vector<uint8_t> old(bytes.begin(),bytes.begin()+n-22-25);old[4]=11;old[5]=0;
+ // The quick block: its count, then the five goods.
+ std::vector<uint8_t> block{5};for(unsigned i=0;i<5;++i)for(unsigned k=0;k<4;++k)block.push_back(uint8_t(p.quickItem(i)>>(8*k)));
+ const auto found=std::search(bytes.begin(),bytes.begin()+n,block.begin(),block.end());CHECK(found!=bytes.begin()+n);
+ CHECK(std::search(found+1,bytes.begin()+n,block.begin(),block.end())==bytes.begin()+n);
+ const size_t quick=size_t(found-bytes.begin());
+ // Before it: the name, class and hair (20 bytes), the other slots (43), the bonfires (1 + 9 each): one until envelope 14, two here.
+ const size_t bonfires=quick-20-43-19;CHECK(bytes[bonfires]==2);
+ std::vector<uint8_t> old(bytes.begin(),bytes.begin()+quick);old[bonfires]=1;old.erase(old.begin()+bonfires+10,old.begin()+bonfires+19);old[4]=11;old[5]=0;
  const auto len=old.size()-12;old[6]=uint8_t(len);old[7]=uint8_t(len>>8);old[12+21+4]=13;old[12+21+5]=0;
  auto crc=ds::crc32(old.data()+12,len);for(unsigned i=0;i<4;++i)old[8+i]=uint8_t(crc>>(8*i));
  CHECK(AsylumSaveCodec::decode(old.data(),old.size(),&decoded));CHECK(q.restore(decoded.progression));
  CHECK(q.quickItem(0)==500&&q.activeQuickSlot()==0&&!q.quickItem(1));CHECK(q.quantity(292)==p.quantity(292));
  CHECK(!std::strcmp(q.characterName(),p.characterName())&&q.hair()==p.hair());
  // No partial mutation when a slot block is malformed, even with a valid CRC.
- bytes[n-26]=255;crc=ds::crc32(bytes.data()+12,n-12);for(unsigned i=0;i<4;++i)bytes[8+i]=uint8_t(crc>>(8*i));
+ bytes[quick+21]=255;crc=ds::crc32(bytes.data()+12,n-12);for(unsigned i=0;i<4;++i)bytes[8+i]=uint8_t(crc>>(8*i));
  CHECK(!AsylumSaveCodec::decode(bytes.data(),n,&decoded));CHECK(!AsylumSaveCodec::decode(bytes.data(),n-1,&decoded));
  CHECK(p.loseSouls({}));p.resetEnemyDefeats();CHECK(p.refillEstus());CHECK(p.quickItem(1)==292&&p.quickItem(2)==500);
  // Inventory assign opens a five-choice popup; Cancel emits nothing, not a use request.

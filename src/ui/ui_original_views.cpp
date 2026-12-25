@@ -4,6 +4,7 @@
 #include "hud_view.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 #include "ui_layout.h"
 #include "ui_skin.h"
@@ -81,11 +82,15 @@ SkinSprite categorySprite(ItemCategory c) {
     }
 }
 
-// An item's picture in a w x h box: its own icon, else its category's tab icon.
+// An item's picture in a w x h box: its own icon from the skin or the game's catalogue, else its category's tab icon.
 void itemPicture(const Ctx& c, ItemRef item, int x, int y, int w, int h, IconSize size) {
     const int icon = itemIcon(c.skin, item, size);
     if (icon >= 0) {
         c.out.sprite(x, y, w, h, icon, kWhite);
+        return;
+    }
+    if (const int picture = itemPictureIndex(item); picture >= 0) {
+        c.out.itemPicture(x, y, w, h, picture, kWhite);
         return;
     }
     const SkinSprite cat = categorySprite(categoryOf(c.m.catalog, item));
@@ -118,18 +123,23 @@ void bar(const Ctx& c, const Meter& meter, SkinPlace bg, SkinPlace plate, SkinPl
     if (c.skin.place(end, &r)) c.sprite(SkinSprite::HudBarEnd, r.x - cut, r.y, r.w, r.h);
 }
 
-void poisonStatus(const Ctx& c) {
-    const auto& meter=c.m.status.poison_buildup;
-    if(!meter.supported || (!c.m.status.poisoned && meter.value<=0))return;
+void ailmentStatus(const Ctx& c) {
+    const auto& status=c.m.status;
+    const auto& meter=status.ailment_buildup;
+    const bool building=meter.supported && meter.value>0;
+    if(!building && !status.ailments_active)return;
     SkinRect p;
     // The original status bar's plate, frame, fill and tint come from menu.drb.
     // Its dynamic icon binding is not reconstructed; use the existing source
     // font for an explicit label, including on an older skin without this row.
     const bool placed=c.skin.place(SkinPlace::StatusPlate,&p);
     if(!placed)p={148,140,104,5};
-    c.out.skinTextCentered(c.skin,SkinFont::Small,p.x-24,p.w+48,p.y-14,
-        c.m.status.poisoned?"Poisoned":"Poison",c.hud_text);
-    if(c.m.status.poisoned || !placed)return;
+    char text[kAilmentTextBytes];
+    if(status.ailments_active)
+        c.out.skinTextCentered(c.skin,SkinFont::Small,p.x-24,p.w+48,p.y-(building?28:14),ailmentsActiveText(status.ailments_active,text),c.hud_text);
+    if(!building)return;
+    c.out.skinTextCentered(c.skin,SkinFont::Small,p.x-24,p.w+48,p.y-14,ailmentName(status.ailment_kind),c.hud_text);
+    if(!placed)return;
     c.out.rect(p.x,p.y,p.w,p.h,c.skin.color(SkinColor::StatusPlate,rgba(50,50,50)));
     const int width=meter.max>0?int(int64_t(p.w)*meter.value/meter.max):0;
     if(width>0)c.out.sprite(p.x,p.y,width,p.h,c.idx(SkinSprite::StatusFill),c.tint(SkinSprite::StatusFill));
@@ -143,12 +153,13 @@ struct SlotPlaces {
     SkinSprite frame_sprite;
 };
 
-void slot(const Ctx& c, const SlotPlaces& s, int icon, bool top) {
+void slot(const Ctx& c, const SlotPlaces& s, ItemRef item, int icon, bool top) {
     SkinRect r;
     c.placed(s.frame_sprite, s.frame);
     c.placed(top ? SkinSprite::SlotPlateT : SkinSprite::SlotPlateC, s.plate);
     if (!c.skin.place(s.icon, &r)) return;
     if (icon >= 0) c.out.sprite(r.x, r.y, r.w, r.h, icon, kWhite);
+    else if (itemPictureIndex(item) >= 0) c.out.itemPicture(r.x, r.y, r.w, r.h, itemPictureIndex(item), kWhite);
     else c.sprite(top ? SkinSprite::SlotEmptyT : SkinSprite::SlotEmptyC, r.x, r.y, r.w, r.h);
 }
 
@@ -158,22 +169,31 @@ ItemRef slotCluster(const Ctx& c, bool top) {
     const UiModel& m = c.m;
     const IconSize size = top ? IconSize::Top : IconSize::Cluster;
     c.placed(top ? SkinSprite::SlotClusterT : SkinSprite::SlotClusterC, top ? SkinPlace::ClusterT : SkinPlace::ClusterC);
-    // No spells in the game: the magic slot shows the original's empty plate.
+    // The magic slot: the selected spell and its uses.
     slot(c, top ? SlotPlaces{SkinPlace::MagicFrameT, SkinPlace::MagicPlateT, SkinPlace::MagicIconT, SkinSprite::SlotFrameMagicT}
                 : SlotPlaces{SkinPlace::MagicFrameC, SkinPlace::MagicPlateC, SkinPlace::MagicIconC, SkinSprite::SlotFrameMagicC},
-         -1, top);
+         m.equipment.spell, itemIcon(c.skin, m.equipment.spell, size), top);
+    if (m.equipment.spell.valid()) {
+        SkinRect r;
+        if (c.skin.place(top ? SkinPlace::MagicIconT : SkinPlace::MagicIconC, &r)) {
+            Line n;
+            n.num(m.equipment.spell_uses);
+            c.out.skinTextCentered(c.skin, SkinFont::Small, r.x - 4, r.w + 8, r.y + (itemPictureIndex(m.equipment.spell) < 0 ? r.h / 2 - 6 : r.h - 10), n.c_str(),
+                                   m.equipment.spell_uses ? c.hud_text : c.dim);
+        }
+    }
     const EquipSlotState& left = m.equipment.slots[int(EquipSlot::LeftHand1)+m.equipment.active_left];
     slot(c, top ? SlotPlaces{SkinPlace::LeftFrameT, SkinPlace::LeftPlateT, SkinPlace::LeftIconT, SkinSprite::SlotFrameLT}
                 : SlotPlaces{SkinPlace::LeftFrameC, SkinPlace::LeftPlateC, SkinPlace::LeftIconC, SkinSprite::SlotFrameLC},
-         slotIcon(c.skin, left, size), top);
+         left.item, slotIcon(c.skin, left, size), top);
     const EquipSlotState& right = m.equipment.slots[int(EquipSlot::RightHand1)+m.equipment.active_right];
     slot(c, top ? SlotPlaces{SkinPlace::RightFrameT, SkinPlace::RightPlateT, SkinPlace::RightIconT, SkinSprite::SlotFrameRT}
                 : SlotPlaces{SkinPlace::RightFrameC, SkinPlace::RightPlateC, SkinPlace::RightIconC, SkinSprite::SlotFrameRC},
-         slotIcon(c.skin, right, size), top);
+         right.item, slotIcon(c.skin, right, size), top);
     const ItemRef active = m.equipment.quick_supported ? m.equipment.quick[m.equipment.active_quick] : ItemRef();
     slot(c, top ? SlotPlaces{SkinPlace::ItemFrameT, SkinPlace::ItemPlateT, SkinPlace::ItemIconT, SkinSprite::SlotFrameItemT}
                 : SlotPlaces{SkinPlace::ItemFrameC, SkinPlace::ItemPlateC, SkinPlace::ItemIconC, SkinSprite::SlotFrameItemC},
-         itemIcon(c.skin, active, size), top);
+         active, itemIcon(c.skin, active, size), top);
     if (active.valid()) {
         SkinRect r;
         c.placed(top ? SkinSprite::SlotNumberT : SkinSprite::SlotNumberC, top ? SkinPlace::ItemNumberT : SkinPlace::ItemNumberC);
@@ -418,8 +438,7 @@ void inventory(const Ctx& c) {
     const int cw = c.textW(SkinFont::Small, category);
     c.out.skinText(c.skin, SkinFont::Body, kListX + 2, dy, name.c_str(), kWhite, kListW - 4 - cw - 8);
     c.out.skinTextRight(c.skin, SkinFont::Small, kListX + kListW - 4, dy + 2, category, c.dim);
-    const char* desc = info ? info->description : "No catalog data for this id.";
-    description(c, desc ? desc : "No description.", kListX + 2, dy + 15, kListW - 4, 2, info ? c.text : c.dim);
+    description(c, itemDescription(m.catalog, sel->item), kListX + 2, dy + 15, kListW - 4, 2, info ? c.text : c.dim);
 }
 
 struct EquipRowView {
@@ -670,6 +689,20 @@ void handButtons(const Ctx& c, int y) {
     }
 }
 
+// The attuned spell row (shown once a spell is attuned): name and uses; a tap selects the next spell.
+void spellRow(const Ctx& c, int x, int y, int w) {
+    const EquipmentSnapshot& e = c.m.equipment;
+    if (!e.spell.valid()) return;
+    // The school before the colon does not fit beside the uses.
+    Line name, row;
+    name.item(c.m.catalog, e.spell);
+    const char* colon = std::strchr(name.c_str(), ':');
+    row.add(colon && colon[1] == ' ' ? colon + 2 : name.c_str()).add("  ").num(e.spell_uses).add('/').num(e.spell_max);
+    if (e.spell_count > 1) row.add("  >");
+    c.out.skinText(c.skin, SkinFont::Small, x, y, row.c_str(), e.spell_uses ? c.hud_text : c.dim, w);
+    if (e.spell_count > 1) c.out.hit(x - 2, y - 3, w + 4, 18, HitKind::SwapHand, 2);
+}
+
 void dashboard(const Ctx& c) {
     const UiModel& m = c.m;
     const PlayerStatusSnapshot& s = m.status;
@@ -697,6 +730,7 @@ void dashboard(const Ctx& c) {
             c.out.skinText(c.skin, SkinFont::Body, x, 44, name.c_str(), kWhite, kBottomWidth - x - 8);
         }
         c.out.skinText(c.skin, SkinFont::Small, x, 62, state.c_str(), c.dim, kBottomWidth - x - 8);
+        if (!m.equipment.ranged) spellRow(c, 164, 76, 148);
         quickSlots(c, 12, 116, 60);
         // Touch selects only the explicitly displayed quick slot; use remains Down.
     } else {
@@ -717,6 +751,7 @@ void dashboard(const Ctx& c) {
         }
         c.sprite(SkinSprite::MenuListLine, kListX, 112, kListW, 6);
         handButtons(c, 119);
+        spellRow(c, 12, 157, kBottomWidth - 24);
     }
     if(m.hud_layout==HudLayout::Adapted) {
         const HudState::EnemyHealth* target=nullptr;
@@ -731,12 +766,16 @@ void dashboard(const Ctx& c) {
         Line ammo;ammo.item(m.catalog,m.equipment.ammo).add(" ").quantity(m.equipment.ammo_quantity);
         c.out.skinText(c.skin,SkinFont::Small,164,76,ammo.c_str(),m.equipment.ammo_quantity?c.hud_text:c.dim,148);
         Line rating;rating.add("AR ").num(m.equipment.ranged_attack)
-            .add(m.equipment.under_stats?"  Stats too low  Shield inactive":"  Two hands - shield inactive");
+            .add(m.equipment.under_stats?"  Stats too low":"").add(m.equipment.ranged_two_hands?"  Two hands - shield inactive":"");
         c.out.skinTextCentered(c.skin,SkinFont::Small,8,304,158,rating.c_str(),c.dim);
     }
     if(!s.context_hint[0]) {
+        const auto& e=m.equipment;
+        const bool left_shoots=e.two_hands?e.crossbow_right:e.crossbow_left;  // both hands on one crossbow: either button
         c.out.skinTextCentered(c.skin,SkinFont::Small,8,304,174,
-            m.equipment.ranged?"R draw/release - L aim - Y arrows":"R/Y attack   L guard   B evade",c.dim);
+            e.ranged_two_hands?"R draw/release - L aim - Y arrows":
+            e.crossbow_right?(left_shoots?"R/L shoot   Y bolts   B evade":"R shoot   L guard   Y bolts"):
+            left_shoots?"R/Y attack   L shoot   B evade":"R/Y attack   L guard   B evade",c.dim);
         c.out.skinTextCentered(c.skin,SkinFont::Small,8,304,188,"Up lock-on  Down use  X next item",c.dim);
     }
     hint(c, 164);
@@ -784,7 +823,7 @@ void buildHud(const UiModel& m, const UiSkin& skin, UiDrawList& out) {
     // Both layouts use the original souls plate on the upper screen. Adapted moves only the
     // equipment cluster to the touchscreen; the authoritative currency must remain visible.
     souls(c);
-    poisonStatus(c);
+    ailmentStatus(c);
     drawProjectileLines(h,out);
     if (h.loot_visible) {
         out.rect(h.loot_x - 4, h.loot_y - 1, 9, 3, 0xFFE4D0B0u);
@@ -819,7 +858,7 @@ void buildLevelUp(const UiModel& m,UiDrawList& out) {
     const uint32_t ink=skin?skin->color(SkinColor::MenuText,layout::kText):layout::kText;
     const uint32_t changed=rgba(135,190,235),dim=rgba(155,151,140);
     out.rect(0,0,320,240,rgba(14,13,11));
-    if(skin)out.sprite(0,0,320,240,skin->spriteIndex(SkinSprite::MenuPopupBg),rgba(255,255,255));
+    if(skin)Ctx(m,*skin,out).sprite(SkinSprite::MenuBackdrop,0,0,320,240);
     auto text=[&](int x,int y,const char* t,uint32_t color,int width) {
         if(skin)out.skinText(*skin,SkinFont::Small,x,y,t,color,width);
         else out.text(x,y,t,color,width);
@@ -866,6 +905,69 @@ void buildLevelUp(const UiModel& m,UiDrawList& out) {
         text(190,127,m.level_yes?"  No":"> No",m.level_yes?ink:changed,90);
         text(38,151,"A choose   B back",ink,248);
     }
+}
+
+void buildService(const UiModel& m,UiDrawList& out) {
+    constexpr int kRowTop=32,kRow=22,kLeft=22,kRight=306,kDetail=kRowTop+kRow*ServiceSnapshot::kRows+8;
+    const auto& s=m.service;const UiSkin* skin=m.skin;
+    const uint32_t ink=skin?skin->color(SkinColor::MenuText,layout::kText):layout::kText;
+    const uint32_t dim=rgba(125,120,110),marked=rgba(135,190,235);
+    out.rect(0,0,320,240,rgba(14,13,11));
+    // Sprites in the tint menu.drb gives them: the cursor row is plain white in the texture.
+    if(skin)Ctx(m,*skin,out).sprite(SkinSprite::MenuBackdrop,0,0,320,240);
+    const auto text=[&](int x,int y,const char* t,uint32_t color,int width) {
+        if(skin)out.skinText(*skin,SkinFont::Small,x,y,t,color,width);
+        else out.text(x,y,t,color,width);
+    };
+    const auto right=[&](int x,int y,const char* t,uint32_t color) {
+        if(skin)out.skinTextRight(*skin,SkinFont::Small,x,y,t,color);
+        else out.textRight(x,y,t,color);
+    };
+    const auto width=[&](const char* t){return skin?skin->textWidth(SkinFont::Small,t):textWidth(t);};
+    text(12,9,s.title,ink,150);
+    right(kRight+2,9,s.status,ink);
+    out.rect(12,26,296,1,dim);
+    for(int r=0;r<s.rows;++r) {
+        const auto& row=s.row[r];const int y=kRowTop+r*kRow;
+        if(r==s.cursor) {
+            if(skin)Ctx(m,*skin,out).sprite(SkinSprite::MenuCursorRow,kLeft-4,y,kRight-kLeft+8,kRow);
+            else out.rect(kLeft-4,y,kRight-kLeft+8,kRow,rgba(74,58,28));
+        }
+        int x=kLeft+2;
+        if(row.item.valid()) {
+            if(skin){const Ctx c(m,*skin,out);itemPicture(c,row.item,x,y+1,18,20,IconSize::List);}
+            else drawItemIcon(out,m.catalog,row.item,x,y+3);
+            x+=24;
+        }
+        Line name;
+        if(!row.text[0])name.item(m.catalog,row.item);
+        const uint32_t color=row.dim?dim:row.marked?marked:ink;
+        const int value=row.value[0]?width(row.value)+10:0;
+        text(x,y+5,row.text[0]?row.text:name.c_str(),color,kRight-x-value);
+        if(value)right(kRight-2,y+5,row.value,color);
+        out.hit(kLeft-4,y,kRight-kLeft+8,kRow,HitKind::ServiceRow,uint16_t(r));
+    }
+    if(!s.total)text(kLeft,kRowTop+5,s.empty,dim,kRight-kLeft);
+    if(s.total>s.rows && s.rows) {
+        const int h=kRow*ServiceSnapshot::kRows,thumb=std::max(10,h*s.rows/s.total);
+        out.rect(9,kRowTop+(h-thumb)*s.first/(s.total-s.rows),3,thumb,ink);
+        out.hit(0,kRowTop,kLeft-4,h/2,HitKind::ScrollUp,0);
+        out.hit(0,kRowTop+h/2,kLeft-4,h-h/2,HitKind::ScrollDown,0);
+    }
+    out.rect(12,kDetail-4,296,1,dim);
+    const char* lines[3]{};int lengths[3]{};bool more=false;
+    const int count=skin?wrapSkinText(*skin,SkinFont::Small,s.detail,292,3,lines,lengths,&more):
+                         wrapText(s.detail,292/UiDrawList::kGlyph,3,lines,lengths,&more);
+    for(int i=0;i<count;++i) {
+        const bool cut=more && i==count-1;
+        if(skin)out.skinTextSpan(*skin,SkinFont::Small,14,kDetail+i*14,lines[i],lengths[i],ink,cut);
+        else out.textSpan(14,kDetail+i*14,lines[i],lengths[i],ink,cut);
+    }
+    Line hint;hint.add("A ").add(s.pick[0]?s.pick:"Select");
+    text(14,226,hint.c_str(),ink,110);
+    text(132,226,"B Back",ink,60);
+    out.hit(124,218,72,22,HitKind::ServiceBack,0);
+    if(s.total>s.rows)right(kRight+2,226,"Left/Right page",dim);
 }
 
 void buildDialoguePanel(const DialogueSnapshot& d, const UiSkin& skin, UiDrawList& out) {

@@ -1,4 +1,6 @@
 #include "actor_integration.h"
+#include "people_actions.h"
+#include "source_boss.h"
 #include "app/app_platform.h"
 #include <malloc.h>
 namespace ds::runtime {
@@ -34,13 +36,24 @@ bool playHollowLocomotion(Actors* A, Actor& a, uint32_t id) {
 }
 
 namespace {
-// Alluring Skull, port approximation (HYPOTHESIS): the native targeting of the lure child
-// (Bullet 121, SpEffect 3130 stateInfo 176, targetPriority 0.1) is unrecovered and Lua 346000
-// never reads it. Only the Parish boar follows a live lure inside its own perception range: it
-// runs to the walkable point nearest the lure (within kLureReach; a lure on an obstacle such as
-// a burning corpse lies in a navmesh hole), stops within kLureArrive and does not attack.
+// The roster enemy's own NpcParam body for path following and body contacts; the hand-written maps keep
+// their reviewed .36 x 1.7 m, Firelink's skeletons excepted.
+const burg_encounter::Npc* navigationBody(const Actor& a) {
+    const SourceRows& rows=sourceRows(a);
+    if(rows.roster)return rows.encounter;
+    return map_encounter::active()?nullptr:firelink_encounter::byKey(a.progression_key);
+}
+// Alluring Skull (Bullet 121, SpEffect 3130, stateInfo 176): the native lure is a sound of type 9 that everybody without
+// fakeTargetIgnoreUndead takes for a target (0x6264A0, 0x61A720). Port approximation: whoever is that near runs to the
+// walkable point nearest the lure (within kLureReach; a lure on an obstacle such as a burning corpse lies in a navmesh
+// hole), stops within kLureArrive and does not attack. On the hand-written maps only the Parish boar does, inside its own
+// perception range.
 constexpr float kLureArrive = 1.0f, kLureReach = 3.0f;
-bool followsLure(uint32_t key) { return key == parish_gate::kBoar; }
+float lureReach(const Actor& a, float perception) {
+    if (!map_encounter::active()) return a.progression_key == parish_gate::kBoar ? perception : 0;
+    const auto* source = a.can_attack && !a.interaction_only && !a.ally() ? sourceNpcVariant(a.progression_key) : nullptr;
+    return source && lured(source->npc) ? hearing_source::kTypes[kSkullNoise].range : 0;
+}
 // Times one call into the Lua AI and notes whether it ran a full collection.
 struct LuaCallProbe {
     AiFrameProbe& probe;
@@ -71,11 +84,12 @@ struct LuaCallProbe {
 }  // namespace
 
 void updateAiGarbageBudget(Actors* A, uint32_t frame, size_t max_bytes) {
-    // Half of the normal heap above a 1 MiB reserve, at most max_bytes. Sampled every 30 frames
+    // Half of the normal heap above a 1.5 MiB reserve, at most max_bytes. Garbage lies scattered between live blocks:
+    // with 1 MiB left a model of 88 KB found no whole piece (the Burg's roof, 2026-12-22). Sampled every 30 frames
     // (mallinfo walks the free lists); at most half the room above the reserve can turn into
     // garbage before the next sample lowers the budget.
     if (frame % 30) return;
-    constexpr size_t kReserve = 1u << 20;
+    constexpr size_t kReserve = 3u << 19;
     const size_t capacity = envGetHeapSize(), used = size_t(mallinfo().uordblks);
     const size_t room = capacity > used + kReserve ? (capacity - used - kReserve) / 2 : 0;
     A->original_ai.setGarbageBudget(room < max_bytes ? room : max_bytes);
@@ -105,16 +119,70 @@ void logSlowAiFrame(Actors* A, uint32_t frame, float total_ms) {
 // pose clock and state stay. It resumes inside ai_backread_m. Busy enemies (residencyPinned:
 // combat, attack, reaction, shot, event) never park. Bosses do not use this loop.
 static constexpr float kBackreadHysteresis = 15.0f;
+// On a roster map a quiet enemy also parks while its placement room is not displayed (it cannot see the player
+// from there), except this close. The hand-written maps keep the distance rule alone.
+static constexpr float kHiddenRoomNear = 10.0f;
 static bool aiParked(Actors* A, int i, const Vec3& feet, const Vec3& player) {
     Actor& a = A->actors[i];
     const float in = A->ai_backread_m;
     if (in <= 0.0f) return a.ai_parked = false;
     const Vec3 d = feet - player;
     const float d2 = d.x * d.x + d.y * d.y + d.z * d.z, out = in + kBackreadHysteresis;
+    if (map_encounter::active() && d2 > kHiddenRoomNear * kHiddenRoomNear && !a.roams && !actorActive(A, i))
+        return a.ai_parked = true;
     if (a.ai_parked) {
         if (d2 < in * in) a.ai_parked = false;
     } else if (d2 > out * out && !residencyPinned(A, i)) a.ai_parked = true;
     return a.ai_parked;
+}
+
+// An enemy or a person that waits in its place behind walls is not drawn: a character costs the console as much as a
+// street. The collision alone would also hide one behind a fence or a barred window, so outside a boss fight this needs
+// the map's sight mask (the walls nobody sees through); without the mask only a fight hides them, by any wall.
+// Can the camera see this ball, now or within the few frames until its next look? A quick turn is about 5 degrees a
+// frame, so the picture counts as 25 degrees (sine .42) wider on every side.
+static bool nearView(const Frustum& view, const Vec3& eye, const Vec3& middle, float radius) {
+    const float margin = radius + .42f * length(middle - eye);
+    for (int side = 2; side < 6; ++side) {
+        const float* p = view.p[side];
+        if (p[0] * middle.x + p[1] * middle.y + p[2] * middle.z + p[3] < -margin) return false;
+    }
+    return true;
+}
+static void updateWalled(Actors* A, uint32_t frame, const CollisionQuery& collision, const WorldCollision& world) {
+    if (!map_encounter::active()) return;
+    const bool mask = A->sight && A->sight->ready();
+    bool fight = false;
+    for (int i = 0; i < A->boss_count; ++i) fight |= A->bosses[i].bar >= 0 && !A->bosses[i].dead;
+    const Vec3 eye = A->view_eye;
+    const auto hidden = [&](const Vec3& point, uint32_t* wall) {
+        if (mask) return A->sight->between(collision, eye, point, wall);
+        const Vec3 ray = point - eye;
+        const float len = length(ray);
+        SurfaceHit hit;
+        return len > .05f && world.raycast(eye, ray * (1.0f / len), len, &hit);
+    };
+    for (int i = 0; i < A->actor_count; ++i) {
+        Actor& a = A->actors[i];
+        // One that is hidden is looked for twice as often: it has to be there when the camera comes round the corner.
+        const bool due = (frame + uint32_t(i)) % (a.walled ? 4u : 8u) == 0u;
+        if (!due && !a.walled) continue;  // drawn, and stays so until its turn
+        const Vec3 feet = actorFeet(A, i);
+        const bool waits = (fight || mask) && !a.roams && length(feet - eye) < 45.f &&
+                           nearView(A->view_frustum, eye, feet + Vec3(0, 1, 0), 3.f) && actorActive(A, i);
+        if (waits && due) {
+            const auto* encounter = sourceRows(a).encounter;
+            const float height = encounter ? encounter->height : 1.8f;
+            const Vec3 middle = feet + Vec3(0, height * .6f, 0), way = middle - eye;
+            const float flat = std::sqrt(way.x * way.x + way.z * way.z), wide = std::fmax(.6f, height * .35f);
+            const Vec3 side = flat > .1f ? Vec3(-way.z / flat, 0, way.x / flat) * wide : Vec3(wide, 0, 0);
+            a.walled = true;
+            for (const Vec3& point : {middle, middle + Vec3(0, height * .5f, 0), middle + side, middle - side, middle - Vec3(0, height * .5f, 0)})
+                if (!hidden(point, &a.wall)) {a.walled = false; break;}
+        }
+        if (!waits) a.walled = false;
+        A->world.setOccluded(a.ch, a.walled);
+    }
 }
 
 void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint32_t frame, NavMesh& navmesh,
@@ -126,25 +194,51 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         A->ai_probe.start = A->ai_probe.navigation_start = A->ai_probe.movement_start = A->ai_probe.end = svcGetSystemTick();
     }
     if (!A->enemy_ai_count || !navmesh.valid() || !nav_query.maxNodes() || !collision.valid()) return;
-    const Vec3 p = player.position();
+    const Vec3 host = player.position();
+    updateWalled(A, frame, collision, world);
     const auto* lure = A->projectiles.newestLure();
     NavPoint lure_point;
     if (lure) {
         NavFilter filter;filter.allow_ladder=filter.allow_drop=filter.allow_unknown=false;
         if (!navmesh.nearestPoly(lure->position, kLureReach, filter, &lure_point)) lure = nullptr;
     }
+    const bool listening = map_encounter::active();
+    if (listening) {
+        const bool plays = A->player_model >= 0 && A->player_anim >= 0 && player.health() > 0;
+        A->player_unseen=std::fmax(0.f,A->player_unseen-dt);
+        A->noise.update(plays ? playerView(A).anims[A->player_anim].id : UINT32_MAX, A->player_time, host, player.combatSettings().noise, dt);
+    }
+    // Aural Decoy: a sound where it struck, for as long as it lies there.
+    PlayerNoise decoy;
+    if (const auto* struck = listening ? A->projectiles.newestLure(true) : nullptr)
+        decoy.position = struck->position, decoy.range = hearing_source::kTypes[kDecoyNoise].range, decoy.life = hearing_source::kTypes[kDecoyNoise].life;
     const float tau = 6.2831853f;
     bool wants_path[kMaxEnemyAi] = {};
-    Vec3 goals[kMaxEnemyAi];
+    Vec3 goals[kMaxEnemyAi], foes[kMaxEnemyAi];  // foes: where the one it fights stands
     CharTransform transforms[kMaxEnemyAi];
     bool have_transform[kMaxEnemyAi] = {};
+    // Where the living stand, once for all: those who fight count the ones near them.
+    float living_x[kMaxEnemyAi], living_y[kMaxEnemyAi], living_z[kMaxEnemyAi];
+    int16_t living_who[kMaxEnemyAi];
+    HollowNeighbours living{living_x, living_y, living_z, living_who, 0};
+    for (int n = 0; n < A->enemy_ai_count; ++n) {
+        const int i = A->enemy_ai[n].actor;
+        if (i < 0 || i >= A->actor_count || !A->actors[i].aliveForGameplay()) continue;
+        const Vec3 feet = actorFeet(A, i);
+        living_x[living.count] = feet.x;living_y[living.count] = feet.y;living_z[living.count] = feet.z;
+        living_who[living.count++] = int16_t(n);
+    }
+    const Foe player_foe = foeOf(A, kPlayerHome, player, player_using_item);  // whom nearly everybody watches
+    bool under_player = false, under_player_valid = false;  // the navmesh there: the same for everybody who fights it
+    uint32_t under_player_flags = 0;
 
     // Perception is staggered by actor index; FSM/combat clocks still advance on every fixed step.
     for (int n = 0; n < A->enemy_ai_count; n++) {
         EnemyAiRuntime& ai = A->enemy_ai[n];
         if (ai.actor < 0 || ai.actor >= A->actor_count) continue;
         Actor& a = A->actors[ai.actor];
-        if(a.critical_reserved) {ai.source_ai.advance(dt);continue;}
+        updateStance(A,a);
+        if(a.critical_reserved || ai.fall.active) {ai.source_ai.advance(dt);continue;}
         if(a.parried_clip) {
             const auto h=A->world.animation(a.ch);const int clip=A->anim.clip(h);
             if(a.aliveForGameplay() && a.react>0 && clip>=0 && A->models[a.model].data.anims[clip].id==a.parried_clip) {
@@ -152,17 +246,25 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             }
             a.parried_clip=0;
         }
+        if(a.event_controlled) {ai.output.attack_clip=0;ai.output.may_attack=false;}   // its last order ends where a script takes it
         if (!a.visit_enabled || a.dormant || a.event_controlled || a.interaction_only) continue;
+        const SourceRows& rows=sourceRows(a);
         bool poise_hold=a.react>0;
-        if(sourceHumanoid(a.progression_key)) {
+        if(rows.humanoid) {
             const auto handle=A->world.animation(a.ch);const int clip=A->anim.clip(handle);
             poise_hold=clip>=0 && sourceActionFlag(A->models[a.model].data,unsigned(clip),A->anim.time(handle),71);
         }
-        if(const auto* source=sourcePoiseEncounter(a.progression_key))
+        if(const auto* source=rows.poise)
             a.poise.update(dt,source->profile.poise,
                 combat_source::kPoiseRecoverySeconds*(1+source->profile.poise_recovery),poise_hold);
-        if (!A->world.getTransform(a.ch, &transforms[n])) continue;
-        if (aiParked(A, ai.actor, transforms[n].position, p)) continue;
+        const CharTransform* stands=A->world.transform(a.ch);
+        if (!stands || aiParked(A, ai.actor, stands->position, host)) continue;
+        transforms[n] = *stands;
+        if (a.stances && (frame + uint32_t(ai.actor * 3)) % 5u == 0u) updateWetStance(A, a, stands->position, collision);
+        Foe other_foe;
+        if (ai.quarrel.foe != kPlayerHome) other_foe = foeOf(A, ai.quarrel.foe, player, player_using_item);
+        const Foe& foe = ai.quarrel.foe != kPlayerHome ? other_foe : player_foe;
+        const Vec3 p = foes[n] = foe.feet;
         have_transform[n] = true;
         CharTransform& transform = transforms[n];
         if (ai.start_failure_cached) {
@@ -172,49 +274,69 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         }
         const float dx = p.x - transform.position.x, dz = p.z - transform.position.z;
         const float distance2 = dx * dx + dz * dz;
-        const float yaw = 2.0f * std::atan2(transform.rotation[1], transform.rotation[3]);
+        const float turned[2]={transform.rotation[1],transform.rotation[3]};
+        if(std::memcmp(ai.yaw_of,turned,sizeof(turned))) { // most stand as they did
+            std::memcpy(ai.yaw_of,turned,sizeof(turned));
+            ai.yaw = 2.0f * std::atan2(turned[0], turned[1]);
+        }
+        const float yaw = ai.yaw;
         const HollowAiSettings& perception=ai.controller.settings();
-        const float angle=std::fabs(std::remainder(std::atan2(dx,dz)-yaw,tau));
+        const auto angle=[&]{return std::fabs(std::remainder(std::atan2(dx,dz)-yaw,tau));};
         const float sight_angle=perception.field_of_view_degrees*0.5f*float(M_PI)/180.0f;
         // LOS is a geometric fact independent of the perception cone. The FSM
         // applies FOV for acquisition; committed source combos also need real
         // wall visibility after their root motion has passed the player.
-        const auto* source_variant=sourceNpcVariant(a.progression_key);
+        const auto* source_variant=rows.variant;
         const bool crossbow=source_variant && (source_variant->goal==255002 || source_variant->goal==255006);
-        const bool source_projectile_eye=crossbow || (source_variant && source_variant->goal==254002);
-        const auto* source_think=source_projectile_eye && A->original_ai.data()?
-            A->original_ai.data()->think(source_variant->think):nullptr;
-        const float vertical_angle=std::atan2(std::fabs(p.y-transform.position.y),std::sqrt(distance2));
-        const bool candidate = player.health() > 0.0f && distance2 <= perception.detection_range*perception.detection_range &&
+        const bool source_eye_cone=crossbow || (source_variant && (source_variant->goal==254002 || rows.roster));
+        if(source_eye_cone && !rows.think_known && A->original_ai.data()) {
+            a.rows.think=A->original_ai.data()->think(source_variant->think);a.rows.think_known=true;
+        }
+        const auto* source_think=source_eye_cone?rows.think:nullptr;
+        const auto vertical_angle=[&]{return std::atan2(std::fabs(p.y-transform.position.y),std::sqrt(distance2));};
+        const bool unseen = foe.id==kPlayerHome && A->player_unseen>0;
+        // Hidden Body, Chameleon and the Ring of Fog shorten every enemy's sight of the player.
+        const float player_sight=foe.id==kPlayerHome?player.combatSettings().sight:1.f;
+        const float sees=sightRange(perception.detection_range,source_think?source_think->sense[4]:0.f,player_sight,
+                                    std::fmax(perception.source_body_radius,0.f)+foe.radius);
+        const bool candidate = foe.alive && !unseen && distance2 <= sees*sees &&
                                std::fabs(p.y - transform.position.y) <= perception.vertical_range &&
-                               (!source_projectile_eye || (source_think && source_think->sense[2]>0 &&
-                                vertical_angle<=source_think->sense[2]*.5f*float(M_PI)/180.f));
+                               (!source_eye_cone || (source_think && source_think->sense[2]>0 &&
+                                vertical_angle()<=source_think->sense[2]*.5f*float(M_PI)/180.f));
         if (!candidate) ai.los_cached = false;
         else if ((frame + uint32_t(ai.actor * 3)) % 5u == 0u) {
-            const auto* encounter=sourceEncounter(a.progression_key);
+            const auto* encounter=rows.encounter;
             const float eye=encounter ? std::fmin(1.2f,encounter->height*.8f) : 1.2f;
             const Vec3 from = transform.position + Vec3(0, eye, 0), to = p + Vec3(0, 1.2f, 0);
             const Vec3 ray = to - from;
             const float len = length(ray);
-            SurfaceHit hit;
-            ai.los_cached = len <= 0.05f || !world.raycast(from, ray * (1.0f / len), len, &hit);
+            ai.los_cached = len <= 0.05f || !world.blocked(from, ray * (1.0f / len), len, &ai.sight_wall);
         }
 
         HollowAiInput input;
+        input.neighbours = &living;input.self = n;
         input.feet = transform.position;
         input.yaw = yaw;
         input.player = p;
-        input.home = ai.nest_set ? ai.nest : a.home;
+        input.home = a.helper ? host : ai.nest_set ? ai.nest : a.home;
+        if (a.helper) {
+            input.escort = true;input.no_target = ai.quarrel.foe == kNoFoe;
+            input.host = host;input.host_radius = player.settings().radius;
+        }
         input.event_request = ai.event_request;
+        input.stances=a.stances;input.stance_count=a.stance_count;input.stance=a.stance;
         input.dt = dt;
         input.line_of_sight = ai.los_cached;
-        input.player_alive = player.health() > 0.0f;
+        input.player_alive = foe.alive;
+        // One under Undead Rapport follows nobody: without a foe it goes back to where it belongs.
+        if (a.charm > 0 && foe.id == kNoFoe) input.player_alive = false;
+        if(player_sight<1)input.sight_range=sees;
         input.staggered = a.react > 0.0f && !ai.guard_reacting;
         input.evasion_failed=ai.evasion_failed_pending;ai.evasion_failed_pending=false;
         input.attack_active = A->npc_attacks.phase(ai.actor) == NpcAttackPhase::Attacking;
         // Adapt the existing group's actual capacity to source Attack/Torimaki roles. This
         // does not grant a slot; NpcAttackGroup retains final concurrency/cooldown checks.
-        input.attack_role=input.attack_active||A->npc_attacks.attackers()<A->npc_attacks.settings().max_attackers?0:1;
+        input.attack_role=input.attack_active||ai.quarrel.foe!=kPlayerHome||A->npc_attacks.attackers()<A->npc_attacks.settings().max_attackers?0:1;
         input.recovering = A->npc_attacks.phase(ai.actor) == NpcAttackPhase::Cooldown;
         input.dead = a.dead;
         input.blocked_attack=ai.blocked_attack_pending;ai.blocked_attack_pending=false;
@@ -224,32 +346,40 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         if(input.combat_events)
             logf("AI combat observation entity=%ld queued_source_mask=0x%lx frame=%lu",(long)a.progression_key,
                  (unsigned long)input.combat_events,(unsigned long)frame);
-        input.player_guarding=player.guardUp();
-        input.player_attacking=A->attack.swing>=0 && player.actionClipId()==A->attack.clip;
-        input.player_attack_serial=A->attack.serial();input.player_using_item=player_using_item;
-        input.player_yaw=player.yaw();
-        input.player_health_ratio=player.health()/player.maxHealth();
-        input.player_radius=player.settings().radius;
-        if(sourceHumanoid(a.progression_key))input.self_radius=ai.controller.settings().source_body_radius;
+        input.player_guarding=foe.guarding;
+        input.player_attacking=foe.attacking;
+        input.player_attack_serial=foe.serial;input.player_using_item=foe.using_item;
+        input.player_yaw=foe.yaw;
+        input.player_health_ratio=foe.health;
+        input.player_radius=foe.radius;
+        if(rows.humanoid)input.self_radius=ai.controller.settings().source_body_radius;
         ai.source_world.nav=&navmesh;ai.source_world.feet=input.feet;ai.source_world.player=p;
-        ai.source_world.yaw=yaw;ai.source_world.player_yaw=player.yaw();
-        input.source_world=&ai.source_world;input.source_query=OriginalAiWorld::query;
+        ai.source_world.yaw=yaw;ai.source_world.player_yaw=foe.yaw;
+        ai.source_world.actors=A;ai.source_world.self=ai.actor;
+        input.source_world=&ai.source_world;input.source_query=AiWorld::query;
+        input.target_effects={foe.effects,foe.effect_count};
         // Read source NVM attributes at the same staggered cadence as perception. This is a
         // bounded spatial lookup, never another A* job or a change to the walk-only filter.
         if((frame+uint32_t(ai.actor*3))%5u==0u) {
             NavFilter filter;filter.allow_ladder=filter.allow_drop=filter.allow_unknown=false;
             const Vec3 positions[2]={transform.position,p};
             for(int k=0;k<2;++k) {
-                NavLocateResult located;
-                ai.source_nav_valid[k]=locateOnNavmesh(navmesh,positions[k],1,1.5f,0.1f,filter,&located)!=NavLocate::None;
-                ai.source_nav_flags[k]=ai.source_nav_valid[k]?navmesh.flags(located.point.poly):0;
+                const bool shared=k==1 && foe.id==kPlayerHome;
+                if(k==0) { // nothing to look for while it stands on the same mesh
+                    if(ai.source_nav_revision==navmesh.revision() && ai.source_nav_at.x==positions[0].x &&
+                       ai.source_nav_at.y==positions[0].y && ai.source_nav_at.z==positions[0].z)continue;
+                    ai.source_nav_revision=navmesh.revision();ai.source_nav_at=positions[0];
+                }
+                if(!shared || !under_player) {
+                    NavLocateResult located;
+                    ai.source_nav_valid[k]=locateOnNavmesh(navmesh,positions[k],1,1.5f,0.1f,filter,&located)!=NavLocate::None;
+                    ai.source_nav_flags[k]=ai.source_nav_valid[k]?navmesh.flags(located.point.poly):0;
+                    if(shared)under_player=true,under_player_valid=ai.source_nav_valid[k],under_player_flags=ai.source_nav_flags[k];
+                }
+                else ai.source_nav_valid[k]=under_player_valid,ai.source_nav_flags[k]=under_player_flags;
             }
         }
         for(int k=0;k<2;++k){input.nav_valid[k]=ai.source_nav_valid[k];input.nav_flags[k]=ai.source_nav_flags[k];}
-        for(int other=0;other<A->enemy_ai_count;++other)if(other!=n && A->actors[A->enemy_ai[other].actor].aliveForGameplay()) {
-            const Vec3 gap=actorFeet(A,A->enemy_ai[other].actor)-transform.position;
-            if(gap.x*gap.x+gap.z*gap.z<4 && std::fabs(gap.y)<1.5f)++input.nearby_friends;
-        }
         const auto reaction_handle=A->world.animation(a.ch);const int reaction_clip=A->anim.clip(reaction_handle);
         if(reaction_clip>=0 && uint32_t(reaction_clip)<A->models[a.model].data.anim_count)
             input.animation=A->models[a.model].data.anims[reaction_clip].id;
@@ -273,7 +403,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                     A->anim.finished(reaction_handle),blocked,dt);
                 if(command.effect) {
                     const float before=a.health;
-                    a.health=std::fmin(asylumHollowHp(a.progression_key),a.health+asylumHollowHp(a.progression_key)*command.heal_fraction);
+                    a.health=std::fmin(rows.hp,a.health+rows.hp*command.heal_fraction);
                     logf("AI effect entity=%ld clip=%lu effect=%lu HP=%.3f->%.3f time=%.3f",(long)a.progression_key,
                          (unsigned long)input.animation,(unsigned long)command.effect,before,a.health,A->anim.time(reaction_handle));
                 }
@@ -305,7 +435,9 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                 }
             }
         }
+        updatePersonAction(A,ai,player,collision,!a.dead && a.react<=0 && input.player_alive,dt);
         input.humanoid_weapon_mode=ai.equipment.mode();
+        input.weapon_slot=ai.weapon_slot;
         if(ai.variant_action.running()) {
             if(a.dead || a.react>0 || !input.player_alive)ai.variant_action.cancel();
             else if(ai.variant_action.sample(input.animation,A->anim.time(reaction_handle),A->anim.finished(reaction_handle),dt)) {
@@ -322,6 +454,10 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         if(ai.equipment.ready()) {
             input.action_finished=ai.equipment.result()==HumanoidEquipment::Result::Completed;
             input.action_failed=ai.equipment.result()==HumanoidEquipment::Result::Failed;
+            if(ai.person_acted) {
+                input.action_finished=ai.person_action.result()==HumanoidAction::Result::Completed;
+                input.action_failed=ai.person_action.result()==HumanoidAction::Result::Failed;
+            }
         }
         if(ai.variant_action.ready()) {
             input.action_available=input.variant_action_available=true;
@@ -330,14 +466,16 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             input.action_failed=ai.variant_action.result()==NpcVariantAction::Result::Failed;
         }
         if(ai.action_rejected_pending) {input.action_failed=true;input.action_finished=false;ai.action_rejected_pending=false;}
-        input.health_ratio=a.health/asylumHollowHp(a.progression_key);
-        bool completed_action;
-        {
-            const LuaCallProbe timed(A->ai_probe,A->original_ai,long(a.progression_key));
-            completed_action=ai.source_ai.completeAction(input);
+        input.health_ratio=a.health/rows.hp;
+        if(ai.source_ai.awaitingAction()) {
+            bool completed_action;
+            {
+                const LuaCallProbe timed(A->ai_probe,A->original_ai,long(a.progression_key));
+                completed_action=ai.source_ai.completeAction(input);
+            }
+            if(completed_action)
+                logf("AI source entity=%ld completed native action -> original OnIf",(long)a.progression_key);
         }
-        if(completed_action)
-            logf("AI source entity=%ld completed native action -> original OnIf",(long)a.progression_key);
         input.evasion_finished=ai.controller.state()==HollowAiState::Evade &&
             (reaction_clip<0 || uint32_t(reaction_clip)>=A->models[a.model].data.anim_count ||
              A->anim.time(reaction_handle)+dt>=A->models[a.model].data.anims[reaction_clip].duration);
@@ -347,11 +485,30 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             A->npc_attacks.phaseTime(ai.actor)+dt>=a.attack_seconds[current_attack];
         const HollowAiState previous_state = ai.controller.state();
         ai.source_ai.advance(dt);
+        ai.heard_left = std::fmax(0.f, ai.heard_left - dt);
+        if (const auto* ear = listening && !a.ally() ? rows.ear : nullptr) {
+            const auto* body = rows.encounter;
+            const bool idle = previous_state == HollowAiState::Idle || previous_state == HollowAiState::ReturnHome;
+            // Native 0x61A720: a new sound is taken only without a sight target.
+            const bool drawn = idle && hears(*ear, input.feet, body ? body->radius : 0.f, decoy, 0);
+            if (drawn || (idle && !unseen && hears(*ear, input.feet, body ? body->radius : 0.f, A->noise, player.settings().radius))) {
+                const PlayerNoise& noise = drawn ? decoy : A->noise;
+                if (ai.heard_left <= 0)
+                    logf("AI heard entity=%ld action=%u distance=%.2f range=%.2f at=(%.2f,%.2f,%.2f) frame=%lu", (long)a.progression_key,
+                         unsigned(ear->action), length(noise.position - input.feet), noise.range,
+                         noise.position.x, noise.position.y, noise.position.z, (unsigned long)frame);
+                ai.heard_point = noise.position;
+                ai.heard_left = float(ear->forget) * hearing_source::kForgetSecondsPerFrame;
+            }
+            if (idle && ai.heard_left > 0) { input.heard = ear->action; input.heard_point = ai.heard_point; }
+            else ai.heard_left = 0;
+        }
         bool lured = false;
         Vec3 lure_gap{};
-        if (lure && followsLure(a.progression_key) && !input.dead && !input.staggered && !input.attack_active) {
+        const float reach = lure ? lureReach(a, perception.detection_range) : 0;
+        if (reach > 0 && !input.dead && !input.staggered && !input.attack_active) {
             lure_gap = lure_point.pos - input.feet;
-            lured = lure_gap.x*lure_gap.x + lure_gap.z*lure_gap.z <= perception.detection_range*perception.detection_range &&
+            lured = lure_gap.x*lure_gap.x + lure_gap.z*lure_gap.z <= reach*reach &&
                     std::fabs(lure_gap.y) <= perception.vertical_range;
         }
         if (lured != ai.lured) {
@@ -378,7 +535,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                 ai.output = ai.controller.update(input);
             }
         }
-        if((ai.equipment.ready() || black_knights::byKey(a.progression_key)) && A->combat_pressure) {
+        if(A->combat_pressure && (ai.equipment.ready() || black_knights::byKey(a.progression_key))) {
             const auto decision=ai.source_ai.decisions();
             if(decision && decision!=ai.source_memory_decision &&
                (decision==1 || decision/16!=ai.source_memory_decision/16)) {
@@ -397,7 +554,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         if(A->combat_pressure) {
             ai.pressure_nav_failed=input.navigation_failed;
             auto& s=ai.pressure.decision_input;s.seconds+=dt;s.distance=std::sqrt(distance2);s.frame=frame;
-            s.angle=std::remainder(std::atan2(dx,dz)-yaw,tau);s.los=input.line_of_sight;s.fov=angle<=sight_angle;
+            s.angle=std::remainder(std::atan2(dx,dz)-yaw,tau);s.los=input.line_of_sight;s.fov=angle()<=sight_angle;
             if(ai.output.completed_goal)ai.pressure.completed(ai.output.goal_result,ai.output.completed_goal);
             if(ai.output.cancel_attack)++ai.pressure.goals_interrupted;
         }
@@ -423,6 +580,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                 logf("AI action entity=%ld interrupted by replacement source command",(long)a.progression_key);
             }
             if(ai.variant_action.running() && !ai.output.start_action){ai.variant_action.cancel();playIdle(A,a,.1f);}
+            if(ai.person_action.running()){ai.person_action.cancel();if(!ai.output.start_action)playIdle(A,a,.1f);}
         }
         if(ai.output.start_action && ai.variant_action.ready()) {
             const auto clip=ai.output.start_action;
@@ -438,6 +596,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                     (unsigned long)clip,(unsigned long)a.variant_offset);
             } else ai.action_rejected_pending=true;
         } else if(ai.output.start_action==8 && ai.equipment.ready()) {
+            ai.person_acted=false;
             const auto id=ai.equipment.start(8,ai.output.action_lifetime);
             if(id) {
                 AnimPlayParams motion;motion.loop=AnimLoop::Once;motion.fade=.05f;
@@ -448,6 +607,10 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                 ai.action_rejected_pending=true;
                 logf("humanoid equipment admission failed entity=%ld token=8 mode=%u; GOAL fails without borrowing prior completion",long(a.progression_key),unsigned(ai.equipment.mode()));
             }
+        } else if(ai.output.start_action && people::byKey(a.progression_key)) {
+            ai.person_acted=startPersonAction(A,ai,ai.output.start_action,ai.output.action_lifetime);
+            ai.action_rejected_pending=!ai.person_acted;
+            logf("person action entity=%ld token=%lu %s",(long)a.progression_key,(unsigned long)ai.output.start_action,ai.person_acted?"started":"refused");
         } else if(ai.output.start_action) {
             const auto command=ai.action.start(ai.output.start_action,ai.output.action_lifetime);
             if(command.clip) {
@@ -460,6 +623,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             }
         } else if(ai.action.running() && ai.output.state!=HollowAiState::Action)ai.action.cancel();
         if(ai.equipment.running() && ai.output.state!=HollowAiState::Action)ai.equipment.cancel();
+        if(ai.person_action.running() && ai.output.state!=HollowAiState::Action)ai.person_action.cancel();
         if(ai.variant_action.running() && ai.output.state!=HollowAiState::Action)ai.variant_action.cancel();
         if(ai.source_ai.error() && !ai.source_error_logged) {
             const auto heap=mallinfo();
@@ -519,16 +683,17 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         if(ai.output.state_changed && ai.output.unsupported_action)
             logf("AI source entity=%ld unsupported action=%lu; bounded wait without substituted damage",(long)a.progression_key,(unsigned long)ai.output.unsupported_action);
         if (ai.output.state_changed) {
-            const char* reason = !input.player_alive ? "player-dead" : input.navigation_failed ? "navigation-failed" : distance2 > perception.detection_range*perception.detection_range ? "distance" :
+            const char* reason = !input.player_alive ? "player-dead" : input.navigation_failed ? "navigation-failed" : distance2 > sees*sees ? "distance" :
                                  std::fabs(p.y - transform.position.y) > perception.vertical_range ? "vertical-range" :
-                                 angle>sight_angle ? (ai.output.target_visible ? "source-close-retention" : "outside-fov") :
+                                 angle()>sight_angle ? (ai.output.target_visible ? "source-close-retention" : "outside-fov") :
                                  !ai.los_cached ? "occluded-or-los-pending" : "visible-los";
             logf("AI state entity=%ld %s->%s reason=%s distance=%.2f pos=(%.2f %.2f %.2f) los=%d frame=%lu",
                  (long)a.progression_key, hollowAiStateName(previous_state), hollowAiStateName(ai.output.state), reason,
                  std::sqrt(distance2), transform.position.x, transform.position.y, transform.position.z,
                  int(ai.los_cached), (unsigned long)frame);
         }
-        if(ai.output.face_target && ai.output.state!=HollowAiState::Evade && a.react<=0 && !input.attack_active) {
+        if(ai.output.face_target && ai.output.state!=HollowAiState::Evade && a.react<=0 && !input.attack_active &&
+           !stanceFlag(A,a,7)) {
             const Vec3 target=ai.controller.lastKnownPlayer()-transform.position;
             if(target.x*target.x+target.z*target.z>0.01f) {
                 const float want=std::atan2(target.x,target.z),delta=std::remainder(want-yaw,tau);
@@ -560,8 +725,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                      (long)a.progression_key, (unsigned long)ai.path_revision, (unsigned long)navmesh.revision(),
                      (unsigned long)frame);
             } else if (ai.path_valid) {
-                NavFilter check_filter;
-                check_filter.allow_ladder = check_filter.allow_drop = check_filter.allow_unknown = false;
+                const NavFilter check_filter = enemyWays(a);
                 if (!nav_query.pathValid(ai.awake->path, check_filter, true)) {
                     ai.path_valid = false;
                     ai.replan = 0.0f;
@@ -588,11 +752,13 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         const bool approach = ai.output.state == HollowAiState::Approach || ai.output.source_approach;
         const bool retreat=(a.ranged && ai.output.state==HollowAiState::Retreat) || ai.output.source_retreat;
         Vec3 goal_target;
-        const bool group_target=useHollowApproachGoal(ai.output,a.ranged,ai.controller.lastKnownPlayer(),p,&goal_target);
+        const bool group_target=useHollowApproachGoal(ai.output,a.ranged,ai.output.around_host?host:ai.controller.lastKnownPlayer(),
+                                                     ai.output.around_host?host:p,&goal_target);
         const float melee_ring=ai.output.preferred_range>0 ? std::fmax(0.5f,ai.output.preferred_range-0.5f) : 1.45f;
         const float ring = ai.output.source_retreat ? ai.output.preferred_range :
                            retreat ? HollowBowPlan::leave_distance : a.ranged ? 8.0f : approach ? melee_ring : 3.1f;
         goals[n] = ai.output.destination;
+        bool straight = false;  // to the target itself
         if (group_target) {
             if ((ai.approach_slot_valid || ai.approach_no_slot) && std::fabs(ai.approach_radius - ring) > 0.01f) {
                 ai.approach_slot_valid = false;
@@ -649,7 +815,10 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             if (ai.approach_slot_valid) {
                 goals[n] = ai.path_goal;
             } else {
-                goals[n] = ai.path_request;
+                // No place on the ring (a slope around the target, a ring of ten metres): straight to the target, as the original
+                // goes; the goal ends within its reach. Enemies of the hand-written maps keep their last way.
+                straight = !retreat && !a.ranged && !ai.output.around_host && map_encounter::byKey(a.progression_key);
+                goals[n] = straight ? goal_target : ai.path_request;
             }
         } else {
             if (ai.approach_slot_valid || ai.approach_no_slot) {
@@ -679,7 +848,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                  p.x, p.y, p.z, ai.path_request.x, ai.path_request.y, ai.path_request.z, (unsigned long)frame);
         }
         wants_path[n] = ai.path_phase == 0 && ai.replan <= 0.0f && (!ai.path_valid || destination_moved) &&
-                        !ai.approach_no_slot && !ai.start_failure_cached;
+                        (!ai.approach_no_slot || straight) && !ai.start_failure_cached;
         // Only the unchanged last-observed target is reusable. A current source
         // Tactic still needs its own failure event/GOAL completion, even if an
         // earlier child happened to request exactly the same coordinates.
@@ -695,20 +864,26 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         for (int step = 0; step < A->enemy_ai_count; step++) {
             const int n = (A->ai_nav_cursor + step) % A->enemy_ai_count;
             if (!wants_path[n] || !have_transform[n]) continue;
+            const Vec3 p = foes[n];
             EnemyAiRuntime& ai = A->enemy_ai[n];
             const Actor& a = A->actors[ai.actor];
-            NavFilter filter;
-            filter.allow_ladder = false;
-            filter.allow_drop = false;
-            filter.allow_unknown = false;
+            const NavFilter filter = enemyWays(a);
+            NavFilter stands = filter;stands.exclude = NavFilter().exclude;  // where it stands is no question of permission
             NavLocateResult start_result, goal_result;
-            const NavLocate start_how = locateOnNavmesh(navmesh, transforms[n].position, 1.5f, 2.0f, 0.75f,
-                                                        filter, &start_result);
-            const bool start_ok = start_how != NavLocate::None && start_result.distance <= 0.75f &&
-                                  std::fabs(start_result.point.pos.y - transforms[n].position.y) <= 0.65f;
-            const bool goal_ok = start_ok && locateHollowGoal(navmesh,goals[n],filter,&goal_result);
+            const bool start_ok = locateHollowStart(navmesh, world, transforms[n].position, stands, &start_result);
+            const NavLocate start_how = start_result.how;
+            // Enemies of the hand-written maps keep the narrow search.
+            const float beside = ai.output.fixed_point && map_encounter::byKey(a.progression_key) ? kBesideFloor : 0;
+            const bool goal_ok = start_ok && locateHollowGoal(navmesh,goals[n],filter,&goal_result,beside);
             const NavLocate goal_how=goal_result.how;
             if (start_ok && goal_ok) {
+                // Its own place off the mesh is no goal for the way back: it goes back to where this way begins.
+                const Vec3 from_home = transforms[n].position - a.home;
+                if (!ai.nest_set && from_home.x * from_home.x + from_home.z * from_home.z < 0.25f &&
+                    !locateHollowGoal(navmesh, a.home, filter, nullptr)) {
+                    ai.nest = start_result.point.pos;
+                    ai.nest_set = true;
+                }
                 ai.goal_failure.clear();
                 ai.path_request = goals[n];
                 ai.path_goal = goal_result.point.pos;
@@ -720,11 +895,11 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                 ai.path_valid = false;
                 ai.nav_requests++;
                 A->ai_nav_owner = n;
-                logf("AI nav entity=%ld begin result=%s actor=(%.2f %.2f %.2f) target=(%.2f %.2f %.2f) request=(%.2f %.2f %.2f) start=%d goal=%d filter=L0D0U0OW1 rev=%lu frame=%lu",
+                logf("AI nav entity=%ld begin result=%s actor=(%.2f %.2f %.2f) target=(%.2f %.2f %.2f) request=(%.2f %.2f %.2f) start=%d goal=%d filter=L0D%uU0OW1 rev=%lu frame=%lu",
                      (long)a.progression_key, navStatusString(ai.path_status), transforms[n].position.x,
                      transforms[n].position.y, transforms[n].position.z, p.x, p.y, p.z,
                      goals[n].x, goals[n].y, goals[n].z, int(start_result.point.poly), int(goal_result.point.poly),
-                     (unsigned long)ai.path_revision, (unsigned long)frame);
+                     unsigned(filter.allow_drop),                     (unsigned long)ai.path_revision, (unsigned long)frame);
             } else {
                 ai.path_status = start_ok ? NavStatus::InvalidGoal : NavStatus::InvalidStart;
                 ai.nav_failures++;
@@ -761,7 +936,9 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                 ai.path_valid = ai.path_status == NavStatus::Success && ai.awake->path.point_count > 1;
                 ai.waypoint = 1;
                 if (ai.path_valid) for (uint32_t k = 0; k + 1 < ai.awake->path.point_count; k++)
-                    if (ai.awake->path.segments[k].type != NavTransition::Walk) ai.path_valid = false;
+                    if (ai.awake->path.segments[k].type != NavTransition::Walk &&
+                        !(ai.awake->path.segments[k].type == NavTransition::Drop && enemyWays(a).allow_drop)) ai.path_valid = false;
+                if (ai.path_valid && have_transform[n]) beginHollowPathAt(transforms[n].position, &ai.awake->path);
                 if (!ai.path_valid && (ai.output.state == HollowAiState::Approach || ai.output.source_approach || ai.output.state == HollowAiState::Chase ||
                      ai.output.state == HollowAiState::Retreat) && ai.approach_slot_valid) {
                     ai.rejected_approach_slots |= uint16_t(1u) << ai.approach_slot;
@@ -786,10 +963,10 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
     for (int n = 0; n < A->enemy_ai_count; n++) {
         EnemyAiRuntime& ai = A->enemy_ai[n];
         if (!have_transform[n] || !ai.output.move || !ai.path_valid || !(dt>0)) continue;
+        const Vec3 p = foes[n];
         Actor& a = A->actors[ai.actor];
         CharTransform& transform = transforms[n];
-        NavFilter filter;
-        filter.allow_ladder = filter.allow_drop = filter.allow_unknown = false;
+        const NavFilter filter = enemyWays(a);
         NavAgentBody bodies[kMaxEnemyAi];
         int body_count = 0;
         for (int other = 0; other < A->enemy_ai_count; other++) {
@@ -798,18 +975,19 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             if (!body_actor.aliveForGameplay()) continue;
             NavAgentBody& body = bodies[body_count++];
             body.feet = transforms[other].position;
-            const auto* source=firelink_encounter::byKey(body_actor.progression_key);
+            const auto* source=navigationBody(body_actor);
             body.radius = source?source->radius:.36f;
             body.height = source?source->height:1.7f;
             body.id = int32_t(body_actor.progression_key);
         }
         if(player.health()>0 && body_count<kMaxEnemyAi) {
             NavAgentBody& body=bodies[body_count++];
-            body.feet=p;body.radius=player.settings().radius;body.height=player.settings().height;body.id=10000;
+            body.feet=host;body.radius=player.settings().radius;body.height=player.settings().height;body.id=10000;
         }
         NavMoveOutput moved;
-        NavAgentSettings movement_settings;
-        if(const auto* source=firelink_encounter::byKey(a.progression_key)) {
+        NavAgentSettings movement_settings;movement_settings.falls=filter.allow_drop;
+        movement_settings.along_walls=map_encounter::byKey(a.progression_key)!=nullptr; // hand-written maps keep their ways
+        if(const auto* source=navigationBody(a)) {
             movement_settings.radius=source->radius;movement_settings.height=source->height;
         }
         const uint32_t next=nextPathWaypoint(ai.awake->path,ai.waypoint,transform.position,movement_settings.arrive);
@@ -865,9 +1043,18 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
                  (long)a.progression_key, transform.position.x, transform.position.y, transform.position.z,
                  p.x, p.y, p.z, unsigned(ai.waypoint), unsigned(ai.awake->path.point_count), (unsigned long)frame);
 
-        if (moved.result == NavMoveResult::Reached) {
+        if (moved.result == NavMoveResult::Falls) {
+            startEnemyFall(A, ai, moved.feet, Vec3(std::sin(moved.yaw), 0, std::cos(moved.yaw)) * speed);
+            transforms[n].position = moved.feet;
+        } else if (moved.result == NavMoveResult::Reached) {
             ai.path_valid = false;
-            ai.replan = 0.05f;
+            // A flight is not over at the end of a stage (findHollowRangedGoal): the next one starts here.
+            if (ai.output.source_retreat && ai.approach_slot_valid) {
+                const float ox = moved.feet.x - ai.goal_anchor.x, oz = moved.feet.z - ai.goal_anchor.z;
+                if (std::sqrt(ox * ox + oz * oz) < ai.approach_radius - 1) ai.approach_slot_valid = ai.goal_anchor_valid = false;
+            }
+            // Already at the end of a route this short: the next one would be the same.
+            ai.replan = ai.awake->path.length <= movement_settings.arrive ? 0.3f : 0.05f;
             ai.stuck = ai.body_hold = 0.0f;
             playIdle(A, a, 0.18f);
         } else if (moved.result == NavMoveResult::OffMesh || moved.result == NavMoveResult::Invalid) {

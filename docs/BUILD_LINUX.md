@@ -16,7 +16,7 @@ a separate step you do yourself ([INSTALL.md](INSTALL.md)).
 | makerom | 2 MB | packs the `.cia` |
 | uv | 30 MB | installs Python 3.13 and the converter's packages by itself |
 | CMake, make, a C++ compiler, git | | system packages |
-| Free disk space | about 15 GB | conversion cache, intermediate files and the result |
+| Free disk space | about 28 GB | conversion cache, intermediate files and the result |
 
 ## 2. Install the tools (once)
 
@@ -81,8 +81,8 @@ The folder that contains `DarkSoulsRemastered.exe`. In Steam: right-click the ga
 ./build.sh "$HOME/.steam/steam/steamapps/common/DARK SOULS REMASTERED"
 ```
 
-The first run creates the Python environment in `build/venv-py313/`, converts the three maps and
-all shared resources, compiles the runtime, packs the CIA and the SD bundle, validates everything,
+The first run creates the Python environment in `build/venv-py313/`, converts all maps and
+shared resources (a few hours), compiles the runtime, packs the CIA and the SD bundle, validates everything,
 and only then replaces `dist/`. Progress is printed as `[n/12]` stages; the complete log is in
 `build/release/logs/`.
 

@@ -199,7 +199,9 @@ void GameRuntime::prepareView(Frame& frame_state) {
         renderer.resetStereoSubmitStats();
     }
     // Like the game, keep the last collision the camera was over (flying or inside walls keeps it).
-    int probe = currentPart(map_.world, game_mode ? player.position() + Vec3(0, 1.6f, 0) : frame_state.eye, world_maps::is(cfg.map,world_maps::Asylum));
+    const Vec3 above = game_mode ? player.position() + Vec3(0, 1.6f, 0) : frame_state.eye;
+    const int probe = map_encounter::active() && map_.col_query.valid() ? ds::visuals::visualPartBelow(map_.col_query, map_.coll, above)
+                                                                       : currentPart(map_.world, above, world_maps::is(cfg.map,world_maps::Asylum));
     if (probe >= 0) last_part = probe;
     frame_state.part= last_part;
     frame_state.env= int(map_.scene.data().info->default_env);

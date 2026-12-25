@@ -31,6 +31,7 @@ from . import formats as F
 
 SAMPLE_RATE = 22050
 MAX_SECONDS = 6.0          # longer waveforms are streamed sounds (ambience, music): not in this bank
+LONG_SECONDS = 12.0        # ... of a streamed bank, which holds only what plays: gates, lifts, a giant's death cry
 PREFIX = {0: "a", 1: "c", 3: "o", 4: "p", 5: "s", 8: "c", 9: "c"}  # sound types this bank resolves
 TYPE_FLOOR, TYPE_ARMOR = 8, 9
 ANY_MATERIAL = 0xFFFF
@@ -145,12 +146,14 @@ class FevEvent:
     min_distance: float
     max_distance: float
     defs: list[int] = field(default_factory=list)
+    stop_distance: float = 200.0            # user property; the game's own default (KB 219)
 
 
 @dataclass
 class FevProject:
     events: dict[str, FevEvent]
     defs: list[tuple[str, list[FevWave]]]   # (name, wavetable variants)
+    volumes: list[float] = field(default_factory=list)  # per definition; empty: not found in the file
 
 
 def _lenstr(b: bytes, off: int) -> tuple[str, int]:
@@ -164,6 +167,48 @@ _EVENT_NAME = re.compile(rb"\x0b\x00\x00\x00([a-z][0-9]{9})\x00")
 _LAYER = re.compile(rb"[\x00-\x0f]\x00\xff\xff\x00\x00([\x01-\x10])\x00")
 
 
+_STOP_DISTANCE = re.compile(rb"stopDistance\x00\x01\x00\x00\x00", re.IGNORECASE)  # its type: a float follows
+_DEFINITION = re.compile(rb"/[A-Za-z0-9_]+/[^\x00/]+\x00")
+
+
+def _definitions(data: bytes, off: int) -> tuple[list[tuple[str, list[FevWave]]], list[int]]:
+    """The definition list at `off`: its count, then (name, property index, wave count, waves). And the property indices."""
+    count = struct.unpack_from("<I", data, off)[0]
+    if not 0 < count < 65536:
+        raise ValueError(f"no definition list at {off:#x}")
+    off += 4
+    defs: list[tuple[str, list[FevWave]]] = []
+    properties: list[int] = []
+    for _ in range(count):
+        name, off = _lenstr(data, off)
+        prop, nwaves = struct.unpack_from("<II", data, off)
+        properties.append(prop)
+        off += 8
+        waves = []
+        for _w in range(nwaves):
+            wtype, weight = struct.unpack_from("<II", data, off)
+            if wtype != 0:
+                raise ValueError(f"definition {name}: waveform type {wtype} (only wavetables are read)")
+            file, off = _lenstr(data, off + 8)
+            bank, off = _lenstr(data, off)
+            index, _length_ms = struct.unpack_from("<II", data, off)
+            off += 8
+            waves.append(FevWave(file, bank, index, weight))
+        defs.append((name.split("/")[-1], waves))
+    return defs, properties
+
+
+def _definition_volumes(data: bytes, end: int, properties: list[int]) -> list[float]:
+    """The property table ends where the definition list begins (`end`): a count and 64 bytes each, which begin with the play
+    mode, the spawn times and count, then the volume (KB 219). Empty when there is no such table."""
+    count = max(properties) + 1
+    first = end - 64 * count
+    if first < 4 or struct.unpack_from("<I", data, first - 4)[0] != count:
+        return []
+    table = [struct.unpack_from("<f", data, first + 64 * i + 16)[0] for i in range(count)]
+    return [table[i] for i in properties] if all(0.0 <= v <= 1.0 for v in table) else []
+
+
 def read_fev(data: bytes) -> FevProject:
     """Events (name, volume, 3D distances, the definitions their layers play) and the sound
     definitions with their wavetable variants. The definition list is parsed field by field; events
@@ -171,31 +216,25 @@ def read_fev(data: bytes) -> FevProject:
     count), which every event of the Remastered files uses."""
     if data[:4] != b"FEV1":
         raise ValueError("not an FEV1 file")
-    project_name, _ = _lenstr(data, 16)
-    # the definition list: count, then (name, property index, wave count, waves); the first name
-    # starts with "/<project>/"
-    m = re.search(rb"/" + re.escape(project_name.encode()) + rb"/[^\x00]*\x00", data)
+    _lenstr(data, 16)
+    # The definition list: count, then the definitions. Their names are paths ("/<folder>/<name>"); the folder is usually the
+    # project's name, but a list may begin with another project's sound, so the first path that opens a whole list counts.
     defs: list[tuple[str, list[FevWave]]] = []
+    volumes: list[float] = []
     first_def = len(data)
-    if m:
+    error = None
+    for m in _DEFINITION.finditer(data):
+        try:
+            defs, properties = _definitions(data, m.start() - 8)
+        except (ValueError, struct.error) as problem:
+            error = error or problem
+            continue
         first_def = m.start() - 4
-        count = struct.unpack_from("<I", data, first_def - 4)[0]
-        off = first_def
-        for _ in range(count):
-            name, off = _lenstr(data, off)
-            _prop, nwaves = struct.unpack_from("<II", data, off)
-            off += 8
-            waves = []
-            for _w in range(nwaves):
-                wtype, weight = struct.unpack_from("<II", data, off)
-                if wtype != 0:
-                    raise ValueError(f"definition {name}: waveform type {wtype} (only wavetables are read)")
-                file, off = _lenstr(data, off + 8)
-                bank, off = _lenstr(data, off)
-                index, _length_ms = struct.unpack_from("<II", data, off)
-                off += 8
-                waves.append(FevWave(file, bank, index, weight))
-            defs.append((name.split("/")[-1], waves))
+        volumes = _definition_volumes(data, m.start() - 8, properties)
+        break
+    else:
+        if error:
+            raise error
     events: dict[str, FevEvent] = {}
     found = [(mm.start(1), mm.group(1).decode()) for mm in _EVENT_NAME.finditer(data, 0, first_def)]
     for k, (o, name) in enumerate(found):
@@ -211,8 +250,11 @@ def read_fev(data: bytes) -> FevProject:
                 ev.defs.append(index)
         if not ev.defs:  # simple events keep a definition of their own name
             ev.defs = [i for i, (dn, _) in enumerate(defs) if dn == name]
+        stop = _STOP_DISTANCE.search(data, guid_end, end)
+        if stop:
+            ev.stop_distance, = struct.unpack_from("<f", data, stop.end())
         events[name] = ev
-    return FevProject(events, defs)
+    return FevProject(events, defs, volumes)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -379,9 +421,12 @@ def build_sound_bank(sound_dir: Path, fev_names: list[str], tae_sounds: set[tupl
                      armor_mat: int, out_path: Path, cache_dir: Path | None = None,
                      max_seconds: float = MAX_SECONDS,
                      explicit_names: dict[tuple[int, int], str] | None = None,
-                     sample_rate: int = SAMPLE_RATE) -> dict:
+                     sample_rate: int = SAMPLE_RATE, streamed: bool = False, keep: set[tuple[int, int]] = frozenset(),
+                     keep_bytes: int = 0) -> dict:
     """Resolve the TAE sounds through the FEV files (first playable match in project order), encode the
-    waveforms they need at `sample_rate` and write the bank. Returns report statistics."""
+    waveforms they need at `sample_rate` and write the bank. Returns report statistics.
+    `streamed`: the runtime reads the samples while playing; it reads the heaviest variant of the `keep`
+    sounds ahead, the shortest first, up to `keep_bytes` in all."""
     projects = []
     fallbacks = sorted({EVENT_BANK_FALLBACKS[key] for key in tae_sounds if key in EVENT_BANK_FALLBACKS})
     for name in dict.fromkeys([*fev_names, *fallbacks]):
@@ -457,8 +502,8 @@ def build_sound_bank(sound_dir: Path, fev_names: list[str], tae_sounds: set[tupl
             cached.parent.mkdir(parents=True, exist_ok=True)
             np.savez(cached, coefs=coefs, adpcm=np.frombuffer(adpcm, np.uint8), n=np.int64(len(pcm)))
     # drop variants whose waveform was not encoded; renumber the samples that remain
-    keep = [i for i, e in enumerate(encoded) if e is not None]
-    renum = {old: new for new, old in enumerate(keep)}
+    kept = [i for i, e in enumerate(encoded) if e is not None]
+    renum = {old: new for new, old in enumerate(kept)}
     out_events = []
     for e in events:
         refs = [(renum[s], w) for s, w in e.samples if s in renum]
@@ -466,18 +511,52 @@ def build_sound_bank(sound_dir: Path, fev_names: list[str], tae_sounds: set[tupl
             e.samples = refs
             out_events.append(e)
     out_events.sort(key=lambda e: (e.type, e.id, e.material))
-    write_bank(out_path, out_events, [encoded[i] for i in keep], [wave_list[i][2] for i in keep], sample_rate)
-    total = sum(len(encoded[i][1]) for i in keep)
-    return {"events": len(out_events), "samples": len(keep), "adpcm_bytes": total,
-            "seconds": round(sum(encoded[i][2] for i in keep) / sample_rate, 2), "missing": missing[:40],
+    samples = [encoded[i] for i in kept]
+    ahead = read_ahead([(e.type, e.id, e.samples) for e in out_events], [len(s[1]) for s in samples], keep, keep_bytes)
+    write_bank(out_path, out_events, samples, [wave_list[i][2] for i in kept], sample_rate, streamed, ahead)
+    total = sum(len(encoded[i][1]) for i in kept)
+    return {"events": len(out_events), "samples": len(kept), "adpcm_bytes": total,
+            "kept_bytes": sum(len(samples[s][1]) for s in ahead),
+            "seconds": round(sum(encoded[i][2] for i in kept) / sample_rate, 2), "missing": missing[:40],
             "missing_count": len(missing), "skipped_long": skipped_long,
             "fev": [n for n, _ in projects], "literal_armor_events": literal_armor,
             "floor_family_bases": sorted(sid for stype, sid in tae_sounds
                                          if stype == TYPE_FLOOR and sid > 0 and sid % 1000 == 0)}
 
 
+def read_ahead(events, sizes: list[int], keep: set[tuple[int, int]], room: int) -> set[int]:
+    """The samples a streamed bank reads ahead: the heaviest variant of the `keep` sounds, the shortest first, up to
+    `room` bytes in all. `events`: (type, id, [(sample, weight)])."""
+    ahead = set()
+    for s in sorted({max(refs, key=lambda r: r[1])[0] for kind, sid, refs in events if (kind, sid) in keep},
+                    key=lambda s: (sizes[s], s)):
+        room -= sizes[s]
+        if room < 0:
+            break
+        ahead.add(s)
+    return ahead
+
+
+def stream_bank(data: bytes, keep: set[tuple[int, int]], keep_bytes: int) -> bytes:
+    """A finished bank, marked as build_sound_bank marks a `streamed` one; its sounds and samples stay as they are."""
+    c = F.read_container(data, F.SOUND_MAGIC, F.SOUND_VERSION)
+    info = list(c.section("SINF", F.SOUND_INFO)[0])
+    info[4] |= F.SOUND_BANK_STREAMED
+    variants, samples = c.section("SVAR", F.SOUND_VARIANT), c.section("SSMP", F.SOUND_SAMPLE)
+    ahead = read_ahead([(e[0], e[3], variants[e[4]:e[4] + e[5]]) for e in c.section("SEVT", F.SOUND_EVENT)],
+                       [s[1] for s in samples], keep, keep_bytes)
+    marked = {"SINF": F.SOUND_INFO.pack(*info),
+              "SSMP": b"".join(F.SOUND_SAMPLE.pack(*s[:4], F.SOUND_SAMPLE_KEEP if i in ahead else 0, *s[5:])
+                               for i, s in enumerate(samples))}
+    w = F.ContainerWriter(F.SOUND_MAGIC, F.SOUND_VERSION)
+    for tag in c.sections:
+        payload, count = c.section(tag)
+        w.add_section(tag, marked.get(tag, payload), count)
+    return w.build()
+
+
 def write_bank(path: Path, events: list[BankEvent], samples: list[tuple[np.ndarray, bytes, int]], names: list[str],
-               sample_rate: int = SAMPLE_RATE):
+               sample_rate: int = SAMPLE_RATE, streamed: bool = False, ahead: set[int] = frozenset()):
     variants = []
     ev_recs = []
     for e in events:
@@ -487,15 +566,16 @@ def write_bank(path: Path, events: list[BankEvent], samples: list[tuple[np.ndarr
                                           float(e.min_distance), float(e.max_distance)))
     blob = bytearray()
     smp_recs = []
-    for (coefs, adpcm, n), name in zip(samples, names):
+    for i, ((coefs, adpcm, n), name) in enumerate(zip(samples, names)):
         off = F.align(len(blob), 16)
         blob.extend(b"\0" * (off - len(blob)))
         blob.extend(adpcm)
-        smp_recs.append(F.SOUND_SAMPLE.pack(off, len(adpcm), n, sample_rate, 0, *[int(c) for c in coefs],
+        smp_recs.append(F.SOUND_SAMPLE.pack(off, len(adpcm), n, sample_rate, F.SOUND_SAMPLE_KEEP if i in ahead else 0, *[int(c) for c in coefs],
                                             adpcm[0] if adpcm else 0, 0, 0, 0, F.fixed_str(name, 24)))
     blob.extend(b"\0" * (F.align(len(blob), 16) - len(blob)))
     w = F.ContainerWriter(F.SOUND_MAGIC, F.SOUND_VERSION)
-    w.add_section("SINF", F.SOUND_INFO.pack(len(ev_recs), len(variants), len(smp_recs), sample_rate, 0, 0, 0, 0), 1)
+    w.add_section("SINF", F.SOUND_INFO.pack(len(ev_recs), len(variants), len(smp_recs), sample_rate,
+                                            F.SOUND_BANK_STREAMED if streamed else 0, 0, 0, 0), 1)
     w.add_section("SEVT", b"".join(ev_recs), len(ev_recs))
     w.add_section("SVAR", b"".join(F.SOUND_VARIANT.pack(s, wt) for s, wt in variants), len(variants))
     w.add_section("SSMP", b"".join(smp_recs), len(smp_recs))

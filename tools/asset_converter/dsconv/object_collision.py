@@ -150,6 +150,13 @@ def reduce_points(points: np.ndarray, cap: int) -> np.ndarray:
     return points[sorted(chosen)]
 
 
+def _sphere(radius: float) -> tuple[np.ndarray, np.ndarray]:
+    """An icosahedron with its corners on the sphere."""
+    g = (1 + 5 ** 0.5) / 2
+    corners = np.array([p for a in (-1, 1) for b in (-g, g) for p in ((0, a, b), (a, b, 0), (b, 0, a))], float)
+    return _hull(corners * (radius / np.linalg.norm(corners[0])), 0.0)
+
+
 def shape_triangles(shape, hull_cap: int | None = None) -> list[tuple[np.ndarray, np.ndarray, bool]]:
     """(vertices, faces, convex) pieces in the shape's frame. Convex pieces get oriented later.
     hull_cap: convex vertex sets with more points are reduced to that many (reduce_points) before hulling."""
@@ -168,6 +175,9 @@ def shape_triangles(shape, hull_cap: int | None = None) -> list[tuple[np.ndarray
         return [(v, f, True)]
     if name == "hkpCylinderShape":
         v, f = _cylinder(_vec(shape.vertexA), _vec(shape.vertexB), float(shape.cylRadius) + float(shape.radius))
+        return [(v, f, True)]
+    if name == "hkpSphereShape":
+        v, f = _sphere(float(shape.radius))
         return [(v, f, True)]
     if name == "hkpConvexVerticesShape":
         points = _convex_vertices(shape)
@@ -226,13 +236,17 @@ def classify(model: str, entry_names: list[str], shapes: list[str], visible: boo
 
 
 def object_collision_from_physics(part_name: str, model: str, flags: int, physics, msb_part,
-                                  hull_cap: int | None = None) -> ObjectCollision:
-    """One MSB instance from its parsed hkpPhysicsData (all rigid bodies). hull_cap: see shape_triangles."""
+                                  hull_cap: int | None = None, bodies=None, pose=None) -> ObjectCollision:
+    """One MSB instance from its parsed hkpPhysicsData. hull_cap: see shape_triangles. `bodies`: only the rigid bodies
+    whose name it accepts (all of them without it). `pose`: (3 x 3 rows, place) in the object's space instead of the
+    bodies' own."""
     lin, trans = coords.msb_matrix(msb_part.translate, msb_part.rotate, getattr(msb_part, "scale", (1, 1, 1)))
     vs, fs, base = [], [], 0
     for system in physics.systems:
         for body in system.rigidBodies:
-            rot, pos = _hk_transform(body.motion.motionState.transform)
+            if bodies is not None and not bodies(str(body.name)):
+                continue
+            rot, pos = _hk_transform(body.motion.motionState.transform) if pose is None else map(np.array, pose)
             for v, f, convex in shape_triangles(body.collidable.shape, hull_cap):
                 model_space = v @ rot.T + pos
                 world = coords.to_runtime_points(model_space, lin, trans)
@@ -246,19 +260,35 @@ def object_collision_from_physics(part_name: str, model: str, flags: int, physic
     return ObjectCollision(part_name, model, flags, np.concatenate(vs), np.concatenate(fs).astype(np.uint32))
 
 
-def load_object_collision(msb, obj_dir: Path, warn, *, part_names: frozenset[str] | None = None) -> tuple[list[ObjectCollision], dict[str, str]]:
-    """Every MSB object instance that qualifies; also the decision per model (for the report)."""
+def wall(part_name: str, model: str, flags: int, box, msb_part) -> ObjectCollision:
+    """One MSB instance of a box ((lowest corner), (highest corner)) in the object's space."""
+    lin, trans = coords.msb_matrix(msb_part.translate, msb_part.rotate, getattr(msb_part, "scale", (1, 1, 1)))
+    lo, hi = np.array(box[0]), np.array(box[1])
+    v, f = _box((hi - lo) / 2)
+    world = coords.to_runtime_points(v + (lo + hi) / 2, lin, trans)
+    return ObjectCollision(part_name, model, flags, world.astype(np.float32), _orient_outwards(world, f).astype(np.uint32))
+
+
+def load_object_collision(msb, obj_dir: Path, warn, *, part_names: frozenset[str] | None = None,
+                          scripted: dict[str, tuple] | None = None, free=()) -> tuple[list[ObjectCollision], dict[str, str]]:
+    """Every MSB object instance that qualifies; also the decision per model (for the report). `scripted`: parts the
+    map's events switch at runtime (scripted_objects.plan); they are exported whatever their model's decision is,
+    in their intact, unanimated state. The bodies of their moving groups (lifts.Group) become parts of their own.
+    `free`: parts that block nobody."""
     from soulstruct.containers import Binder
     from soulstruct.flver import FLVER
     from soulstruct.havok.core import HKX
 
+    from .lifts import part_name
+
+    scripted = scripted or {}
     decisions: dict[str, str] = {}
     physics: dict[str, tuple[int | None, object]] = {}
     out: list[ObjectCollision] = []
     for part in msb.objects:
         if part_names is not None and part.name not in part_names:
             continue
-        if part.model is None:
+        if part.model is None or part.name in free:
             continue
         model = part.model.name
         # The first Asylum arena floor is a destructible object pair. EMEVD 11810220 starts with
@@ -307,10 +337,20 @@ def load_object_collision(msb, obj_dir: Path, warn, *, part_names: frozenset[str
                 flags = None
             physics[model] = (flags, data)
         flags, data = physics[model]
+        if flags is None and data is not None and part.name in scripted:
+            flags = F.COLL_PART_OBJECT
         if flags is None:
             continue
+        moving = scripted.get(part.name, ())
+        apart = {b for g in moving for b in g.bodies}
         try:
-            out.append(object_collision_from_physics(part.name, model, flags, data, part))
+            if not apart or any(str(b.name) not in apart for sy in data.systems for b in sy.rigidBodies):
+                out.append(object_collision_from_physics(part.name, model, flags, data, part,
+                                                         bodies=(lambda n: n not in apart) if apart else None))
+            out += [object_collision_from_physics(part_name(part.name, k), model, F.COLL_PART_OBJECT | F.COLL_PART_DOOR,
+                                                  data, part, bodies=set(g.bodies).__contains__, pose=g.pose)
+                    if g.box is None else wall(part_name(part.name, k), model, F.COLL_PART_OBJECT, g.box, part)
+                    for k, g in enumerate(moving)]
         except UnsupportedShape as ex:
             decisions[model] = f"skipped: {ex}"
             physics[model] = (None, None)

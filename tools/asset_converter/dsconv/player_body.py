@@ -1,74 +1,100 @@
-"""Bounded source male body/outfit visibility for the supported Knight assembly."""
+"""Which of the player's own body meshes are drawn under the worn armor.
+
+A body mesh of c0000 disappears in two cases: it belongs to the naked part that the armor slot replaces
+(NAKED_PARTS), or a worn piece sets the EquipParamProtector invisibleFlagNN named by the mesh's material
+(`#NN#...`). Meshes with the same answer share one display bit per (hollow, slot, flag). The runtime asks
+the piece table (header, kPieces), so any number of armor pieces fits without a bit per piece.
+"""
 import re
 
-NAKED_PARTS = ('HD_M_0000', 'BD_M_0000', 'AM_M_0000', 'LG_M_0000')
+NAKED_PARTS = ('HD_M_0000', 'BD_M_0000', 'AM_M_0000', 'LG_M_0000')   # helm, chest, hands, legs
+FACE_PARTS = ('FC_M_0000', 'FG_A_0000')
+HAIR_PARTS = ('HR_M_0000', 'HR_M_0001')
+# c0000 display bits: weapons and baked armor (player.PLAYER_EQUIPMENT, PLAYER_ARMOR), 23 / 30 (hollow / human),
+# 31 (mask enabled) and these. The first 16 are in every c0000; the hair styles' bits are only in their files.
+BASE_BITS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 37, 38, 51, 52)
+HAIR_BITS = (54, 55, 56, 57, 58, 59, 60, 61, 62, 63)
+FLAG = re.compile(r'#(\d+)#')
+
+
+def mesh_flag(material_name):
+    """The invisibleFlagNN that hides the mesh, -1 without one."""
+    match = FLAG.match(material_name.strip())
+    return int(match[1]) if match else -1
+
 
 def bindings(parts, armor, parts_dir=None):
+    """([{part, mesh, hollow, slot, flag, bit}] of the body meshes in `parts`, the groups). `armor`: the
+    report lines of player.armor_parts for every piece the player can wear. The bits never depend on which
+    hair or face is converted: the groups come from every source body part."""
     from soulstruct.flver import FLVER
-    # Each naked body part is replaced by its equipped source armor part.
-    # Cross-part invisibleFlagNN predicates are additionally retained.
-    hides = {n: sum(1 << a.get('bit',i) for i, a in enumerate(armor) if n in a['hides']) for n in range(48)}
-    # Visibility allocation is shared by every hair/face and the human-only
-    # preview. Build its predicates from the same canonical source body parts.
-    actual_parts = {p[0] for p in parts}
-    canonical = list(parts)
+    hideable = {flag for piece in armor for flag in piece['hides']}
+    armor_parts = {piece['part'] for piece in armor}
+    actual = {name for name, _, _ in parts}
+    canonical = [(name, data) for name, data, bone in parts if bone is None and name not in armor_parts]
     if parts_dir is not None:
         from soulstruct.containers import Binder
-        names = (*NAKED_PARTS, 'FC_M_0000', 'FG_A_0000', 'HR_M_0000', 'HR_M_0001')
-        for name in (*names, *(n+'_M' for n in names)):
-            if name in actual_parts:continue
-            b = Binder.from_path(parts_dir / (name+'.partsbnd.dcx'))
-            f = next(e for e in b.entries if e.name.lower().endswith('.flver'))
-            canonical.append((name, f.data, None))
-    candidates = []
-    for name, data, attach in canonical:
-        if attach is not None or any(name == a['part'] for a in armor):
-            continue
-        base = name[:-2] if name.endswith('_M') else name
-        replacement = sum(1 << a.get('bit',i) for i,a in enumerate(armor)
-                          if base in NAKED_PARTS and a['part'][:2] == base[:2])
-        flver = FLVER.from_bytes(data)
-        for i, mesh in enumerate(flver.meshes):
-            match = re.match(r'#(\d+)#', mesh.material.name.strip())
-            flag = int(match[1]) if match else -1
-            hidden_by = replacement | hides.get(flag, 0)
-            candidates.append(dict(part=name, mesh=i, source_flag=flag, hidden_by=hidden_by, hollow=name.endswith('_M')))
-    keys = sorted({(x['hollow'], x['hidden_by']) for x in candidates})
-    # DSA2 schema is shared by BOTH source hairs. Style II has #6#/#9# hair hidden
-    # by Knight's helm only; style I lacks that mesh. Never derive its bit from
-    # the order/presence of meshes in the selected variant.
-    legacy = {(h,m):4+i+6*int(h) for h in (False,True) for i,m in enumerate((0,1,2,4,8,10))}
-    reserved = {a.get('bit',i) for i,a in enumerate(armor)} | set(range(16,37)) | {39,40,41,42}
-    # Retain the existing body bit identities wherever the source predicate's
-    # Knight/Warrior projection matches. New combinations occupy unused bits.
-    old_mask = 15 | (15<<32)
-    old_schema = {(h,m | (m<<32)):bit for (h,m),bit in legacy.items()}
-    if any(a.get("bit",i)>=32 for i,a in enumerate(armor)):
-        old_schema.update({(False,1):37,(True,1):38})
-    else:old_schema=dict(legacy)
-    schema = {}; used = set(reserved)
-    for key in keys:
-        h,m = key
-        bit = old_schema.get((h,m & old_mask))
-        if bit is not None and bit not in used:
-            schema[key] = bit;used.add(bit)
-    for key in keys:
-        if key in schema:continue
-        bit = next((b for b in range(64) if b not in used),None)
-        if bit is None:raise ValueError('source body/outfit groups exceed DSA2')
-        schema[key] = bit;used.add(bit)
-    groups=[dict(hollow=h,hidden_by=m,bit=bit) for (h,m),bit in sorted(schema.items(),key=lambda item:item[1])]
-    for row in candidates:
-        row['bit'] = next(g['bit'] for g in groups if (g['hollow'],g['hidden_by']) == (row['hollow'],row['hidden_by']))
-    return [row for row in candidates if row["part"] in actual_parts], groups
+        for base in NAKED_PARTS + FACE_PARTS + HAIR_PARTS:
+            for name in (base, base + '_M'):
+                if name in actual:
+                    continue
+                binder = Binder.from_path(parts_dir / f'{name}.partsbnd.dcx')
+                canonical.append((name, next(e for e in binder.entries if e.name.lower().endswith('.flver')).data))
+    rows = []
+    for name, data in canonical:
+        base = name.removesuffix('_M')
+        slot = NAKED_PARTS.index(base) + 1 if base in NAKED_PARTS else 0
+        for i, mesh in enumerate(FLVER.from_bytes(data).meshes):
+            flag = mesh_flag(mesh.material.name)
+            rows.append(dict(part=name, mesh=i, hollow=name.endswith('_M'), slot=slot,
+                             flag=flag if flag in hideable else -1))
+    key = lambda row: (row['hollow'], row['slot'], row['flag'])
+    base_keys = sorted({key(r) for r in rows if not r['part'].startswith('HR_')})
+    hair_keys = sorted({key(r) for r in rows} - set(base_keys))
+    if len(base_keys) > len(BASE_BITS) or len(hair_keys) > len(HAIR_BITS):
+        raise ValueError('source body groups exceed the c0000 display bits')
+    bit = dict(zip(base_keys, BASE_BITS)) | dict(zip(hair_keys, HAIR_BITS))
+    for row in rows:
+        row['bit'] = bit[key(row)]
+    groups = [dict(hollow=h, slot=s, flag=f, bit=b, hair=(h, s, f) in hair_keys) for (h, s, f), b in bit.items()]
+    return [row for row in rows if row['part'] in actual], groups
 
 
-def header(groups):
-    bits = sum(1 << x['bit'] for x in groups)
-    lines = ['#pragma once', '#include <cstdint>', '// Generated from source FLVER body parts and EquipParamProtector invisibleFlagNN.',
-             'namespace ds::gameplay::player_body_source {',
-             'struct Group {bool hollow; uint64_t hidden_by; uint8_t bit;};',
-             'constexpr Group kGroups[] = {']
-    lines += [f"    {{{str(x['hollow']).lower()}, {x['hidden_by']}ull, {x['bit']}}}," for x in groups]
-    lines += ['};', f'constexpr uint64_t kBodyBits=0x{bits:016x}ull;', '}']
-    return '\n'.join(lines)+'\n'
+def header(visibility):
+    """player_body_source_tables.h of a c0000-visibility.json (player.convert_player). An armor line
+    without a bit is a pack piece."""
+    groups, pieces = visibility['groups'], visibility['armor'] + visibility['pack_armor']
+    bits = lambda rows: sum(1 << r['bit'] for r in rows)
+    lines = [
+        '// Generated by dsconv.player_body from source FLVER body parts and EquipParamProtector invisibleFlagNN.',
+        '#pragma once', '#include <cstdint>', 'namespace ds::gameplay::player_body_source {',
+        '// A body mesh group of c0000: hidden while the armor slot (1 helm, 2 chest, 3 hands, 4 legs; 0: none) is worn',
+        '// or a worn piece hides the flag (-1: none does).',
+        'struct Group { bool hollow; uint8_t slot; int8_t flag; uint8_t bit; };',
+        'inline constexpr Group kGroups[] = {']
+    lines += [f"    {{{str(g['hollow']).lower()}, {g['slot']}, {g['flag']}, {g['bit']}}}," for g in groups]
+    lines += [
+        '};', f'inline constexpr uint64_t kBodyBits=0x{bits(groups):016x}ull;',
+        '// The groups every c0000 file has, whatever its hair and face.',
+        f"inline constexpr uint64_t kBaseBodyBits=0x{bits([g for g in groups if not g['hair']]):016x}ull;",
+        '// Every armor piece by id. hides: invisibleFlagNN. bit: its c0000 display bit, kPackPiece when it is drawn from',
+        '// chars/c0000/ar_<id>.dsa.',
+        'inline constexpr uint8_t kPackPiece=255;',
+        'struct Piece { uint64_t hides; uint32_t id; uint8_t slot, bit; };',
+        'inline constexpr Piece kPieces[] = {']
+    for p in sorted(pieces, key=lambda p: p['armor']):
+        hides = sum(1 << n for n in p['hides'])
+        lines.append(f"    {{0x{hides:x}ull, {p['armor']}, {p['slot']}, {p.get('bit', 255)}}},")
+    baked = [(i, p['bit']) for i, p in enumerate(sorted(pieces, key=lambda p: p['armor'])) if 'bit' in p]
+    lines += [
+        '};', '// The pieces baked into c0000.', 'struct Baked { uint8_t piece, bit; };',
+        'inline constexpr Baked kBakedPieces[] = {' + ', '.join(f'{{{i}, {bit}}}' for i, bit in baked) + '};',
+        '// The piece of an armor id at any reinforcement level (base + level); nullptr for an empty slot.',
+        'inline const Piece* piece(uint32_t id) {', '    id=id/1000*1000;',
+        '    unsigned lo=0,hi=sizeof(kPieces)/sizeof(kPieces[0]);',
+        '    while(lo<hi) {', '        const unsigned mid=(lo+hi)/2;', '        if(kPieces[mid].id==id)return &kPieces[mid];',
+        '        if(kPieces[mid].id<id)lo=mid+1; else hi=mid;', '    }', '    return nullptr;', '}',
+        '// The base id of a piece drawn from its own pack, 0 for a c0000 piece or an empty slot.',
+        'inline uint32_t packArmor(uint32_t id) {const auto* p=piece(id);return p && p->bit==kPackPiece?p->id:0;}',
+        '} // namespace ds::gameplay::player_body_source']
+    return '\n'.join(lines) + '\n'

@@ -15,6 +15,8 @@ class GameRuntime;
 class PersistentSession {
 public:
     bool prepare(ds::app::GameApp& app);
+    // The data has no such map: every way to it is closed.
+    bool absent(uint32_t map) const { return (absent_maps_&world_maps::bit(map))!=0; }
     const char* initialMap(const char* configured) const;
 private:
 #ifdef DS_RUNTIME_INPUT_HOST
@@ -24,8 +26,11 @@ private:
     // Map modules (runtime/maps) are runtime implementation with the same access as GameRuntime.
     friend class AsylumModule;
     friend class BurgSeamModule;
+    friend class TalkModule;
     friend class BurgModule;
     friend class FirelinkModule;
+    friend class ScriptedModule;
+    friend class ScriptedMap;
     // Input-only acceptance state survives natural map-session replacement.
     BurgCombatTest burg_finalization_input_;
     DeathHumanityInput death_humanity_input_;
@@ -37,8 +42,11 @@ private:
     // Live transfer intent only: ordinary reloads never replay an arrival scene.
     uint32_t crow_return_arrival_ = 0;
     uint32_t homeward_arrival_ = 0;
+    bool warp_arrival_ = false; // that arrival is a warp between bonfires: the respawn point stays
     ProgressionState map_transfer_before_{}; // shared bounded rollback snapshot; never a second progression owner
+    uint32_t absent_maps_=0;      // maps the data does not hold (map_paths.h absentMaps)
     uint32_t blocked_seam_map_=0;
+    uint32_t refused_zone_map_=0; // the map that already asked for its other side (GameRuntime::updateZoneSide)
     char checkpoint_map_[16] = "m18_01_00_00";
     PlayerSession player_;
     FiniteAudio finite_audio;

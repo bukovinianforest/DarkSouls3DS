@@ -40,7 +40,19 @@ inline u32 hidKeysUp(){return runtime_hid_host::up;}
 inline void hidCircleRead(circlePosition* p){*p=runtime_hid_host::circle;}
 inline void hidTouchRead(touchPosition* p){*p={};}
 inline void consoleClear(){}
-inline u32 linearSpaceFree(){return 0;} // Unknown on host; never used as a hardware metric.
+// A test may put a linear heap that can break up behind linearAlloc, linearFree, linearSpaceFree and the character
+// vertices of runtime_burg_platform.cpp. Null (the default): no such heap, every allocation succeeds.
+namespace runtime_host {
+struct LinearHeap {
+    virtual void* allocate(size_t bytes,size_t alignment)=0; // null: no hole is large enough
+    virtual bool release(void* block)=0;                     // false: not one of its blocks
+    virtual u32 freeBytes()const=0;
+protected:
+    ~LinearHeap()=default;
+};
+inline LinearHeap* linear_heap=nullptr;
+}
+inline u32 linearSpaceFree(){return runtime_host::linear_heap?runtime_host::linear_heap->freeBytes():0;} // Unknown without one; never a hardware metric.
 inline bool aptCheckHomePressRejected(){return false;} // HOST fixtures have no HOME applet.
 inline void aptSetHomeAllowed(bool){} // HOST fixtures have no HOME applet.
 inline float osGet3DSliderState(){return 0.f;} // Monoscopic HOST view.
@@ -62,5 +74,6 @@ inline u64 osGetTime(){return runtime_hid_host::tick*1000/SYSCLOCK_ARM11;}
 namespace runtime_host { inline size_t fail_linear_from=0; inline unsigned linear_refusals=0; }
 inline void* linearAlloc(size_t bytes){
     if(runtime_host::fail_linear_from && bytes>=runtime_host::fail_linear_from){++runtime_host::linear_refusals;return nullptr;}
+    if(runtime_host::linear_heap)return runtime_host::linear_heap->allocate(bytes,128);
     void* p=nullptr;return posix_memalign(&p,128,bytes)?nullptr:p;}
-inline void linearFree(void* pointer){std::free(pointer);}
+inline void linearFree(void* pointer){if(!runtime_host::linear_heap || !runtime_host::linear_heap->release(pointer))std::free(pointer);}

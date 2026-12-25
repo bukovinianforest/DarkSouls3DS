@@ -1,4 +1,4 @@
-// GargoyleTail: the 65 HP NPC part of EMEVD 11015397 on the tail volumes (partsHitMaskNo 1) of 1010800.
+// GargoyleTail: the 65 HP NPC part (78 with SpEffect 7003 of its NpcParam row) of EMEVD 11015397 on the tail volumes (partsHitMaskNo 1) of 1010800.
 #include <cstdio>
 #include "gameplay/boss/gargoyle_tail.h"
 
@@ -24,10 +24,10 @@ int main() {
     // 65 HP: the part breaks on the hit that reaches <= 0 and not before.
     {
         GargoyleTail t; t.reset(false);
-        CHECK(!t.cut() && !t.cutPending() && t.health() == 65.0f);
+        CHECK(!t.cut() && !t.cutPending() && t.health() == 78.0f);
         CHECK(t.receive(30, tail) == 30.0f);
-        CHECK(!t.cutPending() && t.health() == 35.0f);
-        CHECK(t.receive(34.5f, tail2) == 34.5f);
+        CHECK(!t.cutPending() && t.health() == 48.0f);
+        CHECK(t.receive(47.5f, tail2) == 47.5f);
         CHECK(!t.cutPending() && t.health() > 0);
         CHECK(t.receive(0.5f, tail) == 0.5f);  // exactly 0
         CHECK(t.cutPending() && !t.cut() && t.health() == 0);
@@ -47,8 +47,8 @@ int main() {
         CHECK(t.receive(500, other) == 500.0f);
         CHECK(t.receive(500, -1) == 500.0f);
         CHECK(t.receive(500, 64) == 500.0f);
-        CHECK(t.health() == 65.0f && !t.cutPending());
-        CHECK(t.receive(-3, tail) == 0 && t.receive(0, tail) == 0 && t.health() == 65.0f);
+        CHECK(t.health() == 78.0f && !t.cutPending());
+        CHECK(t.receive(-3, tail) == 0 && t.receive(0, tail) == 0 && t.health() == 78.0f);
     }
     // Body damage follows body_damage_correction, part damage damage_correction.
     {

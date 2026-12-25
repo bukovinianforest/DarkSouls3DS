@@ -7,7 +7,7 @@ struct AtkObjRow { uint32_t row; uint8_t atkObj; };
 struct RollWindow { uint32_t anim; float startS, endS; };
 // Same values as the converter flags (ObjectParam isBreakByPlayerCollide / isChrHit / isCamHit).
 constexpr uint8_t kPlayerCollide=1, kChrHit=2, kCamHit=4;
-constexpr AtkObjRow kAtkObjPc[]={
+inline constexpr AtkObjRow kAtkObjPc[]={
 {0,0},{1,0},{2,0},{3,0},{5,0},{10,10},{40,10},{41,10},
 {42,10},{43,10},{44,10},{101,0},{200,10},{201,10},{202,10},{203,10},
 {204,1},{205,100},{206,10},{210,1},{211,100},{212,100},{213,1},{220,10},
@@ -184,7 +184,7 @@ constexpr AtkObjRow kAtkObjPc[]={
 {5100511,40},{5100515,40},{5100516,40},{5100517,40},{5100520,40},{5100530,80},{5100540,40},{5100580,80},
 {5100600,0},{5101100,40},{5101110,40},{5101300,80},{5101310,80},
 };
-constexpr AtkObjRow kAtkObjNpc[]={
+inline constexpr AtkObjRow kAtkObjNpc[]={
 {0,0},{4,0},{5,0},{10,5},{11,5},{12,5},{13,100},{14,5},
 {15,5},{16,100},{17,5},{18,100},{19,100},{20,100},{21,0},{22,0},
 {23,0},{24,0},{25,0},{101,0},{102,0},{103,0},{104,0},{105,0},

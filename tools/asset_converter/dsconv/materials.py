@@ -14,6 +14,7 @@ from pathlib import PureWindowsPath
 
 from . import formats as F
 
+BLACK_LIGHTMAP = "__black"   # a builtin of the pipeline: adds nothing to the ambient light
 UNLIT_HINTS = ("[dn]", "sky", "cloud", "mountains", "light_shaft", "bg_shaft")
 
 
@@ -28,6 +29,7 @@ class MaterialKey:
     lightmap: str
     diffuse2: str
     mtd: str = field(compare=False, hash=False)  # first MTD seen; informational only
+    sway: int = 0           # F.SWAY_*: which way the wind moves it; set when the mesh is placed
 
 
 @dataclass
@@ -36,6 +38,7 @@ class MeshMaterialInfo:
     skip_reason: str = ""
     lightmap_uv: int = 1    # FLVER UV set feeding texcoord1
     diffuse2_uv: int = 1    # FLVER UV set feeding texcoord2
+    specular: str = ""      # g_Specular stem; the port draws none, source_look needs what it reflects
 
 
 def texture_stem(path: str) -> str:
@@ -63,6 +66,9 @@ def classify(mtd_path: str, textures: dict[str, str], backface_culling: bool, uv
     elif lightmap and uv_count >= 2:
         mtype = F.MAT_LIGHTMAP
         diffuse2 = ""
+    elif diffuse2 and not lightmap and uv_count >= 2:
+        # Without its second layer a patch of ground ends in a hard edge where it should grow into its neighbour.
+        mtype, lightmap = F.MAT_LIGHTMAP_BLEND2, BLACK_LIGHTMAP
     else:
         mtype = F.MAT_LIT
         lightmap = diffuse2 = ""
@@ -81,7 +87,7 @@ def classify(mtd_path: str, textures: dict[str, str], backface_culling: bool, uv
     key = MaterialKey(mtype, blend, cull, pass_, diffuse, lightmap, diffuse2, mtd)
     # [ML] meshes: uv_0 diffuse, uv_1 diffuse 2, uv_2 lightmap. [L] meshes: uv_0 diffuse, uv_1 lightmap.
     if mtype == F.MAT_LIGHTMAP_BLEND2:
-        return MeshMaterialInfo(key, lightmap_uv=2, diffuse2_uv=1)
+        return MeshMaterialInfo(key, lightmap_uv=0 if lightmap == BLACK_LIGHTMAP else 2, diffuse2_uv=1)
     if mtype == F.MAT_LIGHTMAP and multi and uv_count >= 3:
         return MeshMaterialInfo(key, lightmap_uv=2)
     return MeshMaterialInfo(key)

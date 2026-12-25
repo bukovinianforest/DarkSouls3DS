@@ -192,7 +192,7 @@ static void nativeResourceTests(const CharacterData& c) {
     for(unsigned i=0;i<3;++i) {
         estus[i]=nativeClip(c,7585+i);const auto& a=c.anims[clipIndex(c,7585+i)];
         if(i==1)for(unsigned e=0;e<a.event_count;++e) {
-            const auto& event=c.events[a.first_event+e];if(event.type==65)consume=event.start;
+            const auto& event=characterClipEvents(c,uint32_t(&a-c.anims))[e];if(event.type==65)consume=event.start;
         }
     }
     ProgressionState items;items.newGame();CHECK(items.add(201,5));

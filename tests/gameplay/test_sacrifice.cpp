@@ -85,6 +85,30 @@ static void protectedDeath(bool human,bool stain,uint32_t souls,uint32_t humanit
     CHECK(!loaded.souls() && !loaded.humanity() && !loaded.human());CHECK(loaded.quantity(ringKey)==copies-1);
     CHECK(loaded.recoveryMap()==1001 && loaded.recovery().souls==souls && loaded.recovery().humanity==humanity);
 }
+// The rare ring protects the same way; worn together, the plain one breaks first and the rare one stays.
+static void rareRing() {
+    const uint32_t rare=inventoryKey(ItemKind::Accessory,127);
+    auto p=initial();CHECK(p.add(rare,1));CHECK(p.equip(EquipmentSlot::Ring1,127));CHECK(p.equip(EquipmentSlot::Ring2,126));
+    const auto souls=p.souls(),humanity=p.humanity();
+    CHECK(p.resolveDeath({4,5,6})==ProgressionState::DeathResult::Sacrifice);
+    CHECK(!p.equipped(EquipmentSlot::Ring2) && p.equipped(EquipmentSlot::Ring1)==127 && p.quantity(rare)==1);
+    CHECK(p.resolveDeath({4,5,6})==ProgressionState::DeathResult::Sacrifice);
+    CHECK(!p.equipped(EquipmentSlot::Ring1) && !p.quantity(rare) && p.souls()==souls && p.humanity()==humanity);
+    CHECK(p.resolveDeath({4,5,6})==ProgressionState::DeathResult::Bloodstain && !p.souls());
+}
+// A petrified death passes the plain ring by and leaves the curse; only the rare ring protects, and it lifts the curse at any death.
+static void petrifiedDeath() {
+    const uint32_t rare=inventoryKey(ItemKind::Accessory,127);constexpr uint32_t curse=751;
+    auto p=initial();CHECK(p.equip(EquipmentSlot::Ring1,126));CHECK(!p.flag(curse));
+    float timer=-1;ProgressionState::DeathResult result;CHECK(ds::runtime::beginPlayerDeath(p,{4,5,6},timer,&result,true));
+    CHECK(result==ProgressionState::DeathResult::Bloodstain && !p.souls() && p.flag(curse));
+    CHECK(p.equipped(EquipmentSlot::Ring1)==126 && p.quantity(ringKey)==1);
+    ProgressionState loaded;CHECK(loaded.restore(p.snapshot()) && loaded.flag(curse));
+    CHECK(p.resolveDeath({4,5,6})==ProgressionState::DeathResult::Sacrifice && p.flag(curse)); // 126 does not lift it
+    CHECK(p.add(rare,2));CHECK(p.equip(EquipmentSlot::Ring2,127));
+    CHECK(p.resolveDeath({4,5,6},true)==ProgressionState::DeathResult::Sacrifice && !p.flag(curse) && p.quantity(rare)==1);
+    CHECK(!p.equipped(EquipmentSlot::Ring2));
+}
 static void persistence(const char* directory) {
     auto p=initial();CHECK(p.add(ringKey,1));CHECK(p.equip(EquipmentSlot::Ring2,126));
     AsylumSaveData before;before.progression=p.snapshot();before.checkpoint_valid=true;before.checkpoint_entity=1022960;
@@ -133,5 +157,5 @@ int main(int argc,char** argv) {
     protectedDeath(true,false,0,0,EquipmentSlot::Ring2,3);
     protectedDeath(false,true,ProgressionState::kMaxSouls,99,EquipmentSlot::Ring2,3);
     char directory[]="/tmp/ds-sacrifice-XXXXXX";CHECK(mkdtemp(directory));persistence(directory);std::filesystem::remove_all(directory);
-    ui(argv[1]);std::printf("sacrifice: %u checks, %u failures; save %u snapshot %u\n",checks,failures,AsylumSaveCodec::kVersion,ProgressionState::Snapshot().version);return failures?1:0;
+    rareRing();petrifiedDeath();ui(argv[1]);std::printf("sacrifice: %u checks, %u failures; save %u snapshot %u\n",checks,failures,AsylumSaveCodec::kVersion,ProgressionState::Snapshot().version);return failures?1:0;
 }

@@ -24,7 +24,7 @@ void FogGateVisuals::shutdown(){if(vertices_)linearFree(vertices_);vertices_=nul
     for(unsigned i=0;i<textures_ready_;++i)C3D_TexDelete(&textures_[i]);textures_ready_=0;data_={};loaded_=false;
     for(unsigned i=0;i<kMaxFogGates;++i){age_[i]=0;visible_[i]=false;}forget();}
 void FogGateVisuals::advance(float dt){if(isFinite(dt)&&dt>0 && dt<=60)for(unsigned i=0;i<data_.count;++i)if(visible_[i])age_[i]+=dt;}
-void FogGateVisuals::build(const FogGateFrame& frame,const Mat4& view) {
+void FogGateVisuals::build(const FogGateFrame& frame,const Mat4& view,float zfar) {
     bool valid=frame.count<=kMaxFogGates;
     for(unsigned i=0;valid && i<frame.count;++i) {
         if(!frame.instances[i].entity)valid=false;
@@ -37,24 +37,28 @@ void FogGateVisuals::build(const FogGateFrame& frame,const Mat4& view) {
         if(!enabled || !visible_[i])age_[i]=0;
         visible_[i]=enabled;
     }
+    // A map holds up to six walls and each has 60 puffs of smoke: only those the camera can see are built. The clock
+    // of the others runs on.
+    bool built[kMaxFogGates];
+    for(unsigned i=0;i<data_.count;++i)built[i]=visible_[i] && fogGateInView(data_.gates[i],view,zfar);
     const unsigned cap=data_.count*kFogGateQuads*6;
     const Vec3 right(view.m[0][0],view.m[0][1],view.m[0][2]),up(view.m[1][0],view.m[1][1],view.m[1][2]);
     unsigned used=0;
-    for(unsigned i=0;i<data_.count;++i)if(visible_[i])used+=fogGateVertices(data_.gates[i],age_[i],false,right,{0,1,0},vertices_+used,cap-used);
+    for(unsigned i=0;i<data_.count;++i)if(built[i])used+=fogGateVertices(data_.gates[i],age_[i],false,right,{0,1,0},vertices_+used,cap-used);
     backing_=used;veil_count_=0;
-    for(unsigned i=0;i<data_.count;++i)if(visible_[i])for(unsigned layer=0;layer<5;++layer){
+    for(unsigned i=0;i<data_.count;++i)if(built[i])for(unsigned layer=0;layer<5;++layer){
         auto& draw=veils_[veil_count_];draw.first=used;
         const unsigned n=fogVeilVertices(data_.gates[i],*data_.profile(data_.gates[i].profile),age_[i],layer,vertices_+used,cap-used,draw.flow);
         if(n){used+=n;++veil_count_;}
     }
     smoke_=used;
-    for(unsigned i=0;i<data_.count;++i)if(visible_[i])used+=fogGateVertices(data_.gates[i],age_[i],true,right,up,vertices_+used,cap-used);
+    for(unsigned i=0;i<data_.count;++i)if(built[i])used+=fogGateVertices(data_.gates[i],age_[i],true,right,up,vertices_+used,cap-used);
     used_=used;
     if(used)GSPGPU_FlushDataCache(vertices_,used*sizeof(SurfaceVertex));
 }
-void FogGateVisuals::draw(const FogGateFrame& frame,const Mat4& view,RenderStats* stats,int flow,int uv_scale,bool replay) {
+void FogGateVisuals::draw(const FogGateFrame& frame,const Mat4& view,float zfar,uint32_t fog_color,RenderStats* stats,int flow,int uv_scale,bool replay) {
     if(!ready() || !data_.count)return;
-    if(!replay)build(frame,view);
+    if(!replay)build(frame,view,zfar);
     const unsigned used=used_,backing=backing_,smoke=smoke_,veil_count=veil_count_;const VeilDraw* veils=veils_;
     if(!used)return;
     auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,vertices_,sizeof(SurfaceVertex),3,0x210);
@@ -64,7 +68,11 @@ void FogGateVisuals::draw(const FogGateFrame& frame,const Mat4& view,RenderStats
     // Original917 is uniform RGBA255. Keep its source-over occluding role.
     C3D_TexEnvSrc(env,C3D_Both,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);C3D_TexEnvFunc(env,C3D_Both,GPU_REPLACE);
     C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA,GPU_ZERO,GPU_ONE);
+    // The backing and the smoke cover the scene, so far away they turn into its fog; black fog would leave a black
+    // sheet there. The veils only add light and fade out instead.
+    C3D_FogColor(fog_color);
     draw(0,backing);
+    C3D_FogColor(0);
     // Action70 mode4 -> class2 -> SRC_ALPHA/ONE. Two independent samples of
     // source20032, multiplied with the source colour/alpha in the local TEV.
     // Original HDR/gamma, lighting and soft-depth are outside this finite path.
@@ -82,6 +90,7 @@ void FogGateVisuals::draw(const FogGateFrame& frame,const Mat4& view,RenderStats
     env=C3D_GetTexEnv(0);
     C3D_TexEnvSrc(env,C3D_Both,GPU_TEXTURE0,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);C3D_TexEnvFunc(env,C3D_Both,GPU_MODULATE);
     C3D_TexBind(0,&textures_[1]);C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA,GPU_ZERO,GPU_ONE);
+    C3D_FogColor(fog_color);
     draw(smoke,used-smoke);
     if(stats){++stats->buffer_setups;stats->texture_binds+=3;}
 }

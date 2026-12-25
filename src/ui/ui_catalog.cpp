@@ -1,8 +1,13 @@
+#include "gameplay/character/magic_source_tables.h"
 #include "ui_catalog.h"
 
 #include "ui_icons.h"
 #include "gameplay/combat/equipment_source_tables.h"
 #include "gameplay/combat/equipment_combat.h"
+#include "gameplay/combat/loadout_source_tables.h"
+#include "gameplay/character/bow_source_tables.h"
+#include "gameplay/progression/item_catalog.h"
+#include "gameplay/progression/progression_state.h"
 
 namespace ds::ui {
 namespace {
@@ -13,20 +18,95 @@ constexpr const char* kEquipUnsupported = "Equip is not supported in this alpha.
 void deriveHandEquipment(ItemInfo& info) {
     if (info.item.space != ItemSpace::Weapon ||
         (info.category != ItemCategory::Weapon && info.category != ItemCategory::Shield)) return;
-    if (const auto* row = gameplay::combat_source::equipment(info.item.id)) {
+    if (gameplay::magic_source::catalyst(info.item.id)) {  // either hand casts (ProgressionState::equip)
+        info.caps = uint8_t(info.caps | kCapEquip);
+        info.equip_mask = uint8_t(kEquipWeapon | kEquipLeftWeapon);
+        info.description = "Catalyst: casts the attuned spell from its hand (R right, L left).";
+    } else if (const auto* row = gameplay::supportedEquipment(info.item.id)) {
         info.caps = uint8_t(info.caps | kCapEquip);
         info.equip_mask = row->left ? uint8_t(kEquipShield) :
-            gameplay::leftHandWeapon(row) ? uint8_t(kEquipWeapon | kEquipLeftWeapon) : uint8_t(kEquipWeapon);
+            gameplay::leftHandItem(row) ? uint8_t(kEquipWeapon | kEquipLeftWeapon) : uint8_t(kEquipWeapon);
+        if (const auto* launcher = gameplay::bow_source::launcher(row->id))
+            info.description = launcher->bow ? "R draws, release fires. L + Circle Pad aims. Y changes arrows."
+                                             : "R fires the right hand, L the left one. Y changes bolts.";
     } else {
         info.caps = uint8_t(info.caps & ~kCapEquip);
         info.equip_mask = 0;
         info.description = kEquipUnsupported;
     }
 }
+
+// Ammunition is selectable iff a launcher shoots it (bow_source::kAmmoTypes).
+void deriveAmmo(ItemInfo& info) {
+    const auto* ammo = info.item.space == ItemSpace::Weapon ? gameplay::bow_source::ammo(info.item.id) : nullptr;
+    if (!ammo) return;
+    info.caps = kCapAmmo;
+    info.description = ammo->kind == gameplay::bow_source::AmmoKind::Arrow ? "Ammunition for bows. One arrow per shot." :
+        ammo->kind == gameplay::bow_source::AmmoKind::GreatArrow ? "Ammunition for greatbows. One arrow per shot." :
+                                                                   "Ammunition for crossbows.";
+}
+
+uint32_t sourceKey(ItemRef item) {
+    const uint32_t kind = item.space == ItemSpace::Weapon ? 1 : item.space == ItemSpace::Armor ? 2 : item.space == ItemSpace::Ring ? 3 : 0;
+    return kind << 28 | item.id;
+}
+const dsf::ItemRow* sourceRow(ItemRef item) {
+    return item.valid() && item.id >> 28 == 0 ? gameplay::item_catalog::find(sourceKey(item)) : nullptr;
+}
+ItemCategory sourceCategory(const dsf::ItemRow& row) {
+    switch (row.category) {
+        case dsf::kItemConsumable: return ItemCategory::Consumable;
+        case dsf::kItemKey:
+        case dsf::kItemSpell: return ItemCategory::Key;
+        case dsf::kItemWeapon: return ItemCategory::Weapon;
+        case dsf::kItemShield: return ItemCategory::Shield;
+        case dsf::kItemArmor: return ItemCategory::Armor;
+        case dsf::kItemRing: return ItemCategory::Ring;
+        default: return ItemCategory::Material;  // ammunition too, as in the table below
+    }
+}
+// What the player can do with it follows from the gameplay tables alone.
+const ItemInfo* made(ItemRef item, const dsf::ItemRow& row) {
+    static ItemInfo entries[kMadeEntries];
+    static char names[kMadeEntries][56];
+    static unsigned next = 0;
+    for (const auto& e : entries)
+        if (e.item == item) return &e;
+    const unsigned at = next++ % kMadeEntries;
+    ItemInfo& e = entries[at];
+    e = ItemInfo();
+    e.item = item;
+    gameplay::item_catalog::name(sourceKey(item), names[at], sizeof(names[at]));
+    e.name = names[at];
+    e.category = sourceCategory(row);
+    switch (item.space) {
+        case ItemSpace::Goods:
+            if (gameplay::ProgressionState::quickItemSupported(item.id)) e.caps = kCapUse | kCapQuickSlot;
+            break;
+        case ItemSpace::Weapon:
+            deriveHandEquipment(e);
+            deriveAmmo(e);
+            break;
+        case ItemSpace::Armor:
+            if (const auto* a = gameplay::supportedArmor(item.id)) {
+                e.caps = kCapEquip;
+                e.equip_mask = equipKindOfSlot(EquipSlot(a->slot));
+            }
+            break;
+        default:
+            if (const auto* r = gameplay::loadout_source::ring(item.id); r && r->supported) {
+                e.caps = kCapEquip;
+                e.equip_mask = kEquipRing;
+            }
+    }
+    return &e;
+}
 }  // namespace
 
 const ItemInfo* ItemCatalog::find(ItemRef item) const {
     if (!item.valid()) return nullptr;
+    if (game_)
+        if (const auto* row = sourceRow(item)) return made(item, *row);
     for (uint32_t i = 0; i < count_; ++i)
         if (items_[i].item == item) return &items_[i];
     return nullptr;
@@ -38,6 +118,11 @@ const ItemCatalog& gameItemCatalog() {
     static const ItemInfo kSource[] = {
         // Solaire's original common911 / ItemLot1000 gift. Ownership and FMG
         // name only: multiplayer use is intentionally unavailable.
+        // Spells (Magic/EquipParamGoods ids): owned like goods, attuned at bonfires, cast with a catalyst.
+        {goods(3000), "Soul Arrow", "Sorcery. Attuned at bonfire rest.", ItemCategory::Key, kIconNone, 0, 0, 0, nullptr},
+        {goods(4000), "Fireball", "Pyromancy. Attuned at bonfire rest.", ItemCategory::Key, kIconNone, 0, 0, 0, nullptr},
+        {goods(4100), "Combustion", "Pyromancy. Attuned at bonfire rest.", ItemCategory::Key, kIconNone, 0, 0, 0, nullptr},
+        {goods(5000), "Heal", "Miracle. Attuned at bonfire rest.", ItemCategory::Key, kIconNone, 0, 0, 0, nullptr},
         {goods(100), "White Sign Soapstone", "Use is not supported in this alpha.", ItemCategory::Unknown, kIconNone, 0, 0, 0, nullptr},
         // Original ItemLot6000: only source-bound hand equipment has equip actions.
         {{ItemSpace::Armor,160000}, "Iron Helm", "Cannot equip: player armor model unavailable.", ItemCategory::Armor, kIconArmor, 0, 0, 0, nullptr},
@@ -102,6 +187,18 @@ const ItemCatalog& gameItemCatalog() {
         {{ItemSpace::Armor,301000}, "Black Leather Armor", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipChest, 0, nullptr},
         {{ItemSpace::Armor,302000}, "Black Leather Gloves", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipHands, 0, nullptr},
         {{ItemSpace::Armor,303000}, "Black Leather Boots", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipLegs, 0, nullptr},
+        // Caster-class outfits, drawn from armor packs (chars/c0000/ar_<id>.dsa).
+        {{ItemSpace::Armor,220000}, "Sorcerer Hat", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipHead, 0, nullptr},
+        {{ItemSpace::Armor,221000}, "Sorcerer Cloak", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipChest, 0, nullptr},
+        {{ItemSpace::Armor,222000}, "Sorcerer Gauntlets", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipHands, 0, nullptr},
+        {{ItemSpace::Armor,223000}, "Sorcerer Boots", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipLegs, 0, nullptr},
+        {{ItemSpace::Armor,230000}, "Tattered Cloth Hood", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipHead, 0, nullptr},
+        {{ItemSpace::Armor,231000}, "Tattered Cloth Robe", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipChest, 0, nullptr},
+        {{ItemSpace::Armor,232000}, "Tattered Cloth Manchette", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipHands, 0, nullptr},
+        {{ItemSpace::Armor,233000}, "Heavy Boots", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipLegs, 0, nullptr},
+        {{ItemSpace::Armor,311000}, "Holy Robe", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipChest, 0, nullptr},
+        {{ItemSpace::Armor,312000}, "Traveling Gloves", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipHands, 0, nullptr},
+        {{ItemSpace::Armor,313000}, "Holy Trousers", nullptr, ItemCategory::Armor, kIconArmor, kCapEquip, kEquipLegs, 0, nullptr},
         {goods(2010), "Dungeon Cell Key", "Opens the starting cell door.", ItemCategory::Key, kIconKey, 0, 0, 0,
          nullptr},
         {goods(201), "Estus Flask", "Restores HP; replenished at a bonfire.", ItemCategory::Consumable, kIconFlask,
@@ -195,8 +292,9 @@ const ItemCatalog& gameItemCatalog() {
         for (uint32_t i = 0; i < kCount; ++i) {
             kItems[i] = kSource[i];
             deriveHandEquipment(kItems[i]);
+            deriveAmmo(kItems[i]);
         }
-        return ItemCatalog(kItems, kCount);
+        return ItemCatalog(kItems, kCount, true);
     }();
     return kCatalog;
 }
@@ -210,8 +308,35 @@ const char* alphaItemLimitation(ItemRef item) {
     return "Use is not supported in this alpha.";
 }
 
+ItemCategory ItemCatalog::category(ItemRef item) const {
+    if (game_)
+        if (const auto* row = sourceRow(item)) return sourceCategory(*row);
+    const ItemInfo* info = find(item);
+    return info ? info->category : ItemCategory::Unknown;
+}
+
+const char* itemDescription(const ItemCatalog* catalog, ItemRef item) {
+    static char text[dsf::kItemCaptionBytes];
+    static ItemRef held;
+    const ItemInfo* info = catalog ? catalog->find(item) : nullptr;
+    if (!info) return "No catalog data for this id.";
+    if (catalog == &gameItemCatalog())
+        if (const auto* row = sourceRow(item)) {
+            if (held != item || !text[0]) gameplay::item_catalog::caption(*row, text);
+            held = item;
+            if (text[0]) return text;
+        }
+    return info->description ? info->description : "No description.";
+}
+
+int itemPictureIndex(ItemRef item) {
+    const auto* row = sourceRow(item);
+    return row && gameplay::item_catalog::active()->read_icon ? row->icon : -1;
+}
+
 ItemCategory categoryOf(const ItemCatalog* catalog, ItemRef item) {
-    if (const ItemInfo* info = catalog ? catalog->find(item) : nullptr) return info->category;
+    const ItemCategory known = catalog ? catalog->category(item) : ItemCategory::Unknown;
+    if (known != ItemCategory::Unknown) return known;
     switch (item.space) {
         case ItemSpace::Armor: return ItemCategory::Armor;
         case ItemSpace::Ring: return ItemCategory::Ring;
@@ -269,7 +394,8 @@ const char* activityName(PlayerActivity a, PlayerAction action) {
         case PlayerAction::BowDraw:return "Drawing bow";
         case PlayerAction::BowHold:return "Holding bow";
         case PlayerAction::BowFire:return "Firing bow";
-        case PlayerAction::BowEmpty:return "No arrows";
+        case PlayerAction::BowReload:return "Reloading";
+        case PlayerAction::BowEmpty:return "No ammunition";
         case PlayerAction::BonfireEnter:return "Sitting down";
         case PlayerAction::BonfireRest:return "Resting";
         case PlayerAction::BonfireExit:return "Standing up";

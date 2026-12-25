@@ -286,5 +286,7 @@ int main(int argc,char** argv){if(argc!=2)return 2;const std::string root=argv[1
  CHECK(loadCharacter((root+"/maps/m10_01_00_00/chars/c0000/c0000.dsa").c_str(),&player)==LoadError::None);
  if(boss.combat){CHECK(boss.combat->hp==1215 && boss.combat->body_radius==1.5f);CHECK(boss.body_volume_count>0);for(float step:{1.f/60,1.f/30,1.f/20})attacks(boss,step);}else CHECK(false);
  auto canonical=fixedContacts(boss,0);for(unsigned schedule=1;schedule<5;++schedule)CHECK(fixedContacts(boss,schedule)==canonical);
- falling(player);fallingContact(boss,player);progression();ai(argv[1],boss);tower(argv[1],boss);towerAnchorAdmission(argv[1]);rootTrackFrames(boss);arena(argv[1],player);freeCharacter(&player);freeCharacter(&boss);printf("Taurus: %u checks, %u failures\n",checks,failures);return failures?1:0;
+ CharacterData pack;CHECK(loadCharacter((root+"/maps/m10_01_00_00/chars/c0000/wp_a23.dsa").c_str(),&pack)==LoadError::None); // the clips of the class are in its pack since the weapon classes
+ CharacterData both=pack;both.hit_volumes=player.hit_volumes;both.hit_volume_count=player.hit_volume_count;both.dummies=player.dummies;both.dummy_count=player.dummy_count;CHECK(pack.bone_count==player.bone_count);
+ falling(both);fallingContact(boss,both);freeCharacter(&pack);progression();ai(argv[1],boss);tower(argv[1],boss);towerAnchorAdmission(argv[1]);rootTrackFrames(boss);arena(argv[1],player);freeCharacter(&player);freeCharacter(&boss);printf("Taurus: %u checks, %u failures\n",checks,failures);return failures?1:0;
 }

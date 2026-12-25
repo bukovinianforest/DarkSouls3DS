@@ -4,6 +4,7 @@
 // of a break (mesh hidden at the frame boundary, collision removed, save marked, sound, debris pile,
 // hidden treasure) and the debris draw. Allocation happens in loadBreakables only.
 #include "game_runtime.h"
+#include "map_paths.h"
 #include "gameplay/props/breakable_source_tables.h"
 #include "gameplay/props/breakable_treasures.h"
 #include <cstdio>
@@ -139,7 +140,7 @@ void GameRuntime::loadBreakables() {
     b.on = true;
     // Debris: optional. Without the pack (or memory) props still break, nothing flies.
     char pack[224];
-    std::snprintf(pack, sizeof(pack), "%s/breakables/debris.dpk", map_.map_dir);
+    mapFile(pack, sizeof(pack), cfg.data_root, cfg.map, "breakables/debris.dpk");
     b.skin_bones = b.table.model_count ? debrisMaxBones(pack, b.table) : 0;
     if (b.skin_bones) {
         b.skin = static_cast<Mat34*>(std::malloc(sizeof(Mat34) * DebrisPool::kPiles * b.skin_bones));
@@ -211,23 +212,27 @@ void GameRuntime::updateBreakables(float dt) {
     for (uint32_t k = 0; k < n; ++k) {
         const BreakEvent& e = events[k];
         if (e.index >= b.table.record_count) continue;
+        // What the blade strikes wears it, an object like anybody (durability.h).
+        if (e.source == BreakSource::PlayerMelee && !map_.actors.attack.kick)
+            map_.actors.wear_changed |= uint8_t(persistent_.progression.wearWeapon(map_.actors.attack.weapon, false));
         const auto& rec = b.table.records[e.index];
+        const bool scripted = e.index >= b.scripted_first;
         // The mesh goes at the next frame boundary (flushBreakableHides): the GPU may still read the
         // blob for the frame in flight. Collision goes now.
         if (!(b.hide[e.index >> 3] & (1u << (e.index & 7)))) {
             b.hide[e.index >> 3] = uint8_t(b.hide[e.index >> 3] | (1u << (e.index & 7)));
             ++b.hide_count;
         }
-        if (rec.coll_part != dsf::kNoCollPart && !map_.world.removePart(rec.coll_part))
+        if (rec.coll_part != dsf::kNoCollPart && !scripted && !map_.world.removePart(rec.coll_part))
             logf("breakable index=%lu part=%lu collision not removed", (unsigned long)e.index, (unsigned long)rec.coll_part);
         ++b.broken;
-        persistent_.progression.markPlayerStateChanged();  // the system set the bit in the save's bitset
+        if (!scripted) persistent_.progression.markPlayerStateChanged();  // the system set the bit in the save's bitset
         const Vec3 position = vec3(rec.position);
         // TAE sound type 3 (object), from the map's sounds.dsb. A sound that does not start is noted once
         // per map, with the reason: no backend (sound off or no DSP), not in the bank, out of range, no voice.
         if (rec.sound_event && !map_.audio.play(3, rec.sound_event, dsf::kSoundAnyMaterial, position) && !b.sound_logged) {
             b.sound_logged = true;
-            static const char* const kWhy[] = {"no backend", "not in sounds.dsb", "out of range", "no voice", "backend failed", "started"};
+            static const char* const kWhy[] = {"no backend", "not in sounds.dsb", "out of range", "no voice", "backend failed", "started", "waiting"};
             const unsigned why = unsigned(map_.audio.lastPlay().result);
             logf("breakable sound event=%lu not played (%s); further misses not logged", (unsigned long)rec.sound_event,
                  why < sizeof(kWhy) / sizeof(kWhy[0]) ? kWhy[why] : "unknown");

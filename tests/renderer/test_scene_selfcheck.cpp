@@ -31,10 +31,12 @@ struct Backend:SceneBackend {
     void releaseTexture(uint32_t)override{}
 };
 // The draw list as the exhaustive loop over all cells and one full sort produce it.
+unsigned long long g_context_chunks=0,g_context_differ=0;
 struct Reference {std::vector<DrawItem> items;DrawList stats;};
 Reference reference(const Scene& scene,const VisParams& p,uint32_t capacity) {
     Reference out;const auto& d=scene.data();auto& s=out.stats;s.nearest_detail_fallback=-1.0f;
     const float dd2=p.draw_distance*p.draw_distance,lod2=p.lod1_distance*p.lod1_distance;
+    [&] {  // a full list takes what fits, and that is sorted
     for(uint32_t ci=0;ci<d.cell_count;ci++) {
         const bool has0=scene.blobLoaded(ci,0),has1=scene.blobLoaded(ci,1);
         if(!has0 && !has1)continue;
@@ -43,23 +45,30 @@ Reference reference(const Scene& scene,const VisParams& p,uint32_t capacity) {
             const auto& ch=d.chunks[chi];
             if(!(p.category_mask&(1u<<ch.category)))continue;
             const bool background=ch.category==dsf::kCatBackground;
-            if(p.use_draw_groups && !background && ch.category!=dsf::kCatMarker &&
-               !((ch.draw_groups[0]&p.draw_groups[0])|(ch.draw_groups[1]&p.draw_groups[1])|
-                 (ch.draw_groups[2]&p.draw_groups[2])|(ch.draw_groups[3]&p.draw_groups[3]))){s.culled_groups++;continue;}
+            const auto share=[](const uint32_t* a,const uint32_t* b){return ((a[0]&b[0])|(a[1]&b[1])|(a[2]&b[2])|(a[3]&b[3]))!=0;};
+            const uint32_t contexts=d.chunk_contexts?d.chunk_contexts[chi]:0;
+            bool shown=!p.use_draw_groups || background || ch.category==dsf::kCatMarker || share(ch.draw_groups,p.draw_groups);
+            if(contexts) {  // a chunk of the neighbour map: its groups belong to that map's namespace
+                const bool own=shown;shown=false;
+                for(uint32_t k=0;k<d.context_count;++k)
+                    shown|=(contexts>>k&1) && (!p.use_draw_groups || share(d.contexts[k].active_groups,p.draw_groups)) && share(ch.draw_groups,d.contexts[k].source_groups);
+                g_context_chunks++;g_context_differ+=own!=shown;
+            }
+            if(!shown){s.culled_groups++;continue;}
             const float d2=background?0.0f:distanceToAabbSq(p.eye,ch.aabb_min,ch.aabb_max);
             if(d2>dd2){s.culled_distance++;continue;}
             if(!background && !p.frustum.intersectsAabb(ch.aabb_min,ch.aabb_max)){s.culled_frustum++;continue;}
             const int lod=(has0 && (d2<=lod2 || !has1))?0:(has1?1:0);
             const uint32_t first=lod?ch.lod1_first_batch:ch.first_batch,count=lod?ch.lod1_batch_count:ch.batch_count;
             if(count==0)continue;
-            s.visible_chunks++;s.lod1_chunks+=uint32_t(lod);s.triangles+=lod?ch.lod1_triangle_count:ch.triangle_count;
+            s.visible_chunks++;s.lod1_chunks+=uint32_t(lod);
             const float dist=std::sqrt(d2);
             if(!background && lod==1 && !has0 && d2<=lod2) {
                 ++s.detail_fallback_chunks;
                 if(s.nearest_detail_fallback<0 || dist<s.nearest_detail_fallback)s.nearest_detail_fallback=dist;
             }
             for(uint32_t bi=first;bi<first+count;bi++) {
-                if(out.items.size()>=capacity)return out; // a full list is returned unsorted
+                if(out.items.size()>=capacity)return;
                 const auto& b=d.batches[bi];const auto& m=d.materials[b.material];uint64_t key;
                 if(m.pass==dsf::kPassBackground) {
                     const float ext=std::max(ch.aabb_max[0]-ch.aabb_min[0],ch.aabb_max[2]-ch.aabb_min[2]);
@@ -74,16 +83,18 @@ Reference reference(const Scene& scene,const VisParams& p,uint32_t capacity) {
                 } else {
                     key=(uint64_t(m.pass)<<62)|(uint64_t(m.type)<<58)|(uint64_t(m.blend)<<56)|(uint64_t(b.material)<<32)|chi;
                 }
-                out.items.push_back({key,chi,bi});
+                out.items.push_back({key,chi,0,bi,0});s.triangles+=b.index_count/3; // whole batches: no cluster table is loaded
             }
         }
     }
+    }();
     std::sort(out.items.begin(),out.items.end(),[](const DrawItem& a,const DrawItem& b) {
         if(a.key!=b.key)return a.key<b.key;
         return a.chunk!=b.chunk?a.chunk<b.chunk:a.batch<b.batch;
     });
     return out;
 }
+unsigned g_taken_over=0,g_searched=0;  // draw lists by where their chunks came from
 unsigned compare(const Scene& scene,const VisParams& view,DrawList* draws) {
     unsigned items=0;
     // All three opaque orders, then a list too small for the view.
@@ -93,12 +104,20 @@ unsigned compare(const Scene& scene,const VisParams& view,DrawList* draws) {
         scene.buildDrawList(v,draws);
         const Reference ref=reference(scene,v,draws->capacity);draws->capacity=capacity;
         CHECK(draws->count==ref.items.size());
-        for(uint32_t i=0;i<draws->count;++i)
-            CHECK(draws->items[i].key==ref.items[i].key && draws->items[i].chunk==ref.items[i].chunk &&
-                  draws->items[i].batch==ref.items[i].batch);
+        for(uint32_t i=0;i<draws->count;++i) {
+            const DrawItem &got=draws->items[i],&want=ref.items[i];
+            if(got.key==want.key && got.chunk==want.chunk && got.batch==want.batch)continue;
+            std::fprintf(stderr,"mode %d item %u of %u: key %llx chunk %u batch %u, expected key %llx chunk %u batch %u\n",mode,i,draws->count,
+                         (unsigned long long)got.key,unsigned(got.chunk),unsigned(got.batch),(unsigned long long)want.key,unsigned(want.chunk),unsigned(want.batch));
+            CHECK(!"the draw list differs from the reference");
+        }
         const auto& a=*draws;const auto& b=ref.stats;
         CHECK(a.visible_chunks==b.visible_chunks && a.lod1_chunks==b.lod1_chunks && a.triangles==b.triangles);
-        CHECK(a.culled_frustum==b.culled_frustum && a.culled_groups==b.culled_groups && a.culled_distance==b.culled_distance);
+        // A list taken over from the update does not see what the update left out.
+        if(!a.from_update)
+            CHECK(a.culled_frustum==b.culled_frustum && a.culled_groups==b.culled_groups && a.culled_distance==b.culled_distance);
+        if(!a.from_update && mode!=3)CHECK(a.culled_frustum+a.culled_groups+a.culled_distance==b.culled_frustum+b.culled_groups+b.culled_distance);
+        (a.from_update?g_taken_over:g_searched)+=1;
         CHECK(a.not_loaded==0 && a.detail_fallback_chunks==b.detail_fallback_chunks);
         CHECK(a.nearest_detail_fallback==b.nearest_detail_fallback);
         items+=draws->count;
@@ -165,6 +184,8 @@ int main(int argc,char** argv) {
     testStreamingLookahead(argv[1]);
     testMovingCamera(argv[1],false);
     if(argc>2)testMovingCamera(argv[2],true);
+    std::printf("neighbour chunks looked at %llu, the plain rule differs on %llu; lists taken over %u, searched %u\n",g_context_chunks,g_context_differ,g_taken_over,g_searched);
+    CHECK(g_taken_over>100 && g_searched>100);
     if(argc>3 && !std::strcmp(argv[3],"--bridge"))testStreamingSaturation(argv[2],true); // the Burg bridge replay
     std::puts("scene self-check passed: block pruning equals the exhaustive scans; draw lists equal the reference");
 }

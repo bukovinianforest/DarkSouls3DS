@@ -26,7 +26,7 @@ from . import formats as F
 from .profiles import Profile
 
 _LOG = logging.getLogger(__name__)
-CONVERTER_TEXTURE_VERSION = 3
+CONVERTER_TEXTURE_VERSION = 4
 # ETC1A4 edge colour. tex3ds stores RGB 0 under 8-bit alpha 0 at every level, so bilinear samples at
 # alpha-test and source-over edges pull towards black. For maps that only alpha-tested or alpha-blended
 # materials sample, every 16-byte ETC1A4 unit keeps the production 4-bit alpha half (coverage identical
@@ -194,6 +194,38 @@ def choose_size(orig_w: int, orig_h: int, px_per_uv: float, kind: int, profile: 
     return w, h
 
 
+# Free video memory goes to the textures seen most: a map's textures together, what each added KB must cover, and the
+# density past which the screen shows no more (a texel per pixel 2.4 m from the eye: 240 lines, 43 degrees).
+SHARP_TOTAL, SHARP_M2_PER_KB, SHARP_PX_PER_M = 3_300_000, 8.0, 128.0
+
+
+def sharpen(jobs: list, seen: dict, profile: Profile) -> list:
+    """`seen`: diffuse texture -> (m2 it covers, metres of one UV unit). Doubles the sides of the texture that covers the
+    most surface per added byte while the rules above hold; never past the original or the profile's largest size.
+    Returns the jobs that changed."""
+    def cost(job, w, h):
+        levels = 1 + (int(math.log2(min(w, h) // 8)) if profile.mipmaps and min(w, h) >= 16 else 0)
+        return t3x_gpu_bytes(w, h, F.GPU_ETC1A4 if job.has_alpha else F.GPU_ETC1, levels)
+    room, changed = SHARP_TOTAL - sum(cost(j, j.width, j.height) for j in jobs), {}
+    while True:
+        best = None
+        for index, job in enumerate(jobs):
+            area, metres = seen.get(job.name, (0.0, 0.0))
+            w, h = 2 * job.width, 2 * job.height
+            if max(w, h) > min(profile.diffuse_max, next_pow2(SHARP_PX_PER_M * metres)) or \
+                    w > job.image.shape[1] or h > job.image.shape[0]:
+                continue
+            more = cost(job, w, h) - cost(job, job.width, job.height)
+            if more <= room and area >= SHARP_M2_PER_KB * more / 1024 and (best is None or area / more > best[0]):
+                best = area / more, index, more
+        if best is None:
+            return [jobs[i] for i in sorted(changed)]
+        job = jobs[best[1]]
+        room -= best[2]
+        job.width, job.height = 2 * job.width, 2 * job.height
+        changed[best[1]] = True
+
+
 def t3x_gpu_bytes(w: int, h: int, fmt: int, mips: int) -> int:
     bpp = {F.GPU_ETC1: 4, F.GPU_ETC1A4: 8, F.GPU_RGBA8: 32, F.GPU_RGB565: 16, F.GPU_RGBA4: 16, F.GPU_L8: 8}[fmt]
     total = 0
@@ -280,6 +312,34 @@ class TextureResult:
     production_sha256: str = ""    # sha256 of the production encoding those alpha halves come from
 
 
+def untile(texels: np.ndarray, width: int, height: int) -> np.ndarray:
+    """[height, width, channels] of a level in the console's order: 8x8 tiles in Z order, as tex3ds writes them."""
+    y, x = np.mgrid[0:height, 0:width]
+    z = sum(((x >> k & 1) << 2 * k) | ((y >> k & 1) << 2 * k + 1) for k in range(3))
+    return texels.reshape(height * width, -1)[((y >> 3) * (width >> 3) + (x >> 3)) * 64 + z]
+
+
+def mip_filter(tex3ds: Path, png: Path, img: Image.Image) -> str:
+    """The sharp filter, unless it overshoots: tex3ds then wraps a channel round (0 becomes 255), which leaves blue and
+    red specks in the smaller levels and holes in cut-out edges."""
+    raw = png.with_suffix(".mips.t3x")
+    proc = subprocess.run([str(tex3ds), "-f", "rgba8", "-z", "none", "-m", "lanczos", "-o", str(raw), str(png)],
+                          capture_output=True, text=True)
+    if proc.returncode != 0 or not raw.exists():
+        raise TextureError(f"tex3ds failed for {png.name}: {proc.stderr.strip() or proc.stdout.strip()}")
+    data = raw.read_bytes()
+    raw.unlink()
+    at, width, height = t3x_payload_offset(data) + img.width * img.height * 4, img.width // 2, img.height // 2
+    level = img.convert("RGBA")
+    while at + width * height * 4 <= len(data) and min(width, height) >= 8:
+        level = level.resize((width, height), Image.Resampling.BOX)
+        got = untile(np.frombuffer(data, np.uint8, width * height * 4, at), width, height)[..., ::-1].astype(int)
+        if np.abs(got - np.asarray(level).astype(int)).max() > 100:  # 20 or 30 where it does not wrap
+            return "box"
+        at, width, height = at + width * height * 4, width // 2, height // 2
+    return "lanczos"
+
+
 class Tex3dsConverter:
     def __init__(self, tex3ds: Path, cache_dir: Path, jobs: int = 4):
         self.tex3ds = tex3ds
@@ -329,7 +389,7 @@ class Tex3dsConverter:
         img.save(png)
         cmd = [str(self.tex3ds), "-f", fmt_name, "-q", job.quality, "-z", "none", "-o", str(out)]
         if job.mipmaps:
-            cmd += ["-m", "lanczos"]
+            cmd += ["-m", mip_filter(self.tex3ds, png, img)]
         cmd.append(str(png))
         proc = subprocess.run(cmd, capture_output=True, text=True)
         png.unlink(missing_ok=True)
@@ -351,6 +411,21 @@ def make_cache_key(source: TextureSource | None, name: str, w: int, h: int, alph
 
 def image_has_alpha(img: np.ndarray, threshold: int = 200) -> bool:
     return bool((img[..., 3] < threshold).mean() > 0.002)
+
+
+def dense_strands(img: np.ndarray, width: int, height: int) -> np.ndarray:
+    """A fur's picture for a cutout. The game blends it: a layer of strands lets part of what is behind through, and the
+    layers over each other close. As a cutout of a smaller picture the strands blur into a grey below the threshold, and a
+    reduced model has fewer layers: the animal shows holes to the sky. So there the cover is raised until one layer
+    draws what two layers of the share with strands would."""
+    seen = float((img[..., 3] > 32).mean())
+    shrink = lambda w, h: np.asarray(Image.fromarray(img[..., 3]).resize((max(1, w), max(1, h)), Image.Resampling.BOX))
+    if seen - float((shrink(width // 4, height // 4) > 127).mean()) < 0.28:
+        return img
+    gain = min(12.0, 128.0 / max(1.0, float(np.quantile(shrink(width, height), (1 - seen) ** 2))))
+    out = img.copy()
+    out[..., 3] = np.clip(img[..., 3].astype(np.float32) * max(1.0, gain) + 0.5, 0, 255).astype(np.uint8)
+    return out
 
 
 def is_uniform(img: np.ndarray) -> tuple[bool, np.ndarray]:

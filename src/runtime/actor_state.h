@@ -18,20 +18,25 @@
 
 #include "engine/anim/animation.h"
 #include "engine/audio/ambience_system.h"
+#include "engine/audio/sound_places.h"
 #include "gameplay/boss/boss_music.h"
 #include "gameplay/audio/tae_sound.h"
 #include "gameplay/combat/attack_feedback.h"
 #include "gameplay/combat/contact_policy.h"
+#include "gameplay/combat/weapon_versus.h"
 #include "engine/audio/audio_system.h"
 #include "engine/scene/character_world.h"
 #include "engine/scene/door_system.h"
 #include "engine/camera/camera.h"
 #include "engine/collision/collision_query.h"
+#include "engine/collision/sight_mask.h"
 #include "engine/combat/combat_world.h"
 #include "engine/combat/character_volumes.h"
 #include "engine/combat/boss_actor.h"
 #include "taurus_diagnostics.h"
+#include "animation_sets.h"
 #include "weapon_pack_residency.h"
+#include "helpers.h"
 #include "segmented_key_owner.h"
 #include "gameplay/boss/bell_gargoyle_encounter.h"
 #include "gameplay/boss/gargoyle_breath.h"
@@ -56,6 +61,7 @@
 #include "gameplay/character/combat_input.h"
 #include "gameplay/combat/player_melee.h"
 #include "gameplay/character/player_items.h"
+#include "gameplay/character/soul_mass.h"
 #include "gameplay/character/bow_source_tables.h"
 #include "gameplay/testing/recovery_input_test.h"
 #include "gameplay/testing/route_resume_test.h"
@@ -64,6 +70,7 @@
 #include "gameplay/cutscene/cutscene_camera_diagnostic.h"
 #include "gameplay/cutscene/cutscene_sound_playback.h"
 #include "gameplay/cutscene/remo_actor_playback.h"
+#include "gameplay/progression/enemy_ailments.h"
 #include "gameplay/progression/progression_state.h"
 #include "gameplay/character/player_appearance.h"
 #include "gameplay/progression/save_location.h"
@@ -76,6 +83,7 @@
 #include "gameplay/boss/asylum_demon_runtime.h"
 #include "gameplay/ai/original_hollow.h"
 #include "gameplay/ai/npc_action.h"
+#include "gameplay/ai/humanoid_action.h"
 #include "gameplay/ai/humanoid_equipment.h"
 #include "gameplay/ai/crossbow_variant_source.h"
 #include "gameplay/ai/npc_action_source_tables.h"
@@ -94,6 +102,7 @@
 #include "gameplay/progression/burg_encounters.h"
 #include "gameplay/boss/hellkite_encounter.h"
 #include "gameplay/boss/hellkite_battle.h"
+#include "gameplay/ai/hearing.h"
 #include "gameplay/ai/hollow_ai.h"
 #include "gameplay/ai/hollow_ai_navigation.h"
 #include "engine/platform/async_writer_3ds.h"
@@ -118,28 +127,38 @@
 #include "ui/title_screen_3ds.h"
 #include "ui/title_startup.h"
 #include "app/app_config.h"
+#include "runtime/map_traps.h"
 #include "app/app_log.h"
 #include "app/app_platform.h"
 namespace ds::runtime {
 using namespace ds::gameplay;
 using ds::app::Config;
-// Burg's required roster is 31: 16 source objects (Parish lever o1200, gate o1201 and the Firelink
-// lift's posed copy o1460 included) and 15 characters (Parish knight c2793, boar c3460, Balder c2560,
-// Berenike c2570, the Bell Gargoyles c5350 and the Hellkite c3430/c3431 included); no spare slot.
-// Slot 32 is the Bell Gargoyle's severed tail c5352, loaded at the roof wake and freed at the sleep
+// Burg's required roster is 32: 16 source objects (Parish lever o1200, gate o1201 and the Firelink
+// lift's posed copy o1460 included) and 16 characters (Parish knight c2793, boar c3460, Balder c2560,
+// Berenike c2570, Andre c2640, the Bell Gargoyles c5350 and the Hellkite c3430/c3431 included); no spare slot.
+// Slot 33 is the Bell Gargoyle's severed tail c5352, loaded at the roof wake and freed at the sleep
 // (loadGargoyleTail). Registry slots only: a sleeping unit (actor_residency.h) keeps its slot and metadata.
-constexpr int kMaxModels = 32;
-// The Burg loads 88 map actors (75 encounters, 10 Parish specials, ambush, BK and Solaire); keep the
-// former five spare slots.
-constexpr int kMaxActors = 93;
-// 24 object instances +88 map actors +2 source dragon appearances, plus spare slots; +1 for the Bell
-// Gargoyle's severed tail c5352 (the whole Burg roster awake used all 117, Task 13 Azahar).
-constexpr int kMaxWorldInstances = 118;
+constexpr int kModuleModels = 33;
+// A map run by its event script (maps/scripted_module.h) also draws up to 28 object models of that script.
+constexpr int kMaxModels = 48;
+// The Burg loads 89 map actors (75 encounters, 10 Parish specials, ambush, BK, Solaire and Andre); the most of any
+// map is the Demon Ruins' 169, then Blighttown's 134.
+constexpr int kMaxActors = 180;
+// 24 object instances +89 map actors +2 source dragon appearances, plus spare slots; +1 for the Bell
+// Gargoyle's severed tail c5352 (the whole Burg roster awake used all 117, Task 13 Azahar) and +1 for Andre.
+constexpr int kModuleInstances = 119;
+// A scripted map: its enemies, the player and up to 48 script objects.
+constexpr int kMaxWorldInstances = 230;
 // One controller per reviewed Burg placement and Parish special, plus the existing ambush,
 // BK and Solaire. Never silently truncate the source roster at the former 13-controller limit.
-constexpr int kMaxEnemyAi = int(sizeof(burg_encounter::kNpcs)/sizeof(burg_encounter::kNpcs[0]))+
-                            int(sizeof(parish_special::kNpcs)/sizeof(parish_special::kNpcs[0]))+3;
-static_assert(kMaxEnemyAi>=13 && kMaxEnemyAi<=kMaxActors,"source NPC roster exceeds actor capacity");
+constexpr int kResidentEnemyAi = int(sizeof(burg_encounter::kNpcs)/sizeof(burg_encounter::kNpcs[0]))+
+                                 int(sizeof(parish_special::kNpcs)/sizeof(parish_special::kNpcs[0]))+3;
+// The most enemies a generic map places (MAX_PLACED of dsconv/gameplay/map_encounters.py). A map above the
+// resident controllers allocates the rest for its stay (EnemyAiTable).
+constexpr int kMaxEnemyAi = 176;
+static_assert(kResidentEnemyAi>=13 && kResidentEnemyAi<=kMaxEnemyAi && kMaxEnemyAi<=kMaxActors,"source NPC roster exceeds actor capacity");
+// Above the capacity the script machine refuses to load and no enemy of the map has an AI.
+static_assert(uint32_t(kMaxEnemyAi)<=gameplay::OriginalAi::kMaxActorCapacity,"the script machine holds the largest roster");
 constexpr int kMaxDoors = 32; // Retain Burg source door instances without starving the player model.
 // Normal-heap bytes the player's weapon pack keys may take before the rest goes to linear memory
 // (PackKeyBudget, block prefixes included). Task 11a: Longsword + left Dagger was 16,672 B short of
@@ -179,7 +198,30 @@ struct Model {
     uint32_t loaded_bytes[3]{};
 };
 
-struct Actor {              // one MSB instance
+// What the source tables say about an actor's key. Every enemy asks each frame and every answer is a search (the roster
+// of a converted map, several tables of a hand-written one), so they are looked up once: sourceRows().
+struct SourceRows {
+    uint32_t key = 0, revision = 0;                       // hold for this key under this map_encounter::g_revision
+    const burg_encounter::Npc* encounter = nullptr;       // sourceEncounter
+    const burg_encounter::Npc* poise = nullptr;           // sourcePoiseEncounter
+    const combat_source::NpcVariant* variant = nullptr;   // sourceNpcVariant
+    const hearing_source::Listener* ear = nullptr;        // listener(variant->think)
+    const OriginalThink* think = nullptr;                 // OriginalAiData::think(variant->think), once think_known
+    float hp = 0;                                         // asylumHollowHp
+    bool think_known = false;
+    bool roster = false;                                  // map_encounter::byKey
+    bool humanoid = false;                                // sourceHumanoid
+};
+// The clip playIdle chose last and everything it chose it by.
+struct IdleChoice {
+    const dsf::CharAnim* anims = nullptr;
+    uint32_t anim_count = 0, key = 0, revision = 0, offset = 0;
+    int32_t standby = 0;
+    bool resting = false;
+    int clip = -1;
+};
+
+struct Actor : AnimationSets { // one MSB instance; variant_offset is an explicit source mode, unbound actors use NpcParam
     CharHandle ch;
     int model;
     int instance;
@@ -188,23 +230,65 @@ struct Actor {              // one MSB instance
     int clip;               // demo cycle: current clip index
     float until;            // seconds until the next clip
     int combat = -1;        // CombatWorld id (a target of the player's attacks)
+    int16_t ai_slot = -1;   // its EnemyAiRuntime when it has one; enemyAiForActor checks it
     float health = 100.0f;
     float max_health = 100.0f;
     ds::ui::HealthFeedback health_feedback;
+    gameplay::EnemyAilments ailments; // poison, toxic and bleed of the player's weapons
     PoiseState poise; // source-bound optional NPCs reuse the existing native resource kernel
     float react = 0;        // seconds of hit reaction left
+    SlideMotion push;       // how the blow it reacts to slides it (updateNpcAttackMotion), the way and the seconds gone
+    Vec3 push_way;
+    float push_time = 0;
     bool interaction_only = false; // initial friendly map NPC: no combat adapter yet
+    bool friendly = false; // interaction_only until the map's script makes it hostile, but it can be hit (kEncounterFriendly)
     bool dead = false;
+    bool kneels = false;       // exhausted by its own blow until its script lets it rise (boss_requests.h, kKneel)
     bool visit_enabled = true; // EMEVD visit presence is independent of death/respawn
     // Its residency unit sleeps: no instance, combat volume or AI update; all state is kept.
     bool dormant = false;
     // Far from the player and quiet: its AI does not run (instance, pose clock and state kept).
     // The source's backread analogue, see updateHollowAi; Actors::ai_backread_m sets the radius.
     bool ai_parked = false;
+    // Roster maps (map_encounters): busy or off its placement, so its placement room's draw groups do not hide it.
+    bool roams = false;
+    bool walled = false; // not drawn: walls hide it from the camera (hollow_integration.cpp, updateWalled)
+    uint32_t wall = ~0u; // the collision triangle that hid it last, asked first the next time
     int8_t residency_group = -1; // actor_residency_tables kGroups index, or -1
+    bool untouchable = false; // the map's script: no blow reaches it
+    bool immortal = false;    // ... or its last point of health stays (SetImmortalityState, native 0x320700)
+    // A skeleton of a living necromancer (actor_revival.cpp): it falls apart instead of dying, lies and rises again.
+    enum class Revival : uint8_t { None, Falls, Lies, Rises };
+    Revival revival = Revival::None;
+    bool shut = false;        // ... and no blow reaches it, no lock holds it meanwhile
+    bool unbound = false;     // its necromancer is dead
+    float revival_time = 0;   // seconds of this part
+    uint8_t nature = 0;       // weapon_versus::Nature
+    bool undying() const { return (nature&gameplay::weapon_versus::Undying) && !unbound; }
+    // Its health after a loss. `divine`: only such a blow ends an undying one.
+    float left(float loss,bool divine=false) const {
+        const float rest=health-loss;
+        return rest<1 && (undying()?!divine:immortal)?1.f:std::fmax(0.f,rest);
+    }
+    bool helper = false;      // a white phantom of the player's side (helpers.h)
+    float charm = 0;          // seconds an enemy fights on the player's side (Undead Rapport)
+    bool ally() const { return helper || charm > 0; }
     bool aliveForGameplay() const { return visit_enabled && !dead && !dormant; }
+    bool touchable() const { return aliveForGameplay() && !untouchable && !shut; }
     bool attacked_by_player = false; // accepted CombatWorld contact, including a fully guarded hit
+    uint8_t player_hits = 0;         // counts those contacts, for whoever asks about new ones
     bool event_controlled = false; // source ForceAnimation/DisableAI ownership; still damageable
+    bool held = false; // source gravity and collision off until its event: no combat volume either
+    // Set by a map's event script (maps/scripted_module.h).
+    bool awaiting = false; // its AI is off until an event: event_controlled, but quiet enough for its model to sleep
+    static constexpr int32_t kSourceStandby = -2;
+    int32_t standby = kSourceStandby; // clip it rests in instead of its MSB one; -1: the plain idle
+    bool relocated = false; // the script moved it to `place`: a residency wake puts it there, a respawn home
+    Vec3 place;
+    float place_yaw = 0;
+    uint32_t parts = 0;     // the display mask the script gave it, 0: its placement's; a residency wake draws it so
+    const Vec3& rest() const { return relocated ? place : home; }
+    float restYaw() const { return relocated ? place_yaw : home_yaw; }
     bool critical_reserved = false; // existing actor, owned by Actors::critical until source recovery/cancel
     uint32_t parried_clip=0; // owned source receiving reaction, not an ordinary stagger
     bool engaged = false;   // hit or turned to the player: no more demo clip cycling, it stands idle between
@@ -216,7 +300,6 @@ struct Actor {              // one MSB instance
         return aliveForGameplay() && can_attack && !interaction_only && !event_controlled && !critical_reserved && react<=0;
     }
     bool ranged = false, arrow_emitted = false;
-    uint32_t variant_offset=~0u; // explicit source mode; unbound actors use NpcParam
     uint32_t missing_locomotion[8]{};
     uint8_t missing_locomotion_count=0,locomotion_reports=0,locomotion_samples=0;
     uint32_t locomotion_clip=~0u;
@@ -227,8 +310,11 @@ struct Actor {              // one MSB instance
     float attack_seconds[NpcAttackSettings::kMaxAttacks] = {};
     int swing = -1;         // CombatWorld swing of its current attack
     float window0 = 0, window1 = 0;  // that attack's blade window (s)
+    float shot_time = 0;    // the bullets of its clip up to here are out, once `arrow_emitted`
     bool has_prev = false;  // the blade at the previous frame of the window (a0, b0)
     Vec3 a0, b0;
+    mutable SourceRows rows; // read them through sourceRows()
+    IdleChoice idle;
 };
 
 // The path buffer and TAE attack windows of a placed controller (6.8 KB on the console). A sleeping
@@ -244,9 +330,12 @@ struct EnemyAiRuntime {
     EnemyAiAwakeState* awake = nullptr; // null only while its placement group sleeps
     HollowAiController controller;
     OriginalHollow source_ai;
-    OriginalAiWorld source_world;
+    AiWorld source_world;
     NpcAction action;
     HumanoidEquipment equipment;
+    HumanoidAction person_action;   // people_actions.h; `person_acted`: it ran after the last change of hands
+    bool person_acted=false;
+    uint8_t weapon_slot=0;          // of the right hand, 1: the second weapon
     NpcVariantAction variant_action;
     uint32_t guard_pose_clip=0;float guard_pose_time=0;
     bool source_error_logged=false;
@@ -267,7 +356,10 @@ struct EnemyAiRuntime {
     Vec3 object_point;
     bool object_approach = false;
     bool lured = false; // following an Alluring Skull lure (port approximation); logs transitions
-    int event_request = 0;
+    Vec3 heard_point;           // the last sound it heard and how long it still minds it (hearing_source::Listener)
+    float heard_left = 0.0f;
+    Quarrel quarrel;            // whom it fights (helpers.h)
+    gameplay::AiRequests event_request{};
     // Source SetNest: the AI's POINT_INITIAL; respawn still uses Actor::home.
     bool nest_set = false;
     Vec3 nest;
@@ -293,6 +385,30 @@ struct EnemyAiRuntime {
     bool path_valid = false, los_cached = false, last_blocked = false, last_separated = false;
     uint16_t source_nav_flags[2]{};
     bool source_nav_valid[2]{};
+    // Its own entry of the two above was read here, under this revision of the navmesh.
+    Vec3 source_nav_at;
+    uint32_t source_nav_revision = 0;
+    uint32_t sight_wall = ~0u;  // the collision triangle that hid its foe last, asked first the next time
+    float yaw_of[2] = {2, 2}, yaw = 0;  // its facing by the y and w of its rotation (2: none yet)
+    struct { bool active = false; float from = 0, speed = 0, seconds = 0; Vec3 way; } fall;  // actor_fall.cpp
+};
+// The controllers of a map: the resident ones every map uses and, on a map with more enemies, a block of its
+// own. reserve() comes before the first enemy loads, release() after the last one is freed.
+class EnemyAiTable {
+public:
+    EnemyAiTable() = default;
+    ~EnemyAiTable() { release(); }
+    EnemyAiTable(const EnemyAiTable&) = delete;
+    EnemyAiTable& operator=(const EnemyAiTable&) = delete;
+    EnemyAiRuntime& operator[](int i) { return i < kResidentEnemyAi ? resident_[i] : more_[i - kResidentEnemyAi]; }
+    const EnemyAiRuntime& operator[](int i) const { return i < kResidentEnemyAi ? resident_[i] : more_[i - kResidentEnemyAi]; }
+    int size() const { return kResidentEnemyAi + more_count_; }
+    bool reserve(int count);  // false: only the resident ones are available
+    void release() { delete[] more_; more_ = nullptr; more_count_ = 0; }
+private:
+    EnemyAiRuntime resident_[kResidentEnemyAi];
+    EnemyAiRuntime* more_ = nullptr;
+    int more_count_ = 0;
 };
 
 // Combat example rules (the framework itself has none): gameplay::CombatRules (damage, health), the
@@ -318,12 +434,15 @@ struct PlayerAttack {
     uint32_t clip = 0;
     float window0 = 0, window1 = 0;  // seconds: the blade is live (TAE event type 1)
     float damage = 0, source_physical=0, legacy_damage=0;
+    float element[3]={0,0,0};        // magic, fire, lightning (EquippedAttack::element)
+    AttackModifiers modifiers;       // humanity and worn attack rates when the swing started
     float stamina_damage=0;
     bool unblockable=false;
     uint8_t attribute=4;
     bool heavy = false;
     int swing = -1;
     int blade = -1;         // source attachment hit volume of the selected weapon
+    const combat_source::WhipStrike* whip = nullptr;  // a whip instead strikes with its own bent volumes
     uint8_t atk_obj = 0;    // AtkParam_Pc atkObj of the attack against breakable props (0: breaks none)
     AttackWindowFeedback feedback;
     PlayerMeleeFrame previous;
@@ -351,7 +470,7 @@ struct PlayerCritical {
     const critical_source::Throw* source=nullptr;
     const critical_source::Motion* motion=nullptr;
     const critical_source::Motion* second=nullptr;   // hit 1 of a two-hit critical (TAE304 judge+1)
-    float second_damage=0;
+    float second_damage=0,second_element[3]={0,0,0};
     CriticalTimeline clock;
     Vec3 victim_origin;
     float yaw=0;
@@ -383,8 +502,33 @@ struct WeaponPackGpuSlot {
     uint32_t vertex_bytes = 0;            // vertex and index bytes uploaded
     void* tables = nullptr;               // owned (malloc): gpu.data and its tables, freed with the upload
     CharacterGpu gpu;                     // gpu.data null: the upload failed (not retried for these parts)
+    uint32_t next_texture = 0;            // textures imported so far, one per frame during play; drawn once all are
+    float ms = 0, read_ms = 0;            // what the upload took so far
+    bool ready() const { return gpu.data && next_texture >= gpu.data->texture_count; }
 };
 
+// A worn pack armor piece (ar_<id>.dsa, player_body_source::packArmor): mesh-only, on the
+// c0000 skeleton, drawn with the player's skin (weapon_pack_gpu.cpp, syncPlayerArmorPacks).
+struct ArmorPackSlot {
+    uint32_t armor = 0;                   // 0: free
+    bool failed = false;                  // the load or upload failed: not retried until re-equipped
+    CharacterData data{};                 // the file's metadata (upload data released)
+    CharacterGpu gpu;
+};
+
+// An animated weapon in one hand (weapon_rig.cpp): its model, its clips and the pose of this frame.
+constexpr uint32_t kWeaponRigBones=32;
+struct WeaponRigSlot {
+    uint16_t model = 0;                   // 0: a rigid weapon or an empty hand
+    uint16_t wait = 0, countdown = 0;     // the load ran out of memory: tried again after so many frames (syncPlayerWeaponRigs)
+    uint32_t refused = 0;                 // the vertex bytes of that load (0: not known), asked for before the file is read again
+    bool posed = false;                   // skin holds this frame's pose
+    CharacterData data{};                 // the file's metadata and clips (upload data released); empty: the load failed
+    CharacterGpu gpu;
+    Mat34 skin[kWeaponRigBones];
+};
+
+struct SourceBoss;
 struct Actors {
     uint8_t player_hair=0;
     uint16_t player_face=0;
@@ -444,6 +588,9 @@ struct Actors {
         bool cut_reaction=false,tail_place=false;
     };
     BellGargoyle gargoyles[2];
+    Helpers helpers;
+    SourceBoss* bosses=nullptr; // of a map without a hand-written module (source_boss.h)
+    int boss_count=0;
     BossActor gargoyle_statue;
     int gargoyle_model=-1;
     // The severed tail c5352 (MSB 1010810): loaded at the roof wake under the roof claim (Task 10 size
@@ -456,7 +603,7 @@ struct Actors {
     // so a freed instance also ends the refusal.
     bool gargoyle_tail_awake=false,gargoyle_tail_failed=false,gargoyle_tail_wait_instance=false;
     // While the tail can still be cut and c5352 is not loaded, one world instance stays free of the
-    // residency roster (memberSlotFree): the +1 in kMaxWorldInstances is the tail's.
+    // residency roster (memberSlotFree): the +1 in kModuleInstances is the tail's.
     bool gargoyle_tail_reserve=false;
     // Diagnostics: c5352 file reads (loadModel calls) and refusal log lines since the map load.
     uint32_t gargoyle_tail_reads=0,gargoyle_tail_refusals=0;
@@ -490,6 +637,7 @@ struct Actors {
     CharacterWorld world;
     DoorSystem doors;       // animated doors (maps/<map>/objs/), instances in `world`
     int parish_hazard_owner=-1, parish_hazard_swing=-1;
+    MapTraps traps;         // of the event script
     // Burg EMEVD 11010008 burning-corpse hazards: one team-2 owner, one swing channel per hazard.
     static constexpr unsigned kBurgFires=sizeof(burg_fire::kHazards)/sizeof(burg_fire::kHazards[0]);
     static_assert(kBurgFires<=CombatWorld::kSwingChannels,"one swing channel per Burg hazard");
@@ -516,10 +664,15 @@ struct Actors {
     int enemy_loot_hint = -1;   // saved NPC ItemLotParam drop, independent of the corpse mesh
     uint32_t view_groups[4] = {};  // draw groups of the last view: lock-on takes only actors shown there
     bool use_view_groups = false;
+    Vec3 view_eye;                 // its camera
+    Frustum view_frustum{};        // and what that camera sees
+    uint32_t boss_frame=0;         // counts updateSourceBossesAfter, for what a boss does only now and then
+    const SightMask* sight=nullptr; // the map's: which walls hide a waiting character (updateWalled)
     examples::CharacterDemo demo;
     examples::NavigationDemo nav_demo;
     examples::IntegrationDemo api_demo;
     Model models[kMaxModels];
+    int model_capacity = kModuleModels; // of the loaded map; the AnimationSystem and world tables are sized to it
     int model_count = 0;
     int hellkite_model=-1,hellkite_tail_model=-1,hellkite_fire_owner=-1,hellkite_fire_swing=-1;
     CharHandle hellkite_actor,hellkite_flyby,hellkite_tail;
@@ -540,6 +693,24 @@ struct Actors {
     Vec3 hellkite_flames[5]{};
     uint8_t hellkite_flame_count=0;
     bool fragmented_character_loads=false;
+    // The people of a hand-written map load with its script (maps/talk_module.h): those the script keeps away now have
+    // no model.
+    static constexpr int kMaxAway=32;
+    bool people=false;
+    int32_t people_away[kMaxAway];
+    int people_away_count=0;
+    // The few objects of such a map that its script poses, hides and opens (story_objects of the converter).
+    static constexpr int kMaxScriptObjects=8;
+    char script_objects[kMaxScriptObjects][16]{};
+    int script_object_count=0;
+    bool scriptObject(const char* part) const {
+        for(int i=0;i<script_object_count;++i)if(!std::strncmp(script_objects[i],part,sizeof(script_objects[i])))return true;
+        return false;
+    }
+    bool personAway(int32_t entity) const {
+        for(int i=0;i<people_away_count;++i)if(people_away[i]==entity)return true;
+        return false;
+    }
     ActorResidency residency;
     Actor actors[kMaxActors];
     int actor_count = 0;
@@ -557,6 +728,21 @@ struct Actors {
     uint32_t player_guard_layer=0;
     CombatWorld combat;              // the MSB actors and the player, each the other's target
     ProjectilePool projectiles;
+    SoulMasses soul_masses;          // owners as lock-on ids, kPlayerHome for the player
+    PlayerNoise noise; // what the enemies of data-driven maps can hear
+    // Event flags that AI scripts set (AiWorld); the map's event script takes them over in its next frame.
+    struct AskedFlags {
+        struct Row { uint32_t id;bool on; } rows[8];
+        uint8_t count=0;
+        bool add(uint32_t id,bool on) {
+            for(uint8_t i=0;i<count;++i)if(rows[i].id==id){rows[i].on=on;return true;}
+            if(count==8)return false;
+            rows[count++]={id,on};return true;
+        }
+    } asked_flags;
+    float player_silence=0; // metres around the player in which no person casts a sorcery or a pyromancy (Vow of Silence)
+    float player_unseen=0; // seconds left in which no enemy sees or hears the player (scripted_map.cpp, kUnseen)
+    float player_priority=0; // added to the player's score as a target while a script prefers them (scripted_map.cpp, kPreferred)
     uint32_t combat_dropped_reported=0;
     uint32_t melee_occluded=0, melee_invalid=0;
     BossActor asylum_boss;           // dedicated owner; c2232 never enters the generic Actor/NPC loop
@@ -582,7 +768,7 @@ struct Actors {
     PlayerCritical critical;
     CombatRules rules;
     NpcAttackGroup npc_attacks;      // the example NPC rule over the actors that can attack
-    EnemyAiRuntime enemy_ai[kMaxEnemyAi];
+    EnemyAiTable enemy_ai;
     int enemy_ai_count = 0;
     int ai_nav_owner = -1; // one shared sliced NavQuery job, advanced incrementally
     int ai_nav_cursor = 0;
@@ -605,7 +791,7 @@ struct Actors {
     uint32_t left_draw_refused_item = 0; // the left item last logged as not drawable (playerLeftWeaponMask)
     int player_model = -1;
     int player_anim = -1;
-    // The player's weapon class packs (maps/<map>/chars/c0000/wp_aNN.dsa) and their composite view,
+    // The player's weapon class packs (wp_aNN.dsa, player_files.h) and their composite view,
     // through which every player clip, TAE window and hit volume is read (playerView). Pack keys
     // take kWeaponPackNormalKeyBytes of normal heap, then linear memory (allocatePackKeys, reset at
     // each map load; declared before weapon_packs, which frees its blocks into it). Only a c0000
@@ -616,6 +802,13 @@ struct Actors {
     uint32_t weapon_pack_settled_claim = 0;
     WeaponPackResidency weapon_packs;
     bool weapon_packs_active = false;
+    uint8_t cast_pack = 0;                  // pinned clip pack of the selected spell (requestPlayerCastPack)
+    bool spare_pack = false;                // the clips of seldom actions (warp, Repair Powder) are pinned (requestPlayerSparePack)
+    uint8_t wear_changed = 0;               // a blow changed the state of a held item (1) or a piece of armour (2): GameRuntime::applyWear
+    bool reaction_pack = false;             // the clips of blows, falls and bounces are pinned (loadPlayerWeaponPacks)
+    uint8_t death_pack = 0;                 // pinned pack of the clip the player dies with (bindPlayerReaction)
+    bool roll_pack = false;                 // the Dark Wood Grain Ring's rolls are pinned (requestPlayerRollPack)
+    float player_attack_rate = 1;           // attack rate of the player's timed effect (applyPlayerBuffSettings)
     bool solaire_pack_pin = false;          // Solaire (n6001) borrows a23 keys: pin(23) for his lifetime
     uint8_t weapon_class_missing[32] = {};  // bit per pack group whose required class clips are absent
     const char* player_admission = nullptr; // why the last player attack was refused (null: admitted)
@@ -627,6 +820,18 @@ struct Actors {
     WeaponPackGpuSlot weapon_pack_gpu[WeaponPackResidency::kMaxPacks];
     WeaponPackGpuSlot weapon_pack_gpu_released[kWeaponPackGpuPending];
     int weapon_pack_gpu_pending = 0;
+    // The worn pack armor, one slot per armor slot (Head..Legs); a replaced piece is freed after the
+    // next beginFrame like a weapon pack copy (releasePlayerWeaponPackGpu).
+    ArmorPackSlot armor_packs[4];
+    ArmorPackSlot armor_packs_released[5];
+    int armor_packs_pending = 0;
+    // Chameleon: what the player looks like, <map>/disguise/disguise.dsa, loaded while it lasts (syncPlayerDisguise).
+    static constexpr uint32_t kDisguiseBones = 8;
+    ArmorPackSlot disguise;               // armor 1: asked for
+    Mat34 disguise_skin[kDisguiseBones];
+    WeaponRigSlot weapon_rigs[2];         // right, left
+    WeaponRigSlot weapon_rigs_released[2];
+    int weapon_rigs_pending = 0;
     float player_time = 0;
     int focus = -1;                  // nearest visible actor (overlay)
     uint32_t visible = 0;
@@ -637,6 +842,7 @@ constexpr int kAsylumBossLockId = kMaxActors;
 constexpr int kTaurusLockId = kMaxActors + 1;
 constexpr int kHellkiteLockId = kMaxActors + 2;
 constexpr int kGargoyleLockId = kMaxActors + 3; // + index (0: 1010800, 1: 1010801)
+constexpr int kSourceBossLockId = kMaxActors + 5; // + index in Actors::bosses, the last ids
 inline int gargoyleOfLock(int id) { return id == kGargoyleLockId ? 0 : id == kGargoyleLockId + 1 ? 1 : -1; }
 
 } // namespace ds::runtime

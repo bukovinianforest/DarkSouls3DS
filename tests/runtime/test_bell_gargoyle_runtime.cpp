@@ -16,14 +16,17 @@
 #include "runtime/segmented_key_owner.h"
 #include "gameplay/cutscene/cinematic_video.h"
 #include "cinematic_video_player_host.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 using namespace ds;
 using namespace ds::gameplay;
 namespace gs = ds::gameplay::bell_gargoyle_source;
+static const float kGargoyleHp = sourceNpcVariant(gs::kFirst)->hp;
 #define REQUIRE(x) do { if (!(x)) { std::fprintf(stderr, "%s:%d REQUIRE %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
 namespace runtime_host { extern bool allow_cinematic_frames; extern uint32_t music_sound, music_opens; }
 namespace ds::runtime {
@@ -340,7 +343,7 @@ class RuntimeInputHarness {
             frame(0, 0);
             std::printf("ladder %u foot=(%.3f %.3f %.3f) hint=%d\n", ladder, l.foot.x, l.foot.y, l.foot.z, m.actors.ladder_hint);
             REQUIRE(m.actors.ladder_hint == int(ladder));
-            frame(KEY_A, 0);
+            frame(KEY_B, 0);
             REQUIRE(r.player.state() == CharacterState::Climbing);
             unsigned frames = 0;
             for (; frames < 1800 && r.player.state() == CharacterState::Climbing; ++frames) frame(0, 150);
@@ -373,7 +376,7 @@ class RuntimeInputHarness {
         runtime_host::allow_cinematic_frames = true; // beginCrowScene's fade frame and preload, CPU only
         // Without its cinematic (beginCrowScene refuses outside game mode) the pull falls back to the
         // ObjAct player clip 8000; the flag and the three sounds are the same.
-        frame(KEY_A, 0);
+        frame(KEY_B, 0);
         REQUIRE(p.flag(pb::kRung) && m.parish_bell.cutscene_pending);
         r.game_mode = false; r.map_module_.get().afterFrame(r); r.game_mode = true;
         std::printf("fallback clip=%u state=%u rung=%u sounds_left=%u crow=%u\n", unsigned(r.player.actionClipId()),
@@ -392,7 +395,7 @@ class RuntimeInputHarness {
         REQUIRE(p.setFlag(pb::kRung, false));
         place(stand + Vec3(0, .6f, 0), yawOf(facing));
         frame(0, 0); REQUIRE(m.parish_bell.hint);
-        frame(KEY_A, 0);
+        frame(KEY_B, 0);
         const Vec3 before = r.player.position(); const float yaw_before = r.player.yaw();
         r.map_module_.get().afterFrame(r);
         std::printf("cutscene scene=%u cut=%u duration=%.3f pose_bytes=%zu bell_bones=%u clip=%u sounds_left=%u\n",
@@ -538,7 +541,7 @@ class RuntimeInputHarness {
         // The event flag disables the ObjAct: no prompt and no second pull.
         place(stand + Vec3(0, .6f, 0), yawOf(facing));
         frame(0, 0); REQUIRE(!m.parish_bell.hint);
-        frame(KEY_A, 0);
+        frame(KEY_B, 0);
         REQUIRE(r.player.actionClipId() != pb::kPlayerClip && !m.parish_bell.sounds_left && !m.parish_bell.cutscene_pending);
         r.shutdown();
         std::puts("PARISH_BELL runtime PASS");
@@ -554,6 +557,15 @@ class RuntimeInputHarness {
         const Vec3 d = target - feet;
         REQUIRE(g.boss.setPlacement(feet, std::atan2(d.x, d.z)));
         REQUIRE(g.boss.playClip(clip, false, 0));
+    }
+    // The gargoyles' model sleeps far from the roof (Unit::arena); who is put on the roof at once finds it awake, as
+    // after a load there.
+    static void wakeRoof(GameRuntime& r) {
+        auto& A = r.map_.actors;
+        releaseResidencyGpu(&A, &r.renderer); // an upload that waits for its frame holds its unit back
+        updateActorResidency(&A, &r.renderer, Vec3(gs::kFirstHome[0], gs::kFirstHome[1], gs::kFirstHome[2]), true);
+        releaseResidencyGpu(&A, &r.renderer);
+        REQUIRE(residencyAwake(&A, A.gargoyle_model));
     }
     static bool mouth(GameRuntime& r, unsigned i, Vec3* out) {
         auto& A = r.map_.actors; auto& g = A.gargoyles[i]; const auto& cd = A.models[A.gargoyle_model].data;
@@ -575,6 +587,7 @@ class RuntimeInputHarness {
         const Vec3 roof(gs::kFirstHome[0], gs::kFirstHome[1], gs::kFirstHome[2]);
         const auto& w26 = gs::kBreath[1];
         REQUIRE(w26.clip == 3026 && w26.attack.id == 53500);
+        wakeRoof(r);
         if (!std::strcmp(mode, "breath_hits_player") || !std::strcmp(mode, "breath_no_hit_outside_window")) {
             const bool outside = !std::strcmp(mode, "breath_no_hit_outside_window");
             // 1010801 on the 1010800 roof home, the player 5 m in front of it.
@@ -615,7 +628,7 @@ class RuntimeInputHarness {
             }
             // AtkParam_Npc 53500 through the source receiving kernel: fire 225 against the player's fire
             // defense (the player stands unguarded).
-            const HitInfo expected = sourceNpcHit(w26.attack, Vec3(), kNpcPhysicalScale, &r.player.combatSettings());
+            const HitInfo expected = sourceNpcHit(ownedAttack(w26.attack, gs::kFirst), Vec3(), kNpcPhysicalScale, &r.player.combatSettings());
             std::printf("breath expected damage=%.3f\n", expected.damage);
             REQUIRE(g.breath_hits >= 1 && g.breath_hits <= 2);
             REQUIRE(g.breath_attack == 53500 && first_hit >= w26.start);
@@ -725,6 +738,7 @@ class RuntimeInputHarness {
         // sets (6094 KiB, the Azahar figure used above), so the roof claim can be applied.
         r.gameplay_geometry_budget = r.gameplay_linear_budget_ = 6094u << 10;
         r.map_.scfg.geometry_budget = r.gameplayGeometryBudget();
+        wakeRoof(r);
         stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
         step(r, 0, dt);
         REQUIRE(A.gargoyle_encounter.firstAi() && A.world.visible(A.gargoyles[0].boss.handle()));
@@ -762,7 +776,7 @@ class RuntimeInputHarness {
             std::printf("tail second hp %.1f -> %.1f first part=%.1f cut=%u axe=%u\n", hp0, second.controller.hp(), first.tail.health(),
                         unsigned(p.flag(gs::kTailCut)), unsigned(p.quantity(axe)));
             REQUIRE(second.controller.hp() == hp0 - 300 && !second.tail.cutPending() && !second.tail.cut());
-            REQUIRE(first.tail.health() == gs::kTailPart.health && !first.tail.cutPending() && !p.flag(gs::kTailCut));
+            REQUIRE(first.tail.health() == kGargoyleTailPart.health && !first.tail.cutPending() && !p.flag(gs::kTailCut));
             REQUIRE(p.quantity(axe) == 0 && !p.flag(receipt) && !A.world.visible(A.gargoyle_tail));
             REQUIRE(second.boss.clipState().anim_id != gs::kCutClip && first.boss.clipState().anim_id != gs::kCutClip);
             // Sleep beyond kSoundSleep (the Taurus bridge side, ~230 m): c5352 is freed and leaves the claim;
@@ -772,6 +786,7 @@ class RuntimeInputHarness {
             std::printf("tail asleep model=%d claim=%lu\n", A.gargoyle_tail_model, (unsigned long)r.map_.gargoyle_sounds.claimBytes());
             REQUIRE(A.gargoyle_tail_model < 0 && !A.gargoyle_tail && r.map_.gargoyle_sounds.claimBytes() == 0 &&
                     r.map_.gargoyle_sounds.heldBytes() == 0);
+            wakeRoof(r);
             stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
             for (unsigned k = 0; k < 5 && A.gargoyle_tail_model < 0; ++k) step(r, 0, dt);
             REQUIRE(A.gargoyle_tail_model >= 0 && A.gargoyle_tail && r.map_.gargoyle_sounds.claimBytes() == A.gargoyle_tail_bytes);
@@ -795,6 +810,7 @@ class RuntimeInputHarness {
                 A.world.setVisible(h, false); fillers[filled++] = h;
             }
             const uint32_t reads = A.gargoyle_tail_reads, refusals = A.gargoyle_tail_refusals;
+            wakeRoof(r);
             stand(r, Vec3(11.f, 49.5f, -96.f), 0.f);
             for (unsigned k = 0; k < 120; ++k) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); }
             std::printf("tail no instance filled=%u live=%lu/%lu reads=%lu refusals=%lu model=%d claim=%lu held=%lu\n", filled,
@@ -831,11 +847,11 @@ class RuntimeInputHarness {
         if (victory_full || !std::strcmp(mode, "tail_victory_frees_c5352")) {
             uint32_t vfiller = 0;
             if (victory_full) {
-                for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) vfiller = id;
-                REQUIRE(vfiller && !p.add(9100500, 1));
+                for (uint32_t id = 9100000; id < 9100000 + 600 && p.add(id, 1); ++id) vfiller = id;
+                REQUIRE(vfiller && !p.add(9109999, 1));
             }
             // HP ratio <= 0.6 (fixture damage): 1010801 joins and lands, as in the fight mode.
-            REQUIRE(!applyPlayerDamageToAsylumDemon(first.controller, first.boss, gs::kHp * .45f));
+            REQUIRE(!applyPlayerDamageToAsylumDemon(first.controller, first.boss, kGargoyleHp * .45f));
             bool landed = false;
             for (unsigned i = 0; i < 400 && !landed; ++i) { r.player.heal(r.player.maxHealth()); step(r, 0, dt); landed = A.gargoyle_encounter.bar(1); }
             REQUIRE(landed && second.controller.active() && A.gargoyle_tail_model >= 0);
@@ -899,13 +915,13 @@ class RuntimeInputHarness {
         const bool full = !std::strcmp(mode, "inventory_full_retries");
         uint32_t filler = 0;
         if (full) {
-            for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) filler = id;
-            REQUIRE(filler && !p.add(9100500, 1));
+            for (uint32_t id = 9100000; id < 9100000 + 600 && p.add(id, 1); ++id) filler = id;
+            REQUIRE(filler && !p.add(9109999, 1));
         }
-        // 40 leaves 25 of the 65 HP; 40 more breaks the part. The body takes both (correction 1).
+        // 40 leaves 38 of the 78 HP; 40 more breaks the part. The body takes both (correction 1).
         const float hp0 = first.controller.hp();
         REQUIRE(!receiveGargoyleHit(A, 0, 40, tv));
-        REQUIRE(!first.tail.cutPending() && first.tail.health() == 25.0f);
+        REQUIRE(!first.tail.cutPending() && first.tail.health() == 38.0f);
         REQUIRE(!receiveGargoyleHit(A, 0, 40, tv2));
         REQUIRE(first.tail.cutPending() && first.controller.hp() == hp0 - 80);
         // Turning at the cut (fixture command, 0.05 rad a frame): ForceAnimation 8000 must not keep turning; the
@@ -1051,7 +1067,7 @@ class RuntimeInputHarness {
             const auto items = p.snapshot();
             // Reload (flag 3 off: both gargoyles are back) and kill 1010800 again: the roll flag holds, no draw.
             GameRuntime& again = reload(owner, app, persistent);
-            REQUIRE(again.map_.actors.gargoyles[0].controller.hp() == gs::kHp && !p.flag(gs::kDefeated));
+            REQUIRE(again.map_.actors.gargoyles[0].controller.hp() == kGargoyleHp && !p.flag(gs::kDefeated));
             lotArena(again);
             killGargoyle(again, 0);
             for (unsigned k = 0; k < 30; ++k) { again.player.heal(again.player.maxHealth()); step(again, 0, dt); }
@@ -1069,8 +1085,8 @@ class RuntimeInputHarness {
             auto s = p.snapshot(); s.loot_rng = 45; REQUIRE(p.restore(s));
             const uint32_t helm = inventoryKey(ItemKind::Protector, 630000);
             uint32_t filler = 0;
-            for (uint32_t id = 9100000; id < 9100000 + 200 && p.add(id, 1); ++id) filler = id;
-            REQUIRE(filler && !p.add(9100500, 1));
+            for (uint32_t id = 9100000; id < 9100000 + 600 && p.add(id, 1); ++id) filler = id;
+            REQUIRE(filler && !p.add(9109999, 1));
             killGargoyle(*owner, 0);
             auto& A = owner->map_.actors;
             std::printf("capacity roll flag=%u pending=%lu rng=%08lx helm=%u\n", unsigned(p.flag(gs::kDeathRolled[0])),
@@ -1316,7 +1332,7 @@ class RuntimeInputHarness {
         stand(r, Vec3(17.34f, 47.9f, -72.9f), 0.f);
         sealStep(r);
         REQUIRE(m.actors.taurus_fog_hint);
-        r.player.heal(r.player.maxHealth()); step(r, KEY_A, 1.f / 30); releaseResidencyGpu(&m.actors, &r.renderer);
+        r.player.heal(r.player.maxHealth()); step(r, KEY_B, 1.f / 30); releaseResidencyGpu(&m.actors, &r.renderer);
         REQUIRE(m.player_passage.active() && r.player.actionClipId() == 7410);
         unsigned k = 0;
         for (; k < 120 && (m.player_passage.active() || r.player.actionClipId() == 7410); ++k) {
@@ -1350,6 +1366,8 @@ class RuntimeInputHarness {
             if (A.actors[i].model == unit.model && A.actors[i].visit_enabled && !A.actors[i].dead) return true;
         return false;
     }
+    // The gargoyles' own model, which their sealed arena keeps.
+    static bool fightsHere(const Actors& A, int u) { return A.residency.units[u].model == A.gargoyle_model; }
     static void printSeal(const char* what, GameRuntime& r) {
         const auto& R = r.map_.actors.residency; int awake = 0;
         for (int u = 0; u < R.count; ++u) awake += R.units[u].resident;
@@ -1366,6 +1384,94 @@ class RuntimeInputHarness {
         REQUIRE(with >= without);
         return with - without;
     }
+    // A digest of the unit's keys, clip by clip, and of the poses read from them; every block lies in the pool its
+    // record names.
+    static uint64_t unitKeys(const Actors& A, int u) {
+        const auto& unit = A.residency.units[u]; const auto& c = A.models[unit.model].data;
+        uint64_t h = 1469598103934665603ull, normal = 0, linear = 0; int n = 0;
+        for (uint32_t i = 0; i < c.anim_count; ++i) {
+            bool shared = !c.clip_keys[i] || (c.borrowed_clip_keys && c.borrowed_clip_keys[i]);
+            for (uint32_t j = 0; j < i; ++j) shared |= c.clip_keys[j] == c.clip_keys[i];
+            if (shared) continue;
+            REQUIRE(n < unit.keys.count);
+            const uint32_t entry = unit.keys.block[n++], bytes = entry & ~ResidencyKeyBlocks::kLinear;
+            const auto* block = reinterpret_cast<const AmbushKeyBlock*>(c.clip_keys[i]) - 1;
+            REQUIRE((block->linear != 0) == ((entry & ResidencyKeyBlocks::kLinear) != 0));
+            (block->linear ? linear : normal) += bytes;
+            for (uint32_t k = sizeof(AmbushKeyBlock); k < bytes; ++k) h = (h ^ reinterpret_cast<const uint8_t*>(block)[k]) * 1099511628211ull;
+        }
+        REQUIRE(n == unit.keys.count && normal == unit.key_normal_bytes && linear == unit.key_linear_bytes && c.keys == c.clip_keys[0]);
+        std::vector<Mat34> model(c.bone_count), skin(c.bone_count);
+        for (uint32_t i = 0; i < c.anim_count; ++i) for (float f : {0.f, .37f, .81f, 1.f}) {
+            evaluatePose(c, int(i), c.anims[i].duration * f, model.data(), skin.data());
+            for (size_t k = 0; k < model.size() * sizeof(Mat34); ++k) h = (h ^ reinterpret_cast<const uint8_t*>(model.data())[k]) * 1099511628211ull;
+        }
+        return h;
+    }
+    // settleResidencyKeys over a modelled heap: nothing below what it keeps, then a part, then every linear key.
+    static void settleKeys(Actors& A, uint64_t* digest) {
+        auto& R = A.residency; uint64_t keep = 0, linear = 0;
+        for (int u = 0; u < R.count; ++u) {
+            const auto& unit = R.units[u]; if (unit.object || (unit.source->arena && unit.resident)) continue;
+            if (unit.person || !unit.resident) keep = std::max(keep, uint64_t(unit.key_normal_bytes) + unit.core_bytes + unit.scratch_bytes);
+            if (unit.person || !unit.resident) continue;
+            linear += unit.key_linear_bytes; digest[u] = unitKeys(A, u);
+        }
+        int waiting = 0;
+        for (int i = 0; i < A.actor_count; ++i)
+            waiting += A.actors[i].residency_group >= 0 && A.actors[i].dormant && A.actors[i].visit_enabled && !A.actors[i].dead;
+        keep += uint64_t(waiting) * ActorResidency::kGroupMemberNormal + ActorResidency::kSettlePlayMargin + uint64_t(ActorResidency::kNormalReserve) + ActorResidency::kPlacementMargin;
+        REQUIRE(linear > 1000000);
+        R.room_override = true;
+        R.room_normal = keep; REQUIRE(settleResidencyKeys(&A) == 0);
+        R.room_normal = keep + 300000; const uint32_t part = settleResidencyKeys(&A);
+        REQUIRE(part > 200000 && part <= 300000);
+        R.room_normal = keep + linear; const uint32_t rest = settleResidencyKeys(&A);
+        REQUIRE(part + uint64_t(rest) == linear && settleResidencyKeys(&A) == 0);
+        R.room_override = false;
+        checkSettled(A, digest);
+        std::printf("seal settled keys: %u then %u of %llu B to normal heap, digests equal\n", part, rest, (unsigned long long)linear);
+    }
+    static void checkSettled(const Actors& A, const uint64_t* digest) {
+        for (int u = 0; u < A.residency.count; ++u) {
+            const auto& unit = A.residency.units[u];
+            if (digest[u] && unit.resident) REQUIRE(unitKeys(A, u) == digest[u] && unit.key_linear_bytes == 0);
+        }
+    }
+    // The models of Taurus and the gargoyles (Unit::arena) are in memory only near their arenas, the whole roster held or
+    // not; their bosses keep place, clip and health meanwhile, and the streamed world gets the bytes.
+    static int arenaModels(GameRuntime& r) {
+        auto& A = r.map_.actors; auto& R = A.residency;
+        r.gameplay_geometry_budget = r.gameplay_linear_budget_ = 10449u << 10;
+        r.gameplay_budget_cap_ = uint32_t(r.cfg.budget_mb) << 20;
+        r.map_.scfg.geometry_budget = r.gameplayGeometryBudget();
+        const auto unitOf = [&](int model) { return model < 0 ? -1 : A.models[model].residency_unit; };
+        const int taurus = unitOf(A.taurus_model), gargoyles = unitOf(A.gargoyle_model);
+        REQUIRE(R.whole_map && taurus >= 0 && gargoyles >= 0 && R.units[taurus].source->arena && R.units[gargoyles].source->arena);
+        const auto settle = [&](Vec3 at, unsigned updates) { stand(r, at, 0.f); for (unsigned k = 0; k < updates; ++k) sealStep(r); };
+        const auto bytes = [&](int u) { return R.units[u].key_linear_bytes + R.units[u].mesh_bytes; };
+        const Vec3 far(-47.7f, -33.6f, 10.1f);
+        settle(far, 60);
+        REQUIRE(!R.units[taurus].resident && !R.units[gargoyles].resident && R.waking < 0);
+        REQUIRE(!A.models[A.gargoyle_model].gpu.data && A.gargoyles[1].boss.clipState().anim_id == gs::kStandbyClip);
+        const Vec3 perch = A.gargoyles[1].boss.feet(), tower = A.taurus_boss.feet();
+        const uint32_t open = r.map_.scfg.geometry_budget;
+        for (int round = 0; round < 2; ++round) {
+            settle(Vec3(11.f, 49.5f, -96.f), 200);
+            std::printf("arena models: roof taurus=%u gargoyles=%u budget %lu of %lu KiB\n", unsigned(R.units[taurus].resident),
+                        unsigned(R.units[gargoyles].resident), (unsigned long)(r.map_.scfg.geometry_budget >> 10), (unsigned long)(open >> 10));
+            REQUIRE(R.units[gargoyles].resident && !R.units[taurus].resident);
+            REQUIRE(A.models[A.gargoyle_model].gpu.data && A.world.visible(A.gargoyle_statue.handle()) &&
+                    A.world.visible(A.gargoyles[1].boss.handle()) && !A.world.visible(A.gargoyles[0].boss.handle()));
+            REQUIRE(r.map_.scfg.geometry_budget + bytes(gargoyles) <= open);
+            settle(tower + Vec3(0, 0, -20.f), 200);
+            REQUIRE(R.units[taurus].resident && !R.units[gargoyles].resident && A.world.visible(A.taurus_boss.handle()));
+            settle(far, 60);
+            REQUIRE(!R.units[taurus].resident && !R.units[gargoyles].resident && r.map_.scfg.geometry_budget == open);
+            REQUIRE(length(A.gargoyles[1].boss.feet() - perch) < .001f && length(A.taurus_boss.feet() - tower) < .001f);
+        }
+        r.shutdown(); std::puts("arena_models_sleep PASS"); return 0;
+    }
     static int seal(std::unique_ptr<GameRuntime>& owner, PersistentSession& persistent, const char* mode) {
         GameRuntime& r = *owner; auto& A = r.map_.actors; auto& R = A.residency; auto& p = persistent.progression;
         // The host preloadMap is a stub: the Burg gameplay budget it sets (6094 KiB, the Azahar figure used
@@ -1379,11 +1485,16 @@ class RuntimeInputHarness {
         REQUIRE(lift >= 0);
         // The lift copy wakes by its distance (Burg side of its doorway, outside the arena).
         stand(r, Vec3(-1.5f, 28.5f, -108.f), 0.f);
-        for (unsigned k = 0; k < 300 && !R.units[lift].resident; ++k) { sealStep(r); REQUIRE(!R.sealed); }
+        for (unsigned k = 0; k < 300 && (!R.units[lift].resident || R.waking >= 0 || !residencyAwake(&A, A.gargoyle_model)); ++k) {
+            sealStep(r); REQUIRE(!R.sealed);
+        }
         for (unsigned k = 0; k < 3; ++k) sealStep(r);
         printSeal("doorway", r);
         REQUIRE(R.units[lift].resident && R.waking < 0);
-        for (int u = 0; u < R.count; ++u) if (unitAlive(A, u)) REQUIRE(R.units[u].resident);
+        for (int u = 0; u < R.count; ++u) if (unitAlive(A, u) && !R.units[u].person) REQUIRE(R.units[u].resident); // people sleep by distance
+        const bool settled = !std::strcmp(mode, "arena_seal_settled_keys");
+        uint64_t digest[ActorResidency::kMaxUnits]{};
+        if (settled) settleKeys(A, digest);
         if (!std::strcmp(mode, "no_seal_outside_fight")) {
             // On the roof before the fog walk: no swap, no first AI, no seal; residency as before.
             bool resident[ActorResidency::kMaxUnits]; uint32_t sleeps[ActorResidency::kMaxUnits];
@@ -1415,7 +1526,7 @@ class RuntimeInputHarness {
             REQUIRE(R.sealed);
             for (unsigned k = 0; k < 30; ++k) sealStep(r);
             printSeal("pinned at the seal", r);
-            for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == (u == pu));
+            for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == (u == pu || fightsHere(A, u)));
             REQUIRE(R.waking < 0);
             A.actors[pi].critical_reserved = false; REQUIRE(!residencyPinned(&A, pi));
             for (unsigned k = 0; k < 90; ++k) { sealStep(r); REQUIRE(R.sealed && R.units[pu].resident && R.waking < 0); }
@@ -1430,7 +1541,7 @@ class RuntimeInputHarness {
             REQUIRE(R.sealed);
             for (unsigned k = 0; k < 30; ++k) sealStep(r);
             printSeal("sealed again", r);
-            for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident);
+            for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == fightsHere(A, u));
             REQUIRE(R.seal_held == 0);
             r.shutdown(); std::puts("arena_seal_pinned_unit PASS"); return 0;
         }
@@ -1446,7 +1557,7 @@ class RuntimeInputHarness {
         }
         REQUIRE(hurt >= 0);
         uint64_t awake_linear = 0, char_linear = 0, object_linear = 0; int awake = 0;
-        for (int u = 0; u < R.count; ++u) if (R.units[u].resident) {
+        for (int u = 0; u < R.count; ++u) if (R.units[u].resident && !fightsHere(A, u) && (settled || !R.units[u].person)) {   // people sleep by their distance on the walk
             ++awake; awake_linear += unitLinear(R.units[u]);
             (R.units[u].object ? object_linear : char_linear) += unitLinear(R.units[u]);
         }
@@ -1454,14 +1565,16 @@ class RuntimeInputHarness {
         // Placed group members (the whole roster leaves some waiting for an instance): none is placed while sealed.
         const auto placedMembers = [&A] { int n = 0; for (int i = 0; i < A.actor_count; ++i) n += A.actors[i].residency_group >= 0 && !A.actors[i].dormant; return n; };
         const int placed = placedMembers();
-        fogWalk(r);
+        if (settled) { // the walk's result as a fixture: this mode is about the keys
+            REQUIRE(p.setFlag(gs::kFogWalked)); stand(r, Vec3(11.f, 49.5f, -96.f), 0.f); A.gargoyle_walked_this_life = true;
+        } else fogWalk(r);
         lotArena(r);
         printSeal("first AI", r);
         REQUIRE(R.sealed && r.map_.gargoyle_barriers.part(gs::kEntryFog) >= 0 && !p.flag(gs::kDefeated));
         unsigned updates = 1;
         for (; updates < 30; ++updates) {
             bool any = R.waking >= 0;
-            for (int u = 0; u < R.count; ++u) any |= R.units[u].resident;
+            for (int u = 0; u < R.count; ++u) any |= R.units[u].resident && !fightsHere(A, u);
             if (!any && R.pending_count == 0 && r.residency_credit_) break;
             sealStep(r);
         }
@@ -1473,16 +1586,16 @@ class RuntimeInputHarness {
                     (unsigned long long)char_linear, (unsigned long long)object_linear, (unsigned long)r.residency_credit_,
                     (unsigned long)gain, (unsigned long)claim_before, (unsigned long)r.residency_claim_,
                     (unsigned long)residencyGeometryClaim(&A));
-        for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident);
+        for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == fightsHere(A, u));
         REQUIRE(R.waking < 0 && R.seal_sleeps == awake && R.seal_linear == awake_linear);
         // The characters' bytes through the credit, the lift's through the claim it no longer holds.
-        REQUIRE(gain >= char_linear && residencyGeometryClaim(&A) == 0);
+        REQUIRE(gain >= char_linear && residencyGeometryClaim(&A) == unitLinear(R.units[A.models[A.gargoyle_model].residency_unit]));
         REQUIRE(r.map_.scfg.geometry_budget == r.gameplayGeometryBudget());
         for (int i = 0; i < A.actor_count; ++i) REQUIRE(A.actors[i].health == health[i] && A.actors[i].dead == dead[i]);
         // Still sealed: nothing wakes, and no group member takes what the units freed.
         for (unsigned k = 0; k < 60; ++k) {
             sealStep(r);
-            for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident && R.waking < 0);
+            for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == fightsHere(A, u) && R.waking < 0);
         }
         std::printf("seal group members placed %d before, %d sealed\n", placed, placedMembers());
         REQUIRE(placedMembers() == placed);
@@ -1494,7 +1607,7 @@ class RuntimeInputHarness {
             for (unsigned k = 0; k < 30; ++k) {
                 sealStep(r);
                 REQUIRE(R.sealed && R.waking < 0);
-                for (int u = 0; u < R.count; ++u) REQUIRE(!R.units[u].resident);
+                for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == fightsHere(A, u));
             }
             const Vec3 at = r.player.position();
             std::printf("seal outside 1012990 feet=(%.2f %.2f %.2f) inside=%u sealed=%u\n", at.x, at.y, at.z, unsigned(inside),
@@ -1529,14 +1642,14 @@ class RuntimeInputHarness {
                 sealStep(r);
                 REQUIRE(!R.sealed && R.seal_sleeps == 0 && r.residency_credit_ == 0);
                 bool all = R.waking < 0 && w >= 30;
-                for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) all &= R.units[u].resident;
+                for (int u = 0; u < R.count; ++u) if (!R.units[u].object && !R.units[u].person && unitAlive(A, u)) all &= R.units[u].resident;
                 if (all) break;
             }
             printSeal("in front of the fog", r);
             std::printf("seal in front of the fog: first_ai=%u, roster awake after %u updates\n",
                         unsigned(A.gargoyle_encounter.firstAi()), w);
             REQUIRE(A.gargoyle_encounter.firstAi() && w < 1200);
-            for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) REQUIRE(R.units[u].resident);
+            for (int u = 0; u < R.count; ++u) if (!R.units[u].object && !R.units[u].person && unitAlive(A, u)) REQUIRE(R.units[u].resident);
             // Walking through again seals the arena.
             fogWalk(r);
             printSeal("walked again", r);
@@ -1546,7 +1659,7 @@ class RuntimeInputHarness {
             REQUIRE(R.sealed);
             r.shutdown(); std::puts("arena_death_unseals PASS"); return 0;
         }
-        REQUIRE(!std::strcmp(mode, "arena_unseal_wakes"));
+        REQUIRE(settled || !std::strcmp(mode, "arena_unseal_wakes"));
         // Victory (both deaths, fixture damage): flag 3 ends the seal; the whole roster wakes again and the lift
         // copy follows its distance (bounds within 55 m of the roof: needed).
         killGargoyle(r, 0); REQUIRE(R.sealed);
@@ -1563,17 +1676,18 @@ class RuntimeInputHarness {
         unsigned k = 0;
         for (; k < 1200; ++k) {
             bool all = R.waking < 0 && R.units[lift].resident == lift_needed;
-            for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) all &= R.units[u].resident;
+            for (int u = 0; u < R.count; ++u) if (!R.units[u].object && !R.units[u].person && unitAlive(A, u)) all &= R.units[u].resident;
             if (all) break;
             sealStep(r);
         }
         printSeal("after victory", r);
         std::printf("seal woke the roster in %u updates; lift %.1f m from its bounds, resident=%u\n", k, lift_distance,
                     unsigned(R.units[lift].resident));
-        for (int u = 0; u < R.count; ++u) if (!R.units[u].object && unitAlive(A, u)) REQUIRE(R.units[u].resident);
+        for (int u = 0; u < R.count; ++u) if (!R.units[u].object && !R.units[u].person && unitAlive(A, u)) REQUIRE(R.units[u].resident);
         REQUIRE(R.units[lift].resident == lift_needed);
         for (int i = 0; i < A.actor_count; ++i) REQUIRE(A.actors[i].health == health[i] && A.actors[i].dead == dead[i]);
-        r.shutdown(); std::puts("arena_unseal_wakes PASS"); return 0;
+        if (settled) checkSettled(A, digest); // read again from the file into the pool they moved to
+        r.shutdown(); std::printf("%s PASS\n", mode); return 0;
     }
 public:
     static int run(const char* assets, const char* mode) {
@@ -1597,6 +1711,7 @@ public:
                                 !std::strcmp(mode, "taurus_music_kept") || !std::strcmp(mode, "music_old_bundle");
         const bool wind_mode = !std::strcmp(mode, "roof_wind_gated");
         const bool seal_mode = !std::strcmp(mode, "arena_seal_sleeps_parish") || !std::strcmp(mode, "arena_unseal_wakes") ||
+                               !std::strcmp(mode, "arena_seal_settled_keys") ||
                                !std::strcmp(mode, "arena_death_unseals") || !std::strcmp(mode, "no_seal_outside_fight") ||
                                !std::strcmp(mode, "arena_seal_pinned_unit");
         const bool sealed_fight = seal_mode && std::strcmp(mode, "no_seal_outside_fight");
@@ -1613,12 +1728,13 @@ public:
         REQUIRE(A.gargoyle_model >= 0 && A.gargoyles[0].bound && A.gargoyles[1].bound && A.gargoyle_statue.active());
         REQUIRE(m.gargoyle_barriers.count() == 2);
         if (seal_mode) return seal(owner, persistent, mode);
+        if (!std::strcmp(mode, "arena_models_sleep")) return arenaModels(r);
         const int entry = m.gargoyle_barriers.part(gs::kEntryFog), exit = m.gargoyle_barriers.part(gs::kExitFog);
         REQUIRE(entry >= 0 && exit >= 0 && m.world.partEnabled(entry) && m.world.partEnabled(exit));
         // EMEVD 11010000 before the swap: statue on the tower, 1010800 disabled, 1010801 perched (7000).
         REQUIRE(A.world.visible(A.gargoyle_statue.handle()) && !A.world.visible(A.gargoyles[0].boss.handle()));
         REQUIRE(A.world.visible(A.gargoyles[1].boss.handle()) && A.gargoyles[1].boss.clipState().anim_id == gs::kStandbyClip);
-        REQUIRE(A.gargoyles[1].controller.hp() == gs::kSecondStartHp && A.gargoyles[1].controller.maxHp() == gs::kHp);
+        REQUIRE(A.gargoyles[1].controller.hp() == gs::kSecondStartHp && A.gargoyles[1].controller.maxHp() == kGargoyleHp);
 
         unsigned tick = 0;
         const auto frame = [&](uint32_t down, float dt) {
@@ -1644,7 +1760,7 @@ public:
         std::printf("fog anchor feet=(%.4f %.4f %.4f) hint=%u\n", r.player.position().x, r.player.position().y,
                     r.player.position().z, unsigned(A.taurus_fog_hint));
         REQUIRE(A.taurus_fog_hint);
-        frame(KEY_A, 1.f / 60);
+        frame(KEY_B, 1.f / 60);
         std::printf("fog passage active=%u clip=%u walked=%u\n", unsigned(m.player_passage.active()),
                     unsigned(r.player.actionClipId()), unsigned(p.flag(gs::kFogWalked)));
         if (!m.player_passage.active()) preflightReport(r, gs::kEntry);
@@ -1662,7 +1778,7 @@ public:
         frame(0, 1.f / 60);
         REQUIRE(p.flag(gs::kSwap) && !A.world.visible(A.gargoyle_statue.handle()) && A.world.visible(A.gargoyles[0].boss.handle()));
         REQUIRE(A.gargoyle_encounter.firstAi() && A.gargoyle_encounter.bar(0) && !A.gargoyle_encounter.bar(1));
-        for (unsigned i = 0; i < 900 && r.player.health() > 0; ++i) frame(0, 1.f / 30);
+        for (unsigned i = 0; i < 900; ++i) { r.player.heal(r.player.maxHealth()); frame(0, 1.f / 30); }
         auto& first = A.gargoyles[0];
         auto& second = A.gargoyles[1];
         std::printf("first AI decisions=%u If=%u state=%s clip=%u feet=(%.3f %.3f %.3f) player_hp=%.1f error=%s\n",
@@ -1674,7 +1790,7 @@ public:
 
         // HP ratio <= 0.6 (fixture damage): 1010801 joins with 7001 and lands on the roof.
         r.player.heal(r.player.maxHealth());
-        REQUIRE(!applyPlayerDamageToAsylumDemon(first.controller, first.boss, gs::kHp * .45f));
+        REQUIRE(!applyPlayerDamageToAsylumDemon(first.controller, first.boss, kGargoyleHp * .45f));
         bool landed = false;
         for (unsigned i = 0; i < 400 && !landed; ++i) { frame(0, 1.f / 30); landed = A.gargoyle_encounter.bar(1); }
         const Vec3 land = second.boss.feet();

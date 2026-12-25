@@ -76,6 +76,7 @@ int main(int argc,char**argv) {
     for(int schedule=0;schedule<4;++schedule) {
         ProgressionState state;state.newGame(7);CHECK(state.initializeKnightEquipment());CHECK(state.enterMap(1001));
         CharacterController player;player.setStart({-47.77f,-21.79f,35.62f},0,&collision);
+        Vec3 last=player.position();float still=0;unsigned broken=0;
         BurgCombatTest driver;FixedStep clock;unsigned grants=0,attempts=0;bool done=false;float elapsed=0;
         for(unsigned frame=0;frame<12000;++frame) {
             const float dt=schedule==0?1.f/60:schedule==1?1.f/30:schedule==2?1.f/20:(frame%3?1.f/30:1.f/20);
@@ -92,6 +93,17 @@ int main(int argc,char**argv) {
             if(in.exit){done=driver.phase()==BurgCombatTest::Phase::Done;break;}
             PlayerInput input;input.move_x=in.direction.x;input.move_z=-in.direction.z;
             for(int steps=clock.advance(dt);steps>0;--steps)player.update(input,0,FixedStep::kStep,&collision);
+            // Breakable props stand solid (2cd841f): where one stops the walker, break it as a roll or a blow would.
+            still=length(player.position()-last)<.002f && length(in.direction)>.1f?still+dt:0;last=player.position();
+            if(still>1) {
+                still=0;
+                for(uint32_t p=0;p<data.part_count;++p) {
+                    const auto& c=data.parts[p];
+                    const bool near=c.aabb_min[0]<last.x+.8f && c.aabb_max[0]>last.x-.8f && c.aabb_min[2]<last.z+.8f && c.aabb_max[2]>last.z-.8f &&
+                                    c.aabb_min[1]<last.y+1.7f && c.aabb_max[1]>last.y-.3f;
+                    if(near && (c.flags&dsf::kCollPartBreakable) && !world.partRemoved(p) && world.removePart(p))++broken;
+                }
+            }
             CHECK(player.position().y>-28 && player.health()>0);
         }
         CHECK(done && grants==1 && attempts>=5 && state.quantity(401)==1 && state.flag(item.flag));
@@ -106,7 +118,7 @@ int main(int argc,char**argv) {
         AsylumSaveData loaded;CHECK(AsylumSaveCodec::decode(bytes,n,&loaded));ProgressionState reloaded;CHECK(reloaded.restore(loaded.progression));
         CHECK(reloaded.quantity(401)==1 && reloaded.flag(item.flag));
         CHECK(collectBurgTreasure(1,reloaded)==ProgressionState::LotResult::AlreadyAwarded);
-        std::printf("treasure70 schedule=%d elapsed=%.3f A=%u grants=%u feet=(%.4f %.4f %.4f)\n",schedule,elapsed,attempts,grants,player.position().x,player.position().y,player.position().z);
+        std::printf("treasure70 schedule=%d elapsed=%.3f A=%u grants=%u broken=%u feet=(%.4f %.4f %.4f)\n",schedule,elapsed,attempts,grants,broken,player.position().x,player.position().y,player.position().z);
     }
     ProgressionState full;full.newGame(1);full.enterMap(1001);
     {

@@ -62,3 +62,20 @@ def test_original_boss_music_source():
     assert (sample.length, sample.freq, sample.channels) == (5824512, 44100, 2)
     assert (sample.loop_start, sample.loop_end) == (267324, 5824510)
     assert hashes['frpg_sm18.fev'] == hashlib.sha256((root/'sound/frpg_sm18.fev').read_bytes()).hexdigest()
+
+
+def test_a_map_takes_its_music_from_the_projects_that_name_it(tmp_path, monkeypatch):
+    assert music.map_projects("m10_00_00_00") == ["frpg_sm10", "frpg_m10", "frpg_main"]
+    assert "fdlc_sm12" in music.map_projects("m12_01_00_00")
+    sounds = [SimpleNamespace(entity_id=e, sound_type=t) for e, t in ((1003800, 6), (1003801, 6), (1003000, 0), (-1, 6))]
+    (tmp_path / "music_1.dsb").write_bytes(b"old")
+
+    def build(msb, folder, projects, out, cache, entity):
+        if entity == 1003801:
+            raise ValueError("no event")
+        out.write_bytes(b"track")
+        return {"entity": entity}
+    monkeypatch.setattr(music, "build_music", build)
+    report = music.build_map_music(SimpleNamespace(sounds=sounds), tmp_path, "m10_00_00_00", tmp_path)
+    assert list(report["tracks"]) == [1003800] and report["missing"] == {1003801: "no event"}
+    assert [p.name for p in tmp_path.glob("music_*.dsb")] == ["music_1003800.dsb"]

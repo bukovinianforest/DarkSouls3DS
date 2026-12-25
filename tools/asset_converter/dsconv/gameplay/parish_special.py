@@ -105,7 +105,8 @@ def header(d):
     result = B.header(d, namespace='parish_special')
     result = re.sub(r'struct Firebomb[^\n]*\nconstexpr Firebomb[^\n]*\n', '', result)
     result = re.sub(r'struct Treasure[^\n]*\nconstexpr Treasure kTreasures\[\]=\{\n\};\n', '', result)
-    return result.replace('dsconv.gameplay.burg_encounters;', 'dsconv.gameplay.parish_special;').replace('constexpr ', 'inline constexpr ')
+    result = result.replace('dsconv.gameplay.burg_encounters;', 'dsconv.gameplay.parish_special;')
+    return re.sub(r'(?<!inline )constexpr ', 'inline constexpr ', result)
 
 
 def convert(game, map_dir, cache, tex3ds, d):
@@ -126,7 +127,7 @@ def convert(game, map_dir, cache, tex3ds, d):
         attacks = {c for a in actors for c in a['attacks']}
         # The c3460/c2793 binders use local motion IDs. c2793's own 3000..3014
         # are the greatsword motions. Its NpcParam offset applies to c2790's shared archive.
-        clips = ({0,200,201,202,203,500,701,702,703,2000,2004,2200,2250,2500,2510,9910,9930}
+        clips = ({0,200,201,202,203,500,701,702,703,2000,2004,2200,2100,2250,2500,2510,9910}
                  & available) | attacks
         if model in OFFSET_MODELS:
             from .npc_animation_dependencies import required_clips

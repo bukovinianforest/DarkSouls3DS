@@ -7,6 +7,7 @@
 #include "hollow_bow_policy.h"
 #include "hollow_melee_policy.h"
 #include "humanoid_motion.h"
+#include "original_ai_effects.h"
 
 namespace ds::gameplay {
 struct HollowAiInput;
@@ -50,6 +51,9 @@ struct HollowAiSettings {
     float field_of_view_degrees = 110.0f;
     float reaction_delay = 0.25f;
     float lose_target_seconds = 3.0f;
+    // An enemy of a data-driven map: a target out of sight keeps its place known until it is forgotten, and an attack of the
+    // script asks for no height; nor does its sight (its cone does). The hand-written maps keep the port's older rules.
+    bool as_original = false;
     float attack_range = 2.0f;
     float approach_range = 3.8f;
     float home_radius = 0.6f;
@@ -75,6 +79,32 @@ struct HollowAiSettings {
     void (*source_complete)(void*,int result)=nullptr;
 };
 
+// Where the living stand this frame. Only those who fight ask how many are near them, so each counts when it asks.
+struct HollowNeighbours {
+    const float *x=nullptr,*y=nullptr,*z=nullptr;
+    const int16_t* who=nullptr;
+    int count=0;
+    // Those within two metres and 1.5 m of height of `feet`, `self` excepted.
+    uint8_t beside(const Vec3& feet,int self) const {
+        uint8_t n=0;
+        for(int k=0;k<count;++k) {
+            const float gx=x[k]-feet.x;
+            if(!(gx<2 && gx>-2))continue; // its square is 4 or more
+            const float gz=z[k]-feet.z;
+            if(gx*gx+gz*gz<4 && std::fabs(y[k]-feet.y)<1.5f && who[k]!=self)++n;
+        }
+        return n;
+    }
+};
+
+// How far an enemy sees a target whose effects leave it `rate` of the eye distance (SpEffectParam.sightSearchEnemyCut).
+// The bodies' radii count (native 0x615D80), and within the reach of its nose (nose_dist) nothing hides the target.
+inline float sightRange(float eye,float nose,float rate,float radii) {
+    return rate<1.f?std::fmin(eye,std::fmax(eye*rate,nose)+radii):eye;
+}
+constexpr float kIdleFromNest=5; // metres an idle enemy may stand from its nest (aiCommon, GOAL_COMMON_NonBattleAct)
+constexpr float kForgetHidden=5; // such a target is forgotten this many times sooner (native 0x61E3F0, 0x323760)
+
 struct HollowAiInput {
     Vec3 feet;
     float yaw = 0.0f;
@@ -83,6 +113,10 @@ struct HollowAiInput {
     float dt = 0.0f;
     bool line_of_sight = false;  // caller schedules the expensive collision raycast
     bool player_alive = true;
+    float sight_range=0; // > 0: sightRange of a target that hides; the settings' detection_range otherwise
+    // A sound this enemy remembers while it sees nobody: 1 turns to it, 2 walks and 3 runs to it (hearing_source::Listener).
+    uint8_t heard=0;
+    Vec3 heard_point;
     bool staggered = false;
     bool attack_active = false;
     bool recovering = false;
@@ -99,10 +133,19 @@ struct HollowAiInput {
     bool variant_action_available=false;
     uint32_t variant_effect=0;
     HumanoidWeaponMode humanoid_weapon_mode=HumanoidWeaponMode::Unbound;
+    uint8_t weapon_slot=0; // right-hand weapon of an assembled human: 0 first, 1 second
     float health_ratio=1;
     uint8_t nearby_friends=0;
+    // The runtime gives this instead of the number: everybody alive, and which of them it is.
+    const HollowNeighbours* neighbours=nullptr;
+    int self=-1;
+    uint8_t friends()const {return neighbours?neighbours->beside(feet,self):nearby_friends;}
     int attack_role=0;
-    int event_request=0;
+    AiRequests event_request{};
+    // The enemy's animation sets (map_encounter::stances) and the effect of the one it is in.
+    const dsf::EncounterStance* stances=nullptr;
+    uint32_t stance_count=0,stance=0;
+    OriginalAiEffects target_effects;
     bool player_attacking=false,player_using_item=false;
     int player_attack_serial=-1;
     uint32_t animation=0;
@@ -110,6 +153,11 @@ struct HollowAiInput {
     bool nav_valid[2]{};
     float player_yaw=0;
     float player_health_ratio=1;
+    // A helper of the player (runtime/helpers.h). The player's fields above are those of the enemy it fights; with none
+    // (no_target) they are the host's. TARGET_LOCALPLAYER of its script is `host`.
+    bool escort=false,no_target=false;
+    Vec3 host;
+    float host_radius=-1;
     void* source_world=nullptr;
     bool (*source_query)(void*,OriginalAiCall&)=nullptr;
 };
@@ -134,6 +182,8 @@ struct HollowAiOutput {
     uint32_t start_action=0;
     float action_lifetime=0;
     bool source_approach=false; // use the existing validated combat-ring navigation
+    bool around_host=false;     // ... around a helper's host instead of the target
+    bool fixed_point=false;     // destination is a point of the script, which can lie beside the walkable floor
     bool source_retreat=false; // LeaveTarget selects a valid outward goal on the same floor
     uint32_t completed_goal=0;
     int8_t goal_result=0;
@@ -152,6 +202,11 @@ public:
     // Runtime commits the reviewed model's source animation family after TAE,
     // preserving the current GOAL queue and controller clock.
     void setSourceAnimationFamily(uint32_t offset,bool ranged);
+    // Another animation set (actor_helpers.cpp setStance): the clip of each logical attack 3000..3014, 0: none.
+    void setSourceClips(uint32_t offset,const uint32_t (&clips)[15]);
+    // EMEVD 2004[20]: the queued goals are dropped and the source script decides anew on the next update. A started
+    // attack, step or reaction plays out first.
+    void replan();
     void reset(const Vec3& home);
     HollowAiOutput update(const HollowAiInput& input);
     void markDead();
@@ -189,6 +244,7 @@ private:
     uint32_t completed_goal_=0;
     int8_t goal_result_=0;
     float lost_time_ = 0.0f;
+    bool cautious_ = false, cautious_walk_ = false; // minds a sound this frame; on its way to it
     float reaction_time_ = 0.0f;
     bool initialized_ = false;
     bool target_visible_ = false;

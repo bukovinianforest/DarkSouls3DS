@@ -11,8 +11,9 @@ def test_poison_and_moss_source_bindings(game_dir):
         (3000, 120100, 5251), (3001, 120101, 5251), (3002, 120102, 5251), (3003, 120103, 5251)]
     assert data['moss'] == dict(goods=271, clip=7500, commit=1.0333333015441895, cure=3060, clear=3061)
     assert [data['natural'][i] for i in (1, 10, 15, 30, 99)] == [10, 30, 60, 100, 150]
-    assert sum(x['poison'] for x in data['armor'][:4]) == 36
-    assert sum(x['poison'] for x in data['armor'][4:]) == 52
+    armor = {x['id']: x['poison'] for x in data['armor']}
+    assert sum(armor[i] for i in (390000, 391000, 392000, 393000)) == 36
+    assert sum(armor[i] for i in (210000, 211000, 212000, 213000)) == 52
     assert data['contact_scale'] == dict(enemy=1.0, parts=1.0, rat_is_arrow=0, supported_armor_parts_type=0)
     assert player_status.header(data) == (Path(__file__).parents[2]/'src/gameplay/progression/status_source_tables.h').read_text()
 

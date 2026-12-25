@@ -17,8 +17,10 @@ struct Lighting {
     std::vector<dsl::LightZone> zones;
     std::vector<dsl::CharLightRecord> chars;
     std::vector<dsl::FogRecord> fogs;
-    std::vector<dsl::PointLightRecord> points;
+    std::vector<dsl::PointLightRecord> points, lamps;  // lamps: the optional section, left out when empty
     bool drop_points_section = false;
+    std::vector<dsl::LightZone> world;                 // the two optional sections of the drawn parts
+    std::vector<uint32_t> tints;
 };
 
 inline dsl::CharLightRecord charLight(int32_t row, float ambient, float key) {
@@ -115,6 +117,14 @@ inline std::vector<uint8_t> build(const Lighting& in) {
     if (!in.drop_points_section)
         secs.push_back({dsl::kSecPoints, in.points.data(), uint32_t(in.points.size() * sizeof(dsl::PointLightRecord)),
                         uint32_t(in.points.size())});
+    if (!in.lamps.empty())
+        secs.push_back({dsl::kSecLamps, in.lamps.data(), uint32_t(in.lamps.size() * sizeof(dsl::PointLightRecord)),
+                        uint32_t(in.lamps.size())});
+    if (!in.world.empty())
+        secs.push_back({dsf::fourcc('L', 'W', 'R', 'L'), in.world.data(), uint32_t(in.world.size() * sizeof(dsl::LightZone)),
+                        uint32_t(in.world.size())});
+    if (!in.tints.empty())
+        secs.push_back({dsl::kSecTints, in.tints.data(), uint32_t(in.tints.size() * 4), uint32_t(in.tints.size())});
     std::vector<uint8_t> out(sizeof(dsf::FileHeader) + secs.size() * sizeof(dsf::SectionEntry), 0);
     std::vector<dsf::SectionEntry> table;
     for (const Sec& s : secs) {

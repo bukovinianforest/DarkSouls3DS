@@ -12,6 +12,8 @@
 #include "../math3d.h"
 #include "../scene/scene.h"
 #include "fog_curve.h"
+#include "foliage_sway.h"
+#include "frame_pacing.h"
 #include "render_debug.h"
 #include "texture_cache.h"
 #include "render_settings.h"
@@ -84,6 +86,9 @@ public:
 
     // Returns the time (ms) spent blocked in C3D_FrameBegin waiting for the previous GPU frame/vsync.
     float beginFrame();
+    // Frames per second, at most. catch_up: a frame that is late starts at once instead of at citro3d's next slot
+    // (frame_pacing.h). Returns whether that is on: it needs a rate a 60 Hz screen divides into.
+    bool setFrameRate(float fps, bool catch_up);
     void setStereoSlider(float slider) { stereo_half_=stereoHalfSeparation(slider); }
     float stereoHalf() const { return stereo_half_; }
     unsigned eyeCount() const { return stereo_half_>0 ? 2u : 1u; }
@@ -121,6 +126,7 @@ public:
     // texture_donor (a loaded character, its directory donor_dir): a texture with the same entry
     // whose .t3x file holds the same bytes uses the donor's GPU texture (tex_ok 2) instead of a
     // second copy. The donor deletes it, so free this character first or together with the donor.
+    // With or without a donor, a texture whose file is missing from `dir` is read from donor_dir.
     bool loadCharacter(const CharacterData& c, const char* dir, CharacterGpu* out,
                        const CharacterGpu* texture_donor = nullptr, const char* donor_dir = nullptr);
     // Same upload with the textures taken from memory (the .t3x files of a pack read in the background):
@@ -134,8 +140,14 @@ public:
     // frees it. The block is the upload's whether it succeeds or not (freed on failure);
     // freeCharacterVertices frees one that never reached loadCharacterAdopting.
     uint8_t* allocCharacterVertices(uint32_t bytes);
-    void freeCharacterVertices(uint8_t* vertices);
+    static void freeCharacterVertices(uint8_t* vertices);
     bool loadCharacterAdopting(const CharacterData& c, const char* dir, CharacterGpu* out);
+    // An upload in parts, for a load spread over frames, and what the overloads above are made of: the vertices (a copy
+    // of them, or with `adopt` c.vdat itself) and the tables, then each texture by itself, from `file` or, when that is
+    // null, from `memory`. A texture that fails stays unloaded. The upload may be freed after any part.
+    bool beginCharacterUpload(const CharacterData& c, CharacterGpu* out, bool adopt);
+    bool importCharacterTexture(const CharacterData& c, uint32_t i, FILE* file, const uint8_t* memory,
+                                uint32_t memory_bytes, CharacterGpu* out);
     void freeCharacter(CharacterGpu* g);
     // `skin` = per-bone skin matrices from evaluatePose; world = translate(pos) * rotateY(yaw).
     // disp_mask: NpcParam modelDispMask | 0x80000000 (0 = draw every part); parts are materials whose
@@ -154,10 +166,20 @@ public:
     // after clearCharacterKeyLight) characters are lit exactly as before: SH only.
     void setCharacterKeyLight(const float dir[3], const float color[3]);
     void clearCharacterKeyLight();
+    // How opaque the following drawCharacter calls are; 1 by default. Below 1 a character shows what is drawn before it.
+    void setCharacterOpacity(float opacity) { character_opacity_ = opacity; }
     // Optional fog overrides (src/lighting): the world's (drawScene) and the characters' (drawCharacter;
     // nullptr: the world's). The pointers are read during the draws of this frame; the LUT is rebuilt only
     // when an override's revision changes. nullptr, nullptr = the renderer's own fog (RenderSettings).
     void setFogOverride(const FogOverride* world, const FogOverride* characters);
+    // One point light on the map's surfaces (per vertex), such as the player's lamp: the characters' share of it is in
+    // the light they are drawn with. Holds until the next call; nullptr = none.
+    struct MapLamp {
+        Vec3 at;
+        float color[3];            // as the light zones' colours
+        float fade_begin, fade_end;  // metres: full up to the first, gone at the second
+    };
+    void setMapLamp(const MapLamp* lamp) { lamp_lit_ = lamp != nullptr; if (lamp) lamp_ = *lamp; }
     // Optional DSL world-part bindings. Allocates/cache-builds once per map;
     // the caller retains LightingSystem until unbindScene/setWorldLighting(nullptr).
     bool setWorldLighting(const LightingSystem* lighting);
@@ -186,16 +208,18 @@ public:
     static constexpr uint32_t kMaxSubmitSplits = 12;  // citro3d's GX queue holds 32 entries per frame
     bool setSubmitSplit(uint32_t draws);
     uint32_t submitSplit() const { return submit_split_draws_; }
-    // World draws (drawScene) that change only textures, the vertex buffer and vertex uniforms write
-    // citro3d's own command words directly (citro3d_fast_draw_3ds.h): same GPU commands, less ARM11 time.
-    // 0 = always through citro3d. 1 = on. 2 = on, and every drawScene pass also runs through citro3d
-    // first and compares the two command streams word for word and citro3d's state after them
-    // (diagnostic, about twice the submit time; passes split by setSubmitSplit are not compared; see
-    // fastSubmitStats). Only the 3DS executable with the reviewed citro3d archive has the shortcut:
+    // World and character draws (drawScene, drawCharacter) write citro3d's own command words directly
+    // (citro3d_fast_draw_3ds.h): same GPU commands, less ARM11 time. Only the first draw after a
+    // program change still goes through citro3d.
+    // 0 = always through citro3d. 1 = on. 2 = on, and every drawScene pass and drawCharacter call also
+    // runs through citro3d first and compares the two command streams word for word and citro3d's state
+    // after them (diagnostic, about twice the submit time; passes split by setSubmitSplit are not
+    // compared; see fastSubmitStats). Only the 3DS executable with the reviewed citro3d archive has the shortcut:
     // returns the mode in effect (0 when unavailable).
     int setFastSubmit(int mode);
     int fastSubmit() const { return fast_submit_; }
-    // Since setFastSubmit: world draws, how many took the shortcut, and (fast_submit=2) the comparison.
+    // Since setFastSubmit: world and character draws, how many took the shortcut, and (fast_submit=2)
+    // the comparison (a pass is a drawScene pass or one character).
     struct FastSubmitStats {
         uint64_t draws = 0, fast_draws = 0, checked_words = 0;
         uint32_t checked_passes = 0, mismatched_passes = 0;
@@ -245,6 +269,8 @@ public:
     uint32_t geometryCapacitySkips() const { return capacity_skips_; }
     const RenderSettings& settings() const { return settings_; }
     const FogOverride* worldFogOverride()const{return fog_world_;}
+    // Moves the wind in the plants on by `dt` seconds: once a frame, before the eyes are drawn; 0 while paused.
+    void advanceSway(float dt) { sway_.advance(dt); }
     void setFog(bool on) { settings_.fog = on; }
     // Source cinematics film beyond the gameplay fog wall (owner 2026-12-09): far plane, wall and the
     // start of its ramp for the shot; the gameplay values put the bound settings back. Rebuilds the fog
@@ -254,18 +280,19 @@ public:
     bool setDiagnostics(const RenderDebugSettings& settings);
 
 private:
-    // Shared by the loadCharacter overloads: the vertex copy (or, adopt, c.vdat itself) and tables,
-    // then one texture import (from `file`, or from `memory` when `file` is null) with the
-    // VRAM-then-linear retry; loadCharacterTextures imports a file upload's textures.
-    bool beginCharacterUpload(const CharacterData& c, CharacterGpu* out, bool adopt);
+    // The rest of a file upload after beginCharacterUpload: every texture of `c`.
     void loadCharacterTextures(const CharacterData& c, const char* dir, CharacterGpu* out,
                                const CharacterGpu* texture_donor, const char* donor_dir);
-    bool importCharacterTexture(const CharacterData& c, uint32_t i, FILE* file, const uint8_t* memory,
-                                uint32_t memory_bytes, CharacterGpu* out);
     void setupTexEnv(int type);
     void setupAttribs(int vertex_format);
     void drawSceneList(const Scene& scene, const DrawList& list, const Mat4& view, const float sh[3][4], RenderStats* stats,
                        SceneDrawPass pass, bool fast);
+    void drawCharacterBatches(const CharacterGpu& g, uint32_t level, const Mat34* skin, const Mat34& world, const Mat4& view,
+                              const float sh[3][4], CharacterDisplayMask disp_mask, RenderStats* stats, bool fast);
+    // Runs draw(stats, shortcut allowed) as setFastSubmit asks. `bone_rows`: uniform registers of a skin
+    // palette the pass writes past citro3d's storage (the comparison leaves them out).
+    template <typename Draw>
+    void submitPass(bool replayable, uint32_t bone_rows, RenderStats* stats, const Draw& draw);
     void setupFog();
     void bindFog(const FogOverride* o, C3D_FogLut* lut, uint32_t* built, const FogOverride** built_ptr, bool set_color);
     void flushDeferred();
@@ -281,6 +308,7 @@ private:
 
     C3D_RenderTarget* target_ = nullptr;
     float stereo_half_=0;
+    FramePacer pacer_;
     bool stereo_overlap_=true;
     StereoSubmitStats stereo_stats_;
     u32* frame_cmd_base_=nullptr;  // gpuCmdBuf after C3D_FrameBegin: the start of this frame's commands
@@ -289,7 +317,11 @@ private:
     DVLB_s* dvlb_ = nullptr;
     shaderProgram_s program_{};
     int loc_mvp_ = -1, loc_uv_ = -1, loc_sh_[3] = {-1, -1, -1};
-    int loc_world_key_dir_=-1,loc_world_key_color_=-1;
+    int loc_world_key_dir_=-1,loc_world_key_color_=-1,loc_sway_=-1;
+    int loc_lamp_at_=-1,loc_lamp_scale_=-1,loc_lamp_color_=-1;
+    MapLamp lamp_{};
+    bool lamp_lit_=false;
+    FoliageSway sway_;
     const LightingSystem* world_lighting_=nullptr;
     bool world_lighting_enabled_=true;
     const dsl::LightZone** world_zones_=nullptr;
@@ -304,6 +336,7 @@ private:
     // lighting overrides (all off by default)
     bool has_key_ = false;
     float key_dir_[3] = {0, 0, 0}, key_color_[3] = {0, 0, 0};
+    float character_opacity_ = 1;
     const FogOverride* fog_world_ = nullptr;
     const FogOverride* fog_chars_ = nullptr;
     C3D_FogLut fog_world_lut_, fog_chars_lut_;
@@ -338,7 +371,7 @@ private:
     bool submit_early_ = false;                            // this frame's GX queue is already running
     bool fast_layout_ok_ = false;                          // citro3d accepted by Citro3dFastDraw::verifyLayout
     int fast_submit_ = 0;                                  // setFastSubmit
-    uint32_t fast_draws_ = 0, list_draws_ = 0;             // last drawSceneList: shortcut draws, all draws
+    uint32_t fast_draws_ = 0, list_draws_ = 0;             // last pass or character: shortcut draws, all draws
     FastSubmitStats fast_stats_;
     bool rgb565_ = false;
     ScreenDither screen_dither_;

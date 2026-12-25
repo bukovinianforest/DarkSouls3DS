@@ -18,12 +18,16 @@ struct LightingData {
     uint32_t zone_count = 0;
     const dsl::LightZone* world_zones = nullptr; // optional LWRL; MSB render parts, not collision zones
     uint32_t world_zone_count = 0;
+    const uint32_t* tints = nullptr; // optional LTNT, one per world_zones record: 0xAABBGGRR, 128 = unchanged
+    uint32_t tint_count = 0;
     const dsl::CharLightRecord* char_lights = nullptr;
     uint32_t char_light_count = 0;
     const dsl::FogRecord* fogs = nullptr;
     uint32_t fog_count = 0;
     const dsl::PointLightRecord* points = nullptr;
     uint32_t point_count = 0;
+    const dsl::PointLightRecord* lamps = nullptr; // optional LLMP
+    uint32_t lamp_count = 0;
     const dsl::ToneBinding* tones = nullptr; // optional LTON, keyed by source collision part
     uint32_t tone_count = 0;
     const dsl::FlameRecord* flames = nullptr;

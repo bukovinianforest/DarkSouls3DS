@@ -21,7 +21,7 @@ folder and never writes to an SD card ([INSTALL.md](INSTALL.md) explains the cop
 | uv | installs Python 3.13 and the converter's packages |
 | Build Tools for Visual Studio, *Desktop development with C++* | compiles one converter package (meshoptimizer) the first time |
 | Git for Windows | downloads the source |
-| about 15 GB free disk space | conversion cache, intermediate files and the result |
+| about 28 GB free disk space | conversion cache, intermediate files and the result |
 
 Administrator rights are needed only to install these programs, not to build.
 

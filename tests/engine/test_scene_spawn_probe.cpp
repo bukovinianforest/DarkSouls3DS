@@ -39,7 +39,7 @@ int main(int argc,char**argv){
  CHECK(readSceneSpawn(nullptr,123,&p)==LoadError::BadReference);CHECK(readSceneSpawn(path.c_str(),123,nullptr)==LoadError::BadReference);
  CHECK(readSceneSpawn((path+".missing").c_str(),123,&p)==LoadError::FileNotFound);
  for(unsigned kind=0;kind<13;++kind){auto b=good;auto* h=reinterpret_cast<dsf::FileHeader*>(b.data());auto* sec=reinterpret_cast<dsf::SectionEntry*>(b.data()+sizeof(*h));auto* e=reinterpret_cast<dsf::Entity*>(b.data()+sec[1].offset);LoadError expected=LoadError::BadSectionTable;bool crc=true;
-  switch(kind){case 0:h->magic=0;expected=LoadError::BadMagic;break;case 1:++h->version;expected=LoadError::BadVersion;break;
+  switch(kind){case 0:h->magic=0;expected=LoadError::BadMagic;break;case 1:h->version=dsf::kContextSceneVersion+1;expected=LoadError::BadVersion;break;
    case 2:++h->header_size;break;case 3:++h->section_table_offset;break;case 4:h->section_count=65;break;
    case 5:sec[1].offset=UINT32_MAX-3;break;case 6:++sec[1].count;break;case 7:sec[0].type=dsf::kSecEntities;expected=LoadError::BadSectionTable;break;
    case 8:e[0].kind=dsf::kEntSpawnPoint;expected=LoadError::BadReference;break;case 9:e[1].pos[0]=std::numeric_limits<float>::quiet_NaN();expected=LoadError::BadReference;break;

@@ -1,6 +1,40 @@
 #include "game_runtime.h"
+#include "map_paths.h"
 namespace ds::runtime {
 using namespace ds::app;
+// The light of the map from the first or the second set of its area (lighting.dsl, lighting_1.dsl).
+bool GameRuntime::loadMapLight() {
+    char light_path[192];
+    map_.light_loaded=map_.light_slot;
+    mapFile(light_path, sizeof(light_path), cfg.data_root, cfg.map, map_.light_slot ? "lighting_1.dsl" : "lighting.dsl");
+    const LoadError lerr = loadLighting(light_path, &map_.light_data);
+    LightingConfig lcfg;
+    lcfg.znear = map_.rset.znear;
+    lcfg.zfar = map_.rset.zfar;
+    lcfg.fog_near = map_.rset.fog_near;
+    lcfg.fog_far = map_.rset.fog_far;
+    lcfg.fog_depth = map_.rset.fog_depth;
+    lcfg.distance_fog = map_.rset.distance_fog;
+    lcfg.fog_wall = map_.rset.fog_wall;
+    memcpy(lcfg.scene_fog_color, map_.scene.data().info->fog_color, sizeof(lcfg.scene_fog_color));
+    map_.lighting_on = lerr == LoadError::None &&
+                  map_.lighting.init(&map_.light_data, collisionPartName, &map_.coll, map_.coll.part_count, lcfg);
+    // A cinematic view range applied before lighting existed (GameRuntime::applyViewRange).
+    const RenderSettings& live = renderer.settings();
+    if (map_.lighting_on && (live.zfar != lcfg.zfar || live.fog_far != lcfg.fog_far || live.fog_wall_clear != 0))
+        map_.lighting.setViewRange(live.zfar, live.fog_far, live.fog_wall_clear);
+    logf("lighting: %s (%s: %s, %lu zones, %lu point lights)", map_.lighting_on ? "source" : "original",
+         map_.light_slot ? "lighting_1.dsl" : "lighting.dsl", loadErrorString(lerr), (unsigned long)map_.light_data.zone_count,
+         (unsigned long)map_.light_data.point_count);
+    return renderer.setWorldLighting(map_.lighting_on ? &map_.lighting : nullptr);
+}
+void GameRuntime::switchMapLight() {
+    if(map_.light_slot==map_.light_loaded || !cfg.source_lighting || !map_.world.valid())return;
+    map_.releaseLighting();
+    if(!loadMapLight() || !map_.lighting_on) { // no second set on this card: the first one goes on
+        map_.releaseLighting();map_.light_slot=0;loadMapLight();map_.light_slot=map_.light_loaded=1;
+    }
+}
 bool GameRuntime::initializeLighting() {
     // Source lighting (docs/LIGHTING_INTEGRATION.md): optional. Without lighting.dsl, with lighting=0 or if
     // the file fails validation, characters and fog are drawn exactly as before.
@@ -17,32 +51,13 @@ bool GameRuntime::initializeLighting() {
          cfg.water ? loadErrorString(map_.surfaces.waterError()) : "disabled",unsigned(map_.surfaces_ready && cfg.contact_shadows),
          (unsigned long)map_.surfaces.gpuBytes());
 
-    map_.lighting_on= false;
+    map_.lighting_on= false;bool world_ready=true;
     if (cfg.source_lighting && map_.world.valid()) {
-        char light_path[192];
-        snprintf(light_path, sizeof(light_path), "%s/lighting.dsl", map_.map_dir);
-        const LoadError lerr = loadLighting(light_path, &map_.light_data);
-        LightingConfig lcfg;
-        lcfg.znear = map_.rset.znear;
-        lcfg.zfar = map_.rset.zfar;
-        lcfg.fog_near = map_.rset.fog_near;
-        lcfg.fog_far = map_.rset.fog_far;
-        lcfg.fog_depth = map_.rset.fog_depth;
-        lcfg.distance_fog = map_.rset.distance_fog;
-        lcfg.fog_wall = map_.rset.fog_wall;
-        memcpy(lcfg.scene_fog_color, map_.scene.data().info->fog_color, sizeof(lcfg.scene_fog_color));
-        map_.lighting_on = lerr == LoadError::None &&
-                      map_.lighting.init(&map_.light_data, collisionPartName, &map_.coll, map_.coll.part_count, lcfg);
-        // A cinematic view range applied before lighting existed (GameRuntime::applyViewRange).
-        const RenderSettings& live = renderer.settings();
-        if (map_.lighting_on && (live.zfar != lcfg.zfar || live.fog_far != lcfg.fog_far || live.fog_wall_clear != 0))
-            map_.lighting.setViewRange(live.zfar, live.fog_far, live.fog_wall_clear);
-        logf("lighting: %s (lighting.dsl: %s, %lu zones, %lu point lights)", map_.lighting_on ? "source" : "original",
-             loadErrorString(lerr), (unsigned long)map_.light_data.zone_count, (unsigned long)map_.light_data.point_count);
+        world_ready=loadMapLight();
     } else {
         logf("lighting: original (%s)", cfg.source_lighting ? "no collision world" : "lighting=0");
     }
-    const bool world_ready=renderer.setWorldLighting(map_.lighting_on ? &map_.lighting : nullptr);
+    if(!map_.lighting_on)world_ready=renderer.setWorldLighting(nullptr);
     logf("world source lighting: bound=%u source_parts=%lu fog_records=%lu",unsigned(world_ready),
          (unsigned long)map_.light_data.world_zone_count,(unsigned long)map_.light_data.fog_count);
     if(map_.scene.data().context_count && (!map_.lighting_on || !world_ready)) {

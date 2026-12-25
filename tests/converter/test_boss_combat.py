@@ -61,6 +61,22 @@ DUMMIES = [_dummy(11, 1, (0.0, 0.0, -5.0), parent=2), _dummy(12, 1, (0.0, 0.0, -
            _dummy(30, 0, (0.0, 1.6, -0.4)), _dummy(99, 3, (1.0, 1.0, 1.0))]
 
 
+def test_ragdoll_bodies_follow_the_files_own_bone_map():
+    """c4510 has more ragdoll bones than bodies."""
+    bones = [SimpleNamespace(name=n) for n in "abcd"]
+    rag = SimpleNamespace(rigidBodies=["body0", "body1", "body2"], skeleton=SimpleNamespace(bones=bones), boneToRigidBodyMap=[0, -1, 2, 1])
+    assert [(body, bone.name) for body, bone in CD.ragdoll_pairs(rag)] == [("body0", "a"), ("body2", "c"), ("body1", "d")]
+
+
+def test_mesh_body_becomes_the_capsule_round_its_box():
+    """The head of c4510 is a triangle mesh."""
+    mesh = SimpleNamespace(meshstorage=[SimpleNamespace(vertices=[(0, 1, 2, 0), (4, 2, 2, 0)]), SimpleNamespace(vertices=[(2, 3, 4, 0)])])
+    shape = type("hkpMoppBvTreeShape", (), {})()
+    shape.child = SimpleNamespace(childShape=mesh)
+    a, b, radius, approximate = CD._body_capsule(shape)
+    assert np.allclose(a, (0, 2, 3)) and np.allclose(b, (4, 2, 3)) and np.isclose(radius, math.sqrt(2)) and approximate
+
+
 def test_attached_dummy_parent_rotation_and_namespace():
     parent=(np.array([1.,2.,3.]),np.eye(3),np.array([1.,1.,1.]))
     tree=SimpleNamespace(get_bone_armature_space_transforms=lambda:[parent])
@@ -241,7 +257,8 @@ def test_boss_geometry_skeleton_materials(boss, game_dir):
     assert validate_character_bytes(data)["errors"] == []
     st = r.stats
     assert st["skipped_meshes"] == [] and st["extra_texture_binders"] == ["c2239"]
-    assert st["triangles"] == 21843 and st["bones"] == 151 and st["animated_bones"] == 142
+    # 17 triangles more are filler pieces that only the game's lighter levels have.
+    assert st["full_triangles"] == 21826 > st["triangles"] > st["far_triangles"] > 0 and st["bones"] == 151 and st["animated_bones"] == 142
     batches = c.section("SBAT", F.SKIN_BATCH)
     assert len(batches) == st["batches"] and max(b[1] for b in batches) <= F.MAX_PALETTE == 28
     textures = sorted(t[0].split(b"\0")[0].decode() for t in c.section("TEXT", F.TEXTURE_ENTRY))

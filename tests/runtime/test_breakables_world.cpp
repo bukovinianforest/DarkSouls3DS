@@ -155,7 +155,8 @@ public:
     }
     static void step(World& w,u32 down,u32 held,u32 up,circlePosition circle) {
         auto& r=*w.runtime;
-        runtime_hid_host::down=down;runtime_hid_host::held=held;runtime_hid_host::up=up;runtime_hid_host::circle=circle;
+        // The world layout swaps A and B (worldButtons, f5dbafd): the cases name the action's key.
+        runtime_hid_host::down=ds::app::worldButtons(down);runtime_hid_host::held=ds::app::worldButtons(held);runtime_hid_host::up=ds::app::worldButtons(up);runtime_hid_host::circle=circle;
         runtime_hid_host::advance(1./30);r.frame=w.frames++;GameRuntime::Frame f;
         require(r.pollInput(f),"runtime HID poll");require(r.updatePlayer(f),"player step");
         r.prepareView(f);r.updateCombat(f);

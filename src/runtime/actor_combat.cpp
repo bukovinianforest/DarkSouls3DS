@@ -1,4 +1,6 @@
 #include "actor_integration.h"
+#include "people_actions.h"
+#include "source_boss.h"
 #include "hellkite_integration.h"
 #include "gargoyle_integration.h"
 #include "gameplay/combat/player_bombs.h"
@@ -10,6 +12,7 @@
 #include "gameplay/progression/player_status.h"
 #include "app/app_platform.h"
 #include "engine/collision/collision_geometry.h"
+#include <new>
 namespace ds::runtime {
 using namespace ds::app;
 
@@ -65,7 +68,7 @@ int nearestTarget(const Actors* A, const Vec3& p, float* dist) {
     int best = -1;
     float bd = 1e30f;
     for (int i = 0; i < A->actor_count; i++) {
-        if (!A->actors[i].aliveForGameplay()) continue;
+        if (!A->actors[i].aliveForGameplay() || A->actors[i].ally()) continue;
         CharTransform t;
         A->world.getTransform(A->actors[i].ch, &t);
         const float d = std::sqrt((t.position.x - p.x) * (t.position.x - p.x) + (t.position.z - p.z) * (t.position.z - p.z));
@@ -80,34 +83,54 @@ int nearestTarget(const Actors* A, const Vec3& p, float* dist) {
 
 bool actorActive(const Actors* A, int i) {
     const Actor& a = A->actors[i];
-    if (!a.aliveForGameplay() || !A->world.valid(a.ch) || a.combat < 0 || !A->combat.enabled(a.combat) || !A->world.visible(a.ch)) return false;
-    const uint32_t* g = A->models[a.model].data.instances[a.instance].draw_groups;
-    return !A->use_view_groups || !(g[0] | g[1] | g[2] | g[3]) ||
-           ((g[0] & A->view_groups[0]) | (g[1] & A->view_groups[1]) | (g[2] & A->view_groups[2]) |
-            (g[3] & A->view_groups[3]));
+    if (!a.aliveForGameplay() || a.shut || a.combat < 0) return false;
+    if (A->use_view_groups && !a.roams) {  // the groups turn most away
+        const uint32_t* g = A->models[a.model].data.instances[a.instance].draw_groups;
+        if ((g[0] | g[1] | g[2] | g[3]) && !((g[0] & A->view_groups[0]) | (g[1] & A->view_groups[1]) |
+                                             (g[2] & A->view_groups[2]) | (g[3] & A->view_groups[3])))
+            return false;
+    }
+    return A->world.visible(a.ch) && A->combat.enabled(a.combat);
 }
 
 Vec3 actorFeet(const Actors* A, int i) {
+    if (i >= 0 && i < A->actor_count) {  // the lock ids below start at kMaxActors
+        const CharTransform* t = A->world.transform(A->actors[i].ch);
+        return t ? t->position : Vec3();
+    }
     if(i==kHellkiteLockId && A->hellkite_boss.active())return A->hellkite_boss.feet();
     if(i==kTaurusLockId && A->taurus_boss.active())return A->taurus_boss.feet();
     if(const int g=gargoyleOfLock(i);g>=0 && A->gargoyles[g].boss.active())return A->gargoyles[g].boss.feet();
+    if(const SourceBoss* b=sourceBossOfLock(A,i))return b->actor.feet();
     if (i == kAsylumBossLockId && A->asylum_boss_spawned) return A->asylum_boss.feet();
-    if (i < 0 || i >= A->actor_count) return Vec3();
-    CharTransform t;
-    A->world.getTransform(A->actors[i].ch, &t);
-    return t.position;
+    return Vec3();
+}
+
+static uint8_t natureOfCombatant(const Actors* A,int combatant) {
+    if(const int i=actorOfCombatant(A,combatant);i>=0)return A->actors[i].nature;
+    if(const auto* b=sourceBossOfCombatant(A,combatant))return weapon_versus::natureOf(b->npc->key);
+    if(const int g=gargoyleOfCombatant(A,combatant);g>=0)return weapon_versus::natureOf(g?bell_gargoyle_source::kSecond:bell_gargoyle_source::kFirst);
+    if(A->taurus_boss.active() && combatant==A->taurus_boss.combatant())return weapon_versus::natureOf(taurus_source::kEntity);
+    if(A->asylum_boss_spawned && combatant==A->asylum_boss.combatant())return weapon_versus::natureOf(1810800);
+    if(A->hellkite_boss.active() && combatant==A->hellkite_boss.combatant())return weapon_versus::natureOf(hellkite_source::kEntity);
+    return 0;
+}
+static bool amongGhosts(const PlayerEffects* effects,const ProgressionState& progression) {
+    return (effects && effects->has(effect_source::State(weapon_versus::kStateAmongGhosts))) || progression.flag(bonfire_source::kCurseFlag);
 }
 
 uint32_t lockCandidates(const Actors* A, LockCandidate* out, uint32_t max) {
     uint32_t n = 0;
     for (int i = 0; i < A->actor_count && n < max; i++)
-        if (actorActive(A, i)) out[n++] = LockCandidate{i, actorFeet(A, i),lockIdentity(A,i)};
+        if (actorActive(A, i) && !A->actors[i].ally() && !stanceFlag(A, A->actors[i], 49)) out[n++] = LockCandidate{i, actorFeet(A, i),lockIdentity(A,i)};
     if (n < max && A->asylum_boss_spawned && A->asylum_boss_controller.healthBarVisible() &&
         A->world.visible(A->asylum_boss.handle()) && A->asylum_boss_controller.hp() > 0.0f)
         out[n++] = LockCandidate{kAsylumBossLockId, A->asylum_boss.feet(),lockIdentity(A,kAsylumBossLockId)};
     if(n<max && A->taurus_hud && A->taurus_controller.hp()>0)out[n++]={kTaurusLockId,A->taurus_boss.feet(),lockIdentity(A,kTaurusLockId)};
     for(int g=0;g<2;++g)if(n<max && lockState(A,kGargoyleLockId+g)==LockTargetState::Active)
         out[n++]={kGargoyleLockId+g,A->gargoyles[g].boss.feet(),lockIdentity(A,kGargoyleLockId+g)};
+    for(int k=0;k<A->boss_count && n<max;++k)if(lockState(A,kSourceBossLockId+k)==LockTargetState::Active)
+        out[n++]={kSourceBossLockId+k,A->bosses[k].actor.feet(),lockIdentity(A,kSourceBossLockId+k)};
     if(n<max && A->hellkite_boss.active() && A->hellkite_battle.alive() && A->world.visible(A->hellkite_actor))
         out[n++]={kHellkiteLockId,A->hellkite_boss.feet(),lockIdentity(A,kHellkiteLockId)};
     return n;
@@ -115,7 +138,8 @@ uint32_t lockCandidates(const Actors* A, LockCandidate* out, uint32_t max) {
 
 uint32_t lockIdentity(const Actors* A,int i) {
     const int gargoyle=gargoyleOfLock(i);
-    const CharHandle handle=gargoyle>=0?A->gargoyles[gargoyle].boss.handle():
+    const SourceBoss* boss=sourceBossOfLock(A,i);
+    const CharHandle handle=boss?boss->actor.handle():gargoyle>=0?A->gargoyles[gargoyle].boss.handle():
         i==kHellkiteLockId?A->hellkite_actor:i==kTaurusLockId?A->taurus_boss.handle():
         i==kAsylumBossLockId?A->asylum_boss.handle():
         i>=0 && i<A->actor_count?A->actors[i].ch:CharHandle{};
@@ -133,13 +157,16 @@ LockTargetState lockState(const Actors* A, int i) {
             return LockTargetState::Inactive;
         return b.controller.hp()<=0?LockTargetState::Dead:LockTargetState::Active;
     }
+    if(const SourceBoss* b=sourceBossOfLock(A,i))
+        return !b->placed() || b->prop || (b->bar<0 && !b->dead) || b->unseen()?LockTargetState::Inactive:
+            b->dead || b->controller.hp()<=0?LockTargetState::Dead:LockTargetState::Active;
     if (i == kAsylumBossLockId)
         return !A->asylum_boss_spawned || !A->asylum_boss_controller.healthBarVisible()
                    ? LockTargetState::Inactive
                    : A->asylum_boss_controller.hp() <= 0.0f ? LockTargetState::Dead : LockTargetState::Active;
     if (i < 0 || i >= A->actor_count) return LockTargetState::Inactive;
     if (A->actors[i].dead) return LockTargetState::Dead;
-    return actorActive(A, i) ? LockTargetState::Active : LockTargetState::Inactive;
+    return actorActive(A, i) && !stanceFlag(A, A->actors[i], 49) ? LockTargetState::Active : LockTargetState::Inactive;
 }
 
 int playerWeaponBlade(const CharacterData& c,uint32_t weapon) {
@@ -153,12 +180,41 @@ int playerWeaponBlade(const CharacterData& c,uint32_t weapon) {
 
 uint8_t weaponPackGroup(uint32_t item) {
     // The generated row names the class pack that holds the item's clips (0: c0000, e.g. shields, bow).
+    // A catalyst has no row: its mesh and the cast clips are in the catalyst pack.
+    if(magic_source::catalyst(item))return magic_source::kCatalystPackGroup;
     const auto* e=supportedEquipment(item);
     return e?e->pack_group:0;
 }
 
 void requestPlayerWeaponPacks(Actors* A,const ProgressionState& progression) {
     if(A->weapon_packs_active)A->weapon_packs.want(weaponPackGroup(progression.weapon()),weaponPackGroup(progression.shield()));
+}
+
+void requestPlayerCastPack(Actors* A,const ProgressionState& progression) {
+    if(!A->weapon_packs_active)return;
+    uint8_t pack=0;
+    const auto* spell=magic_source::spell(progression.selectedSpell());
+    if(spell && (catalystCasts(progression.weapon(),spell->school) || catalystCasts(progression.shield(),spell->school)))
+        for(const auto& c:magic_source::kCastClips)if(c.motion==spell->motion)pack=c.pack;
+    if(pack==A->cast_pack)return;
+    if(A->cast_pack)A->weapon_packs.unpin(A->cast_pack);
+    if(pack)A->weapon_packs.pin(pack);
+    A->cast_pack=pack;
+}
+
+void requestPlayerRollPack(Actors* A,const ProgressionState& progression) {
+    const bool wanted=A->weapon_packs_active && equippedRollClass(progression)==kNimbleRollClass;
+    if(wanted==A->roll_pack)return;
+    if(wanted)A->weapon_packs.pin(loadout_source::kNimblePack);
+    else A->weapon_packs.unpin(loadout_source::kNimblePack);
+    A->roll_pack=wanted;
+}
+
+void requestPlayerSparePack(Actors* A,bool wanted) {
+    wanted=wanted && A->weapon_packs_active;
+    if(wanted==A->spare_pack)return;
+    if(wanted)A->weapon_packs.pin(warp_source::kPack);else A->weapon_packs.unpin(warp_source::kPack);
+    A->spare_pack=wanted;
 }
 
 const char* playerWeaponRefusal(const Actors* A,uint32_t weapon) {
@@ -184,20 +240,31 @@ bool playerEquipmentPresent(const CharacterData& c,uint32_t item,bool left) {
 
 bool playerEquipmentPresent(const Actors* A,uint32_t item,bool left) {
     if(!item)return true;
+    // Either hand holds a catalyst (ProgressionState::equip); it is usable once wp_a41 is in the view.
+    if(magic_source::catalyst(item)) {
+        const uint8_t group=magic_source::kCatalystPackGroup;
+        return A->weapon_packs_active && !(A->weapon_packs.failed(group) && !A->weapon_packs.outOfMemory(group));
+    }
     const auto* e=supportedEquipment(item);
     if(!e || (left?!leftHandItem(e):e->left))return false;   // left: shields and leftHandEquipable weapons
-    if(e->pack_bit==combat_source::kNoPackBit)return playerEquipmentPresent(playerView(A),item,left);
     const uint8_t group=e->pack_group;
+    // An animated weapon has no mesh in c0000 or in the pack, only its clips there: the model is its rig.
+    const bool rigged=weaponRigModel(item)!=0;
+    if(e->pack_bit==combat_source::kNoPackBit && !rigged)return playerEquipmentPresent(playerView(A),item,left);
     if(!group || !A->weapon_packs_active || (A->weapon_packs.failed(group) && !A->weapon_packs.outOfMemory(group)))return false;
     const CharacterData* pack=A->weapon_packs.pack(group);
-    return !pack || packWeaponPresent(*pack,playerView(A),item);  // not in the view yet: it loads after equip
+    return !pack || rigged || packWeaponPresent(*pack,playerView(A),item);  // not in the view yet: it loads after equip
 }
 
 int bindPlayerEvades(Actors* A,CharacterController& player,const SourceActionInputs& inputs,unsigned weight_class) {
     const CharacterData& c=playerView(A);
     CharacterController::EvadeClip evade[CharacterController::kMaxEvadeClips];
     int count=0;
-    const combat_source::RollClass* source_class=nullptr;
+    // The nimble rolls are a clip pack's. Until it is in the view, and without it, the player rolls as class 1.
+    constexpr combat_source::RollClass nimble{kNimbleRollClass,loadout_source::kNimbleMove,{loadout_source::kNimbleRolls[0],
+        loadout_source::kNimbleRolls[1],loadout_source::kNimbleRolls[2],loadout_source::kNimbleRolls[3]}};
+    if(weight_class==kNimbleRollClass)for(uint32_t id:nimble.clips)if(animationIndex(c,id)<0)weight_class=1;
+    const combat_source::RollClass* source_class=weight_class==kNimbleRollClass?&nimble:nullptr;
     for(const auto& r:combat_source::kRollClasses)if(r.weight_class==weight_class)source_class=&r;
     if(!source_class){logf("player roll class unavailable class=%u",weight_class);return player.setEvadeClips(nullptr,0);}
     for(uint32_t id:source_class->clips) {
@@ -227,6 +294,30 @@ int bindPlayerEvades(Actors* A,CharacterController& player,const SourceActionInp
          (unsigned long)source_class->move_param,(unsigned)source_class->clips[0],(unsigned)source_class->clips[1],
          (unsigned)source_class->clips[2],(unsigned)source_class->clips[3],bound);
     return bound;
+}
+
+void bindPlayerReaction(Actors* A,CharacterController& player,const SourceActionInputs& inputs,bool petrified) {
+    if(player.state()!=CharacterState::Dead && A->death_pack){A->weapon_packs.unpin(A->death_pack);A->death_pack=0;}
+    if(!player.reactionClipId() || player.reactionBound())return;
+    if(player.state()==CharacterState::Dead) {
+        if(petrified)player.chooseDeath(kPetrifiedClip);
+        const uint8_t pack=A->weapon_packs_active?deathPack(player.reactionClipId()):0;
+        if(pack!=A->death_pack) {
+            if(A->death_pack)A->weapon_packs.unpin(A->death_pack);
+            if(pack)A->weapon_packs.pin(pack);
+            A->death_pack=pack;
+        }
+        if(!pack || A->weapon_packs.failed(pack)){player.refuseReaction();return;}
+        if(!A->weapon_packs.ready(pack))return;
+    }
+    const CharacterData& c=playerView(A);
+    const uint32_t id=player.reactionClipId();const int index=animationIndex(c,id);
+    CharacterController::ActionClip clip;
+    const bool bound=index>=0 && actionClip(c,id,&clip) &&
+        (player.state()==CharacterState::Dead || sourceActionWindows(c,unsigned(index),&clip,inputs,true)) && player.bindReaction(clip);
+    if(!bound)player.refuseReaction();
+    if(A->combat_log || !bound)logf("player reaction clip=%lu bound=%u length=%.2f travel=%.2f",(unsigned long)id,unsigned(bound),
+                                    clip.duration,clip.count?clip.distance[clip.count-1]:0.f);
 }
 
 void bindPlayerReactionWindows(Actors* A,CharacterController& player,const SourceActionInputs& inputs,uint32_t shield) {
@@ -261,7 +352,7 @@ void bindPlayerReactionWindows(Actors* A,CharacterController& player,const Sourc
 // events all start after hit 0's end (else hit 1 is an unshipped area hit and is never swept). w0/w1
 // become the swept hits' window. A single-judge clip returns the default (judge -1) and leaves w0/w1.
 static PlayerHitSequence playerHits(const CharacterData& c,int anim,uint32_t weapon,uint32_t id,const CharacterStats& stats,
-                                    bool two,float* w0,float* w1,EquippedAttack* second) {
+                                    bool two,const AttackModifiers& modifiers,float* w0,float* w1,EquippedAttack* second) {
     PlayerHitSequence hits;*second=EquippedAttack();
     const auto* first=playerMotionRow(weapon,id,0);
     float a0=0,a1=0;bool other=false;
@@ -270,10 +361,24 @@ static PlayerHitSequence playerHits(const CharacterData& c,int anim,uint32_t wea
     const auto* row=playerMotionRow(weapon,id,1);
     float b0=0,b1=0;
     if(!row || !judgeAttackWindow(c,anim,int32_t(row->judge),&b0,&b1) || b0<a1)return hits;
-    const auto attack=equippedKnightAttack(weapon,id,stats,two,1);
+    const auto attack=equippedKnightAttack(weapon,id,stats,two,1,modifiers);
     if(!attack.supported)return hits;
     hits.second_judge=int32_t(row->judge);hits.second_start=b0;*w1=b1;*second=attack;
     return hits;
+}
+
+static AttackModifiers playerAttackModifiers(const Actors* A,const CharacterController& player,uint32_t weapon) {
+    AttackModifiers m=A->player_loadout?attackModifiers(*A->player_loadout,player.health()/player.maxHealth(),weapon):AttackModifiers();
+    m.rate*=A->player_attack_rate;return m;
+}
+// The damage fields of the hit the player's swing carries now.
+static void setAttackValues(PlayerAttack* at,const EquippedAttack& e) {
+    at->damage=e.damage;at->source_physical=e.source_physical;at->attribute=e.attribute;
+    for(unsigned i=0;i<3;++i)at->element[i]=e.element[i];
+    at->stamina_damage=e.stamina_damage;at->unblockable=e.unblockable;
+    at->legacy_damage=e.damage*kPlayerPhysicalScale;
+    at->atk_obj=breakable_source::atkObjPc(e.attack);
+    at->whip=combat_source::whipStrike(e.attack);
 }
 
 bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, bool heavy, float yaw,uint32_t shield,const CharacterStats& stats,uint32_t context) {
@@ -306,24 +411,29 @@ bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, 
     // A class change refuses attacks until the new class's pack is in the view (owner decision).
     if(const char* refusal=playerWeaponRefusal(A,weapon))return admission(refusal);
     const CharacterData& c = playerView(A);
+    const auto* source_weapon=supportedEquipment(weapon);
+    if(!supportedMelee(source_weapon))return admission("weapon-family");
+    const bool whip=source_weapon->motion==combat_source::kWhipMotion;
     const int blade=playerWeaponBlade(c,weapon);
-    if(blade<0)return admission("weapon-dummy");
+    if(const char* refusal=whip?weaponRigRefusal(A,weapon,false):blade<0?"weapon-dummy":nullptr)return admission(refusal);
     const uint32_t cur = player->actionClipId();
     const bool continuation=cur!=0 && player->canChain() && equippedKnightAttack(weapon,cur,stats,two).supported;
     bool backstep=false;for(uint32_t step:context_source::kBacksteps)backstep|=cur==step;
     const bool contextual=!heavy && !falling && ((backstep && cur!=696 && player->canChain()) ||
         (player->state()==CharacterState::Rolling && (A->player_loadout?equippedWeightClass(*A->player_loadout):equippedWeightClass(weapon,shield,stats))!=4 &&
          player->canTransition(CharacterController::ActionClip::Attack)) || player->running());
-    const auto* source_weapon=supportedEquipment(weapon);
-    if(!supportedMelee(source_weapon))return admission("weapon-family");
-    const uint32_t family=source_weapon->motion*10000u+(two?4000u:3000u);
-    const uint32_t id = context ? family+(context-3000) : falling ? family+800 : contextual ? family+(player->state()==CharacterState::Rolling?900:500) :
+    // The weapon's own row names the clip of a logical one (a special weapon plays its own group's).
+    const uint32_t family=two?4000u:3000u;
+    const uint32_t id = context ? equippedMotionClip(weapon,family+(context-3000)) : falling ? equippedMotionClip(weapon,family+800) :
+        contextual ? equippedMotionClip(weapon,family+(player->state()==CharacterState::Rolling?900:500)) :
         equippedKnightAttackClip(weapon,heavy,cur,player->canChain(),two);
     const auto* kick=moveset_source::kick(id);
+    const auto* bullet=playerBullet(weapon,id);
     const int ai = animationIndex(c, id);
     CharacterController::ActionClip clip;
     float w0 = 0, w1 = 0;
-    if (ai < 0 || (!kick && !attackWindow(c, ai, &w0, &w1)) || !actionClip(c, id, &clip)) return admission("startup-animation-or-TAE");
+    // A heavy that only launches its weapon's bullet has no strike window of its own.
+    if (ai < 0 || (!kick && !playerAttackWindow(c, ai, &w0, &w1) && !bullet) || !actionClip(c, id, &clip)) return admission("startup-animation-or-TAE");
     int body_dummy=-1;
     if(kick){
         for(uint32_t i=0;i<c.dummy_count;++i)if(c.dummies[i].ref_id==int(kick->dummy))body_dummy=int(i);
@@ -338,17 +448,18 @@ bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, 
     // Separate source flags govern RH chaining, movement, LH guard and dodge.
     // Do not derive any of them from the end of the damaging volume.
     if(!sourceActionWindows(c,unsigned(ai),&clip,(A->player_loadout?equippedActionInputs(*A->player_loadout):equippedActionInputs(weapon,shield,stats)),falling))return admission("startup-action-windows");
-    const EquippedAttack equipment=equippedKnightAttack(weapon,id,stats,two);
+    const AttackModifiers modifiers=playerAttackModifiers(A,*player,weapon);
+    const EquippedAttack equipment=equippedKnightAttack(weapon,id,stats,two,0,modifiers);
     if(!equipment.supported)return admission("equipment-source-binding");
     EquippedAttack second;
-    const PlayerHitSequence hits=kick?PlayerHitSequence():playerHits(c,ai,weapon,id,stats,two,&w0,&w1,&second);
+    const PlayerHitSequence hits=kick?PlayerHitSequence():playerHits(c,ai,weapon,id,stats,two,modifiers,&w0,&w1,&second);
     // One stamina charge per swing: a two-hit clip pays both behaviours at admission (port policy;
     // every shipped hit 1 costs 0 SP, BehaviorParam_PC stamina).
     clip.stamina_cost=hits.multi()?equipment.stamina+second.stamina:equipment.stamina;
     clip.source_stamina=true;
     if(falling) {
         CharacterController::ActionClip air,land;
-        const uint32_t air_id=family+801,land_id=family+810;
+        const uint32_t air_id=equippedMotionClip(weapon,family+801),land_id=equippedMotionClip(weapon,family+810);
         const int air_index=animationIndex(c,air_id),land_index=animationIndex(c,land_id);
         if(air_index<0 || land_index<0 || !actionClip(c,air_id,&air) || !actionClip(c,land_id,&land) ||
            !sourceActionWindows(c,unsigned(air_index),&air,(A->player_loadout?equippedActionInputs(*A->player_loadout):equippedActionInputs(weapon,shield,stats)),true) ||
@@ -372,17 +483,14 @@ bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, 
     PlayerAttack& at = A->attack;
     A->combat.endSwing(at.swing);
     at = PlayerAttack();
-    at.clip = id;at.falling=falling;at.weapon=weapon;at.stats=stats;at.two_hand=two;at.kick=kick!=nullptr;at.body_dummy=body_dummy;
+    at.clip = id;at.falling=falling;at.weapon=weapon;at.stats=stats;at.modifiers=modifiers;at.two_hand=two;at.kick=kick!=nullptr;at.body_dummy=body_dummy;
     at.previous={0,player->position(),player->yaw()};
     at.blade = blade;
     at.window0 = w0;
     at.window1 = w1;
-    at.damage=equipment.damage;at.source_physical=equipment.source_physical;at.attribute=equipment.attribute;
-    at.stamina_damage=equipment.stamina_damage;at.unblockable=equipment.unblockable;
-    at.legacy_damage=equipment.damage*kPlayerPhysicalScale;
-    at.atk_obj=breakable_source::atkObjPc(equipment.attack);
+    setAttackValues(&at,equipment);
     at.heavy = heavy;
-    at.bullet=playerBullet(weapon,id);
+    at.bullet=bullet;
     at.hits=hits;at.second=second;at.second_atk_obj=hits.multi()?breakable_source::atkObjPc(second.attack):0;
     at.swing = A->combat.beginSwing(A->player_combat);
     if (A->combat_log) {
@@ -424,13 +532,16 @@ bool startPlayerLeftAttack(Actors* A,CharacterController* player,uint32_t left,u
     if(const char* refusal=playerWeaponRefusal(A,left))return refuse(refusal);
     const CharacterData& c=playerView(A);
     const int blade=playerWeaponBlade(c,left);
-    if(blade<0 || c.hit_volumes[blade].bone!=uint32_t(A->right_hand_bone))return refuse("weapon-dummy");
+    const bool whip=supportedEquipment(left)->motion==combat_source::kWhipMotion;
+    if(const char* refusal=whip?weaponRigRefusal(A,left,true):
+       blade<0 || c.hit_volumes[blade].bone!=uint32_t(A->right_hand_bone)?"weapon-dummy":nullptr)return refuse(refusal);
     const int ai=animationIndex(c,id);
     CharacterController::ActionClip clip;float w0=0,w1=0;
     if(ai<0 || !leftAttackWindow(c,ai,&w0,&w1) || !actionClip(c,id,&clip))return refuse("startup-animation-or-TAE");
     const auto inputs=A->player_loadout?equippedActionInputs(*A->player_loadout):equippedActionInputs(right,left,stats);
     if(!sourceActionWindows(c,unsigned(ai),&clip,inputs))return refuse("startup-action-windows");
-    const EquippedAttack equipment=equippedKnightAttack(left,id,stats);
+    const AttackModifiers modifiers=playerAttackModifiers(A,*player,left);
+    const EquippedAttack equipment=equippedKnightAttack(left,id,stats,false,0,modifiers);
     if(!equipment.supported)return refuse("equipment-source-binding");
     clip.stamina_cost=equipment.stamina;clip.source_stamina=true;
     if(!player->startAction(clip,player->position(),yaw))
@@ -442,13 +553,10 @@ bool startPlayerLeftAttack(Actors* A,CharacterController* player,uint32_t left,u
     PlayerAttack& at=A->attack;
     A->combat.endSwing(at.swing);
     at=PlayerAttack();
-    at.clip=id;at.weapon=left;at.stats=stats;at.left_hand=true;
+    at.clip=id;at.weapon=left;at.stats=stats;at.modifiers=modifiers;at.left_hand=true;
     at.previous={0,player->position(),player->yaw()};
     at.blade=blade;at.window0=w0;at.window1=w1;
-    at.damage=equipment.damage;at.source_physical=equipment.source_physical;at.attribute=equipment.attribute;
-    at.stamina_damage=equipment.stamina_damage;at.unblockable=equipment.unblockable;
-    at.legacy_damage=equipment.damage*kPlayerPhysicalScale;
-    at.atk_obj=breakable_source::atkObjPc(equipment.attack);
+    setAttackValues(&at,equipment);
     at.swing=A->combat.beginSwing(A->player_combat);
     if(A->combat_log)
         logf("player left attack weapon=%lu right=%lu clip=%lu behavior=%lu AtkParam_Pc=%lu stamina=%.1f source_rating=%.2f window=%.2f-%.2f swing=%d",
@@ -462,14 +570,12 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
     if(at.critical || at.parry)return false; // source TAE304 is owned by the paired transaction
     if (at.swing < 0) return false;
     if(at.falling && player.fallingAction() && player.actionClipId()!=at.clip) {
-        const uint32_t id=player.actionClipId();const auto e=equippedKnightAttack(at.weapon,id,at.stats,at.two_hand);
+        const uint32_t id=player.actionClipId();const auto e=equippedKnightAttack(at.weapon,id,at.stats,at.two_hand,0,at.modifiers);
         const auto& data=playerView(A);const int index=animationIndex(data,id);
-        if(e.supported && index>=0 && attackWindow(data,index,&at.window0,&at.window1)) {
+        if(e.supported && index>=0 && playerAttackWindow(data,index,&at.window0,&at.window1)) {
             at.clip=id;at.previous={0,player.position(),player.yaw()};at.feedback.cancel();
-            at.source_physical=e.source_physical;at.damage=e.damage;at.legacy_damage=e.damage*kPlayerPhysicalScale;
-            at.attribute=e.attribute;at.stamina_damage=e.stamina_damage;at.unblockable=e.unblockable;
-            at.atk_obj=breakable_source::atkObjPc(e.attack);
-            at.hits=playerHits(data,index,at.weapon,id,at.stats,at.two_hand,&at.window0,&at.window1,&at.second);
+            setAttackValues(&at,e);
+            at.hits=playerHits(data,index,at.weapon,id,at.stats,at.two_hand,at.modifiers,&at.window0,&at.window1,&at.second);
             at.second_atk_obj=at.hits.multi()?breakable_source::atkObjPc(at.second.attack):0;
             if(A->combat_log)logf("player falling phase clip=%lu swing=%d source_physical=%.3f",(unsigned long)id,at.swing,e.source_physical);
         }
@@ -482,7 +588,7 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
     }
     const CharacterData& c = playerView(A);
     const float t = A->player_time;
-    const bool blade_valid=at.blade>=0 && uint32_t(at.blade)<c.hit_volume_count;
+    const bool blade_valid=at.whip || at.kick || (at.blade>=0 && uint32_t(at.blade)<c.hit_volume_count);
     if(!blade_valid || !A->player_skin || !A->combat.swingActive(at.swing))at.feedback.cancel();
     // Sample all crossed source hit intervals, not only the current display pose.
     // <=100 ms is the existing bounded frame interval; no catch-up outside a
@@ -495,8 +601,10 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
             const float u=(animation.duration-at.previous.time)/span;
             const PlayerMeleeFrame boundary{animation.duration,at.previous.feet+(now.feet-at.previous.feet)*u,
                 at.previous.yaw+std::remainder(now.yaw-at.previous.yaw,6.283185307f)*u};
-            sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,boundary,A->scratch_model,A->player_skin,
-                                  A->breakables,at.atk_obj,nullptr,-1,at.hits.judge);
+            if(at.whip)sweepPlayerWhipFrame(A->combat,at.swing,c,A->player_anim,playerWhipPose(A,at.weapon,at.left_hand,at.clip),
+                                            *at.whip,at.left_hand,at.previous,boundary,A->scratch_model,A->player_skin,A->breakables,at.atk_obj);
+            else sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,boundary,A->scratch_model,A->player_skin,
+                                       A->breakables,at.atk_obj,nullptr,-1,at.hits.judge);
             at.previous={0,boundary.feet,boundary.yaw};
         }
     }
@@ -515,6 +623,8 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
     }
     auto sampled=kick?sweepPlayerBodyFrame(A->combat,at.swing,c,A->player_anim,at.body_dummy,kick->radius,
                         kick->start,kick->end,at.previous,now,A->scratch_model,A->player_skin,A->breakables,at.atk_obj):
+                 at.whip?sweepPlayerWhipFrame(A->combat,at.swing,c,A->player_anim,playerWhipPose(A,at.weapon,at.left_hand,at.clip),*at.whip,
+                        at.left_hand,at.previous,now,A->scratch_model,A->player_skin,A->breakables,at.atk_obj):
                         sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,now,A->scratch_model,A->player_skin,
                                               A->breakables,at.hits.hit?at.second_atk_obj:at.atk_obj,
                                               at.left_hand?&A->left_hand_frame:nullptr,A->left_hand_bone,at.hits.judge);
@@ -568,7 +678,8 @@ void emitPlayerBullet(Actors* A,const CharacterController& player,const Collisio
     if(!at.bullet_due)return;
     at.bullet_due=false;
     const auto* b=at.bullet;
-    const EquippedAttack attack=equippedKnightBullet(at.weapon,at.clip,at.stats,at.two_hand);
+    const EquippedAttack attack=equippedKnightBullet(at.weapon,at.clip,at.stats,at.two_hand,at.modifiers);
+    const bool sphere=b && b->kind==combat_source::BulletKind::Sphere;
     if(!b || !attack.supported || !collision.valid() || b->link_first+b->link_count>sizeof(combat_source::kBulletLinks)/sizeof(combat_source::kBulletLinks[0]))return;
     Vec3 origin=at.bullet_origin;
     const Vec3 chest=player.position()+Vec3(0,1.1f,0);
@@ -577,20 +688,28 @@ void emitPlayerBullet(Actors* A,const CharacterController& player,const Collisio
     // Line of sight, not a root-radius sweep: the slam holds dummy 1 about 9 cm above the
     // floor, closer than the 0.1 m root radius. Walkable ground in between (slope, stairs)
     // starts the wave where the blade meets it; a wall cancels the bullet.
-    if(collision.raycast(chest,origin-chest,1,{},&obstruction)) {
+    if(collision.raycast(chest,origin-chest,1,A->projectiles.mapFilter(),&obstruction)) {
         if(!(obstruction.surface.flags&1)) {
             logf("player bullet clip=%lu bullet=%lu: launch blocked between player and dummy %u at fraction=%.4f normal=(%.3f %.3f %.3f)",
                  (unsigned long)at.clip,(unsigned long)b->bullet,unsigned(b->dummy),obstruction.fraction,
                  obstruction.normal.x,obstruction.normal.y,obstruction.normal.z);
             return;
         }
-        origin=obstruction.point+obstruction.normal*root.radius;
+        origin=obstruction.point+obstruction.normal*(sphere?.1f:root.radius);
     }
     ProjectileSpec spec;
-    spec.speed=spec.max_speed=spec.minimum_speed=root.speed;spec.range=root.range;
+    // A beam accelerates to its top speed and may burst where it ends; a sphere is a burst at the dummy.
+    spec.speed=spec.max_speed=spec.minimum_speed=sphere?1.f:root.speed;spec.range=root.range;
+    if(root.max_speed>root.speed){spec.max_speed=root.max_speed;spec.acceleration=spec.far_acceleration=root.acceleration;}
+    if(root.blast_radius>0) {
+        spec.hit_bullet=root.id;spec.blast_radius=root.blast_radius;spec.blast_max_radius=root.blast_max_radius;
+        spec.blast_spread=root.blast_spread;spec.blast_lifetime=root.blast_life;
+    }
+    spec.blast_at_origin=sphere;
     spec.gravity=root.gravity;spec.far_gravity=root.far_gravity;
-    spec.lifetime=root.life;spec.radius=root.radius;spec.source_bullet=b->bullet;
+    spec.lifetime=root.life;spec.radius=sphere?.1f:root.radius;spec.source_bullet=b->bullet;
     spec.source_physical=attack.source_physical;spec.damage=spec.source_physical;
+    for(unsigned i=0;i<3;++i)spec.element[i]=attack.element[i];
     spec.legacy_damage=spec.source_physical*kPlayerPhysicalScale;
     spec.stamina_damage=attack.stamina_damage;spec.attribute=attack.attribute;spec.unblockable=attack.unblockable;
     spec.source_attack=attack.attack;spec.source_poise=attack.poise_damage;spec.damage_level=attack.damage_level;
@@ -624,8 +743,13 @@ static int gargoyleOfBreathOwner(const Actors* A, int combatant) {
 void playIdle(Actors* A, Actor& a, float fade) {
     const int ai=enemyAiForActor(A,int(&a-A->actors));
     const bool resting=ai>=0 && A->enemy_ai[ai].controller.state()==HollowAiState::Idle;
-    const int idle = animationIndex(A->models[a.model].data, actorIdleAnimationId(a,A->models[a.model].data,resting));
-    playActorLoop(A->anim,A->world.animation(a.ch),idle,fade);
+    // Those who stand call this every frame: the clip is looked for when something it depends on has changed.
+    const CharacterData& data=A->models[a.model].data;IdleChoice& c=a.idle;
+    if(c.anims!=data.anims || c.anim_count!=data.anim_count || c.key!=a.progression_key || c.revision!=map_encounter::g_revision ||
+       c.offset!=a.variant_offset || c.standby!=a.standby || c.resting!=resting)
+        c={data.anims,data.anim_count,a.progression_key,map_encounter::g_revision,a.variant_offset,a.standby,resting,
+           animationIndex(data,actorIdleAnimationId(a,data,resting))};
+    playActorLoop(A->anim,A->world.animation(a.ch),c.clip,fade);
 }
 
 void endNpcSwing(Actors* A, Actor& a) {
@@ -638,6 +762,220 @@ void endNpcSwing(Actors* A, Actor& a) {
     // A sleeping placement-group member's windows ended at its retire, with its awake state.
     if (ai_index >= 0 && A->enemy_ai[ai_index].awake) A->enemy_ai[ai_index].awake->tae_attack_driver.endAll(A->combat);
     A->anim.setForcedLod(A->world.animation(a.ch), -1);
+}
+
+namespace {
+// Whether a hit may build a status up, read before it lands: the native hurt gate, and the guarded-hit bit that a guard
+// break does not clear.
+struct StatusGate {
+    bool admitted,guarded;
+    StatusGate(const CharacterController& player,const HitInfo& hit)
+        :admitted(player.health()>0 && !player.invulnerable()),guarded(player.guardedStatusContact(hit)) {}
+};
+// The build-ups of an enemy's attack row and of its bullet. A curse that breaks out kills at once.
+void playerStatusContact(const Actors* A,CharacterController& player,ProgressionState& progression,PlayerEffects& effects,
+                         uint32_t bullet,uint32_t attack,const StatusGate& gate,DeferredLog* log,uint32_t frame) {
+    const ailment_source::Effect* rows[]={ailment_source::ofBullet(bullet),ailment_source::ofAttack(attack)};
+    const uint32_t guard_weapon=A->player_hands && A->player_hands->mode()==HumanoidWeaponMode::RightTwoHand
+        ?progression.weapon():progression.shield();
+    for(const auto* row:rows) {
+        if(!row)continue;
+        const auto status=effects.contact(row,gate.admitted && player.health()>0,1.f,
+            gate.guarded?equippedStatusGuard(guard_weapon,row->kind):0.f);
+        if(status==PlayerEffects::Contact::Rejected)continue;
+        progression.markPlayerStateChanged();
+        const auto& a=effects.ailment(row->kind);
+        log->add("status contact kind=%u effect=%lu bullet=%lu attack=%lu guarded=%u result=%u tolerance=%u/%u HP=%.9f remaining=%.9f frame=%lu",
+            unsigned(row->kind),(unsigned long)row->id,(unsigned long)bullet,(unsigned long)attack,unsigned(gate.guarded),unsigned(status),
+            unsigned(a.tolerance),unsigned(a.capacity),player.health(),a.remaining,(unsigned long)frame);
+        if(effects.petrified())player.kill();
+    }
+}
+// What the player's weapon or arrow (`blow`, nullptr: nothing) does beside its damage: the build-up on the enemy with
+// NpcParam row `npc`, and what it does to its wielder. Every accepted contact counts, a guarded one too.
+// What a mist or a touch of the player's spell does to whom it reached: no damage, its SpEffect. Acid Surge (1220) wears
+// down the arms of a human alone, which enemies here do not have.
+void touchEnemy(Actors* A,const HitEvent& h,uint32_t effect,DeferredLog* log,uint32_t frame) {
+    constexpr uint32_t kCharm=630;
+    const auto* row=ailment_source::effect(effect);
+    SourceBoss* const boss=sourceBossOfCombatant(A,h.target);
+    const int id=boss?-1:actorOfCombatant(A,h.target);
+    if(!boss && id<0)return;
+    const uint32_t key=boss?boss->npc->key:A->actors[id].progression_key;
+    if(effect==kCharm) {
+        const bool taken=!boss && charm(A,id);
+        log->add("charm entity=%lu taken=%u frame=%lu",(unsigned long)key,unsigned(taken),(unsigned long)frame);
+        return;
+    }
+    const auto* source=boss?&boss->npc->profile:sourceNpcVariant(key);
+    if(!row || !source || (boss?boss->invincible || !boss->fighting():!A->actors[id].touchable() || A->actors[id].interaction_only))return;
+    auto& ailments=boss?boss->ailments:A->actors[id].ailments;
+    const auto status=ailments.contact(source->npc,row,0);
+    const auto& a=ailments.ailment(row->kind);
+    log->add("spell status contact entity=%lu effect=%lu result=%u tolerance=%u/%u frame=%lu",(unsigned long)key,(unsigned long)effect,
+        unsigned(status),unsigned(a.tolerance),unsigned(a.capacity),(unsigned long)frame);
+}
+void blowStatus(const ailment_source::Blow* blow,EnemyAilments& target,uint32_t npc,float guard_percent,
+                CharacterController* player,ProgressionState& progression,PlayerEffects* effects,DeferredLog* log,uint32_t frame) {
+    if(!blow)return;
+    if(blow->effect!=ailment_source::kNone) {
+        const auto& row=ailment_source::kEffects[blow->effect];
+        const auto status=target.contact(npc,&row,guard_percent);
+        const auto& a=target.ailment(row.kind);
+        log->add("enemy status contact npc=%lu kind=%u effect=%lu guard=%.0f result=%u tolerance=%u/%u frame=%lu",(unsigned long)npc,
+            unsigned(row.kind),(unsigned long)row.id,guard_percent,unsigned(status),unsigned(a.tolerance),unsigned(a.capacity),(unsigned long)frame);
+    }
+    if(!player || player->health()<=0)return;
+    if(blow->own!=ailment_source::kNone && effects &&
+       effects->contact(&ailment_source::kEffects[blow->own],true,1,0)!=PlayerEffects::Contact::Rejected)progression.markPlayerStateChanged();
+    const float change=float(blow->own_hp)*kNpcPhysicalScale;
+    if(change>0)player->heal(change);
+    else if(change<0)player->drainHealth(-change);
+}
+// Percent of a build-up that the guard of an enemy keeps off: the weapon or shield a human guards with, else its NpcParam row.
+float enemyStatusGuard(const EnemyAiRuntime& ai,uint32_t key,uint32_t npc,ailment_source::Kind kind) {
+    if(ai.guard.native())if(const auto* person=people::byKey(key)) {
+        const uint32_t weapon=person->source->weapons[ai.guard.guardMotion()==2?ai.weapon_slot&1:2];
+        return weapon?equippedStatusGuard(weapon,kind):0;
+    }
+    return EnemyAilments::guard(npc,kind);
+}
+} // namespace
+
+uint32_t shotAttack(const ProjectilePool::Shot& shot,ProjectilePool::Phase by,uint32_t caster) {
+    const uint32_t own=shot.attack(by);
+    return !own || sourceNpcAttack(own,caster)?own:shot.spec.source_attack;
+}
+
+bool npcEvades(const Actors* A,int actor) {
+    const Actor& a=A->actors[actor];
+    const int ai=enemyAiForActor(A,actor);
+    if(!sourceHumanoid(a.progression_key) || ai<0 || A->enemy_ai[ai].controller.state()!=HollowAiState::Evade)return false;
+    const auto h=A->world.animation(a.ch);const int clip=A->anim.clip(h);
+    return clip>=0 && sourceActionFlag(A->models[a.model].data,unsigned(clip),A->anim.time(h),8);
+}
+
+void npcGuardCuts(const EnemyAiRuntime& ai,uint32_t key,float cuts[3]) {
+    cuts[0]=cuts[1]=cuts[2]=0;
+    if(ai.guard.native()) {
+        if(const auto* profile=humanoidProfile(key)) {
+            const auto* native=ai.guard.guardMotion()==2?profile->sword_guard:profile->shield_guard;
+            for(unsigned k=0;k<3;++k)cuts[k]=native[k+1];
+        }
+    } else if(const auto* source=sourceNpcVariant(key)) {
+        if(const auto* npc=coating_source::guard(source->npc)){cuts[0]=npc->magic;cuts[1]=npc->fire;cuts[2]=npc->lightning;}
+    }
+}
+
+void npcGuardReaction(Actors* A,int actor,uint8_t damage_level,bool broken) {
+    Actor& a=A->actors[actor];
+    EnemyAiRuntime& ai=A->enemy_ai[enemyAiForActor(A,actor)];
+    const CharacterData& cd=A->models[a.model].data;
+    if(broken) {endNpcSwing(A,a);A->npc_attacks.interrupt(actor);}
+    uint32_t reaction_id=actorAnimationId(a,cd,kTargetHeavyFlinch);
+    if(ai.equipment.ready()) {
+        const auto action=sourceGuardAction(damage_level,ai.guard.guardLevel());
+        reaction_id=broken?110u:(action==1?140u:action==3?141u:action==4?142u:0u)+ai.guard.guardMotion()*5;
+        ai.guard_reacting=!broken && reaction_id!=0;
+        if(broken)ai.equipment.cancel();
+    }
+    A->world.setExternalSkinMatrices(a.ch,nullptr,0);
+    const int reaction=animationIndex(cd,reaction_id);
+    if(reaction>=0) {AnimPlayParams p;p.loop=AnimLoop::Once;p.fade=0.08f;
+        A->anim.play(A->world.animation(a.ch),reaction,p);a.react=cd.anims[reaction].duration;}
+}
+
+// How strongly the guard of an enemy holds against a blow: its NpcParam's, or the shield or two-handed weapon of a person.
+static int enemyGuardStrength(const Actors& A,const Actor& a) {
+    if(const auto* p=people::byKey(a.progression_key)) {
+        const auto& ai=A.enemy_ai[a.ai_slot];
+        const auto* w=repelWeapon(p->source->weapons[ai.guard.guardMotion()==2?people::kRight:people::kLeft]);
+        return w?w->guard:0;
+    }
+    const auto* variant=sourceNpcVariant(a.progression_key);
+    return variant?npcSteadiness(variant->npc).guard:0;
+}
+// The player's weapon bounces off a guard or a body that is not weaker than the blow, and wears twice.
+static bool bouncePlayer(Actors* A,CharacterController* player,ProgressionState& progression,uint32_t attack,int against) {
+    if(against<=0 || A->attack.kick || A->attack.critical ||
+       playerBlowStrength(A->attack.weapon,attack,progression.wearState(ItemKind::Weapon,A->attack.weapon))>against)return false;
+    const uint32_t clip=bounceClip(A->attack.weapon,A->attack.two_hand,A->attack.left_hand);
+    if(!clip || animationIndex(playerView(A),clip)<0 || !player->rebound(clip,kBounceStamina))return false;
+    A->wear_changed|=uint8_t(progression.wearWeapon(A->attack.weapon,false));
+    return true;
+}
+// An enemy's blow bounces off the player's guard: a00_3500, or 3501 of a model that has only that.
+static bool bounceEnemy(Actors* A,int actor,uint32_t attack,const CharacterController& player,const ProgressionState& progression) {
+    const uint32_t held=player.combatSettings().source_guard_two_handed?progression.weapon():progression.shield();
+    const int strength=npcImpact(attack).strength;
+    if(strength>playerGuardStrength(held,player.combatSettings().source_guard_requirements_met,progression.wearState(ItemKind::Weapon,held)))return false;
+    Actor& a=A->actors[actor];const CharacterData& cd=A->models[a.model].data;
+    int clip=animationIndex(cd,actorAnimationId(a,cd,3500));
+    if(clip<0)clip=animationIndex(cd,actorAnimationId(a,cd,3501));
+    if(clip<0)return false;
+    A->npc_attacks.interrupt(actor);endNpcSwing(A,a);A->world.setExternalSkinMatrices(a.ch,nullptr,0);
+    AnimPlayParams p;p.loop=AnimLoop::Once;p.fade=.05f;
+    if(A->anim.play(A->world.animation(a.ch),clip,p))a.react=cd.anims[clip].duration;
+    return true;
+}
+// The blow that makes an enemy reel slides it as far as its weight lets it (NpcParam knockbackRate).
+static void pushEnemy(Actor& a,Vec3 feet,const CharacterController& player,uint32_t attack,unsigned level) {
+    const auto* variant=sourceNpcVariant(a.progression_key);
+    Vec3 way=feet-player.position();way.y=0;
+    const float far=length(way);
+    a.push={};a.push_time=0;
+    if(!variant || !(far>1e-3f))return;
+    a.push_way=way*(1/far);
+    a.push=slideMotion(damageReaction(level,BlowSide::Front,0).slide,float(playerImpact(attack).push_cm)*.01f*
+                       (1-float(npcSteadiness(variant->npc).steady)*.01f)*pushFacing(player.yaw(),way));
+}
+
+NpcBlow receiveNpcBlow(Actors* A,int actor,float damage,NpcFlinch flinch,ProgressionState& progression,const WorldCollision& collision) {
+    Actor& a=A->actors[actor];
+    const int ai=enemyAiForActor(A,actor);
+    const float before=a.health;
+    a.health=a.left(damage);a.engaged=true;
+    const auto& cd=A->models[a.model].data;
+    NpcBlow out;
+    out.receiving=actorAnimationId(a,cd,a.health<=0?kTargetDeathClip:flinch==NpcFlinch::Light?kTargetLightFlinch:kTargetHeavyFlinch);
+    out.clip=animationIndex(cd,out.receiving);
+    out.reacts=a.health<=0 || flinch==NpcFlinch::Heavy || (flinch==NpcFlinch::Light && out.clip>=0);
+    if(out.reacts){A->npc_attacks.interrupt(actor);endNpcSwing(A,a);}
+    if(out.reacts && out.clip>=0) {AnimPlayParams motion;motion.loop=AnimLoop::Once;motion.fade=.08f;A->anim.play(A->world.animation(a.ch),out.clip,motion);}
+    if(a.health<=0) {
+        a.dead=true;A->combat.setEnabled(a.combat,false);
+        if(ai>=0)A->enemy_ai[ai].controller.markDead();
+        if(a.helper)return out;
+        ++A->kills;
+        SurfaceHit ground;const auto feet=actorFeet(A,actor);
+        const bool support=collision.raycast(feet+Vec3(0,.5f,0),Vec3(0,-1,0),2,&ground)&&ground.normal.y>=.6f;
+        out.reward=progression.defeatEnemy(a.progression_key,support?&ground.point:nullptr);
+    } else {
+        if(out.reacts)a.react=out.clip>=0?cd.anims[out.clip].duration:.5f;
+        if(ai>=0)A->enemy_ai[ai].combat_events_pending|=hollowHitEvents(before,a.health);
+    }
+    return out;
+}
+
+void advanceEnemyAilments(Actors* A,ProgressionState& progression,const WorldCollision& collision,float dt) {
+    for(int i=0;i<A->actor_count;++i) {
+        Actor& a=A->actors[i];
+        if(!a.ailments.busy() || !a.aliveForGameplay() || a.critical_reserved)continue;
+        const float loss=a.ailments.advance(dt,a.max_health),before=a.health;
+        if(loss<=0)continue;
+        if(a.left(loss)>0)a.health=a.left(loss);
+        else receiveNpcBlow(A,i,loss,NpcFlinch::None,progression,collision);
+        a.health_feedback.hit(before,a.health);
+        logf("enemy status tick entity=%ld source_HP=%.2f HP=%.2f/%.2f dead=%u",long(a.progression_key),loss,a.health,a.max_health,unsigned(a.dead));
+    }
+    for(int i=0;i<A->boss_count;++i) {
+        SourceBoss& b=A->bosses[i];
+        if(!b.ailments.busy() || !b.fighting())continue;
+        const float loss=b.ailments.advance(dt,b.controller.maxHp());
+        if(loss<=0)continue;
+        const bool killed=b.hurt(loss,-1,true);
+        logf("boss %lu status tick source_HP=%.2f HP=%.2f dead=%u",(unsigned long)b.npc->key,loss,b.controller.hp(),unsigned(killed));
+    }
 }
 
 void applyHits(Actors* A, CharacterController* player, ProgressionState& progression, const WorldCollision& collision,
@@ -659,32 +997,45 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
             const bool gate_crush=A->parish_hazard_owner>=0 && h.attacker==A->parish_hazard_owner;
             const bool burg_fire=A->burg_fire_owner>=0 && h.attacker==A->burg_fire_owner;
             const int breath=gargoyleOfBreathOwner(A,h.attacker);
-            if(gate_crush || burg_fire || breath>=0 || (h.attacker==A->hellkite_fire_owner && A->hellkite_fire_owner>=0) ||
+            if(A->traps.strike(h.target))continue;     // an object whose script waits for a blow
+            const bool trap=A->traps.owns(h.attacker);
+            if(gate_crush || burg_fire || trap || breath>=0 || (h.attacker==A->hellkite_fire_owner && A->hellkite_fire_owner>=0) ||
                (A->hellkite_boss.active() && h.attacker==A->hellkite_boss.combatant())) {
-                if(!gate_crush && !burg_fire && breath<0 && (A->hellkite_suspended || player->health()<=0))continue;
-                if((burg_fire || breath>=0) && h.target==A->player_combat && player->health()<=0)continue;
+                if(!gate_crush && !burg_fire && !trap && breath<0 && (A->hellkite_suspended || player->health()<=0))continue;
+                if((burg_fire || trap || breath>=0) && h.target==A->player_combat && player->health()<=0)continue;
                 // Bell Gargoyle breath: the swing of the live bullets and their window's AtkParam_Npc row
                 // (53500/53501), one player hit per hit record (GargoyleBreath::hitAllowed on breath_clock).
                 auto* gargoyle=breath>=0?&A->gargoyles[breath]:nullptr;
                 if(gargoyle && h.target==A->player_combat && !gargoyle->breath.hitAllowed(gargoyle->breath_clock))continue;
                 // Direct breath and propagation use distinct source attack IDs
                 // through the existing player/NPC receiving kernel.
-                const auto* direct=gargoyle?nullptr:A->hellkite_boss.attackOfSwing(h.swing);
+                // A trap: the row of the dangerous object, or of the shot nobody fired.
+                const auto* bolt=trap?A->projectiles.shotOf(h):nullptr;
+                const auto phase=ProjectilePool::phaseOf(h);
+                const uint32_t trap_attack=bolt?shotAttack(*bolt,phase,0):trap?A->traps.attackOf(h.swing):0;
+                const Vec3 trap_from=bolt?bolt->from(phase):h.point;
+                const auto* direct=gargoyle||trap?nullptr:A->hellkite_boss.attackOfSwing(h.swing);
                 const auto* profile=gargoyle ? (h.swing==gargoyle->breath_swing && A->combat.swingActive(h.swing) && gargoyle->breath_window ?
                         &gargoyle->breath_window->attack : nullptr) :
+                    trap ? (trap_attack?sourceNpcAttack(trap_attack):nullptr) :
                     gate_crush ? (h.swing==A->parish_hazard_swing ? &parish_gate::kCrush : nullptr) :
                     burg_fire ? (A->combat.swingActive(h.swing) ? &burg_fire::kBurn : nullptr) : direct?hellkite_source::groundAttack(direct->ref_id):
                     h.swing==A->hellkite_fire_swing && A->combat.swingActive(h.swing)?&A->hellkite_fire.profile().attack:nullptr;
                 if(!profile)continue; // cancelled or previous action contact
                 const auto& fire=*profile;
-                const char* hazard=gargoyle?"Bell Gargoyle breath":gate_crush?"Parish gate":burg_fire?"Burg fire":"Hellkite fire";
+                const char* hazard=gargoyle?"Bell Gargoyle breath":gate_crush?"Parish gate":trap?"Trap":burg_fire?"Burg fire":"Hellkite fire";
                 if(h.target==A->player_combat) {
                     const float before=player->health();
                     // The breath rows are not indexed by sourceNpcAttack: the row itself, same kernel.
-                    const auto result=player->hit(gargoyle ? sourceNpcHit(fire,h.point,kNpcPhysicalScale,&player->combatSettings()) :
-                                                             sourceNpcHit(fire.id,h.point,kNpcPhysicalScale,&player->combatSettings()));
+                    HitInfo hazard_hit=trap ? sourceNpcHit(fire,trap_from,kNpcPhysicalScale,&player->combatSettings()) :
+                        gargoyle ? sourceNpcHit(ownedAttack(fire,bell_gargoyle_source::kFirst),h.point,kNpcPhysicalScale,&player->combatSettings()) :
+                        sourceNpcHit(fire.id,h.point,kNpcPhysicalScale,&player->combatSettings());
+                    hazard_hit.missile=bolt || gargoyle || (!trap && !gate_crush);
+                    const StatusGate trap_gate(*player,hazard_hit);
+                    const auto result=player->hit(hazard_hit);
                     A->last_hit=A->last_hit_shown=int(result);
                     if(result==HitResult::Ignored)++A->dodged;else if(result==HitResult::Blocked)++A->blocked;else ++A->hits_taken;
+                    if(trap && effects)playerStatusContact(A,*player,progression,*effects,bolt?bolt->bullet(phase):0,fire.id,trap_gate,log,frame);
                     // A dodged contact (i-frames) starts no hit record; the swing still admits it once.
                     if(gargoyle && result!=HitResult::Ignored) {
                         gargoyle->breath.noteHit(gargoyle->breath_clock);++gargoyle->breath_hits;gargoyle->breath_attack=fire.id;
@@ -711,30 +1062,13 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                         if(A->enemy_ai[ai].guard.hit(std::sin(yaw)*gap.x+std::cos(yaw)*gap.z,fire.unblockable,fire.stamina,&pressure,&broken,fire.damage_level))
                             damage=broken?0:physical_hit*(1-A->enemy_ai[ai].guard.physicalCut()*.01f)+fire_hit*(1-hellkite_source::fireGuard(source->npc)*.01f);
                     }
-                    a.health=std::fmax(0.f,a.health-damage);a.engaged=true;
-                    const auto& cd=A->models[a.model].data;
                     // Burg fire is AtkParam_Npc dmgLevel 1: the light receiver, as for light player hits
                     // (native receiver selection unrecovered). c3460 has no light receiver (2000): HP loss
                     // and the AI damage event only, its current action continues.
                     const bool light=burg_fire && fire.damage_level<=1;
-                    const uint32_t receiving=actorAnimationId(a,cd,a.health<=0?kTargetDeathClip:light?kTargetLightFlinch:kTargetHeavyFlinch);
-                    const int clip=animationIndex(cd,receiving);
-                    const bool react=clip>=0 || a.health<=0 || !light;
-                    if(react){A->npc_attacks.interrupt(index);endNpcSwing(A,a);}
-                    if(clip>=0) {AnimPlayParams motion;motion.loop=AnimLoop::Once;motion.fade=.08f;A->anim.play(A->world.animation(a.ch),clip,motion);}
-                    uint32_t reward=0;
-                    if(a.health<=0) {
-                        a.dead=true;A->combat.setEnabled(a.combat,false);++A->kills;
-                        if(ai>=0)A->enemy_ai[ai].controller.markDead();
-                        SurfaceHit ground;const auto feet=actorFeet(A,index);
-                        const bool support=collision.raycast(feet+Vec3(0,.5f,0),Vec3(0,-1,0),2,&ground)&&ground.normal.y>=.6f;
-                        reward=progression.defeatEnemy(a.progression_key,support?&ground.point:nullptr);
-                    } else {
-                        if(react)a.react=clip>=0?cd.anims[clip].duration:.5f;
-                        if(ai>=0)A->enemy_ai[ai].combat_events_pending|=hollowHitEvents(before,a.health);
-                    }
+                    const auto blow=receiveNpcBlow(A,index,damage,light?NpcFlinch::Light:NpcFlinch::Heavy,progression,collision);
                     log->add("%s source=%lu NPC=%lu source_entity=%ld HP=%.5f ->%.5f clip=%lu playback=%u death=%u souls=%lu frame=%lu",
-                        hazard,(unsigned long)fire.id,(unsigned long)a.progression_key,(long)a.entity_id,before,a.health,(unsigned long)receiving,unsigned(clip>=0),unsigned(a.dead),(unsigned long)reward,(unsigned long)frame);
+                        hazard,(unsigned long)fire.id,(unsigned long)a.progression_key,(long)a.entity_id,before,a.health,(unsigned long)blow.receiving,unsigned(blow.clip>=0),unsigned(a.dead),(unsigned long)blow.reward,(unsigned long)frame);
                 }
                 continue;
             }
@@ -743,7 +1077,8 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                          h.attacker,h.swing,(unsigned long)frame);
                 continue;
             }
-            if(!A->projectiles.shotForSwing(h.swing)) {
+            const auto by=ProjectilePool::phaseOf(h);    // of a bullet
+            if(!A->projectiles.shotOf(h)) {
                 Vec3 anchor;
                 int32_t source_entity=0;
                 bool eligible=false;
@@ -763,6 +1098,9 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     const auto& b=A->gargoyles[g];
                     anchor=b.boss.feet()+Vec3(0,kBossContactAnchor,0);source_entity=g?bell_gargoyle_source::kSecond:bell_gargoyle_source::kFirst;
                     eligible=liveMeleeOwner(b.controller.active(),b.controller.hp(),!b.boss.attacksEnabled());
+                } else if(const SourceBoss* b=sourceBossOfCombatant(A,h.attacker)) {
+                    anchor=b->actor.feet()+Vec3(0,kBossContactAnchor,0);source_entity=b->npc->entity;
+                    eligible=liveMeleeOwner(b->placed(),b->controller.hp(),!b->actor.attacksEnabled());
                 } else {
                     const int actor=actorOfCombatant(A,h.attacker);
                     if(actor<0)continue;
@@ -790,7 +1128,7 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     auto& b=A->gargoyles[g];
                     const auto* attack=b.boss.attackOfSwing(h.swing);if(!attack)continue;
                     const float before=player->health();
-                    const auto result=player->hit(sourceNpcHit(attack->ref_id,b.boss.feet(),kNpcPhysicalScale,&player->combatSettings()));
+                    const auto result=player->hit(sourceNpcHit(attack->ref_id,b.boss.feet(),kNpcPhysicalScale,&player->combatSettings(),bell_gargoyle_source::kFirst));
                     b.hit|=result!=HitResult::Ignored;
                     A->last_hit=A->last_hit_shown=int(result);
                     if(result==HitResult::Ignored)++A->dodged;
@@ -801,10 +1139,37 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                         g,(unsigned long)b.boss.clipState().anim_id,(unsigned long)attack->ref_id,hitResultName(result),before-player->health(),player->health(),player->stamina(),(unsigned long)frame);
                     continue;
                 }
+                if(SourceBoss* b=sourceBossOfCombatant(A,h.attacker)) {
+                    const auto* shot=A->projectiles.shotOf(h);
+                    const auto* swing=shot?nullptr:b->actor.attackOfSwing(h.swing);
+                    const uint32_t attack=shot?shotAttack(*shot,by,b->npc->key):swing?swing->ref_id:0;
+                    const Vec3 from=shot?shot->from(by):b->actor.feet();
+                    if(shot && !attack && effects) {
+                        HitInfo mist;mist.damage=0;mist.from=from;
+                        playerStatusContact(A,*player,progression,*effects,shot->bullet(by),0,StatusGate(*player,mist),log,frame);
+                    }
+                    if(!sourceNpcAttack(attack,b->npc->key))continue;
+                    const float before=player->health();
+                    auto info=sourceNpcHit(attack,from,kNpcPhysicalScale,&player->combatSettings(),b->npc->key);
+                    info.missile=shot!=nullptr;
+                    const StatusGate status_gate(*player,info);
+                    const auto result=player->hit(info);
+                    if(effects)playerStatusContact(A,*player,progression,*effects,shot?shot->bullet(by):0,attack,status_gate,log,frame);
+                    b->hit|=!shot && result!=HitResult::Ignored;
+                    A->last_hit=A->last_hit_shown=int(result);
+                    if(result==HitResult::Ignored)++A->dodged;
+                    else if(result==HitResult::Blocked)++A->blocked;
+                    else ++A->hits_taken;
+                    if(result==HitResult::GuardBroken)observePlayerCombat(A,HollowTargetGuardBreak);
+                    log->add("boss %lu hit player clip=%lu attack=%lu bullet=%u result=%s applied=%.3f hp=%.3f stamina=%.3f frame=%lu",
+                        (unsigned long)b->npc->key,(unsigned long)b->actor.clipState().anim_id,(unsigned long)attack,unsigned(shot!=nullptr),
+                        hitResultName(result),before-player->health(),player->health(),player->stamina(),(unsigned long)frame);
+                    continue;
+                }
                 if(A->taurus_boss.active() && h.attacker==A->taurus_boss.combatant()) {
                     const auto* attack=A->taurus_boss.attackOfSwing(h.swing);if(!attack)continue;
                     const float before=player->health();
-                    const auto result=player->hit(sourceNpcHit(attack->ref_id,A->taurus_boss.feet(),kNpcPhysicalScale,&player->combatSettings()));
+                    const auto result=player->hit(sourceNpcHit(attack->ref_id,A->taurus_boss.feet(),kNpcPhysicalScale,&player->combatSettings(),taurus_source::kEntity));
                     A->taurus_hit|=result!=HitResult::Ignored;
                     A->last_hit=A->last_hit_shown=int(result);
                     if(result==HitResult::Ignored)++A->dodged;
@@ -853,13 +1218,21 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 HitInfo info;
                 info.damage = A->rules.npc_damage;
                 info.from = actorFeet(A, i);
-                const auto* projectile=A->projectiles.shotForSwing(h.swing);
+                const auto* projectile=A->projectiles.shotOf(h);
                 const int source_ai=enemyAiForActor(A,i);
                 uint32_t status_attack=0;
                 if(projectile) {
-                    if(!sourceNpcAttack(projectile->spec.source_attack)){log->add("projectile missing source attack=%lu",(unsigned long)projectile->spec.source_attack);continue;}
-                    info=sourceNpcHit(projectile->spec.source_attack,projectile->detonated?projectile->position:projectile->previous,kNpcPhysicalScale,&player->combatSettings());
-                    status_attack=projectile->spec.source_attack;
+                    const uint32_t caster=bulletOwner(A->actors[i].progression_key);
+                    status_attack=shotAttack(*projectile,by,caster);
+                    if(!status_attack) {
+                        // A cloud or a mist that harms nobody: only its status counts, no blow, no stagger.
+                        info.damage=0;info.from=projectile->from(by);
+                        if(effects)playerStatusContact(A,*player,progression,*effects,projectile->bullet(by),0,StatusGate(*player,info),log,frame);
+                        continue;
+                    }
+                    if(!sourceNpcAttack(status_attack,caster)){log->add("projectile missing source attack=%lu",(unsigned long)status_attack);continue;}
+                    info=sourceNpcHit(status_attack,projectile->from(by),kNpcPhysicalScale,&player->combatSettings(),caster);
+                    info.missile=true;
                 } else if(source_ai>=0 && A->enemy_ai[source_ai].use_tae_attack_driver) {
                     const auto* awake=A->enemy_ai[source_ai].awake;
                     const auto* source=awake?awake->tae_attack_driver.attackOfSwing(h.swing):nullptr;
@@ -876,24 +1249,17 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 const float contact_sp=player->stamina(),contact_time=player->stateTime();
                 const auto contact_state=player->state();const bool contact_iframe=player->invulnerable();
                 const uint32_t contact_clip=contact_state==CharacterState::Rolling?player->evadeClipId():player->actionClipId();
-                const bool status_guarded=effects && player->guardedStatusContact(info);
+                const StatusGate status_gate(*player,info);
+                if(CharTransform t;!projectile && info.push>0 && A->world.getTransform(A->actors[i].ch,&t))
+                    info.push*=pushFacing(2*std::atan2(t.rotation[1],t.rotation[3])+3.14159265f,player->position()-info.from);
+                // A ghost's blow goes through a guard, unless the player is among the ghosts themselves.
+                if(!projectile && weapon_versus::ghostAttack(status_attack) && !amongGhosts(effects,progression))info.unblockable=true;
                 const HitResult r = player->hit(info);
-                if(effects) {
-                    const uint32_t guard_weapon=A->player_hands && A->player_hands->mode()==HumanoidWeaponMode::RightTwoHand
-                        ?progression.weapon():progression.shield();
-                    // Reviewed rat attacks have no hurt-gate bypass. Status is
-                    // independent of physical HP damage; retain the source
-                    // guarded-hit bit unless this guard break actually clears it.
-                    const auto status=effects->poisonContact(status_attack,hp_before>0 && !contact_iframe && player->health()>0,
-                        1.f,status_guarded?equippedPoisonGuard(guard_weapon):0.f);
-                    if(status!=PlayerEffects::Contact::Rejected) {
-                        progression.markPlayerStateChanged();
-                        const auto& s=effects->snapshot();
-                        log->add("poison contact source=%lu guarded=%u result=%u tolerance=%u/%u effect=%lu HP=%.9f remaining=%.9f frame=%lu",
-                            (unsigned long)status_attack,unsigned(status_guarded),unsigned(status),unsigned(s.poison_tolerance),
-                            unsigned(s.poison_capacity),(unsigned long)s.poison_effect,player->health(),s.poison_remaining,(unsigned long)frame);
-                    }
-                }
+                if(r==HitResult::Blocked && status_attack && !projectile && info.damage>0 && bounceEnemy(A,i,status_attack,*player,progression))
+                    log->add("combat bounce entity=%ld attack=%lu off the player's guard frame=%lu",(long)A->actors[i].progression_key,
+                             (unsigned long)status_attack,(unsigned long)frame);
+                if(effects)
+                    playerStatusContact(A,*player,progression,*effects,projectile?projectile->bullet(by):0,status_attack,status_gate,log,frame);
                 if(A->combat_log && A->moveset_contact_records++<96)
                     log->add("combat source boundary frame=%lu attacker=%ld enemy_swing=%d player_state=%u player_clip=%lu time=%.7f iframe=%u HP=%.6f/%.6f SP=%.6f/%.6f poise=%.6f incoming=%.6f result=%s point=(%.6f %.6f %.6f)",
                         (unsigned long)frame,(long)A->actors[i].progression_key,h.swing,unsigned(contact_state),(unsigned long)contact_clip,contact_time,unsigned(contact_iframe),hp_before,player->health(),contact_sp,player->stamina(),player->poise(),info.damage,hitResultName(r),h.point.x,h.point.y,h.point.z);
@@ -947,24 +1313,45 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                              player->health(), player->stamina(), (unsigned long)frame);
                 continue;
             }
-            if (h.attacker != A->player_combat) continue;
+            if (h.attacker != A->player_combat) {
+                if(A->helpers.any)applyQuarrelHit(A,h,progression,collision,frame,log);
+                continue;
+            }
             if(A->attack.parry && h.swing==A->attack.swing)continue;
-            const auto* shot=A->projectiles.shotForSwing(h.swing);
-            if(shot && shot->attacker!=h.attacker)continue;
+            const auto* shot=A->projectiles.shotOf(h);
+            const ProjectileSpec* spec=shot?&shot->spec:nullptr;
+            ProjectileSpec strike;
+            if(spec && spec->after && unsigned(ProjectilePool::phaseOf(h))>=spec->after){strike=spec->afterwards();spec=&strike;}
+            if(spec && spec->effect){touchEnemy(A,h,spec->effect,log,frame);continue;}
             // The arrow carries its attack values for its whole lifetime. A later
             // equipment change or melee combo cannot redirect projectile damage.
             if(!shot && !A->attack.ownsSwing(h.swing))continue;
+            // Ghosts: a plain weapon and any magic go through them.
+            const auto* versus=shot?(spec->ammo?weapon_versus::weapon(spec->ammo):nullptr):A->attack.kick?nullptr:weapon_versus::weapon(A->attack.weapon);
+            const uint8_t nature=natureOfCombatant(A,h.target);
+            if(weapon_versus::passesThrough(versus,nature,amongGhosts(effects,progression))) {
+                if(A->combat_log)log->add("ghost target=%d not reached by weapon=%lu frame=%lu",h.target,(unsigned long)A->attack.weapon,(unsigned long)frame);
+                continue;
+            }
+            const float versus_rate=weapon_versus::rate(versus,nature);
+            // Whoever the blade reaches costs it one use (durability.h); a kick and a thrown or shot thing cost none here.
+            if(!shot && !A->attack.kick)A->wear_changed|=uint8_t(progression.wearWeapon(A->attack.weapon,false));
             // Hit 1 of a two-behaviour clip carries its own row (task 10b); every other contact hit 0's.
             const uint8_t melee_hit=!shot && A->attack.hitOf(h.swing)==1?1:0;
             const auto& second=A->attack.second;
-            const float physical=shot?shot->spec.source_physical:melee_hit?second.source_physical:A->attack.source_physical;
-            const float legacy=shot?shot->spec.legacy_damage:melee_hit?second.damage*kPlayerPhysicalScale:A->attack.legacy_damage;
-            const uint8_t attribute=shot?shot->spec.attribute:melee_hit?second.attribute:A->attack.attribute;
-            const float stamina_damage=shot?shot->spec.stamina_damage:melee_hit?second.stamina_damage:A->attack.stamina_damage;
-            const bool unblockable=shot?shot->spec.unblockable:melee_hit?second.unblockable:A->attack.unblockable;
+            const float physical=versus_rate*(shot?spec->source_physical:melee_hit?second.source_physical:A->attack.source_physical);
+            const float legacy=versus_rate*(shot?spec->legacy_damage:melee_hit?second.damage*kPlayerPhysicalScale:A->attack.legacy_damage);
+            const uint8_t attribute=shot?spec->attribute:melee_hit?second.attribute:A->attack.attribute;
+            const float stamina_damage=shot?spec->stamina_damage:melee_hit?second.stamina_damage:A->attack.stamina_damage;
+            const bool unblockable=shot?spec->unblockable:melee_hit?second.unblockable:A->attack.unblockable;
+            const float* source_element=shot?spec->element:melee_hit?second.element:A->attack.element;
+            const float element[3]={source_element[0]*versus_rate,source_element[1]*versus_rate,source_element[2]*versus_rate};
             const bool heavy=!shot && A->attack.heavy;
             const auto* coating=!shot && !A->attack.kick && !A->attack.left_hand && effects && A->attack.weapon==progression.weapon()?
                 effects->coatingFor(A->attack.weapon,progression.activeHand(false)):nullptr;
+            const float power=versus_rate*(coating?effects->coating().power:1.f);
+            const auto* blow=shot?(spec->ammo?ailment_source::blow(spec->ammo):nullptr):
+                A->attack.kick?nullptr:ailment_source::blow(weaponBase(A->attack.weapon));
             if(A->hellkite_boss.active() && h.target==A->hellkite_boss.combatant()) {
                 if(!A->hellkite_battle.alive() || !A->world.visible(A->hellkite_actor))continue;
                 const auto clip=A->hellkite_boss.clipState();
@@ -975,8 +1362,8 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     continue;
                 }
                 const float before=A->hellkite_battle.hp();
-                const float damage=(shot && shot->spec.source_fire>0?playerBombDamage(shot->spec.source_fire,hellkite_source::kEntity):
-                    sourcePlayerDamage(physical,attribute,hellkite_source::kEntity,legacy))+sourceCoatingDamage(coating,hellkite_source::kEntity).total();
+                const float damage=(shot && playerElementalShot(*spec)?playerShotDamage(*spec,hellkite_source::kEntity):
+                    sourcePlayerDamage(physical,attribute,hellkite_source::kEntity,legacy))+sourceElementalDamage(element,coating,hellkite_source::kEntity,power).total();
                 const int part=A->hellkite_boss.bodyPartSource(h.part);
                 const float applied=A->hellkite_battle.receive(damage,part);
                 const auto reaction=resolveHellkiteDamage(*A,progression);++A->hits;
@@ -989,8 +1376,8 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 auto& b=A->gargoyles[g];
                 const uint32_t entity=g?bell_gargoyle_source::kSecond:bell_gargoyle_source::kFirst;
                 const float before=b.controller.hp();
-                const float damage=(shot && shot->spec.source_fire>0 ? playerBombDamage(shot->spec.source_fire,entity) : sourcePlayerDamage(physical,attribute,entity,legacy))+
-                    sourceCoatingDamage(coating,entity).total();
+                const float damage=(shot && playerElementalShot(*spec) ? playerShotDamage(*spec,entity) : sourcePlayerDamage(physical,attribute,entity,legacy))+
+                    sourceElementalDamage(element,coating,entity,power).total();
                 // 1010800's tail volumes route through its NPC part (EMEVD 11015397, GargoyleTail).
                 const int volume=b.boss.bodyPartSource(h.part);
                 const bool killed=receiveGargoyleHit(*A,unsigned(g),damage,volume);
@@ -1000,11 +1387,25 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     g?0.f:b.tail.health(),unsigned(killed),(unsigned long)frame,h.swing);
                 continue;
             }
+            if(SourceBoss* b=sourceBossOfCombatant(A,h.target)) {
+                const uint32_t key=b->npc->key;
+                const float before=b->controller.hp();
+                const float damage=(shot && playerElementalShot(*spec) ? playerShotDamage(*spec,key) : sourcePlayerDamage(physical,attribute,key,legacy))+
+                    sourceElementalDamage(element,coating,key,power).total();
+                const int volume=b->actor.bodyPartSource(h.part);
+                const bool killed=b->hurt(damage,volume);
+                ++A->hits;++b->player_hits;
+                if(damage>0 && !b->invincible)blowStatus(blow,b->ailments,b->npc->profile.npc,0,player,progression,effects,log,frame);
+                log->add("player hit boss %lu volume=%d bone=%s damage=%.3f applied=%.3f hp=%.3f dead=%u frame=%lu clip=%lu swing=%d",
+                    (unsigned long)key,volume,b->actor.bodyPartName(h.part),damage,before-b->controller.hp(),b->controller.hp(),
+                    unsigned(killed),(unsigned long)frame,(unsigned long)A->attack.clip,h.swing);
+                continue;
+            }
             if(A->taurus_boss.active() && h.target==A->taurus_boss.combatant()) {
                 const float before=A->taurus_controller.hp();
                 A->taurus_attacked=true;
-                const float damage=(shot && shot->spec.source_fire>0 ? playerBombDamage(shot->spec.source_fire,taurus_source::kEntity) : sourcePlayerDamage(physical,attribute,taurus_source::kEntity,legacy))+
-                    sourceCoatingDamage(coating,taurus_source::kEntity).total();
+                const float damage=(shot && playerElementalShot(*spec) ? playerShotDamage(*spec,taurus_source::kEntity) : sourcePlayerDamage(physical,attribute,taurus_source::kEntity,legacy))+
+                    sourceElementalDamage(element,coating,taurus_source::kEntity,power).total();
                 const bool killed=applyPlayerDamageToAsylumDemon(A->taurus_controller,A->taurus_boss,damage);
                 A->taurus_health_feedback.hit(before,A->taurus_controller.hp());++A->hits;
                 log->add("player hit Taurus body=%d bone=%s source=%.3f applied=%.3f hp=%.3f dead=%u frame=%lu player_clip=%lu swing=%d",
@@ -1014,8 +1415,8 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
             if (A->asylum_boss_spawned && h.target == A->asylum_boss.combatant()) {
                 const float before = A->asylum_boss_controller.hp();
                 const BossClipState previous_clip = A->asylum_boss.clipState();
-                const float actual_damage=(shot && shot->spec.source_fire>0 ? playerBombDamage(shot->spec.source_fire,1810800) : sourcePlayerDamage(physical,attribute,1810800,legacy))+
-                    sourceCoatingDamage(coating,1810800).total();
+                const float actual_damage=(shot && playerElementalShot(*spec) ? playerShotDamage(*spec,1810800) : sourcePlayerDamage(physical,attribute,1810800,legacy))+
+                    sourceElementalDamage(element,coating,1810800,power).total();
                 const bool killed = applyPlayerDamageToAsylumDemon(A->asylum_boss_controller, A->asylum_boss,actual_damage);
                 A->boss_health_feedback.hit(before,A->asylum_boss_controller.hp());
                 A->hits++;
@@ -1034,13 +1435,13 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 if (a.combat != h.target || !a.aliveForGameplay()) continue;
                 const CharacterData& cd = A->models[a.model].data;
                 const float hp_before = a.health;
-                const auto elemental=sourceCoatingDamage(coating,a.progression_key);
-                const float base_damage=(shot && shot->spec.source_fire>0 ? playerBombDamage(shot->spec.source_fire,a.progression_key) : sourcePlayerDamage(physical,attribute,a.progression_key,legacy));
+                const auto elemental=sourceElementalDamage(element,coating,a.progression_key,power);
+                const float base_damage=(shot && playerElementalShot(*spec) ? playerShotDamage(*spec,a.progression_key) : sourcePlayerDamage(physical,attribute,a.progression_key,legacy));
                 float actual_damage=base_damage+elemental.total();
                 if(!std::isfinite(actual_damage)||actual_damage<0)continue;
-                if(coating && A->combat_log)log->add("coating hit goods=%lu weapon=%lu entity=%ld clip=%lu critical=%u physical=%.9f fire=%.9f lightning=%.9f HP_before=%.9f frame=%lu",
+                if(coating && A->combat_log)log->add("coating hit goods=%lu weapon=%lu entity=%ld clip=%lu critical=%u physical=%.9f magic=%.9f fire=%.9f lightning=%.9f HP_before=%.9f frame=%lu",
                     (unsigned long)coating->goods,(unsigned long)A->attack.weapon,(long)a.progression_key,
-                    (unsigned long)A->attack.clip,unsigned(A->attack.critical),base_damage,elemental.fire,elemental.lightning,hp_before,(unsigned long)frame);
+                    (unsigned long)A->attack.clip,unsigned(A->attack.critical),base_damage,elemental.channel[0],elemental.channel[1],elemental.channel[2],hp_before,(unsigned long)frame);
                 if(!shot && A->combat_log && (A->attack.kick || A->attack.two_hand) && A->moveset_contact_records++<96){
                     const auto source=equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit);
                     log->add("moveset source contact frame=%lu direction=player-to-NPC entity=%ld swing=%d clip=%lu weapon=%lu two_hand=%u source_attack=%lu point=(%.7f %.7f %.7f) HP_before=%.6f incoming=%.6f defended=%.6f stamina_pressure=%.6f",
@@ -1048,15 +1449,18 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 }
                 CharTransform t;
                 if(!A->world.getTransform(a.ch,&t))continue;
-                a.attacked_by_player=true;
+                a.attacked_by_player=true;++a.player_hits;
+                // The two hand-written neutrals keep the transitions of their own hits: nothing builds up on them.
+                const auto* variant=blow?sourceNpcVariant(a.progression_key):nullptr;
+                const bool statused=variant && a.progression_key!=SolaireState::kEntity &&
+                    !(a.progression_key==neutral_source::kEntity && !map_encounter::byKey(neutral_source::kEntity));
                 const int guard_ai=enemyAiForActor(A,i);
+                if(guard_ai>=0)A->enemy_ai[guard_ai].quarrel.hurt(kPlayerHome);
                 const bool critical=!shot && A->attack.critical && A->critical.active() &&
                     A->critical.actor==i && A->critical.swing==h.swing;
-                if(!critical && sourceHumanoid(a.progression_key) && guard_ai>=0 && A->enemy_ai[guard_ai].controller.state()==HollowAiState::Evade) {
+                if(!critical && npcEvades(A,i)) {
                     const auto h=A->world.animation(a.ch);const int clip=A->anim.clip(h);
-                    if(clip>=0 && sourceActionFlag(cd,unsigned(clip),A->anim.time(h),8)) {
-                        log->add("combat iframe avoided victim_entity=%ld clip=%lu time=%.4f",long(a.progression_key),(unsigned long)cd.anims[clip].id,A->anim.time(h));continue;
-                    }
+                    log->add("combat iframe avoided victim_entity=%ld clip=%lu time=%.4f",long(a.progression_key),(unsigned long)cd.anims[clip].id,A->anim.time(h));continue;
                 }
                 if(!critical && guard_ai>=0 && A->npc_attacks.phase(i)!=NpcAttackPhase::Attacking && a.react<=0) {
                     auto& ai=A->enemy_ai[guard_ai];
@@ -1064,47 +1468,34 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     const float yaw=2*std::atan2(t.rotation[1],t.rotation[3]);
                     bool broken=false;
                     float fire_cut=-1,guarded_total=-1;
-                    if(shot && shot->spec.source_fire>0) {
+                    if(shot && spec->source_fire>0) {
                         if(ai.guard.native()) {
                             const auto* profile=humanoidProfile(a.progression_key);
                             if(profile)fire_cut=ai.guard.guardMotion()==2?profile->sword_guard[2]:profile->shield_guard[2];
                         } else if(const auto* source=sourceNpcVariant(a.progression_key))fire_cut=bomb_source::fireGuard(source->npc);
                     }
-                    if(coating) {
-                        float fire=0,lightning=0;
-                        if(ai.guard.native()) {
-                            if(const auto* profile=humanoidProfile(a.progression_key)) {
-                                const auto* cuts=ai.guard.guardMotion()==2?profile->sword_guard:profile->shield_guard;
-                                fire=cuts[2];lightning=cuts[3];
-                            }
-                        } else if(const auto* source=sourceNpcVariant(a.progression_key)) {
-                            if(const auto* cuts=coating_source::guard(source->npc)){fire=cuts->fire;lightning=cuts->lightning;}
-                        }
-                        guarded_total=base_damage*(1-ai.guard.physicalCut()/100)+elemental.guarded(fire,lightning);
+                    if(coating || elemental.total()>0) {
+                        float cuts[3];
+                        npcGuardCuts(ai,a.progression_key,cuts);
+                        guarded_total=base_damage*(1-ai.guard.physicalCut()/100)+elemental.guarded(cuts);
                     }
                     if(ai.guard.hit(std::sin(yaw)*gap.x+std::cos(yaw)*gap.z,unblockable,
-                                    stamina_damage,&actual_damage,&broken,shot?shot->spec.damage_level:equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit).damage_level,fire_cut,guarded_total)) {
+                                    stamina_damage,&actual_damage,&broken,shot?spec->damage_level:equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit).damage_level,fire_cut,guarded_total)) {
                         log->add("combat event attacker=player victim_entity=%ld result=%s chip=%.2f stamina=%.2f frame=%lu",
                                  (long)a.progression_key,broken ? "guard-broken" : "blocked",actual_damage,ai.guard.stamina(),(unsigned long)frame);
                         if(a.health>actual_damage) {
-                            a.health-=actual_damage;A->hits++;
+                            a.health=a.left(actual_damage);A->hits++;
                             a.health_feedback.hit(hp_before,a.health);
+                            if(blow && statused)
+                                blowStatus(blow,a.ailments,variant->npc,blow->effect==ailment_source::kNone?0:enemyStatusGuard(ai,a.progression_key,
+                                    variant->npc,ailment_source::kEffects[blow->effect].kind),player,progression,effects,log,frame);
                             ai.combat_events_pending|=hollowHitEvents(hp_before,a.health,!broken);
-                            if(broken || ai.equipment.ready()) {
-                                if(broken) {endNpcSwing(A,a);A->npc_attacks.interrupt(i);}
-                                uint32_t reaction_id=actorAnimationId(a,cd,kTargetHeavyFlinch);
-                                if(ai.equipment.ready()) {
-                                    const auto level=shot?shot->spec.damage_level:equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit).damage_level;
-                                    const auto action=sourceGuardAction(level,ai.guard.guardLevel());
-                                    reaction_id=broken?110u:(action==1?140u:action==3?141u:action==4?142u:0u)+ai.guard.guardMotion()*5;
-                                    ai.guard_reacting=!broken && reaction_id!=0;
-                                    if(broken)ai.equipment.cancel();
-                                }
-                                A->world.setExternalSkinMatrices(a.ch,nullptr,0);
-                                const int reaction=animationIndex(cd,reaction_id);
-                                if(reaction>=0) {AnimPlayParams p;p.loop=AnimLoop::Once;p.fade=0.08f;
-                                    A->anim.play(A->world.animation(a.ch),reaction,p);a.react=cd.anims[reaction].duration;}
-                            }
+                            if(!shot && !broken && base_damage>0 && bouncePlayer(A,player,progression,
+                                equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit).attack,enemyGuardStrength(*A,a)))
+                                log->add("combat bounce weapon=%lu off the guard of entity=%ld frame=%lu",(unsigned long)A->attack.weapon,
+                                         (long)a.progression_key,(unsigned long)frame);
+                            if(broken || ai.equipment.ready())
+                                npcGuardReaction(A,i,shot?spec->damage_level:equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit).damage_level,broken);
                             continue;
                         }
                     }
@@ -1130,6 +1521,29 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     }
                     continue; // no HP subtraction, kill, reward or loot transaction
                 }
+                // Force: a source attack with no damage and a poise-breaking damage level. enemyCommon answers
+                // level 7 with clip 2020 (thrown back), which the converted models do not hold: a broken poise
+                // plays the heavy flinch instead, and the attack in progress stops.
+                if(actual_damage<=0 && shot && spec->source_attack && spec->damage_level && !a.interaction_only) {
+                    const auto* source=sourceNpcVariant(a.progression_key);
+                    uint32_t receiving=actorAnimationId(a,cd,kTargetHeavyFlinch);
+                    if(animationIndex(cd,receiving)<0)receiving=actorAnimationId(a,cd,kTargetLightFlinch);
+                    const int reaction=animationIndex(cd,receiving);
+                    const bool broken=source && a.poise.hit(spec->source_poise,source->poise,
+                        combat_source::kPoiseRecoverySeconds*(1+source->poise_recovery));
+                    if(guard_ai>=0)A->enemy_ai[guard_ai].combat_events_pending|=HollowDamaged;
+                    log->add("force contact entity=%ld source_attack=%lu poise_broken=%u receiving=%lu frame=%lu",(long)a.progression_key,
+                        (unsigned long)spec->source_attack,unsigned(broken),(unsigned long)receiving,(unsigned long)frame);
+                    a.engaged=true;
+                    if(broken && reaction>=0 && !stanceFlag(A,a,24)) {
+                        A->world.setYaw(a.ch,std::atan2(attacker_pos.x-t.position.x,attacker_pos.z-t.position.z));
+                        endNpcSwing(A,a);A->npc_attacks.interrupt(i);A->world.setExternalSkinMatrices(a.ch,nullptr,0);
+                        AnimPlayParams p;p.loop=AnimLoop::Once;p.fade=.05f;
+                        if(A->anim.play(A->world.animation(a.ch),reaction,p))a.react=cd.anims[reaction].duration;
+                        if(guard_ai>=0)A->enemy_ai[guard_ai].guard_reacting=false;
+                    }
+                    continue; // no HP subtraction, kill, reward or loot transaction
+                }
                 // Other unsupported zero-HP contacts cannot invent a flinch.
                 if(actual_damage<=0)continue;
                 uint32_t neutral_reward=0;
@@ -1147,7 +1561,7 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                         a.health,std::fmax(0.f,a.health-actual_damage),unsigned(result),unsigned(progression.flag(1004)),
                         unsigned(progression.flag(1005)),(unsigned long)frame);
                 }
-                if(a.progression_key==neutral_source::kEntity) {
+                if(a.progression_key==neutral_source::kEntity && !map_encounter::byKey(neutral_source::kEntity)) {
                     const uint32_t souls_before=progression.souls();
                     const auto transition=NeutralNpcState::playerHit(std::fmax(0.f,a.health-actual_damage),a.max_health,progression);
                     if(transition==NeutralNpcState::Hit::Rejected) {
@@ -1163,17 +1577,21 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                         unsigned(progression.flag(neutral_source::kDeadEvent)),(unsigned long)neutral_reward,guard_ai,unsigned(was_neutral),(unsigned long)frame);
                 }
                 A->world.setExternalSkinMatrices(a.ch,nullptr,0);
-                a.health -= actual_damage;
+                a.health = a.left(actual_damage,weapon_versus::divine(versus));
                 a.health_feedback.hit(hp_before,a.health);
                 A->hits++;
+                if(blow && statused)blowStatus(blow,a.ailments,variant->npc,0,player,progression,effects,log,frame);
+                if(const auto* body=shot?nullptr:sourceNpcVariant(a.progression_key);body && !critical)
+                    if(const int hard=npcSteadiness(body->npc).body)
+                        bouncePlayer(A,player,progression,equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit).attack,hard);
                 if(critical) {
                     log->add("critical CombatWorld entity=%ld swing=%d clip=%lu source_attack=%lu incoming=%.4f applied=%.4f HP=%.4f frame=%lu",
                         long(a.progression_key),h.swing,(unsigned long)A->attack.clip,(unsigned long)(A->critical.clock.second_hit && A->critical.second?A->critical.second:A->critical.motion)->attack,
                         physical,std::fmin(hp_before,actual_damage),std::fmax(0.0f,a.health),(unsigned long)frame);
                     if(a.health>0)continue; // receiving clip/recovery retains ownership, no ordinary flinch
                 }
-                if(shot && shot->spec.source_fire>0 && a.health>0)if(const auto* source=sourceNpcVariant(a.progression_key)) {
-                    if(!a.poise.hit(shot->spec.source_poise,source->poise,
+                if(shot && spec->source_poise>0 && a.health>0)if(const auto* source=sourceNpcVariant(a.progression_key)) {
+                    if(!a.poise.hit(spec->source_poise,source->poise,
                         combat_source::kPoiseRecoverySeconds*(1+source->poise_recovery))) {
                         if(guard_ai>=0)A->enemy_ai[guard_ai].combat_events_pending|=hollowHitEvents(hp_before,a.health);
                         continue;
@@ -1204,9 +1622,10 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 }
                 const int clip = critical ? -1 : animationIndex(cd,receiving);
                 a.engaged = true;
-                // c3460 has no light receiver (2000). HP loss and the AI damage event
+                // c3460 has no light receiver (2000), nor do several roster models. HP loss and the AI damage event
                 // still apply; there is no source playback to cancel its current action.
-                if(!dies && a.progression_key==1010310 && clip<0)continue;
+                if(!dies && clip<0 && (a.progression_key==1010310 || map_encounter::byKey(a.progression_key)))continue;
+                if(!dies && !critical && stanceFlag(A,a,24))continue; // a closed or opening mimic does not flinch
                 if(!critical && !(a.progression_key==SolaireState::kEntity && dies))
                     A->world.setYaw(a.ch, std::atan2(attacker_pos.x - t.position.x, attacker_pos.z - t.position.z));
                 A->npc_attacks.interrupt(i);
@@ -1227,7 +1646,7 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     const bool grounded_loot = collision.raycast(t.position + Vec3(0,0.5f,0), Vec3(0,-1,0), 2.0f, &floor) &&
                                                floor.normal.y >= 0.6f;
                     const uint8_t loot_before = a.progression_key==SolaireState::kEntity ? source_loot_before : progression.enemyLootCount();
-                    const uint32_t reward = (a.progression_key==neutral_source::kEntity || a.progression_key==SolaireState::kEntity) ? neutral_reward : progression.defeatEnemy(a.progression_key, grounded_loot ? &floor.point : nullptr);
+                    const uint32_t reward = ((a.progression_key==neutral_source::kEntity && !map_encounter::byKey(neutral_source::kEntity)) || a.progression_key==SolaireState::kEntity) ? neutral_reward : progression.defeatEnemy(a.progression_key, grounded_loot ? &floor.point : nullptr);
                     logBurgActorMemory(*A,"enemy-death");
                     log->add("souls entity=%ld reason=enemy_death award=%lu total=%lu frame=%lu",
                              (long)a.progression_key, (unsigned long)reward, (unsigned long)progression.souls(), (unsigned long)frame);
@@ -1242,6 +1661,10 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     }
                 } else {
                     a.react = clip >= 0 ? cd.anims[clip].duration : 0.5f;
+                    if(!shot && !critical) {
+                        const auto blade=equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit);
+                        pushEnemy(a,t.position,*player,blade.attack,blade.damage_level);
+                    }
                 }
                 if (enemyAiForActor(A, i) >= 0) {
                     log->add("AI combat entity %ld: CombatWorld hit=%s incoming=%.1f applied=%.1f hp=%.1f point=%.2f %.2f %.2f frame=%lu",
@@ -1271,63 +1694,89 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
 
 void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, const WorldCollision& world) {
     if (!A->npc_attacks.count()) return;
-    NpcState st[kMaxActors];
-    NpcCommand cmd[kMaxActors];
-    NpcAdmission busy_reason[kMaxActors]{};
-    const Vec3 pp = player.position();
+    // Most of a map only stands there: an Idle NPC whose AI grants no attack needs nothing but its place. The others go
+    // into these, in rising order. Made when used: a whole map of empty ones is the size of the console's data cache.
+    int16_t who[kMaxActors];int listed=0,grouped=0; // grouped: those the group knows; an actor placed after it was made is not
+    alignas(NpcState) unsigned char states[sizeof(NpcState)*kMaxActors];
+    alignas(NpcCommand) unsigned char orders[sizeof(NpcCommand)*kMaxActors];
+    NpcState* const st=reinterpret_cast<NpcState*>(states);
+    NpcCommand* const cmd=reinterpret_cast<NpcCommand*>(orders);
+    NpcAdmission busy_reason[kMaxActors];
+    const Vec3 player_feet = player.position();
+    const bool all = A->combat_pressure || !std::isfinite(dot(player_feet, player_feet)); // the diagnostics want everybody
     for (int i = 0; i < A->actor_count; i++) {
         const Actor& a = A->actors[i];
-        CharTransform t;
-        if(a.dormant)t.position=a.home; // no instance while its residency unit sleeps
-        A->world.getTransform(a.ch, &t);
-        A->combat.setPosition(a.combat, t.position);
-        st[i].feet = t.position;
-        st[i].yaw = 2.0f * std::atan2(t.rotation[1], t.rotation[3]);  // rotations about +y only
-        st[i].busy = a.react > 0;
+        Vec3 pp = player_feet;
+        const CharTransform* stands = A->world.transform(a.ch);
+        const Vec3 feet = stands ? stands->position : a.dormant ? a.home : Vec3(); // no instance while its residency unit sleeps
+        A->combat.setPosition(a.combat, feet);
         const int ai_index = enemyAiForActor(A, i);
-        if(ai_index>=0)st[i].source_recovery=A->enemy_ai[ai_index].controller.settings().source_plan &&
-                                           !A->enemy_ai[ai_index].source_ai.error();
-        st[i].alive = !a.interaction_only && !a.critical_reserved && a.can_attack && a.aliveForGameplay() &&
-                      (ai_index>=0 ? player.health()>0 : actorActive(A,i));
-        // Eligibility is not life state: an alive recovering NPC must retain its cooldown.
-        if(ai_index>=0 && !A->enemy_ai[ai_index].output.may_attack &&
-           A->npc_attacks.phase(i)!=NpcAttackPhase::Attacking) {
-            st[i].busy=true;busy_reason[i]=NpcAdmission::Ineligible;
+        EnemyAiRuntime* const ai = ai_index>=0 ? &A->enemy_ai[ai_index] : nullptr;
+        const NpcAttackPhase phase = A->npc_attacks.phase(i);
+        const bool source_recovery = ai && ai->controller.settings().source_plan && !ai->source_ai.error();
+        if(ai && phase==NpcAttackPhase::Idle && a.swing<0 && !ai->output.may_attack && !ai->output.attack_clip && !all) {
+            A->npc_attacks.rest(i,source_recovery,dt);
+            continue;
         }
-        if(ai_index>=0 && A->enemy_ai[ai_index].output.attack_clip) {
-            const auto& decision=A->enemy_ai[ai_index].output;
-            st[i].source_attack_facing=decision.source_attack_facing;
-            st[i].attack_turn_remaining=decision.attack_turn_remaining;
-            st[i].attack_turn_tolerance=decision.attack_turn_tolerance;
-            for(int k=0;k<a.attack_count;++k)if(a.attack_clips[k]==decision.attack_clip)st[i].requested_attack=k;
-            st[i].combo_continue=decision.combo_continue && st[i].requested_attack>=0;
-            st[i].source_combo_window=decision.source_combo_window;
-            if(st[i].requested_attack<0){st[i].busy=true;busy_reason[i]=NpcAdmission::Unavailable;} // no substituted clip for unsupported source actions
-            if(sourceHumanoid(a.progression_key) &&
-               (!A->enemy_ai[ai_index].guard.canAct() || sourceHumanoidAttackCost(decision.attack_clip,a.progression_key)<0)) {
-                st[i].busy=true;busy_reason[i]=NpcAdmission::Unavailable;
+        const bool in_group = i < A->npc_attacks.count();
+        NpcState& s = *new (&st[listed]) NpcState();
+        new (&cmd[listed]) NpcCommand();
+        NpcAdmission& reason = busy_reason[listed] = NpcAdmission::None;
+        who[listed++] = int16_t(i);
+        if (in_group) grouped = listed;
+        s.feet = feet;
+        s.busy = a.react > 0;
+        bool opponent = player.health()>0;
+        if(ai && ai->quarrel.foe!=kPlayerHome) {
+            const int id=ai->quarrel.foe;
+            const Foe foe=foeOf(A,id,player,false);
+            s.own_target=true;s.target=pp=foe.feet;
+            s.target_alive=opponent=id!=kNoFoe && foe.alive;
+        }
+        s.source_recovery=source_recovery;
+        s.alive = !a.interaction_only && !a.critical_reserved && a.can_attack && a.aliveForGameplay() &&
+                  (ai ? opponent : actorActive(A,i));
+        // Eligibility is not life state: an alive recovering NPC must retain its cooldown.
+        if(ai && !ai->output.may_attack && phase!=NpcAttackPhase::Attacking) {
+            s.busy=true;reason=NpcAdmission::Ineligible;
+        }
+        if(ai && ai->output.attack_clip) {
+            const auto& decision=ai->output;
+            s.source_attack_facing=decision.source_attack_facing;
+            s.attack_turn_remaining=decision.attack_turn_remaining;
+            s.attack_turn_tolerance=decision.attack_turn_tolerance;
+            for(int k=0;k<a.attack_count;++k)if(a.attack_clips[k]==decision.attack_clip)s.requested_attack=k;
+            s.combo_continue=decision.combo_continue && s.requested_attack>=0;
+            s.source_combo_window=decision.source_combo_window;
+            if(s.requested_attack<0){s.busy=true;reason=NpcAdmission::Unavailable;} // no substituted clip for unsupported source actions
+            if(sourceRows(a).humanoid &&
+               (!ai->guard.canAct() || sourceHumanoidAttackCost(decision.attack_clip,a.progression_key)<0)) {
+                s.busy=true;reason=NpcAdmission::Unavailable;
             }
             if(decision.preferred_range>0) {
                 const auto& data=A->models[a.model].data;NpcProjectileEvent projectile;
                 const bool source_projectile=npcProjectileWindow(data,animationIndex(data,decision.attack_clip),&projectile);
                 // A source projectile already passed perception/LOS. The melee
                 // one-metre band stranded tower crossbows8m above their target.
-                const float height=source_projectile?A->enemy_ai[ai_index].controller.settings().vertical_range:1.f;
+                const auto& own=ai->controller.settings();
+                const float height=source_projectile || (own.as_original && decision.source_attack_facing)?own.vertical_range:1.f;
                 A->npc_attacks.setAttackRange(i,decision.preferred_range,decision.preferred_range+1,height);
             }
         }
-        const float dx = pp.x - t.position.x, dz = pp.z - t.position.z;
+        const float dx = pp.x - feet.x, dz = pp.z - feet.z;
         const float leave_reach=A->npc_attacks.leaveReach(i);
-        if (st[i].alive && (st[i].source_attack_facing || dx * dx + dz * dz <= leave_reach * leave_reach)) {
+        // One that is busy already and does not swing loses nothing by a wall; the diagnostics want to know it all the same.
+        if (s.alive && (!ai || !s.busy || phase == NpcAttackPhase::Attacking || A->combat_pressure) &&
+            (s.source_attack_facing || dx * dx + dz * dz <= leave_reach * leave_reach)) {
             // a wall between them: it does not see the player (chest to chest)
-            const Vec3 from = t.position + Vec3(0, 1.2f, 0), to = pp + Vec3(0, 1.2f, 0);
+            const Vec3 from = feet + Vec3(0, 1.2f, 0), to = pp + Vec3(0, 1.2f, 0);
             const Vec3 d = to - from;
             const float len = length(d);
-            SurfaceHit hit;
-            if (len > 0.05f && world.raycast(from, d * (1.0f / len), len, &hit)) {
-                if(ai_index>=0){st[i].busy=true;busy_reason[i]=NpcAdmission::Occluded;}
-                else st[i].alive=false;
-                if (ai_index >= 0 && A->npc_attacks.phase(i) == NpcAttackPhase::Attacking) {
+            uint32_t wall = ~0u;
+            if (len > 0.05f && world.blocked(from, d * (1.0f / len), len, ai ? &ai->sight_wall : &wall)) {
+                if(ai){s.busy=true;reason=NpcAdmission::Occluded;}
+                else s.alive=false;
+                if (ai && phase == NpcAttackPhase::Attacking) {
                     A->npc_attacks.interrupt(i);
                     endNpcSwing(A, A->actors[i]);
                     if (!A->actors[i].dead && A->actors[i].react <= 0.0f) playIdle(A, A->actors[i], 0.12f);
@@ -1335,8 +1784,10 @@ void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, co
                 }
             }
         }
+        // Only one that may turn is asked for its facing (rotations about +y only).
+        if (stands && ((s.alive && !s.busy) || !in_group)) s.yaw = 2.0f * std::atan2(stands->rotation[1], stands->rotation[3]);
     }
-    A->npc_attacks.update(st, pp, player.health() > 0, dt, cmd);
+    A->npc_attacks.update(who, grouped, st, player_feet, player.health() > 0, dt, cmd);
     if(A->combat_pressure) {
         const auto active=uint32_t(A->npc_attacks.attackers());
         if(active>A->pressure_group_peak)A->pressure_group_peak=active;
@@ -1344,39 +1795,42 @@ void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, co
     }
     if(A->combat_pressure && A->npc_attacks.attackers()>=0 && A->npc_attacks.attackers()<=3)
         A->pressure_slot_seconds[A->npc_attacks.attackers()]+=dt;
-    for (int i = 0; i < A->actor_count; i++) {
+    for (int k = 0; k < listed; k++) {
+        const int i = who[k];
         Actor& a = A->actors[i];
+        const NpcState& s = st[k];
+        NpcCommand& order = cmd[k];
         const int ai_index = enemyAiForActor(A, i);
-        if (ai_index >= 0 && cmd[i].start >= 0 && !A->enemy_ai[ai_index].output.may_attack) {
+        if (ai_index >= 0 && order.start >= 0 && !A->enemy_ai[ai_index].output.may_attack) {
             // Defense in depth: the legacy proximity group may schedule this Hollow only while
             // the FSM explicitly grants an in-range attack opportunity.
             logf("AI attack invariant entity=%ld rejected proximity command=%d state=%s",
-                 (long)a.progression_key, cmd[i].start, hollowAiStateName(A->enemy_ai[ai_index].output.state));
+                 (long)a.progression_key, order.start, hollowAiStateName(A->enemy_ai[ai_index].output.state));
             A->npc_attacks.interrupt(i);
-            cmd[i].start = -1;
+            order.start = -1;
         }
         if(A->combat_pressure && ai_index>=0) {
             auto& ai=A->enemy_ai[ai_index];const auto& o=ai.output;
-            if(cmd[i].admission==NpcAdmission::Busy && busy_reason[i]!=NpcAdmission::None)
-                cmd[i].admission=busy_reason[i]; // diagnostic reason only; command ownership unchanged
+            if(order.admission==NpcAdmission::Busy && busy_reason[k]!=NpcAdmission::None)
+                order.admission=busy_reason[k]; // diagnostic reason only; command ownership unchanged
             ai.pressure.sample(unsigned(o.state),dt,o.target_visible,
                 o.move || o.state==HollowAiState::Tactic || o.state==HollowAiState::Evade ||
                 o.state==HollowAiState::Action || A->npc_attacks.phase(i)==NpcAttackPhase::Attacking ||
                 A->npc_attacks.phase(i)==NpcAttackPhase::Cooldown,
-                o.may_attack,cmd[i].admission,ai.pressure_nav_failed,ai.source_ai.decisions());
+                o.may_attack,order.admission,ai.pressure_nav_failed,ai.source_ai.decisions());
             if(A->world.onScreen(a.ch))ai.pressure.draw_visible_seconds+=dt;
-            if(cmd[i].start>=0)++ai.pressure.admissions;
+            if(order.start>=0)++ai.pressure.admissions;
         }
         const NpcAttackPhase phase = A->npc_attacks.phase(i);
         if(a.critical_reserved)continue;
-        if (cmd[i].yaw != st[i].yaw) A->world.setYaw(a.ch, cmd[i].yaw);
-        if (phase != NpcAttackPhase::Idle && !a.engaged && st[i].alive) {  // turned to the player: demo cycle ends
+        if (order.yaw != s.yaw && !stanceFlag(A, a, 7)) A->world.setYaw(a.ch, order.yaw);
+        if (phase != NpcAttackPhase::Idle && !a.engaged && s.alive) {  // turned to the player: demo cycle ends
             a.engaged = true;
             if (a.react <= 0) playIdle(A, a, 0.25f);
         }
-        if (cmd[i].start >= 0) {
+        if (order.start >= 0) {
             const CharacterData& cd = A->models[a.model].data;
-            const uint32_t clip_id = a.attack_clips[cmd[i].start];
+            const uint32_t clip_id = a.attack_clips[order.start];
             const int clip = animationIndex(cd, clip_id);
             const AnimHandle h = A->world.animation(a.ch);
             AnimPlayParams p;
@@ -1431,7 +1885,7 @@ void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, co
         if(A->combat_pressure && ai_index>=0) {
             auto& ai=A->enemy_ai[ai_index];auto s=ai.pressure.decision_input;
             s.goal=ai.controller.sourceGoal();s.child=ai.output.attack_clip;s.state=unsigned(ai.output.state);
-            s.remaining=ai.controller.sourceRemaining();s.admission=cmd[i].admission;
+            s.remaining=ai.controller.sourceRemaining();s.admission=order.admission;
             s.decisions=ai.source_ai.decisions();s.responses=ai.source_ai.interruptResponses();
             s.windows=ai.pressure.hit_windows;s.completed_goal=ai.output.completed_goal;s.result=ai.output.goal_result;
             const auto& cd=A->models[a.model].data;const int clip=A->anim.clip(A->world.animation(a.ch));
@@ -1440,7 +1894,7 @@ void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, co
             if(!a.aliveForGameplay() || !player.health())s.delay=CombatDelay::Inactive;
             else if(a.react>0)s.delay=CombatDelay::Stagger;
             else if(ai.output.unsupported_action || ai.source_ai.error())s.delay=CombatDelay::Unsupported;
-            else if(cmd[i].admission==NpcAdmission::Slots)s.delay=CombatDelay::Slot;
+            else if(order.admission==NpcAdmission::Slots)s.delay=CombatDelay::Slot;
             else if(phase==NpcAttackPhase::Attacking)s.delay=CombatDelay::Animation;
             else if(phase==NpcAttackPhase::Cooldown || ai.output.state==HollowAiState::Recover)s.delay=CombatDelay::Recovery;
             else if(ai.pressure_nav_failed || (ai.output.move && !ai.path_valid))s.delay=CombatDelay::Navigation;
@@ -1462,7 +1916,7 @@ void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, co
 }
 
 void emitPlayerBomb(Actors* A,BombUse& use,const CharacterController& player,ProgressionState& inventory,
-                    const CollisionQuery& collision,bool locked,Vec3 target) {
+                    const CollisionQuery& collision,bool locked,Vec3 target,int lock_id) {
     const uint32_t goods=use.takeRelease();if(!goods)return;
     const auto* b=bomb_source::item(goods);
     if(!b || !inventory.has(goods) || player.health()<=0 || A->player_model<0 || !A->scratch_model || !collision.valid())return;
@@ -1476,23 +1930,123 @@ void emitPlayerBomb(Actors* A,BombUse& use,const CharacterController& player,Pro
     }
     // Prevent a hand penetrating a wall from placing its projectile on the far side.
     CollisionHit wall;const Vec3 chest=player.position()+Vec3(0,1.1f,0);
-    if(collision.sweepSphere(chest,b->radius,origin-chest,{},&wall))origin=chest;
+    if(collision.sweepSphere(chest,b->radius,origin-chest,A->projectiles.mapFilter(),&wall))origin=chest;
     const Vec3 delta=locked?target-origin:Vec3(-std::sin(player.yaw()),0,-std::cos(player.yaw()));
-    const bool spawned=A->projectiles.spawn(A->combat,A->player_combat,origin,playerBombAim(delta,b->pitch),playerBombSpec(*b));
+    ProjectileSpec spec=playerBombSpec(*b);
+    if(locked && lock_id>=0)spec.home=lock_id;else spec.homing=0;
+    const bool spawned=A->projectiles.spawn(A->combat,A->player_combat,origin,playerBombAim(delta,b->pitch),spec);
     if(spawned){inventory.consume(goods);observePlayerCombat(A,HollowTargetShot);}
     logf("%s TAE65 goods=%lu clip=%lu dummy=%lu bullet=%lu child=%lu attack=%lu spawned=%u remaining=%lu origin=(%.4f %.4f %.4f); %s",
-         b->lure>0?"Alluring Skull":"Firebomb",(unsigned long)goods,(unsigned long)style.clip,(unsigned long)style.dummy,
+         b->lure>0?"Alluring Skull":b->physical>0?"Throwing knife":"Firebomb",(unsigned long)goods,(unsigned long)style.clip,(unsigned long)style.dummy,
          (unsigned long)b->bullet,(unsigned long)b->child,(unsigned long)b->attack,unsigned(spawned),
          (unsigned long)inventory.quantity(goods),origin.x,origin.y,origin.z,spawned?"consumed once":"pool rejection; item retained");
 }
 
-void emitPlayerArrow(Actors* A,BowUse& bow,const CharacterController& player,ProgressionState& inventory,
-                     const CollisionQuery& collision,bool aimed,Vec3 sight,const Vec3* precision_eye) {
-    if(!bow.takeShot(player,inventory))return;
-    if(A->player_model<0 || !A->scratch_model || !collision.valid())return;
+namespace {
+// Where the shots of a spell leave its hand and which way that hand points. The converted c0000 keeps only the dummies the
+// recipe lists; without the cast dummy the shot leaves from in front of the chest (logged), never from an invented place.
+struct Muzzle { Vec3 at,axis; bool hand=false; };
+bool spellMuzzle(Actors* A,int32_t dummy_id,const CharacterController& player,const CollisionQuery& collision,float radius,bool burst,Muzzle* out) {
+    if(A->player_model<0 || !A->scratch_model || !collision.valid())return false;
+    const auto& cd=A->models[A->player_model].data;uint32_t dummy=cd.dummy_count;
+    for(uint32_t i=0;i<cd.dummy_count;++i)if(cd.dummies[i].ref_id==dummy_id)dummy=i;
+    CharTransform transform;transform.position=player.position();quatFromYaw(player.yaw()+float(M_PI),transform.rotation);
+    const PoseSource pose{nullptr,{},A->scratch_model};const Mat34 world=transformMatrix(transform);
+    const Vec3 forward(-std::sin(player.yaw()),0,-std::cos(player.yaw())),chest=player.position()+Vec3(0,1.1f,0);
+    out->at=burst?chest:chest+forward*.4f;out->axis=forward;
+    out->hand=dummy<cd.dummy_count && dummyWorldPosition(cd,dummy,pose,world,&out->at);
+    if(out->hand)for(const auto& m:magic_source::kMuzzles)if(m.dummy==dummy_id) {
+        Vec3 ahead;
+        if(!bindPointWorld(cd,pose,world,cd.dummies[dummy].bone,m.ahead,&ahead))break;
+        const Vec3 way=ahead-out->at;const float len=length(way);
+        if(len>1e-3f)out->axis=way*(1/len);
+    }
+    CollisionHit wall;
+    if(collision.sweepSphere(chest,std::fmax(radius,.05f),out->at-chest,A->projectiles.mapFilter(),&wall))out->at=chest;
+    return true;
+}
+// The way of a shot: to the locked target, else straight ahead; what does not aim follows the hand.
+Vec3 spellWay(const Muzzle& m,const magic_source::Flow* flow,bool locked,const Vec3& target,float yaw) {
+    if(flow && !flow->aimed)return m.axis;
+    const Vec3 way=target-m.at;const float len=length(way);
+    return locked && len>1e-4f?way*(1/len):Vec3(-std::sin(yaw),0,-std::cos(yaw));
+}
+}
+
+uint32_t emitPlayerSpell(Actors* A,SpellUse& use,CharacterController& player,ProgressionState& progression,PlayerEffects& effects,
+                         const CollisionQuery& collision,bool locked,Vec3 target,int lock_id) {
+    if(const uint32_t flowing=use.streaming()) {
+        // The volleys of the cast leave the moving hand, each after the first for one more use (native 0x421E90).
+        const auto* spell=magic_source::spell(flowing);const auto* flow=magic_source::flow(flowing);
+        Muzzle m;unsigned volleys=0;
+        const bool runs=flow && player.health()>0 && progression.selectedSpell()==flowing &&
+            spellMuzzle(A,use.dummy(),player,collision,spell->radius,false,&m) &&
+            A->projectiles.feed(A->player_combat,spell->bullet,flow->placed?player.position():m.at,spellWay(m,flow,locked,target,player.yaw()),&volleys);
+        bool dry=!runs;
+        for(unsigned owed=use.owed(volleys);owed && !dry;--owed)dry=!progression.selectedSpellUses() || !progression.consumeSpellUse();
+        if(dry || !progression.selectedSpellUses()) {
+            use.runDry();
+            logf("spell %lu runs dry uses=%u",(unsigned long)flowing,unsigned(progression.selectedSpellUses()));
+        }
+    }
+    const uint32_t id=use.takeRelease();if(!id)return 0;
+    const auto* spell=magic_source::spell(id);
+    const uint32_t catalyst=use.hand()?progression.weapon():progression.shield();
+    if(!spell || player.health()<=0 || progression.selectedSpell()!=id || !progression.selectedSpellUses() ||
+       !catalystCasts(catalyst,spell->school))return 0;
+    const float adjust=catalystAdjust(catalyst,progression.stats())*
+        equippedSpellRate(progression,spell->school,player.health()/player.maxHealth());
+    if(spell->kind==magic_source::kReturn)return id;
+    if(spell->kind==magic_source::kSelf) {
+        const auto* e=effect_source::effect(id);
+        if(!e || !effects.canApply(id)){logf("spell %lu TAE64 rejected: an effect of its kind is active; use retained",(unsigned long)id);return 0;}
+        const float healed=applySelfEffect(*e,adjust/100.f,player,effects,progression.shield());liftCurse(*e,progression);progression.consumeSpellUse();
+        if(e->mend){progression.changeEquipmentWear(-int(e->mend),false);A->wear_changed|=3;}
+        logf("spell %lu TAE64 effect=%lu adjust=%.1f heal=%.1f hp=%.1f duration=%.1f uses=%u",(unsigned long)id,(unsigned long)e->effect,
+             adjust,healed,player.health(),e->duration,unsigned(progression.selectedSpellUses()));
+        return 0;
+    }
+    if(spell->kind==magic_source::kWeaponBuff) {
+        const bool coated=effects.coat(id,progression.weapon(),progression.activeHand(false),adjust/100.f);
+        if(coated)progression.consumeSpellUse();
+        logf("spell %lu TAE64 weapon=%lu adjust=%.1f coated=%u uses=%u",(unsigned long)id,(unsigned long)progression.weapon(),adjust,
+             unsigned(coated),unsigned(progression.selectedSpellUses()));
+        return 0;
+    }
+    if(spell->kind==magic_source::kOrbs) {
+        const auto* orbs=magic_source::orbs(id);
+        const unsigned count=orbs?SoulMasses::playerCount(*orbs,progression.stats().get(Attribute::Intelligence)):0;
+        const bool up=adjust>0 && A->soul_masses.cast(kPlayerHome,id,adjust,count,player.position(),player.yaw()+float(M_PI));
+        if(up)progression.consumeSpellUse();
+        logf("spell %lu TAE64 soul masses=%u adjust=%.1f uses=%u",(unsigned long)id,up?count:0u,adjust,unsigned(progression.selectedSpellUses()));
+        return 0;
+    }
+    const auto* flow=spell->kind==magic_source::kFlow?magic_source::flow(id):nullptr;
+    Muzzle m;
+    if(!spellMuzzle(A,use.dummy(),player,collision,spell->radius,spell->kind==magic_source::kBurst,&m))return 0;
+    ProjectileSpec spec=playerSpellSpec(*spell,adjust);
+    if(locked && lock_id>=0 && (!flow || flow->aimed))spec.home=lock_id;else spec.homing=0;
+    const Vec3 origin=flow && flow->placed?player.position():m.at,way=spellWay(m,flow,locked,target,player.yaw());
+    const bool spawned=(adjust>0 || spec.effect || spec.lure>0) && A->projectiles.spawn(A->combat,A->player_combat,origin,way,spec);
+    if(spawned){progression.consumeSpellUse();observePlayerCombat(A,HollowTargetShot);}
+    else use.runDry();
+    logf("spell %lu TAE64 hand=%u dummy=%ld%s bullet=%lu adjust=%.1f spawned=%u uses=%u origin=(%.3f %.3f %.3f) way=(%.2f %.2f %.2f)",
+         (unsigned long)id,unsigned(use.hand()),(long)use.dummy(),m.hand?"":"(absent: chest)",(unsigned long)spell->bullet,adjust,
+         unsigned(spawned),unsigned(progression.selectedSpellUses()),origin.x,origin.y,origin.z,way.x,way.y,way.z);
+    return 0;
+}
+void emitRetort(Actors* A,const CharacterController& player,float power) {
+    const bool out=A->projectiles.spawn(A->combat,A->player_combat,player.position()+Vec3(0,1.1f,0),Vec3(0,0,1),playerSpellSpec(magic_source::kRetort,power*100));
+    logf("Karmic Justice answers power=%.2f spawned=%u",power,unsigned(out));
+}
+
+static void launchPlayerShot(Actors* A,const BowUse& bow,const bow_source::Shot& shot,const CharacterController& player,
+                             ProgressionState& inventory,const CollisionQuery& collision,bool aimed,Vec3 sight,const Vec3* precision_eye) {
+    const auto* ammo=bow_source::ammo(bow.ammo());
+    if(!ammo || A->player_model<0 || !A->scratch_model || !collision.valid())return;
     const auto& cd=A->models[A->player_model].data;
     uint32_t muzzle=cd.dummy_count;
-    for(uint32_t i=0;i<cd.dummy_count;++i)if(cd.dummies[i].ref_id==bow_source::kMuzzle)muzzle=i;
+    for(uint32_t i=0;i<cd.dummy_count;++i)if(cd.dummies[i].ref_id==shot.dummy)muzzle=i;
     CharTransform transform;transform.position=player.position();
     const float yaw=player.yaw()+float(M_PI);
     quatFromYaw(yaw,transform.rotation);
@@ -1500,30 +2054,29 @@ void emitPlayerArrow(Actors* A,BowUse& bow,const CharacterController& player,Pro
     // bone-model transforms, not the skin matrices which already include inverse bind.
     const PoseSource pose{nullptr,{},A->scratch_model};Vec3 origin;
     if(!dummyWorldPosition(cd,muzzle,pose,transformMatrix(transform),&origin)) {
-        logf("player bow: launch rejected (source c0000 dummy 2 unavailable)");return;
+        logf("player bow: launch rejected (source c0000 dummy %u unavailable)",unsigned(shot.dummy));return;
     }
     const Vec3 chest=player.position()+Vec3(0,1.1f,0);
     CollisionHit obstruction;
-    if(collision.sweepSphere(chest,bow_source::kRadius,origin-chest,{},&obstruction)) {
+    if(collision.sweepSphere(chest,ammo->radius,origin-chest,A->projectiles.mapFilter(),&obstruction)) {
         logf("player bow: launch blocked between player and muzzle; arrow retained");return;
     }
-    const auto* weapon=supportedEquipment(bow_source::kWeapon);
-    if(!weapon)return;
-    const bool stats=unsigned(inventory.stats().get(Attribute::Strength))*3/2>=weapon->required_strength &&
-                     inventory.stats().get(Attribute::Dexterity)>=weapon->required_dexterity;
-    const auto* ammo=bow_source::ammo(bow.ammo());
-    if(!ammo)return;
-    const auto attack=equippedKnightArrow(inventory.weapon(),ammo->id,inventory.stats());
+    const bool two=bow.hand()==BowUse::Hand::Both;
+    const uint32_t weapon=bow.hand()==BowUse::Hand::Left?inventory.shield():inventory.weapon();
+    const auto attack=equippedKnightArrow(weapon,ammo->id,inventory.stats(),
+                                          attackModifiers(inventory,player.health()/player.maxHealth(),weapon),two);
     if(!attack.supported)return;
     ProjectileSpec spec;
     spec.speed=ammo->speed;spec.acceleration=ammo->acceleration;
-    spec.max_speed=ammo->max_speed;spec.gravity=ammo->gravity;spec.range=ammo->range;
+    spec.max_speed=ammo->max_speed;spec.gravity=ammo->gravity;spec.range=ammo->range*bow.launcher()->range;
     spec.far_acceleration=ammo->far_acceleration;spec.far_gravity=ammo->far_gravity;
     spec.lifetime=ammo->lifetime;spec.radius=ammo->radius;spec.source_bullet=ammo->bullet;
     spec.source_physical=attack.source_physical;
     spec.damage=spec.source_physical;spec.legacy_damage=spec.source_physical*kPlayerPhysicalScale;
+    for(unsigned i=0;i<3;++i)spec.element[i]=attack.element[i];
     spec.stamina_damage=attack.stamina_damage;spec.attribute=attack.attribute;spec.unblockable=attack.unblockable;
-    spec.impact_attack=ammo->attack; // AtkParam_Pc 2000..2006: what the arrow does to a breakable prop
+    spec.source_poise=attack.poise_damage;spec.damage_level=attack.damage_level;spec.ammo=ammo->id;
+    spec.impact_attack=ammo->attack; // AtkParam_Pc 2000..2054: what the arrow does to a breakable prop
     // Precision sight already stops at the nearest map surface. Converge the
     // offset muzzle on a receiving body under that exact ray when it is nearer.
     // A distant world-only target otherwise puts close bodies under the crosshair
@@ -1538,8 +2091,8 @@ void emitPlayerArrow(Actors* A,BowUse& bow,const CharacterController& player,Pro
     }
     const Vec3 aim=aimed?sight-origin:forwardFromAngles(player.yaw(),0);
     if(A->combat_log && A->hellkite_boss.active() && length(aim)>0) {
-        const Vec3 ray=aim*(ammo->range/length(aim));CollisionHit wall;
-        const bool blocked=collision.sweepSphere(origin,spec.radius,ray,{},&wall);
+        const Vec3 ray=aim*(spec.range/length(aim));CollisionHit wall;
+        const bool blocked=collision.sweepSphere(origin,spec.radius,ray,A->projectiles.mapFilter(),&wall);
         const Vec3 end=origin+ray*(blocked?wall.fraction:1.f);
         logBossContactGeometry(*A,A->hellkite_boss,"arrow-launch-ray",-1,0,origin,end,spec.radius);
         logf("player arrow aim=(%.6f %.6f %.6f) world_blocked=%u fraction=%.6f part=%u",
@@ -1550,55 +2103,152 @@ void emitPlayerArrow(Actors* A,BowUse& bow,const CharacterController& player,Pro
     // synchronous consume. Pool exhaustion / missing assets consume no ammunition.
     if(spawned) {
         inventory.consume(inventoryKey(ItemKind::Weapon,ammo->id));
+        A->wear_changed|=uint8_t(inventory.wearWeapon(weapon,false));
         observePlayerCombat(A,HollowTargetShot);
     }
-    logf("player bow clip=%lu TAE2=0 dummy=2 ammo_id=%lu behavior=%lu bullet=%lu attack=%lu spawned=%u remaining=%lu AR=%.2f under_stats=%u aimed=%u muzzle=(%.3f %.3f %.3f)",
-         (unsigned long)player.actionClipId(),(unsigned long)ammo->id,(unsigned long)ammo->behavior,
+    logf("player bow clip=%lu TAE2=%.3f dummy=%u ammo_id=%lu behavior=%lu bullet=%lu attack=%lu spawned=%u remaining=%lu AR=%.2f under_stats=%u aimed=%u muzzle=(%.3f %.3f %.3f)",
+         (unsigned long)player.actionClipId(),shot.time,unsigned(shot.dummy),(unsigned long)ammo->id,(unsigned long)ammo->behavior,
          (unsigned long)ammo->bullet,(unsigned long)ammo->attack,unsigned(spawned),
-         (unsigned long)inventory.quantity(ItemKind::Weapon,ammo->id),spec.source_physical,unsigned(!stats),unsigned(aimed),origin.x,origin.y,origin.z);
+         (unsigned long)inventory.quantity(ItemKind::Weapon,ammo->id),spec.source_physical,unsigned(bow.underStats()),unsigned(aimed),origin.x,origin.y,origin.z);
+}
+void emitPlayerArrow(Actors* A,BowUse& bow,const CharacterController& player,ProgressionState& inventory,
+                     const CollisionQuery& collision,bool aimed,Vec3 sight,const Vec3* precision_eye) {
+    // An Avelyn fires three bolts at the times of its clip: each due shot is its own projectile.
+    while(const bow_source::Shot* shot=bow.takeShot(player,inventory))
+        launchPlayerShot(A,bow,*shot,player,inventory,collision,aimed,sight,precision_eye);
+}
+
+void releaseProjectiles(Actors* A,int attacker,uint32_t key,const CharacterData& cd,AnimHandle h,float from,const Mat34& world,
+                        const Vec3& target,int foe,uint16_t muted) {
+    const int clip=A->anim.clip(h);const float now=A->anim.time(h);
+    const PoseSource pose{&A->anim,h,nullptr};
+    NpcProjectileEvent event;bool flows=false;
+    for(uint32_t cursor=0;nextNpcProjectile(cd,clip,from,now,&cursor,&event,&flows);) {
+        if(event.judge<1000 && muted>>(event.judge/100)&1)continue;
+        Vec3 origin,ahead;
+        if(!dummyWorldPosition(cd,uint32_t(event.dummy),pose,world,&origin)) {
+            logf("projectile entity=%lu rejected: source dummy pose unavailable",(unsigned long)key);continue;
+        }
+        const bool known=event.ahead>=0 && dummyWorldPosition(cd,uint32_t(event.ahead),pose,world,&ahead);
+        const Vec3 aim=npcProjectileAim(target-origin,event.bullet,known?ahead-origin:Vec3(world.m[0][2],world.m[1][2],world.m[2][2]));
+        if(flows){A->projectiles.feed(attacker,event.bullet,origin,aim);continue;}
+        ProjectileSpec spec=npcProjectileSpec(event.bullet);
+        if(spec.homing>0)spec.home=foe;
+        const unsigned spawned=A->projectiles.spawn(A->combat,attacker,origin,aim,spec);
+        logf("projectile release entity=%lu clip=%lu TAE2=%.6f judge=%lu bullet=%lu child=%lu attack=%lu dummy=%ld spawned=%u/%u origin=(%.3f %.3f %.3f)",
+             (unsigned long)key,(unsigned long)cd.anims[clip].id,event.time,(unsigned long)event.judge,
+             (unsigned long)event.bullet,(unsigned long)spec.hit_bullet,(unsigned long)event.attack,
+             (long)cd.dummies[event.dummy].ref_id,spawned,spec.interval>0?1u:unsigned(spec.count),origin.x,origin.y,origin.z);
+    }
+}
+
+// The nearest one a group sees, or kNoFoe.
+static int soulMassTarget(const Actors* A,const SoulMasses::Group& g,const CharacterController& player,const Vec3& feet,float yaw,
+                          const CollisionQuery& collision,Vec3* at) {
+    static LockCandidate seen[TargetLock::kMaxCandidates];
+    uint32_t n=0;
+    if(g.owner==kPlayerHome || A->actors[g.owner].ally())n=lockCandidates(A,seen,TargetLock::kMaxCandidates);
+    else if(const int ai=enemyAiForActor(A,g.owner);ai>=0) {
+        const Foe foe=foeOf(A,A->enemy_ai[ai].quarrel.foe,player,false);
+        if(foe.id!=kNoFoe && foe.alive){seen[0].id=foe.id;seen[0].feet=foe.feet;n=1;}
+    }
+    const Vec3 eye=feet+Vec3(0,magic_source::kOrbHeight*magic_source::kOrbCaster,0);
+    int best=kNoFoe;float reach=0;
+    for(uint32_t i=0;i<n;++i) {
+        const Vec3 body=seen[i].feet+Vec3(0,.9f,0),way=body-eye;
+        const float d=dot(way,way);
+        if((best!=kNoFoe && d>=reach) || !SoulMasses::sees(g,feet,yaw,body) || collision.blocked(eye,body,A->projectiles.mapFilter()))continue;
+        best=seen[i].id;reach=d;*at=body;
+    }
+    return best;
+}
+
+void updateSoulMasses(Actors* A,const CharacterController& player,const CollisionQuery& collision,float dt) {
+    if(!collision.valid())return;
+    SoulMasses::Group* groups=A->soul_masses.groups();
+    for(unsigned k=0;k<SoulMasses::kGroups;++k) {
+        auto& g=groups[k];
+        if(g.owner<0)continue;
+        const bool own=g.owner==kPlayerHome;
+        CharTransform t;t.position=player.position();float yaw=player.yaw()+float(M_PI);
+        const bool alive=own?player.health()>0:g.owner<A->actor_count && A->actors[g.owner].aliveForGameplay() &&
+                                               A->world.getTransform(A->actors[g.owner].ch,&t);
+        if(!alive){A->soul_masses.clear(g.owner);continue;}
+        if(!own)yaw=2.f*std::atan2(t.rotation[1],t.rotation[3]);
+        if(!SoulMasses::follow(g,t.position,yaw,dt) || !SoulMasses::looking(g))continue;
+        Vec3 body;const int target=soulMassTarget(A,g,player,t.position,yaw,collision,&body);
+        if(target==kNoFoe)continue;
+        ProjectileSpec spec=playerSpellSpec(*g.spell,g.power);spec.home=target;
+        unsigned started=0;
+        // What the pool has no room for waits for the next step.
+        for(unsigned i=0;i<g.count;++i)if(g.waiting>>i&1) {
+            const Vec3 way=body-g.at[i];const float len=length(way);
+            if(!A->projectiles.spawn(A->combat,own?A->player_combat:A->actors[g.owner].combat,g.at[i],
+                                     len>1e-4f?way*(1.f/len):Vec3(std::sin(yaw),0,std::cos(yaw)),spec))break;
+            g.waiting&=uint8_t(~(1u<<i));++started;
+        }
+        if(!started)continue;
+        if(own)observePlayerCombat(A,HollowTargetShot);
+        logf("soul masses start owner=%d target=%d started=%u left=%02x",g.owner,target,started,unsigned(g.waiting));
+        if(!g.waiting)A->soul_masses.clear(g.owner);
+    }
 }
 
 void updateNpcProjectiles(Actors* A,const CharacterController& player,const CollisionQuery& collision,float dt) {
     for(int i=0;i<A->actor_count;++i) {
         Actor& a=A->actors[i];
-        if(!a.ownsOutgoingCombat()||a.arrow_emitted||A->npc_attacks.phase(i)!=NpcAttackPhase::Attacking)continue;
-        const CharacterData& cd=A->models[a.model].data;
+        if(!a.ownsOutgoingCombat()||A->npc_attacks.phase(i)!=NpcAttackPhase::Attacking)continue;
         const AnimHandle h=A->world.animation(a.ch);
-        NpcProjectileEvent event;
-        if(!npcProjectileWindow(cd,A->anim.clip(h),&event)||A->anim.time(h)<event.time)continue;
-        a.arrow_emitted=true;
-        CharTransform transform;Vec3 origin;
-        const PoseSource pose{&A->anim,h,nullptr};
-        if(!A->world.getTransform(a.ch,&transform)||!dummyWorldPosition(cd,uint32_t(event.dummy),pose,transformMatrix(transform),&origin)) {
-            logf("projectile entity=%ld rejected: source dummy pose unavailable",(long)a.progression_key);continue;
-        }
-        const ProjectileSpec spec=npcProjectileSpec(event.bullet);
-        const Vec3 aim=npcProjectileAim(player.position()+Vec3(0,.9f,0)-origin,event.bullet);
-        const bool spawned=A->projectiles.spawn(A->combat,a.combat,origin,aim,spec);
-        logf("projectile release entity=%ld clip=%lu TAE2=%.6f judge=%lu bullet=%lu child=%lu attack=%lu dummy=%ld spawned=%u origin=(%.3f %.3f %.3f)",
-             (long)a.progression_key,(unsigned long)cd.anims[A->anim.clip(h)].id,event.time,(unsigned long)event.judge,
-             (unsigned long)event.bullet,(unsigned long)spec.hit_bullet,(unsigned long)event.attack,
-             (long)cd.dummies[event.dummy].ref_id,unsigned(spawned),origin.x,origin.y,origin.z);
+        const float from=a.arrow_emitted?a.shot_time:-1;
+        a.arrow_emitted=true;a.shot_time=A->anim.time(h);
+        CharTransform transform;
+        if(!A->world.getTransform(a.ch,&transform))continue;
+        const int shooter=enemyAiForActor(A,i),foe=shooter<0?kPlayerHome:int(A->enemy_ai[shooter].quarrel.foe);
+        const Vec3 target=foe==kPlayerHome?player.position():foeOf(A,foe,player,false).feet;
+        releaseProjectiles(A,a.combat,a.progression_key,A->models[a.model].data,h,from,transformMatrix(transform),target+Vec3(0,.9f,0),foe);
     }
+    // A homing shot follows the target it was launched at while that one can be locked on. The original aims at dummy 220
+    // of a character, 1.33 m above the feet of a human.
+    constexpr float kHumanChest=1.33f;
+    for(unsigned s=0;s<ProjectilePool::kCapacity;++s)if(const int id=A->projectiles.homingTarget(s);id>=0) {
+        const bool at_player=id==kPlayerHome,human=at_player || (id<A->actor_count && A->actors[id].helper);
+        const Vec3 point=(at_player?player.position():actorFeet(A,id))+Vec3(0,human?kHumanChest:.9f,0);
+        A->projectiles.homingPoint(s,(at_player?player.health()>0:lockState(A,id)==LockTargetState::Active)?&point:nullptr);
+    }
+    const uint32_t refused=A->projectiles.rejected();
     A->projectiles.update(A->combat,collision,dt);
+    if(A->projectiles.rejected()!=refused)
+        logf("projectiles: no room for %lu, %u fly",(unsigned long)(A->projectiles.rejected()-refused),A->projectiles.activeCount());
 }
 
-void updateNpcAttackMotion(Actors* A,const CharacterController& player,const NavMesh& navmesh,const CollisionQuery& collision) {
+void updateNpcAttackMotion(Actors* A,const CharacterController& player,const NavMesh& navmesh,const CollisionQuery& collision,float dt) {
     if(!navmesh.valid() || !collision.valid())return;
     for(int n=0;n<A->enemy_ai_count;++n) {
         EnemyAiRuntime& ai=A->enemy_ai[n];Actor& actor=A->actors[ai.actor];
-        if(!actor.aliveForGameplay() || (actor.ranged && !ai.variant_action.running()) || actor.react>0 ||
-           (A->npc_attacks.phase(ai.actor)!=NpcAttackPhase::Attacking && ai.output.state!=HollowAiState::Evade &&
-            ai.output.state!=HollowAiState::Action))continue;
-        const auto handle=A->world.animation(actor.ch);const int clip=A->anim.clip(handle);
-        const auto& data=A->models[actor.model].data;const float now=A->anim.time(handle);
-        Vec3 local;const float before=ai.root_prev_time;ai.root_prev_time=now;
-        if(clip<0 || now<=before || !rootMotionDelta(data,uint32_t(clip),before,now,&local))continue;
-        local.y=0; // supported ground attacks: native aerial/unsupported drop goals are not enabled
-        if(length(local)<0.00001f)continue;
-        CharTransform transform;if(!A->world.getTransform(actor.ch,&transform))continue;
-        const float yaw=2*std::atan2(transform.rotation[1],transform.rotation[3]),c=std::cos(yaw),s=std::sin(yaw);
-        const Vec3 delta(c*local.x+s*local.z,0,-s*local.x+c*local.z);
+        if(!actor.aliveForGameplay())continue;
+        Vec3 delta;CharTransform transform;
+        if(actor.react>0) {
+            if(!(actor.push.distance>0))continue;
+            const float before=actor.push_time;actor.push_time+=dt;
+            const float step=actor.push.at(actor.push_time)-actor.push.at(before);
+            if(actor.push_time>=actor.push.hold+actor.push.fade)actor.push={};
+            if(!(step>.00001f) || !A->world.getTransform(actor.ch,&transform))continue;
+            delta=actor.push_way*step;
+        } else {
+            actor.push={};
+            if((actor.ranged && !ai.variant_action.running()) ||
+               (A->npc_attacks.phase(ai.actor)!=NpcAttackPhase::Attacking && ai.output.state!=HollowAiState::Evade &&
+                ai.output.state!=HollowAiState::Action))continue;
+            const auto handle=A->world.animation(actor.ch);const int clip=A->anim.clip(handle);
+            const auto& data=A->models[actor.model].data;const float now=A->anim.time(handle);
+            Vec3 local;const float before=ai.root_prev_time;ai.root_prev_time=now;
+            if(clip<0 || now<=before || !rootMotionDelta(data,uint32_t(clip),before,now,&local))continue;
+            local.y=0; // supported ground attacks: native aerial/unsupported drop goals are not enabled
+            if(length(local)<0.00001f)continue;
+            if(!A->world.getTransform(actor.ch,&transform))continue;
+            const float yaw=2*std::atan2(transform.rotation[1],transform.rotation[3]),c=std::cos(yaw),s=std::sin(yaw);
+            delta=Vec3(c*local.x+s*local.z,0,-s*local.x+c*local.z);
+        }
         NavFilter filter;filter.allow_ladder=filter.allow_drop=filter.allow_unknown=false;
         NavLocateResult start;
         if(locateOnNavmesh(navmesh,transform.position,1.5f,2,0.75f,filter,&start)==NavLocate::None ||
@@ -1620,6 +2270,26 @@ void updateNpcAttackMotion(Actors* A,const CharacterController& player,const Nav
     }
 }
 
+// The open attack windows' volumes, swept from where they were last frame, against breakable props, with the
+// AtkParam_Npc row's atkObj.
+static void sweepProps(Actors* A,const TaeAttackDriver::Window* windows,uint32_t count) {
+    if(!A->breakables)return;
+    for(uint32_t k=0;k<count;++k) {
+        const auto& w=windows[k];
+        if(w.swing<0 || !w.attack || w.attack->ref_type!=dsf::kAttackRefAtkParam)continue;
+        const uint8_t obj=breakable_source::atkObjNpc(w.attack->ref_id);
+        if(!obj)continue;
+        for(uint32_t v=0;v<w.volume_count;++v)
+            A->breakables->sweepCapsule(w.from[v].a,w.from[v].b,w.volumes[v].a,w.volumes[v].b,
+                                        w.volumes[v].radius,obj,BreakSource::NpcAttack);
+    }
+}
+static void sweepProps(Actors* A,const BossActor& boss) {
+    const TaeAttackDriver::Window* windows=nullptr;
+    const uint32_t open=boss.activeAttacks(&windows);
+    sweepProps(A,windows,open);
+}
+
 void updateNpcSwings(Actors* A) {
     for (int i = 0; i < A->actor_count; i++) {
         Actor& a = A->actors[i];
@@ -1631,9 +2301,7 @@ void updateNpcSwings(Actors* A) {
         }
         if (ai_index >= 0 && A->enemy_ai[ai_index].use_tae_attack_driver) { // owning combat: not dormant, awake
             EnemyAiRuntime& ai = A->enemy_ai[ai_index];
-            const CharacterData& cd = A->models[a.model].data;
             const AnimHandle handle = A->world.animation(a.ch);
-            const int clip = A->anim.clip(handle);
             const float now = A->anim.time(handle);
             // A sampled attack clip alone is not permission to deal damage.
             // Source attack/action ownership admits TAE; neutral/event/reaction
@@ -1643,6 +2311,8 @@ void updateNpcSwings(Actors* A) {
                 ai.awake->tae_attack_driver.endAll(A->combat);ai.attack_prev_time=now;
                 continue;
             }
+            const CharacterData& cd = A->models[a.model].data;
+            const int clip = A->anim.clip(handle);
             const auto before=ai.awake->tae_attack_driver.stats();
             CharTransform transform;
             if (A->world.getTransform(a.ch, &transform)) {
@@ -1658,21 +2328,9 @@ void updateNpcSwings(Actors* A) {
                     (long)a.progression_key,(unsigned long)(clip>=0?cd.anims[clip].id:0),ai.attack_prev_time,now,
                     (unsigned long)(after.windows_opened-before.windows_opened),
                     (unsigned long)(after.windows_closed-before.windows_closed),(unsigned long)(after.hits-before.hits));
-            // The open attack windows' volumes against breakable props, with the AtkParam_Npc row's atkObj.
-            // This frame's pose only: the driver keeps the previous volumes to itself.
-            if(A->breakables) {
-                const TaeAttackDriver::Window* windows=nullptr;
-                const uint32_t open=ai.awake->tae_attack_driver.activeWindows(&windows);
-                for(uint32_t k=0;k<open;++k) {
-                    const auto& w=windows[k];
-                    if(w.swing<0 || !w.attack || w.attack->ref_type!=dsf::kAttackRefAtkParam)continue;
-                    const uint8_t obj=breakable_source::atkObjNpc(w.attack->ref_id);
-                    if(!obj)continue;
-                    for(uint32_t v=0;v<w.volume_count;++v)
-                        A->breakables->sweepCapsule(w.volumes[v].a,w.volumes[v].b,w.volumes[v].a,w.volumes[v].b,
-                                                    w.volumes[v].radius,obj,BreakSource::NpcAttack);
-                }
-            }
+            const TaeAttackDriver::Window* windows=nullptr;
+            const uint32_t open=ai.awake->tae_attack_driver.activeWindows(&windows);
+            sweepProps(A,windows,open);
             ai.attack_prev_time = now;
             if (A->npc_attacks.phase(i) != NpcAttackPhase::Attacking && ai.output.state!=HollowAiState::Evade &&
                 ai.output.state!=HollowAiState::Action)
@@ -1698,6 +2356,10 @@ void updateNpcSwings(Actors* A) {
         a.b0 = b1;
         a.has_prev = true;
     }
+    // The bosses' own attacks: BossActor::update opened and moved them earlier in the frame.
+    for(const BossActor* boss:{&A->asylum_boss,&A->taurus_boss,&A->hellkite_boss,&A->gargoyles[0].boss,&A->gargoyles[1].boss})
+        sweepProps(A,*boss);
+    for(int i=0;i<A->boss_count;++i)sweepProps(A,A->bosses[i].actor);
 }
 
 } // namespace ds::runtime

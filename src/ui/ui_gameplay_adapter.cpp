@@ -1,4 +1,6 @@
+#include "gameplay/character/magic_source_tables.h"
 #include "ui_gameplay_adapter.h"
+#include "../gameplay/progression/item_catalog.h"
 #include "gameplay/character/bomb_source_tables.h"
 #include "gameplay/progression/player_source_tables.h"
 #include "gameplay/character/bow_source_tables.h"
@@ -7,6 +9,7 @@
 #include "gameplay/progression/bonfire_source_tables.h"
 #include "engine/core/finite.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -47,30 +50,32 @@ Meter meter(float value, float max) {
 
 void inventoryFromProgression(const gameplay::ProgressionState& state, InventorySnapshot* out) {
     const gameplay::ProgressionState::Snapshot s = state.snapshot();
+    static_assert(gameplay::ProgressionState::kMaxGoods <= InventorySnapshot::kMaxEntries, "every owned item is listed");
     out->count = 0;
     const uint32_t n = s.goods_count < gameplay::ProgressionState::kMaxGoods ? s.goods_count : gameplay::ProgressionState::kMaxGoods;
     for (uint32_t i = 0; i < n && out->count < InventorySnapshot::kMaxEntries; ++i) {
         if (!s.goods[i] || !s.quantities[i]) continue;
-        const uint32_t key = s.goods[i];
-        const ItemSpace space = key >> 28 == 1 ? ItemSpace::Weapon : key >> 28 == 2 ? ItemSpace::Armor :
-                                key >> 28 == 3 ? ItemSpace::Ring : ItemSpace::Goods;
-        out->entries[out->count++] = {{space, key & 0x0FFFFFFFu}, s.quantities[i]};
+        out->entries[out->count++] = {itemOfKey(s.goods[i]), s.quantities[i]};
     }
 }
 
 PlayerStatusSnapshot playerStatus(const PlayerVitals& v) {
     PlayerStatusSnapshot s;
-    s.hp = meter(v.health, v.health_max);
+    // The game's HP numbers, which the gauge's length is measured in too: the runtime keeps 100 for a level 5 Warrior's 659.
+    s.hp = meter(v.health / gameplay::kNpcPhysicalScale, std::ceil(v.health_max / gameplay::kNpcPhysicalScale - .01f));
     s.stamina = meter(v.stamina, v.stamina_max);
     const int state = int(v.state);
     s.activity = state >= 0 && state < int(PlayerActivity::Unknown) ? PlayerActivity(state) : PlayerActivity::Unknown;
     if(v.state==gameplay::CharacterState::Acting) {
-        using namespace gameplay::bow_source;
-        if(v.action_clip==kDraw)s.action=PlayerAction::BowDraw;
-        else if(v.action_clip==kHold)s.action=PlayerAction::BowHold;
-        else if(v.action_clip==kFire || v.action_clip==kWeakFire)s.action=PlayerAction::BowFire;
-        else if(v.action_clip==kEmpty)s.action=PlayerAction::BowEmpty;
-        else if(v.action_clip==7700)s.action=PlayerAction::BonfireEnter;
+        for(const auto& launcher:gameplay::bow_source::kLaunchers)for(const auto& stance:launcher.stance) {
+            if(!stance.fire || !v.action_clip)continue;
+            if(v.action_clip==stance.draw)s.action=PlayerAction::BowDraw;
+            else if(v.action_clip==stance.hold)s.action=PlayerAction::BowHold;
+            else if(v.action_clip==stance.fire || v.action_clip==stance.weak_fire)s.action=PlayerAction::BowFire;
+            else if(v.action_clip==stance.reload)s.action=PlayerAction::BowReload;
+            else if(v.action_clip==stance.empty)s.action=PlayerAction::BowEmpty;
+        }
+        if(v.action_clip==7700)s.action=PlayerAction::BonfireEnter;
         else if(v.action_clip==7701)s.action=PlayerAction::BonfireRest;
         else if(v.action_clip==7702)s.action=PlayerAction::BonfireExit;
     }
@@ -96,7 +101,7 @@ LevelUpSnapshot levelUpPreview(const gameplay::LevelUpService& service,const gam
     gameplay::ProgressionState next=state;auto snapshot=state.snapshot();snapshot.stats=b;
     if(!next.restore(snapshot))return {};
     const float hp=gameplay::equippedMaxHealth(state),next_hp=gameplay::equippedMaxHealth(next);
-    // Source HP units in this menu; the HUD uses the existing normalized HP.
+    // Source HP units, as in playerStatus().
     // Round presentation up, as meter() does, without changing gameplay maxima.
     d.hp=unsigned(std::ceil(hp/gameplay::kNpcPhysicalScale-.001f));
     d.next_hp=unsigned(std::ceil(next_hp/gameplay::kNpcPhysicalScale-.001f));
@@ -105,10 +110,11 @@ LevelUpSnapshot levelUpPreview(const gameplay::LevelUpService& service,const gam
     d.load=gameplay::equippedMaxLoad(state);d.next_load=gameplay::equippedMaxLoad(next);
     d.roll=gameplay::equippedWeightClass(state);d.next_roll=gameplay::equippedWeightClass(next);
     const auto attack=[&](const gameplay::ProgressionState& loadout) {
-        if(loadout.weapon()==gameplay::bow_source::kWeapon)
-            return gameplay::equippedKnightArrow(loadout.weapon(),loadout.ammo(),loadout.stats()).source_physical;
+        const auto modifiers=gameplay::attackModifiers(loadout,1,loadout.weapon());
+        if(const auto* launcher=gameplay::rangedWeapon(loadout.weapon()))
+            return gameplay::equippedKnightArrow(loadout.weapon(),loadout.ammo(),loadout.stats(),modifiers,launcher->bow || two_hand).total();
         const auto clip=gameplay::equippedKnightAttackClip(loadout.weapon(),false,0,false,two_hand);
-        return gameplay::equippedKnightAttack(loadout.weapon(),clip,loadout.stats(),two_hand).source_physical;
+        return gameplay::equippedKnightAttack(loadout.weapon(),clip,loadout.stats(),two_hand,0,modifiers).total();
     };
     d.attack=attack(state);d.next_attack=attack(next);
     const float live=std::isfinite(current_health) && current_health>=0 ? std::fmin(current_health,hp) : hp;
@@ -121,25 +127,194 @@ LevelUpSnapshot levelUpPreview(const gameplay::LevelUpService& service,const gam
     return d;
 }
 
+ServiceSnapshot serviceWindow(const char* title,unsigned cursor,unsigned total) {
+    ServiceSnapshot s;
+    s.active=true;copy(s.title,sizeof(s.title),title);
+    constexpr unsigned rows=ServiceSnapshot::kRows;
+    if(cursor>=total)cursor=total?total-1:0;
+    const unsigned last=total>rows?total-rows:0,first=cursor>rows/2?std::min(cursor-rows/2,last):0;
+    s.total=uint16_t(total);s.first=uint16_t(first);
+    s.rows=uint8_t(std::min(rows,total-first));s.cursor=uint8_t(cursor-first);
+    return s;
+}
+namespace {
+ItemRef itemOf(uint32_t key) {
+    constexpr ItemSpace spaces[]={ItemSpace::Goods,ItemSpace::Weapon,ItemSpace::Armor,ItemSpace::Ring};
+    return key>>28<4?ItemRef{spaces[key>>28],key&0x0FFFFFFFu}:ItemRef();
+}
+// What an improvement changes: the attack, a shield's stability, the defence of armour.
+int improveEffect(char* out,size_t size,uint32_t from,uint32_t to) {
+    using namespace gameplay;
+    const uint32_t id=from&0x0FFFFFFFu,next=to&0x0FFFFFFFu;
+    if(from>>28==2) {
+        const auto* a=supportedArmor(id);const float before=a?a->defense[0]:0;
+        const auto* b=supportedArmor(next);
+        return std::snprintf(out,size,"Defense %.1f > %.1f",before,b?b->defense[0]:0);
+    }
+    const auto attack=[](const combat_source::Equipment& e){return e.physical+e.element[0]+e.element[1]+e.element[2];};
+    const auto* a=supportedEquipment(id);if(!a)return 0;
+    const float before=a->left?a->stability:attack(*a);const bool shield=a->left;
+    const auto* b=supportedEquipment(next);if(!b)return 0;
+    return std::snprintf(out,size,"%s %.0f > %.0f",shield?"Stability":"Attack",before,shield?b->stability:attack(*b));
+}
+// "Durability 143/200" and the state when it costs something.
+int durabilityLine(char* out,size_t size,const gameplay::ProgressionState& state,uint32_t key) {
+    using namespace gameplay;
+    const auto kind=ItemKind((key>>28)-1);const uint32_t id=key&0x0FFFFFFFu;
+    const unsigned most=durability::max(kind==ItemKind::Weapon?durability::Kind::Weapon:durability::Kind::Armour,id);
+    if(!most)return 0;
+    const auto now=state.wearState(kind,id);
+    return std::snprintf(out,size,"Durability %u/%u%s",unsigned(state.wear(kind,id).points),most,
+                         now==durability::State::Broken?" (broken)":now==durability::State::Worn?" (at risk)":"");
+}
+const char* improveProblem(gameplay::ImproveMenu::Result r) {
+    using Result=gameplay::ImproveMenu::Result;
+    return r==Result::Souls?"Not enough souls":r==Result::Materials?"Not enough material":r==Result::Capacity?"Inventory full":
+        r==Result::Improved?"Done":"";
+}
+// The names and numbers of what a step costs, and how much of each is held.
+int improveCost(char* out,size_t size,const gameplay::UpgradeCost& cost,const gameplay::ProgressionState& state) {
+    int n=std::snprintf(out,size,"Souls %lu",(unsigned long)cost.souls);
+    for(unsigned i=0;i<cost.material_count && n>0 && size_t(n)<size;++i) {
+        char name[56];
+        if(!gameplay::item_catalog::name(cost.materials[i].goods,name,sizeof(name)))std::snprintf(name,sizeof(name),"Material %lu",(unsigned long)cost.materials[i].goods);
+        n+=std::snprintf(out+n,size-size_t(n),"   %s %u/%lu",name,unsigned(cost.materials[i].count),(unsigned long)state.quantity(cost.materials[i].goods));
+    }
+    return n;
+}
+}  // namespace
+
+ServiceSnapshot improveService(const gameplay::ImproveMenu& menu,const gameplay::ProgressionState& state) {
+    using namespace gameplay;
+    if(!menu.active())return {};
+    const auto list=menu.list();
+    const unsigned total=menu.rows(state,0,nullptr,0);
+    const bool repair=list==ImproveList::Repair;
+    ServiceSnapshot s=serviceWindow(list==ImproveList::Weapons?"Reinforce Weapon":list==ImproveList::Armor?"Reinforce Armor":
+                                    repair?"Repair Equipment":"Modify Equipment",
+                                    menu.cursor(),total);
+    std::snprintf(s.status,sizeof(s.status),"Souls %lu",(unsigned long)state.souls());
+    copy(s.empty,sizeof(s.empty),repair?"Nothing needs repair":"Nothing to improve");
+    copy(s.pick,sizeof(s.pick),repair?"Repair":list==ImproveList::Modify?"Modify":"Reinforce");
+    ImproveRow rows[ServiceSnapshot::kRows];
+    menu.rows(state,s.first,rows,s.rows);
+    for(unsigned r=0;r<s.rows;++r) {
+        const auto& from=rows[r];auto& row=s.row[r];
+        row.item=itemOf(from.key);
+        row.dim=(repair?ImproveMenu::canRepair(state,from):state.canImprove(from.key,from.option.next_id))!=ImproveMenu::Result::Ready;
+        if(repair) {
+            std::snprintf(row.value,sizeof(row.value),"%lu",(unsigned long)from.option.cost.souls);
+            if(r!=s.cursor)continue;
+            const char* problem=improveProblem(menu.result());
+            const int n=durabilityLine(s.detail,sizeof(s.detail),state,from.key);
+            if(n>0 && size_t(n)<sizeof(s.detail))std::snprintf(s.detail+n,sizeof(s.detail)-size_t(n),"\nSouls %lu\n%s",
+                (unsigned long)from.option.cost.souls,problem);
+            continue;
+        }
+        const unsigned path=from.option.next_id/100%10,level=from.option.next_id%100;
+        if(from.option.step==UpgradeStep::Reset)copy(row.value,sizeof(row.value),"Undo");
+        else if(path!=from.id()/100%10)std::snprintf(row.value,sizeof(row.value),"%s",item_catalog::kPaths[path]);
+        else std::snprintf(row.value,sizeof(row.value),"+%u",level);
+        if(r!=s.cursor)continue;
+        int n=improveEffect(s.detail,sizeof(s.detail),from.key,from.nextKey());
+        if(n>0 && size_t(n)<sizeof(s.detail))s.detail[n++]='\n';else n=0;
+        const int cost=improveCost(s.detail+n,sizeof(s.detail)-size_t(n),from.option.cost,state);
+        const char* problem=improveProblem(menu.result());
+        if(cost>0 && problem[0] && size_t(n+cost)<sizeof(s.detail))std::snprintf(s.detail+n+cost,sizeof(s.detail)-size_t(n+cost),"\n%s",problem);
+    }
+    return s;
+}
+
+DialogueSnapshot improveDialogue(const gameplay::ImproveMenu& menu,const gameplay::ProgressionState& state) {
+    DialogueSnapshot d;
+    gameplay::ImproveRow row;
+    if(!menu.active() || !menu.asking() || !menu.selected(state,&row))return d;
+    d.active=true;
+    const bool repair=menu.list()==gameplay::ImproveList::Repair;
+    copy(d.speaker,sizeof(d.speaker),repair?"Repair":menu.list()==gameplay::ImproveList::Modify?"Modify":"Reinforce");
+    char from[56],to[56],cost[160];
+    gameplay::item_catalog::name(row.key,from,sizeof(from));gameplay::item_catalog::name(row.nextKey(),to,sizeof(to));
+    improveCost(cost,sizeof(cost),row.option.cost,state);
+    if(repair)std::snprintf(d.text,sizeof(d.text),"Repair %s?\n%s",from,cost);
+    else std::snprintf(d.text,sizeof(d.text),"%s > %s\n%s",from,to,cost);
+    d.choice_count=2;copy(d.choices[0],sizeof(d.choices[0]),"Yes");copy(d.choices[1],sizeof(d.choices[1]),"No");
+    return d;
+}
+
+ServiceSnapshot bonfireService(const gameplay::BonfireMenu& menu,const gameplay::ProgressionState& state) {
+    using namespace gameplay;
+    if(menu.stage()==BonfireMenu::Stage::Actions) {
+        BonfireMenu::Entry list[BonfireMenu::kMaxEntries];
+        const unsigned total=BonfireMenu::entries(state,list);
+        ServiceSnapshot s=serviceWindow("Bonfire",menu.cursor(),total);
+        for(unsigned r=0;r<s.rows;++r) {
+            const auto entry=list[s.first+r];
+            copy(s.row[r].text,sizeof(s.row[r].text),
+                entry==BonfireMenu::Entry::LevelUp?"Level Up":entry==BonfireMenu::Entry::ReinforceWeapon?"Reinforce Weapon":
+                entry==BonfireMenu::Entry::ReinforceArmor?"Reinforce Armor":entry==BonfireMenu::Entry::Repair?"Repair Equipment":entry==BonfireMenu::Entry::AttuneMagic?"Attune Magic":
+                entry==BonfireMenu::Entry::Warp?"Warp":
+                entry==BonfireMenu::Entry::Kindle?bonfire_source::text(15000170):
+                entry==BonfireMenu::Entry::ReverseHollowing?bonfire_source::text(15000270):"Leave");
+        }
+        std::snprintf(s.status,sizeof(s.status),"%s   Humanity %lu",state.human()?"Human":"Hollow",(unsigned long)state.humanity());
+        const unsigned level=state.bonfireLevel(menu.bonfire());
+        std::snprintf(s.detail,sizeof(s.detail),"Bonfire level: %u\nEstus refill: %u",level,level*bonfire_source::kChargesPerLevel);
+        return s;
+    }
+    if(menu.stage()==BonfireMenu::Stage::Improving)return improveService(menu.improving(),state);
+    if(menu.stage()==BonfireMenu::Stage::Places) {
+        const warp_source::Place* list[warp_source::kPlaceCount];
+        ServiceSnapshot s=serviceWindow("Warp",menu.cursor(),menu.places(state,list));
+        copy(s.empty,sizeof(s.empty),"No bonfires to warp to");copy(s.pick,sizeof(s.pick),"Warp");
+        for(unsigned r=0;r<s.rows;++r)copy(s.row[r].text,sizeof(s.row[r].text),list[s.first+r]->name);
+        return s;
+    }
+    if(menu.stage()!=BonfireMenu::Stage::Attuning)return {};
+    uint32_t spells[ProgressionState::kMaxKnownSpells];
+    const unsigned total=state.knownSpells(spells,ProgressionState::kMaxKnownSpells);
+    const unsigned used=state.usedSpellSlots(),slots=state.attunementSlots();
+    ServiceSnapshot s=serviceWindow("Attune Magic",menu.cursor(),total);
+    std::snprintf(s.status,sizeof(s.status),"Slots %u/%u",used,slots);
+    copy(s.empty,sizeof(s.empty),"No spells");
+    copy(s.pick,sizeof(s.pick),"Attune");
+    for(unsigned r=0;r<s.rows;++r) {
+        const auto* spell=magic_source::spell(spells[s.first+r]);
+        auto& row=s.row[r];
+        row.item=goods(spell->id);
+        for(unsigned i=0;i<state.spellCount();++i)row.marked|=state.spell(i)==spell->id;
+        const bool learned=state.stats().get(Attribute::Intelligence)>=spell->intelligence && state.stats().get(Attribute::Faith)>=spell->faith;
+        row.dim=!row.marked && (!learned || used+spell->slots>slots);
+        copy(row.value,sizeof(row.value),row.marked?"Attuned":"");
+        if(r!=s.cursor)continue;
+        if(row.marked)copy(s.pick,sizeof(s.pick),"Remove");
+        const auto result=menu.attuneResult();
+        std::snprintf(s.detail,sizeof(s.detail),"Uses %u   Slots %u   Intelligence %u   Faith %u\n%s",unsigned(state.spellMaximum(spell->id)),unsigned(spell->slots),
+            unsigned(spell->intelligence),unsigned(spell->faith),
+            result==ProgressionState::AttuneResult::Stats || !learned?"Not enough Intelligence or Faith":
+            result==ProgressionState::AttuneResult::Slots?"Not enough attunement slots":"");
+    }
+    return s;
+}
+
 DialogueSnapshot bonfireDialogue(const gameplay::BonfireMenu& menu,const gameplay::ProgressionState& state) {
     using namespace gameplay;
+    if(menu.stage()==BonfireMenu::Stage::Improving)return improveDialogue(menu.improving(),state);
     DialogueSnapshot d;
-    if(!menu.active())return d;
+    if(!menu.active() || menu.stage()==BonfireMenu::Stage::Actions || menu.stage()==BonfireMenu::Stage::Attuning ||
+       menu.stage()==BonfireMenu::Stage::Places)return d; // bonfireService
     d.active=true;copy(d.speaker,sizeof(d.speaker),"Bonfire");
-    if(menu.stage()==BonfireMenu::Stage::Actions) {
-        std::snprintf(d.text,sizeof(d.text),"%s  |  Humanity: %lu\nBonfire level: %u  |  Estus refill: %u\nChoose an action. B: Leave",
-            state.human()?"Human":"Hollow",(unsigned long)state.humanity(),unsigned(state.bonfireLevel(menu.bonfire())),
-            unsigned(state.bonfireLevel(menu.bonfire())*bonfire_source::kChargesPerLevel));
-        d.choice_count=3;d.selected_choice=2;
-        copy(d.choices[2],sizeof(d.choices[2]),"Level Up");
-        copy(d.choices[0],sizeof(d.choices[0]),bonfire_source::text(15000270));
-        copy(d.choices[1],sizeof(d.choices[1]),bonfire_source::text(15000170));
-    } else if(menu.stage()==BonfireMenu::Stage::Confirm) {
+    if(menu.stage()==BonfireMenu::Stage::Confirm) {
         std::snprintf(d.text,sizeof(d.text),"%s\nCost: %u Humanity | Available: %lu",
             bonfire_source::text(menu.action()==BonfireMenu::Action::ReverseHollowing?10010732:10010741),
             unsigned(bonfire_source::kHumanityCost),(unsigned long)state.humanity());
         d.choice_count=2;copy(d.choices[0],sizeof(d.choices[0]),"Yes");copy(d.choices[1],sizeof(d.choices[1]),"No");
         d.selected_choice=1; // spending always needs an explicit affirmative choice
+    } else if(menu.stage()==BonfireMenu::Stage::PlaceConfirm) {
+        const auto* to=warp_source::place(menu.target());
+        std::snprintf(d.text,sizeof(d.text),"Warp to %s?",to?to->name:"the bonfire");
+        d.choice_count=2;copy(d.choices[0],sizeof(d.choices[0]),"Yes");copy(d.choices[1],sizeof(d.choices[1]),"No");
+    } else if(menu.stage()==BonfireMenu::Stage::Warping) {
+        d.active=false;
     } else if(menu.stage()==BonfireMenu::Stage::Performing) {
         d.cancelable=false;copy(d.text,sizeof(d.text),menu.action()==BonfireMenu::Action::Kindle?
             "Kindling flame...":"Reversing hollowing...");
@@ -151,7 +326,7 @@ DialogueSnapshot bonfireDialogue(const gameplay::BonfireMenu& menu,const gamepla
         d.cancelable=false;copy(d.text,sizeof(d.text),"Leaving bonfire...");
     } else {
         const uint32_t message=BonfireController::messageFor(menu.result());
-        const char* text=message?bonfire_source::text(message):
+        const char* text=menu.cutOff()?"This bonfire is cut off. No warping from here.":message?bonfire_source::text(message):
             menu.result()==BonfireMenu::Result::Reversed?"Humanity restored":
             menu.result()==BonfireMenu::Result::Kindled?"Bonfire kindled":"Cannot perform this action";
         copy(d.text,sizeof(d.text),text);
@@ -194,21 +369,30 @@ EquipmentSnapshot equipmentFromProgression(const gameplay::ProgressionState& sta
         const uint32_t id=state.equipped(gameplay::EquipmentSlot(i));
         if(id)slot.item={i<4?ItemSpace::Weapon:i<8?ItemSpace::Armor:ItemSpace::Ring,id};
     }
-    e.ranged=state.weapon()==gameplay::bow_source::kWeapon;
+    // A crossbow is rated as fired with one hand.
+    const auto held=gameplay::heldLauncher(state);
+    e.ranged=held.launcher!=nullptr;
     if(e.ranged) {
         e.ammo={ItemSpace::Weapon,state.ammo()};
         e.ammo_quantity=state.quantity(gameplay::ItemKind::Weapon,state.ammo());
-        const auto* w=gameplay::combat_source::equipment(state.weapon());
-        e.under_stats=w && (unsigned(state.stats().get(gameplay::Attribute::Strength))*3/2<w->required_strength ||
-                           state.stats().get(gameplay::Attribute::Dexterity)<w->required_dexterity);
-        const auto attack=gameplay::equippedKnightArrow(state.weapon(),state.ammo(),state.stats());
-        if(attack.supported)e.ranged_attack=int32_t(std::ceil(attack.source_physical));
+        const auto* w=gameplay::supportedEquipment(held.item);
+        e.ranged_two_hands=held.launcher->bow;
+        e.crossbow_right=!held.left && !held.launcher->bow;
+        e.crossbow_left=!e.ranged_two_hands && gameplay::rangedWeapon(state.shield())!=nullptr;
+        e.under_stats=w && !gameplay::meetsRequirements(*w,state.stats(),e.ranged_two_hands);
+        const auto attack=gameplay::equippedKnightArrow(held.item,state.ammo(),state.stats(),
+                                                        gameplay::attackModifiers(state,1,held.item),e.ranged_two_hands);
+        if(attack.supported)e.ranged_attack=int32_t(std::ceil(attack.total()));
     }
     e.quick_supported=true;
     static_assert(kQuickSlotCount==gameplay::ProgressionState::kQuickSlots,"UI/progression slot contract");
     e.quick_capacity=kQuickSlotCount;
     e.active_quick=uint8_t(state.activeQuickSlot());
     for(unsigned q=0;q<e.quick_capacity;++q)if(state.quickItem(q))e.quick[q]=goods(state.quickItem(q));
+    if(state.spellCount()) {
+        e.spell=goods(state.selectedSpell());e.spell_uses=state.selectedSpellUses();e.spell_count=uint8_t(state.spellCount());
+        e.spell_max=state.spellMaximum(state.selectedSpell());
+    }
     equipmentDetails(&e,state);
     return e;
 }
@@ -244,25 +428,30 @@ void equipmentDetails(EquipmentSnapshot* e,const gameplay::ProgressionState& sta
                 "HP %.0f>%.0f SP %.0f>%.0f MaxLoad %.0f>%.0f",
                 equippedMaxHealth(state),equippedMaxHealth(next),equippedMaxStamina(state),
                 equippedMaxStamina(next),equippedMaxLoad(state),equippedMaxLoad(next));
-            const auto* blue=loadout_source::ring(147);
+            const auto* worn=loadout_source::ring(next.equipped(EquipmentSlot(focused_slot)));
+            const float blue=loadout_source::kEffects[loadout_source::ring(147)->worn].condition;
             const auto wearsBlue=[](const ProgressionState& p){
                 return p.equipped(EquipmentSlot::Ring1)==147 || p.equipped(EquipmentSlot::Ring2)==147;
             };
-            if(state.equipped(EquipmentSlot(focused_slot))==126 ||
-               next.equipped(EquipmentSlot(focused_slot))==126) {
-                const auto protects=[](const ProgressionState& p){
-                    return p.equipped(EquipmentSlot::Ring1)==126 || p.equipped(EquipmentSlot::Ring2)==126;
+            // Ring of Sacrifice and its rare kind (ProgressionState::resolveDeath).
+            const auto sacrifice=[](uint32_t ring){return ring==126 || ring==127;};
+            if(sacrifice(state.equipped(EquipmentSlot(focused_slot))) || sacrifice(next.equipped(EquipmentSlot(focused_slot)))) {
+                const auto protects=[&](const ProgressionState& p){
+                    return sacrifice(p.equipped(EquipmentSlot::Ring1)) || sacrifice(p.equipped(EquipmentSlot::Ring2));
                 };
                 std::snprintf(e->details[2],sizeof(e->details[2]),
                     "Death protection %s>%s; breaks",protects(state)?"ON":"OFF",protects(next)?"ON":"OFF");
-            } else if(blue && (wearsBlue(state)||wearsBlue(next))) {
+            } else if(worn && !worn->supported) {
+                std::snprintf(e->details[2],sizeof(e->details[2]),"No effect yet. Weight %.1f>%.1f",
+                    equippedWeight(state),equippedWeight(next));
+            } else if(wearsBlue(state)||wearsBlue(next)) {
                 const auto status=[&](const ProgressionState& p){
                     if(!wearsBlue(p))return "--";
                     if(!std::isfinite(current_health)||current_health<0.0f)return "?";
-                    return healthFraction(p)*100.f<=blue->condition?"ON":"OFF";
+                    return healthFraction(p)*100.f<=blue?"ON":"OFF";
                 };
                 std::snprintf(e->details[2],sizeof(e->details[2]),
-                    "Blue HP<=%.0f%% %s>%s Wt %.1f>%.1f",blue->condition,status(state),status(next),
+                    "Blue HP<=%.0f%% %s>%s Wt %.1f>%.1f",blue,status(state),status(next),
                     equippedWeight(state),equippedWeight(next));
             } else {
                 std::snprintf(e->details[2],sizeof(e->details[2]),
@@ -272,16 +461,19 @@ void equipmentDetails(EquipmentSnapshot* e,const gameplay::ProgressionState& sta
         return;
     }
     const auto ar=[&](const ProgressionState& x){
-        if(x.weapon()==bow_source::kWeapon)return equippedKnightArrow(x.weapon(),x.ammo(),x.stats()).source_physical;
-        return equippedKnightAttack(x.weapon(),equippedKnightAttackClip(x.weapon(),false,0,false,two_hand),x.stats(),two_hand).source_physical;
+        const auto modifiers=attackModifiers(x,healthFraction(x),x.weapon());
+        if(const auto* l=rangedWeapon(x.weapon()))return equippedKnightArrow(x.weapon(),x.ammo(),x.stats(),modifiers,l->bow || two_hand).total();
+        return equippedKnightAttack(x.weapon(),equippedKnightAttackClip(x.weapon(),false,0,false,two_hand),x.stats(),two_hand,0,modifiers).total();
     };
     std::snprintf(e->details[0],sizeof(e->details[0]),"Load %.1f>%.1f / %.1f %s>%s",equippedWeight(state),equippedWeight(next),equippedMaxLoad(next),loadClassName(equippedWeightClass(state)),loadClassName(equippedWeightClass(next)));
     std::snprintf(e->details[1],sizeof(e->details[1]),"AR %.0f>%.0f  DEF %.0f>%.0f  Poise %.0f>%.0f",ar(state),ar(next),a.source_defense[0],b.source_defense[0],a.poise_max,b.poise_max);
     const auto* weapon=supportedEquipment(next.weapon());
-    const bool two=next.weapon()==bow_source::kWeapon || (two_hand && supportedMelee(weapon));
-    const unsigned strength=two?unsigned(next.stats().get(Attribute::Strength)*moveset_source::kTwoHandStrength):next.stats().get(Attribute::Strength);
-    const bool under=weapon && (strength<weapon->required_strength || next.stats().get(Attribute::Dexterity)<weapon->required_dexterity);
-    std::snprintf(e->details[2],sizeof(e->details[2]),"HP %.1f>%.1f  Req STR %u DEX %u%s",equippedMaxHealth(state),equippedMaxHealth(next),weapon?weapon->required_strength:0,weapon?weapon->required_dexterity:0,under?" !":"");
+    const bool two=heldBow(next.weapon()) || (two_hand && twoHandStance(weapon));
+    const bool under=weapon && !meetsRequirements(*weapon,next.stats(),two);
+    char mental[24]="";
+    if(weapon && (weapon->required_intelligence || weapon->required_faith))
+        std::snprintf(mental,sizeof(mental)," INT %u FTH %u",weapon->required_intelligence,weapon->required_faith);
+    std::snprintf(e->details[2],sizeof(e->details[2]),"HP %.1f>%.1f  Req STR %u DEX %u%s%s",equippedMaxHealth(state),equippedMaxHealth(next),weapon?weapon->required_strength:0,weapon?weapon->required_dexterity:0,mental,under?" !":"");
 }
 
 void setBossBar(HudState* hud, bool visible, const char* name, float hp, float hp_max) {

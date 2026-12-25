@@ -1,15 +1,15 @@
 """Render-geometry processing: simplification, streaming cells, material batches, quantised vertices.
 
-Pipeline per placed model: simplify each mesh in model space (absolute error, borders locked so
-neighbouring meshes stay watertight) -> place in runtime space -> split triangles into XZ streaming
-cells by centroid -> one chunk per (cell, part) with per-material batches -> vertex-cache/fetch
-optimisation -> 16-bit quantisation relative to the chunk bounds.
+Pipeline per placed model: simplify each mesh in model space (absolute error; the borders it shares with
+other meshes stay closed and thin pieces survive, see piece_borders) -> place in runtime space -> split
+triangles into XZ streaming cells by centroid -> one chunk per (cell, part) with per-material batches ->
+vertex-cache/fetch optimisation -> 16-bit positions on one grid for all chunks of the usual size.
 """
 from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import meshoptimizer as mo
 import numpy as np
@@ -17,6 +17,7 @@ import numpy as np
 from . import coords
 from . import formats as F
 from .flver_import import MeshData, ModelData
+from .foliage_sway import along_one_axis
 from .materials import MaterialKey
 
 _LOG = logging.getLogger(__name__)
@@ -126,6 +127,7 @@ class WorldMesh:
     draw_groups: list[int]
     triangles_lod1: np.ndarray | None = None
     visibility_owner: int = -1
+    sway: np.ndarray | None = None  # (n,) float32 in [-1, 1]: how far the wind moves a vertex along the material's axis
 
 
 @dataclass
@@ -243,23 +245,38 @@ def _record_usage(reg: MaterialRegistry, key: MaterialKey, pos: np.ndarray, uvs:
         u.uv_area += float(uv_area[ok].sum())
 
 
-def _lod0_attempts(mesh: MeshData, error_m: float, min_ratio: float, lock_border: bool):
-    from .simplify_guard import simplify_attributes
-    return [("production", error_m, lambda: simplify_mesh(mesh, error_m, min_ratio, lock_border)),
-            ("lock_border", error_m, lambda: simplify_mesh(mesh, error_m, min_ratio, True)),
-            ("attributes", error_m, lambda: simplify_attributes(mesh.positions, mesh.normals, mesh.triangles,
-                                                                error_m, min_ratio, True)),
-            ("error/2", error_m / 2, lambda: simplify_mesh(mesh, error_m / 2, min_ratio, True)),
-            ("error/4", error_m / 4, lambda: simplify_mesh(mesh, error_m / 4, min_ratio, True))]
+def _lod0_attempts(reduce, error_m: float, min_ratio: float, lock_border: bool):
+    """`reduce`: the mesh's piece_borders.PieceReducer. Every attempt keeps the same shared borders."""
+    return [("production", error_m, lambda: reduce(error_m, min_ratio, lock_border)),
+            ("lock_border", error_m, lambda: reduce(error_m, min_ratio, True)),
+            ("attributes", error_m, lambda: reduce(error_m, min_ratio, True, by_normals=True)),
+            ("error/2", error_m / 2, lambda: reduce(error_m / 2, min_ratio, True)),
+            ("error/4", error_m / 4, lambda: reduce(error_m / 4, min_ratio, True))]
 
 
-def _lod1_attempts(mesh: MeshData, error_m: float):
-    from .simplify_guard import simplify_attributes
-    return [("production", error_m, lambda: simplify_far(mesh, error_m)),
-            ("lock_border", error_m, lambda: simplify_mesh(mesh, error_m, 0.0, True)),
-            ("attributes", error_m, lambda: simplify_attributes(mesh.positions, mesh.normals, mesh.triangles,
-                                                                error_m, 0.0, True)),
-            ("error/2", error_m / 2, lambda: simplify_mesh(mesh, error_m / 2, 0.0, True))]
+# False: the far level is simplify_far's alone. It is smaller and loses thin pieces; the recipe sets it for the two maps whose
+# linear memory has no room for more (build_system/ports/convert_map.py).
+FAR_KEEPS_PIECES = True
+
+
+def _lod1_attempts(mesh: MeshData, reduce, error_m: float, lock_border: bool, near: np.ndarray):
+    """`near`: the chosen LOD0 triangles, the finest a thin piece may come back to."""
+    from .piece_borders import FAR_OUTLINE
+
+    def far(error, lock, by_normals=False):
+        return lambda: reduce(error, 0.0, lock, by_normals, FAR_OUTLINE, near)
+
+    def production():
+        if not FAR_KEEPS_PIECES:
+            return simplify_far(mesh, error_m), error_m
+        tris, achieved = far(error_m, lock_border)()
+        if reduce.share(tris) < FAR_OUTLINE and not reduce.held.any():
+            merged = simplify_far(mesh, error_m)  # nothing but small pieces: grass stays as a few large triangles
+            if reduce.share(merged) > reduce.share(tris):
+                return merged, error_m
+        return tris, achieved
+    return [("production", error_m, production), ("lock_border", error_m, far(error_m, True)),
+            ("attributes", error_m, far(error_m, True, True)), ("error/2", error_m / 2, far(error_m / 2, True))]
 
 
 def _allocate(uses: dict, evaluated: dict, fallback: dict, budget: tuple) -> tuple[dict, tuple]:
@@ -297,13 +314,48 @@ def _allocate(uses: dict, evaluated: dict, fallback: dict, budget: tuple) -> tup
     return chosen, (used_t, used_b)
 
 
-def guarded_simplification(uses: dict, error_m: float, min_ratio: float, lock_border: bool,
-                           lod1_error_m: float) -> tuple[dict, dict, dict]:
+# The far level's surface: what one mesh may lose, what each KB that brings it back must bring, and a limit on the whole.
+SURFACE_KEPT, SURFACE_M2_PER_KB, SURFACE_BUDGET = 0.8, 2.0, 0.05
+
+
+def _surface(mesh: MeshData, triangles: np.ndarray) -> float:
+    p = mesh.positions[triangles.astype(np.int64)].astype(np.float64)
+    return float(0.5 * np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum())
+
+
+def _keep_surface(uses: dict, near: dict, far: dict, triangles: int) -> dict:
+    """The far level's error is as thick as a branch: trunks keep their outline and lose a third of their surface, and the
+    leaves hang in the air. A mesh that lost more than SURFACE_KEPT allows takes the near level's triangles in `far`, those
+    that bring back the most surface per byte first, while the added ones stay below SURFACE_BUDGET of `triangles`."""
+    from . import simplify_guard as SG
+    pending = []
+    for ck, (mesh, n) in uses.items():
+        whole, bytes_ = _surface(mesh, near[ck]["tris"]), near[ck]["bytes"] - far[ck]["bytes"]
+        lost = whole - _surface(mesh, far[ck]["tris"])
+        if lost > (1.0 - SURFACE_KEPT) * whole and bytes_ > 0 and lost >= SURFACE_M2_PER_KB * bytes_ / 1024:
+            pending.append((-lost / bytes_, ck, n * lost, n * (len(near[ck]["tris"]) - len(far[ck]["tris"])), n * bytes_))
+    kept = dict(meshes=0, surface_m2=0.0, triangles=0, bytes=0, left=0)
+    for _rank, ck, lost, more, bytes_ in sorted(pending):
+        if kept["triangles"] + more > SURFACE_BUDGET * triangles:
+            kept["left"] += 1
+            continue
+        far[ck] = dict(near[ck], path="lod0_surface", production=SG.summary(far[ck]))
+        kept = dict(meshes=kept["meshes"] + 1, surface_m2=round(kept["surface_m2"] + lost, 1),
+                    triangles=kept["triangles"] + more, bytes=kept["bytes"] + bytes_, left=kept["left"])
+    return kept
+
+
+def guarded_simplification(uses: dict, error_m: float, min_ratio: float, lock_border: bool, lod1_error_m: float,
+                           welded: dict | None = None,
+                           held: tuple[dict, dict] = ({}, {}), far_surface: bool = False) -> tuple[dict, dict, dict]:
     """Guarded LOD0/LOD1 triangles per unique (model, mesh index); `uses` maps it to (mesh, instances).
 
     See simplify_guard: production stays unless it adds defects; repairs come from a bounded list of
     paths, the LOD0 source or (LOD1) the chosen LOD0, within BUDGET_RATIO of each LOD's production
-    triangles and GPU bytes per map. Meshes left over keep production and carry the reason."""
+    triangles and GPU bytes per map. Meshes left over keep production and carry the reason.
+    `welded` and `held` (LOD0, LOD1) per mesh: piece_borders.weld and the vertices neighbours share. `far_surface`: see
+    _keep_surface."""
+    from . import piece_borders as PB
     from . import simplify_guard as SG
 
     stride = {ck: F.VERTEX_STRIDE[F.VF_BLEND2 if m.material.key is not None and
@@ -318,7 +370,11 @@ def guarded_simplification(uses: dict, error_m: float, min_ratio: float, lock_bo
         return (sum(n * len(ev[ck]["production"]["tris"]) for ck, (_m, n) in uses.items()),
                 sum(n * ev[ck]["production"]["bytes"] for ck, (_m, n) in uses.items()))
     facts = {ck: SG.SourceFacts(m) for ck, (m, _n) in uses.items() if len(m.triangles) >= 16}
-    ev0 = {ck: (SG.evaluate(facts[ck], _lod0_attempts(m, error_m, min_ratio, lock_border), error_m, allow_empty=False,
+    welded = {ck: (welded or {}).get(ck) for ck in facts}
+    welded = {ck: PB.weld(uses[ck][0].positions) if w is None else w for ck, w in welded.items()}
+    near, far = ({ck: PB.PieceReducer(uses[ck][0], w, level.get(ck)) for ck, w in welded.items()} for level in held)
+    lock = {ck: lock_border or _is_cutout(uses[ck][0]) for ck in facts}
+    ev0 = {ck: (SG.evaluate(facts[ck], _lod0_attempts(near[ck], error_m, min_ratio, lock[ck]), error_m, allow_empty=False,
                             stride=stride[ck])
                 if ck in facts and error_m > 0 else dict(production=keep(ck, m), passing=[]))
            for ck, (m, _n) in uses.items()}
@@ -327,7 +383,8 @@ def guarded_simplification(uses: dict, error_m: float, min_ratio: float, lock_bo
     lod0, used0 = _allocate(uses, ev0, source, (SG.BUDGET_RATIO * prod0[0], SG.BUDGET_RATIO * prod0[1]))
     lod1, used1, prod1 = {}, (0, 0), (0, 0)
     if lod1_error_m > 0:
-        ev1 = {ck: (SG.evaluate(facts[ck], _lod1_attempts(m, lod1_error_m), lod1_error_m, stride=stride[ck])
+        ev1 = {ck: (SG.evaluate(facts[ck], _lod1_attempts(m, far[ck], lod1_error_m, lock[ck], lod0[ck]["tris"]), lod1_error_m,
+                                stride=stride[ck])
                     if ck in facts else dict(production=keep(ck, m), passing=[]))
                for ck, (m, _n) in uses.items()}
         # The far LOD may fall back to the chosen LOD0 only when that LOD0 itself passed the guard.
@@ -335,6 +392,7 @@ def guarded_simplification(uses: dict, error_m: float, min_ratio: float, lock_bo
                      dict(ev1[ck]["production"])) for ck in uses}
         prod1 = totals(ev1)
         lod1, used1 = _allocate(uses, ev1, fall, (SG.BUDGET_RATIO * prod1[0], SG.BUDGET_RATIO * prod1[1]))
+    surface = _keep_surface(uses, lod0, lod1, prod1[0]) if far_surface and lod1 else None
     report = dict(guard_version=SG.GUARD_VERSION, budget_ratio=SG.BUDGET_RATIO,
                   production_lod0_triangles=int(prod0[0]), added_lod0_triangles=int(used0[0]),
                   production_lod0_bytes=int(prod0[1]), added_lod0_bytes=int(used0[1]),
@@ -342,6 +400,8 @@ def guarded_simplification(uses: dict, error_m: float, min_ratio: float, lock_bo
                   production_lod1_bytes=int(prod1[1]), added_lod1_bytes=int(used1[1]),
                   unresolved_lod0=sorted(f"{k[0]}#{k[1]}" for k, r in lod0.items() if not r["resolved"]),
                   unresolved_lod1=sorted(f"{k[0]}#{k[1]}" for k, r in lod1.items() if not r["resolved"]))
+    if surface:
+        report["far_surface"] = surface
     return lod0, lod1, report
 
 
@@ -351,20 +411,65 @@ def _guard_summary(rec: dict) -> dict:
         {"reason": rec["reason"]} if "reason" in rec else {})
 
 
+def _shared_borders(instances: list[Instance]) -> tuple[dict, tuple, dict]:
+    """piece_borders.weld per mesh that closes the view; per level the vertices it shares with neighbours in any copy; per
+    (instance number, mesh index) and level where the shared vertices are. Objects keep their source vertices:
+    breakable_mask finds a prop's triangles by them."""
+    from . import piece_borders as PB
+    welded, placed, copies = {}, [], []
+    for n, inst in enumerate(instances):
+        for mesh in inst.model.meshes:
+            if mesh.material.key is None or mesh.material.key.blend not in (F.BLEND_OPAQUE, F.BLEND_ALPHATEST):
+                continue
+            ck = (inst.model.name, mesh.mesh_index)
+            if ck not in welded:
+                welded[ck] = PB.weld(mesh.positions)
+            placed.append((ck, coords.to_runtime_points(mesh.positions, inst.linear, inst.translate), mesh.triangles, welded[ck]))
+            copies.append((n, mesh.mesh_index))
+    near, far = PB.shared_borders(placed)
+    places = {copy: moved for copy, moved in zip(copies, zip(near[1], far[1]))
+              if instances[copy[0]].category != F.CAT_OBJECT}
+    return welded, (near[0], far[0]), places
+
+
+def _move_borders(m: WorldMesh, near: tuple, far: tuple) -> None:
+    """Puts the shared vertices of each level where the neighbours have them (piece_borders). The far level gets vertices of
+    its own where its place differs."""
+    m.positions[near[0]] = near[1]
+    if m.triangles_lod1 is None:
+        return
+    vertices, places = far[0], far[1].astype(np.float32)
+    own = np.isin(vertices, m.triangles_lod1) & (m.positions[vertices] != places).any(axis=1)
+    vertices, places = vertices[own], places[own]
+    index = np.arange(len(m.positions))
+    index[vertices] = len(m.positions) + np.arange(len(vertices))
+    m.triangles_lod1 = index[m.triangles_lod1.astype(np.int64)].astype(m.triangles_lod1.dtype)
+    m.positions = np.concatenate([m.positions, places])
+    m.normals, m.colors = (np.concatenate([a, a[vertices]]) for a in (m.normals, m.colors))
+    m.uv = [np.concatenate([a, a[vertices]]) for a in m.uv]
+    if m.sway is not None:
+        m.sway = np.concatenate([m.sway, m.sway[vertices]])
+
+
 def place_instances(instances: list[Instance], reg: MaterialRegistry, error_m: float, min_ratio: float,
                     lock_border: bool, stats: dict, lod1_error_m: float = 0.0,
-                    guard_report: dict | None = None) -> list[WorldMesh]:
+                    guard_report: dict | None = None, far_surface: bool = False) -> list[WorldMesh]:
     uses: dict[tuple[str, int], list] = {}
     for inst in instances:
         for mesh in inst.model.meshes:
             uses.setdefault((inst.model.name, mesh.mesh_index), [mesh, 0])[1] += 1
-    lod0, lod1_rec, budget = guarded_simplification(uses, error_m, min_ratio, lock_border, lod1_error_m)
+    welded, held, places = _shared_borders(instances)
+    lod0, lod1_rec, budget = guarded_simplification(uses, error_m, min_ratio, lock_border, lod1_error_m, welded, held,
+                                                    far_surface)
     if guard_report is not None:
         guard_report.update(budget)
     out: list[WorldMesh] = []
-    for inst in instances:
+    for n, inst in enumerate(instances):
         for mesh in inst.model.meshes:
-            key = mesh.material.key
+            key, sway = mesh.material.key, None
+            if mesh.sway is not None:
+                way, sway = along_one_axis(coords.to_runtime_points(mesh.sway, inst.linear, 0.0), mesh.sway_vertical)
+                key = replace(key, sway=way)
             mat = reg.get(key)
             ck = (inst.model.name, mesh.mesh_index)
             tris, err = lod0[ck]["tris"], lod0[ck]["error_m"]
@@ -376,7 +481,9 @@ def place_instances(instances: list[Instance], reg: MaterialRegistry, error_m: f
             lod1 = lod1_rec[ck]["tris"] if lod1_error_m > 0 else None
             out.append(WorldMesh(pos.astype(np.float32), nrm.astype(np.float32), mesh.colors, uvs, tris, mat, vf,
                                  inst.part_index, inst.category, inst.draw_groups, lod1,
-                                 inst.part_index if inst.independent_visibility else -1))
+                                 inst.part_index if inst.independent_visibility else -1, sway))
+            if (n, mesh.mesh_index) in places:
+                _move_borders(out[-1], *places[n, mesh.mesh_index])
             s = stats.setdefault(inst.model.name, {"source": 0, "kept": 0, "lod1": 0, "max_error_m": 0.0})
             s["source"] += len(mesh.triangles)
             s["kept"] += len(tris)
@@ -409,7 +516,7 @@ def _uv_scale(uv: np.ndarray) -> float:
     return 2.0 ** math.ceil(math.log2(m / 32767.0)) if m > 32767.0 / 4096.0 else 1.0 / 4096.0
 
 
-def _encode_vertices(m: WorldMesh, vidx: np.ndarray, dq_scale: np.ndarray, dq_offset: np.ndarray):
+def _encode_vertices(m: WorldMesh, vidx: np.ndarray, dq_scale: np.ndarray, dq_offset: np.ndarray, near: bool):
     stride = F.VERTEX_STRIDE[m.vertex_format]
     n = len(vidx)
     pos = m.positions[vidx]
@@ -425,6 +532,8 @@ def _encode_vertices(m: WorldMesh, vidx: np.ndarray, dq_scale: np.ndarray, dq_of
     assert rec.dtype.itemsize == stride
     rec["pos"][:, :3] = q.astype(np.int16)
     rec["nrm"][:, :3] = np.clip(np.rint(m.normals[vidx] * 127.0), -127, 127).astype(np.int8)
+    if near and m.sway is not None:  # the far level stands still
+        rec["nrm"][:, 3] = np.rint(m.sway[vidx] * 127.0).astype(np.int8)
     rec["col"] = np.clip(np.rint(m.colors[vidx] * 255.0), 0, 255).astype(np.uint8)
     rec["tc0"] = np.clip(np.rint(uvs[0] / scales[0]), -32767, 32767).astype(np.int16)
     rec["tc1"] = np.clip(np.rint(uvs[1] / scales[1]), -32767, 32767).astype(np.int16)
@@ -466,7 +575,7 @@ def _cell_assignment(m: WorldMesh, tris: np.ndarray, cell_size: float) -> dict[t
 
 def _merge(parts: list[tuple[WorldMesh, np.ndarray]]) -> WorldMesh:
     """Concatenate the referenced vertices of several meshes sharing one material into one mesh."""
-    pos, nrm, col, uv0, uv1, uv2, tris = [], [], [], [], [], [], []
+    pos, nrm, col, uv0, uv1, uv2, sway, tris = [], [], [], [], [], [], [], []
     base = 0
     for m, t in parts:
         used, inv = np.unique(t.reshape(-1), return_inverse=True)
@@ -476,15 +585,17 @@ def _merge(parts: list[tuple[WorldMesh, np.ndarray]]) -> WorldMesh:
         uv0.append(m.uv[0][used])
         uv1.append(m.uv[1][used])
         uv2.append(m.uv[2][used])
+        sway.append(m.sway[used] if m.sway is not None else np.zeros(len(used), np.float32))
         tris.append(inv.reshape(-1, 3).astype(np.int64) + base)
         base += len(used)
     first = parts[0][0]
     return WorldMesh(np.concatenate(pos), np.concatenate(nrm), np.concatenate(col),
                      [np.concatenate(uv0), np.concatenate(uv1), np.concatenate(uv2)], np.concatenate(tris),
-                     first.material, first.vertex_format, first.part_index, first.category, first.draw_groups)
+                     first.material, first.vertex_format, first.part_index, first.category, first.draw_groups,
+                     sway=np.concatenate(sway))
 
 
-def _emit_batches(m: WorldMesh, mat: int, scale: np.ndarray, offset: np.ndarray) -> tuple[list[BatchOut], int]:
+def _emit_batches(m: WorldMesh, mat: int, scale: np.ndarray, offset: np.ndarray, near: bool) -> tuple[list[BatchOut], int]:
     tris = m.triangles
     out, count, start = [], 0, 0
     while start < len(tris):
@@ -493,7 +604,7 @@ def _emit_batches(m: WorldMesh, mat: int, scale: np.ndarray, offset: np.ndarray)
         while len(np.unique(tris[start:end].reshape(-1))) > MAX_BATCH_VERTICES:
             end = start + (end - start) // 2
         local_tris, vidx = _optimise(tris[start:end], len(m.positions))
-        vbytes, uv_scale = _encode_vertices(m, vidx, scale, offset)
+        vbytes, uv_scale = _encode_vertices(m, vidx, scale, offset, near)
         out.append(BatchOut(mat, m.vertex_format, vbytes, local_tris.astype("<u2").tobytes(), len(vidx),
                             local_tris.size, uv_scale))
         count += len(local_tris)
@@ -501,9 +612,88 @@ def _emit_batches(m: WorldMesh, mat: int, scale: np.ndarray, offset: np.ndarray)
     return out, count
 
 
-def build_cells(meshes: list[WorldMesh], cell_size: float) -> list[CellOut]:
+def _blob_bytes(batches: list[BatchOut]) -> int:
+    """Payload of one chunk level: every vertex group once, then the indices (alignment as in streaming_cells)."""
+    groups = {}
+    for b in batches:
+        vertices = b.group.vertex_bytes if b.group is not None else b.vertex_bytes
+        groups[id(b.group) if b.group is not None else id(b)] = F.align(len(vertices), 16)
+    return sum(groups.values()) + sum(F.align(len(b.index_bytes), 4) for b in batches) + 16
+
+
+def _halve(lods: list[dict[int, list]]) -> list[list[dict[int, list]]] | None:
+    """Both levels of a chunk cut by one plane at the median LOD0 triangle centre, across the longest
+    axis (height counts half). Triangles stay whole and unchanged. None when no plane separates them."""
+    centroids = np.concatenate([m.positions[t].mean(axis=1) for lst in lods[0].values() for m, t in lst] or
+                               [m.positions[t].mean(axis=1) for lst in lods[1].values() for m, t in lst])
+    extent = centroids.max(0) - centroids.min(0)
+    for axis in sorted((0, 2, 1), key=lambda a: -extent[a] * (1.0 if a != 1 else 0.5)):
+        plane = float(np.median(centroids[:, axis]))
+        below = centroids[:, axis] < plane
+        if not below.any() or below.all():
+            continue
+        halves = [[{}, {}], [{}, {}]]
+        for lod, by_mat in enumerate(lods):
+            for mat, lst in by_mat.items():
+                for m, t in lst:
+                    side = m.positions[t].mean(axis=1)[:, axis] < plane
+                    for half, rows in zip(halves, (side, ~side)):
+                        if rows.any():
+                            half[lod].setdefault(mat, []).append((m, t[rows]))
+        return halves
+    return None
+
+
+GATHER_REACH = 8.0      # metres a chunk may grow by to take over a neighbour's few triangles
+
+
+def _box(entries: list) -> tuple[np.ndarray, np.ndarray]:
+    points = np.concatenate([m.positions[t.reshape(-1)] for m, t in entries])
+    return points.min(0), points.max(0)
+
+
+def gather_small_batches(groups: dict[tuple, list[dict[int, list]]], few: int, movable) -> int:
+    """Moves a material with fewer than `few` LOD0 triangles in one cell into the chunk of a neighbouring cell that draws
+    more of it, when that chunk reaches within GATHER_REACH of them -> batches saved. A draw call costs the console's CPU
+    about as much as hundreds of triangles cost its GPU. `movable(material)`: False keeps blended ones, which are sorted."""
+    saved = 0
+    rooms: dict[tuple, dict] = {}
+    for (ck, *rest), lods in groups.items():
+        if ck != ("bg",):
+            rooms.setdefault(tuple(rest), {})[ck] = lods
+    for cells in rooms.values():
+        boxes = {ck: _box([e for lst in lods[0].values() for e in lst]) for ck, lods in cells.items() if lods[0]}
+        for material in sorted({mat for lods in cells.values() for mat in lods[0]}):
+            if not movable(material):
+                continue
+            counts = {ck: sum(len(t) for _, t in lods[0][material]) for ck, lods in cells.items() if material in lods[0]}
+            for ck in sorted(counts, key=lambda c: (counts[c], c)):
+                if counts[ck] >= few:
+                    break
+                lo, hi = _box(cells[ck][0][material])
+                near = [c for c in counts if c != ck and counts[c] >= counts[ck] and max(abs(c[0] - ck[0]), abs(c[1] - ck[1])) == 1 and
+                        max((boxes[c][0] - lo).max(), (hi - boxes[c][1]).max()) <= GATHER_REACH]
+                if not near:
+                    continue
+                target = max(near, key=lambda c: (counts[c], c))
+                for source, sink in zip(cells[ck], cells[target]):
+                    if material in source:
+                        sink.setdefault(material, []).extend(source.pop(material))
+                counts[target] += counts.pop(ck)
+                boxes[target] = np.minimum(boxes[target][0], lo), np.maximum(boxes[target][1], hi)
+                saved += 1
+    for key in [k for k, lods in groups.items() if not any(lods)]:
+        del groups[key]
+    return saved
+
+
+def build_cells(meshes: list[WorldMesh], cell_size: float, max_chunk_bytes: int = 0, few_triangles: int = 0,
+                movable=lambda material: True) -> list[CellOut]:
     """Chunk = (cell, category, draw groups, visibility owner): only co-visible parts share a chunk,
-    and all meshes of one material inside a chunk share a batch (fewer draw calls)."""
+    and all meshes of one material inside a chunk share a batch (fewer draw calls).
+    `max_chunk_bytes` > 0 cuts a chunk whose LOD0 or LOD1 payload is larger into several with the same
+    owner; it does not touch smaller chunks or the always loaded background cell.
+    `few_triangles` > 0: see gather_small_batches."""
     # groups[(cell, category, draw groups, visibility owner)][lod][material] -> [(mesh, triangles)]
     groups: dict[tuple, list[dict[int, list]]] = {}
     for m in meshes:
@@ -517,37 +707,63 @@ def build_cells(meshes: list[WorldMesh], cell_size: float) -> list[CellOut]:
                 key = (ck, m.category, tuple(m.draw_groups), m.visibility_owner)
                 g = groups.setdefault(key, [{}, {}])
                 g[lod].setdefault(m.material, []).append((m, tris[rows]))
+    if few_triangles:
+        gather_small_batches(groups, few_triangles, movable)
 
     cells: dict[tuple, CellOut] = {}
     for (ck, cat, dg, owner), lods in sorted(groups.items(), key=lambda kv: (str(kv[0][0]), kv[0][1], kv[0][2], kv[0][3])):
         if ck not in cells:
             cells[ck] = CellOut(0, 0, F.CELL_ALWAYS_LOADED) if ck == ("bg",) else CellOut(ck[0], ck[1], 0)
         cell = cells[ck]
-        pts = np.concatenate([m.positions[t.reshape(-1)] for lod in lods for lst in lod.values() for m, t in lst])
-        mn, mx = pts.min(0).astype(np.float64), pts.max(0).astype(np.float64)
-        offset = (mn + mx) * 0.5
-        scale = np.maximum((mx - mn) * 0.5 / 32767.0, 1e-5)
-        part = owner if owner>=0 else min(m.part_index for lod in lods for lst in lod.values() for m, _ in lst)
-        chunk = ChunkOut(0, part, cat, list(dg), mn, mx, scale, offset)
-        for lod, by_mat in enumerate(lods):
-            lod_batches = []
-            for mat in sorted(by_mat):
-                batches, count = _emit_batches(_merge(by_mat[mat]), mat, scale, offset)
-                lod_batches += batches
-                if lod == 0:
-                    chunk.triangles += count
-                else:
-                    chunk.lod1_triangles += count
-            if lod == 0:
-                chunk.batches = share_vertex_buffers(lod_batches)
-            else:
-                chunk.lod1_batches = share_vertex_buffers(lod_batches)
-        cell.chunks.append(chunk)
+        pending = [lods]
+        while pending:
+            piece = pending.pop(0)
+            chunk = _build_chunk(piece, cat, dg, owner)
+            if max_chunk_bytes and ck != ("bg",) and \
+                    max(_blob_bytes(chunk.batches), _blob_bytes(chunk.lod1_batches)) > max_chunk_bytes:
+                halves = _halve(piece)
+                if halves is not None:
+                    pending = halves + pending
+                    continue
+            cell.chunks.append(chunk)
     ordered = list(cells.values())
     for ci, c in enumerate(ordered):
         for ch in c.chunks:
             ch.cell = ci
     return ordered
+
+
+POSITION_STEP = 2.0 ** -11   # metres: half a millimetre, enough for chunks of up to 32 m
+
+
+def _position_grid(low: np.ndarray, high: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(scale, offset) of a chunk's 16-bit positions: per axis the smallest power of two from POSITION_STEP that spans
+    it, the offset a multiple of it. Chunks of the usual size round a point both have to the same place."""
+    half = (high - low) * 0.5
+    scale = POSITION_STEP * 2.0 ** np.maximum(np.ceil(np.log2(np.maximum(half, 1e-9) / (POSITION_STEP * 32766.0))), 0.0)
+    return scale, np.rint((low + high) * 0.5 / scale) * scale
+
+
+def _build_chunk(lods: list[dict[int, list]], cat: int, dg: tuple, owner: int) -> ChunkOut:
+    pts = np.concatenate([m.positions[t.reshape(-1)] for lod in lods for lst in lod.values() for m, t in lst])
+    mn, mx = pts.min(0).astype(np.float64), pts.max(0).astype(np.float64)
+    scale, offset = _position_grid(mn, mx)
+    part = owner if owner>=0 else min(m.part_index for lod in lods for lst in lod.values() for m, _ in lst)
+    chunk = ChunkOut(0, part, cat, list(dg), mn, mx, scale, offset)
+    for lod, by_mat in enumerate(lods):
+        lod_batches = []
+        for mat in sorted(by_mat):
+            batches, count = _emit_batches(_merge(by_mat[mat]), mat, scale, offset, lod == 0)
+            lod_batches += batches
+            if lod == 0:
+                chunk.triangles += count
+            else:
+                chunk.lod1_triangles += count
+        if lod == 0:
+            chunk.batches = share_vertex_buffers(lod_batches)
+        else:
+            chunk.lod1_batches = share_vertex_buffers(lod_batches)
+    return chunk
 
 
 def make_marker_mesh(pos: np.ndarray, size: tuple[float, float, float], color: tuple[int, int, int]) -> tuple:

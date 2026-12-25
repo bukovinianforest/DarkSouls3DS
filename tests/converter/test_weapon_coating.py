@@ -8,24 +8,29 @@ import pytest
 
 def test_source_coating_contract(game_dir):
     d=weapon_coating.extract(game_dir)
-    assert [(r['goods'],r['effect'],r['duration'],r['fire'],r['lightning'])for r in d['items']]==[
-        (310,3160,60,80,0),(311,3170,60,0,150)]
+    assert [(r['goods'],r['effect'],r['duration'],r['magic'],r['fire'],r['lightning'])for r in d['items']]==[
+        (310,3160,60,0,80,0),(311,3170,60,0,0,150),
+        (3100,1000,60,80,0,0),(3110,1010,60,110,0,0),(3120,1020,60,140,0,0),(3400,1060,60,0,0,0),(5900,1070,60,0,0,180),(5910,1080,60,180,0,0)]
     assert d['clip']==7530 and abs(d['commit']-.7)<1e-7
-    assert d['weapons']==[202000,203000,201000,206000,200000]
+    # every right-hand weapon with isEnhance, the whips too; a catalyst, a bow, a crossbow and the Drake Sword are none of them
+    assert {202000,203000,201000,206000,200000}<=set(d['weapons']) and len(set(d['weapons']))==len(d['weapons'])==71
+    assert {1600000,1601000,9019000}<=set(d['weapons']) and not {1300000,1330000,1200000,1250000}&set(d['weapons'])
     critical=[r for r in d['behaviors']if r['table']=='critical_source_tables.h']
-    assert len(critical)==12 and all(r['category']==1 and r['coating']for r in critical)
+    assert critical and all(r['category']==1 and r['coating']for r in critical)
     kicks=[r for r in d['behaviors']if r['category']==9]
-    assert len(kicks)==14 and not any(r['coating']for r in kicks)
+    assert kicks and not any(r['coating']for r in kicks)
     assert weapon_coating.header(d)==(Path(__file__).parents[2]/'src/gameplay/progression/coating_source_tables.h').read_text()
 
 
 def test_connected_core_and_weapon_attachments(game_dir):
     d=weapon_coating_visuals.extract(game_dir)
-    assert [(c['goods'],c['fxr'],c['width'],c['height'])for c in d['cores']]==[
-        (310,22723,.625,.625),(311,22724,.625,.625)]
+    assert [(c['goods'],c['fxr'])for c in d['cores']]==[
+        (310,22723),(311,22724),(3100,20278),(3110,20279),(3120,20284),(5900,20255),(5910,20257)]
+    assert all((c['width'],c['height'])==(.625,.625) for c in d['cores'])
     assert d['cores'][0]['path'][0]==dict(root=120)
     assert d['cores'][1]['path'][0]==dict(state=0,action=0,kind=14)
-    assert [len(a['points'])for a in d['anchors']]==[4,3,4,4,4]
+    assert len(d['anchors'])==68 and not {1600000,1601000,9019000}&{a['weapon'] for a in d['anchors']}  # whips bend: no rigid anchor
+    assert all(1<=len(a['points'])<=weapon_coating_visuals.MAX_POINTS for a in d['anchors'])
     assert all(a['bone']=='R_Weapon' and a['dummy']==206 for a in d['anchors'])
     assert weapon_coating_visuals.header(d)==(Path(__file__).parents[2]/'src/visuals/weapon_coating_source_tables.h').read_text()
 

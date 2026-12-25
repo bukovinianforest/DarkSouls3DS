@@ -39,6 +39,9 @@ struct CharacterData {
     uint32_t material_count = 0;
     const dsf::SkinBatch* batches = nullptr;
     uint32_t batch_count = 0;
+    const dsf::CharLevel* levels = nullptr;            // optional LOD1: level_count times batch_count, finest first
+    uint32_t level_count = 0;
+    const dsf::CharBoneSphere* bone_spheres = nullptr; // optional BSP1: bone_count
     const uint8_t* vdat = nullptr;      // vertices then indices (copied to GPU memory by the renderer)
     uint32_t vdat_size = 0;
     const dsf::CharAnim* anims = nullptr;
@@ -67,11 +70,13 @@ struct CharacterData {
     // offsets/IDs remain unchanged; each distinct clip owns an exact key block.
     const dsf::AnimKey** clip_keys = nullptr;
     void (*release_clip_keys)(void*) = nullptr; // optional matching owner for segmented immutable keys
+    void (*release_data)(void*) = nullptr;  // how `data` is freed; null: free()
     // One flag per clip when a clone borrowed keys from another character (key_donor below).
     // Borrowed blocks stay owned by that character and are never released through this one.
     uint8_t* borrowed_clip_keys = nullptr;
     // One entry per clip when a clone stored keys compactly (compact_keys below), or null.
     const CompactClipKeys* compact_clips = nullptr;
+    const dsf::CharClipChannels* clip_channels = nullptr;  // a file with compact clips (dsf::kCharCompactKeys): anim_count
     // Optional per-clip tables of a view that borrows its clips' events and root-motion samples from
     // other characters (CompositeCharacter): clip i's anims[i].event_count TAE events start at
     // clip_events[i] and its root_motion[i].count samples at clip_root_samples[i]. Such a view has no
@@ -177,6 +182,7 @@ const dsf::CharAttack* findAttack(const CharacterData& c, uint32_t behavior_judg
 // between samples): translation in model space (runtime coordinates, bind pose facing +z) and the
 // change of yaw about +y. False if the clip has no root motion (older files, or none extracted).
 bool rootMotionDelta(const CharacterData& c, uint32_t anim, float t0, float t1, Vec3* delta, float* yaw = nullptr);
+// The whole file as one block. Refuses (BadReference) a file with kAnimExternal clips: their keys are in another file.
 LoadError loadCharacter(const char* path, CharacterData* out);
 void freeCharacter(CharacterData* c);
 // Clone a validated contiguous DSA into a small metadata/mesh block and exact
@@ -184,6 +190,11 @@ void freeCharacter(CharacterData* c);
 LoadError cloneSegmentedCharacter(const CharacterData& source,CharacterData* out);
 // Same exact metadata/key copy and failure cleanup; permits a caller to place
 // immutable keys in an existing bounded memory pool. Metadata stays on malloc.
+// The keys of two clips of one file are one range. A clip without keys (kAnimExternal) has none to share.
+inline bool sharesKeys(const dsf::CharAnim& a, const dsf::CharAnim& b) {
+    return a.key_offset == b.key_offset && a.frame_count == b.frame_count && !((a.flags | b.flags) & dsf::kAnimExternal);
+}
+// A file with kAnimExternal clips needs key_donor, the character that has them.
 // With key_donor, a clip with the same id and length as a donor clip and byte-identical keys
 // points at the donor's keys instead of a copy (borrowed_bytes reports how many). The donor must
 // stay loaded for as long as this character can be sampled.
@@ -211,6 +222,7 @@ LoadError loadSegmentedCharacter(const char* path,CharacterData* out,
 // character to `out` (*done). Same checks, storage and allocation order as loadSegmentedCharacter,
 // which is one step without a budget. A failed call, abort() or the destructor releases everything
 // taken so far (core block, stored clips, scratch block, file) and leaves `out` untouched.
+// allocate_core (null: malloc) gives the core block, which the character then frees with release_core.
 class SegmentedCharacterStream {
 public:
     SegmentedCharacterStream() = default;
@@ -219,7 +231,11 @@ public:
     ~SegmentedCharacterStream() { abort(); }
     LoadError begin(const char* path, void* (*allocate_keys)(size_t,void*), void (*release_keys)(void*), void* context,
                     void* (*allocate_scratch)(size_t), void (*release_scratch)(void*),
-                    const CharacterData* key_donor = nullptr, bool compact_keys = false);
+                    const CharacterData* key_donor = nullptr, bool compact_keys = false,
+                    void* (*allocate_core)(size_t) = nullptr, void (*release_core)(void*) = nullptr);
+    // step() reads the core block too, so that begin() only opens the file: what the core holds (its version, tables,
+    // clips and scratch block) is then refused by a step. Kept until the next begin() ends or fails.
+    void deferCore() { defer_core_ = true; }
     LoadError step(uint32_t byte_budget, CharacterData* out, bool* done);
     void abort();
     bool active() const { return file_ != nullptr; }
@@ -241,7 +257,12 @@ private:
     void (*release_scratch_)(void*) = nullptr;
     void* context_ = nullptr;
     const CharacterData* donor_ = nullptr;
-    bool compact_keys_ = false;
+    static constexpr uint32_t kCorePiece = 16u << 10;  // of a deferred core block, the least one step reads
+    LoadError readCore(uint32_t budget);
+    LoadError bindCore();  // every core byte is in c_.data: parse it, check the clips, allocate their tables and scratch
+    bool compact_keys_ = false, defer_core_ = false;
+    void* (*allocate_scratch_)(size_t) = nullptr;
+    uint32_t core_size_ = 0, core_read_ = 0;  // core_size_ 0: bound (or none)
     uint32_t borrowed_ = 0, saved_ = 0, scratch_size_ = 0, largest_ = 0, read_ = 0, next_ = 0, crc_ = 0;
     uint32_t key_section_ = 0, scratch_request_ = 0;
     uint32_t gap_offset_ = 0, gap_size_ = 0, meta_end_ = 0, meta_crc32_ = 0;
@@ -258,6 +279,10 @@ uint32_t releaseCharacterUploadData(CharacterData* character);
 // character until adoptCharacterKeys gives it keys again. Returns the blocks released, 0 for a
 // character without segmented keys (left unchanged).
 uint32_t releaseCharacterKeys(CharacterData* c);
+// The key block of segmented clip `anim` was copied to `to`: the clip and every clip that shares the block
+// read it there, compact parts included. The caller frees the old block; nothing may sample the character
+// meanwhile, and no other character may borrow the block.
+void rebindClipKeys(CharacterData* c, uint32_t anim, const void* to);
 // Moves the keys of `fresh`, a segmented load of the same file, into `core`, whose keys were
 // released, then frees the rest of `fresh`. Both stay untouched (BadReference) unless they have
 // the same clips (ids, frame counts, key ranges, durations) and track count.

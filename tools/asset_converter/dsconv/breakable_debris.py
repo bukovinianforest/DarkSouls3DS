@@ -45,6 +45,7 @@ import numpy as np
 
 from . import coords
 from . import formats as F
+from .gamedir import map_file
 
 HK_MOTION_FIXED = 5
 MAX_PIECES_PER_MODEL = 96     # DebrisPool capacity (pieces per pile)
@@ -299,9 +300,9 @@ def build_map(game_dir: Path, map_id: str, out_dir: Path, tex_conv, profile=None
     from . import breakables as B
     from .gameparam import scan_gameparam
     game_dir = Path(game_dir)
-    msb = MSB.from_path(game_dir / "map" / "MapStudio" / f"{map_id}.msb")
+    msb = MSB.from_path(game_dir / map_file(map_id))
     params = scan_gameparam(game_dir)[0]["ObjectParam"].rows
-    entries = B.breakable_table(msb, params, B.MAP_IDS[map_id], obj_dir=game_dir / "obj")
+    entries = B.breakable_table(msb, params, B.map_number(map_id), obj_dir=game_dir / "obj")
     report, exported = export_models(entries, game_dir, map_id, out_dir, tex_conv, profile)
     pack, rows = write_pack(exported)
     (out_dir / "debris.pack").write_bytes(pack)

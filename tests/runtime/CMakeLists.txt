@@ -14,7 +14,7 @@ target_compile_options(fall_damage_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-
 target_link_options(fall_damage_tests PRIVATE -fsanitize=address,undefined)
 add_executable(player_effects_tests test_player_effects.cpp
     ../../src/gameplay/progression/player_effects.cpp ../../src/gameplay/character/character_controller.cpp
-    ../../src/gameplay/progression/progression_state.cpp ../../src/gameplay/character/player_items.cpp
+    ../../src/gameplay/progression/progression_state.cpp ../../src/gameplay/character/player_items.cpp ../../src/gameplay/character/player_magic.cpp
     ../../src/gameplay/progression/asylum_events.cpp
     ../../src/gameplay/core/world_collision.cpp ../../src/engine/collision/collision_world.cpp
     ../../src/engine/collision/collision_query.cpp ../../src/engine/assets/scene_file.cpp)
@@ -51,7 +51,7 @@ target_compile_options(owner_collision_tests PRIVATE -O1 -g -Wall -Wextra -fno-f
 target_link_options(owner_collision_tests PRIVATE -fsanitize=address,undefined)
 add_executable(chest_loot_interaction_tests test_chest_loot_interaction.cpp
     ../../src/gameplay/progression/progression_state.cpp ../../src/gameplay/progression/asylum_events.cpp
-    ../../src/gameplay/character/player_items.cpp ../../src/gameplay/progression/player_effects.cpp ../../src/gameplay/character/character_controller.cpp
+    ../../src/gameplay/character/player_items.cpp ../../src/gameplay/character/player_magic.cpp ../../src/gameplay/progression/player_effects.cpp ../../src/gameplay/character/character_controller.cpp
     ../../src/gameplay/core/world_collision.cpp ../../src/engine/assets/scene_file.cpp
     ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp)
 target_include_directories(chest_loot_interaction_tests PRIVATE ../../src)
@@ -233,7 +233,7 @@ target_compile_options(firelink_camera_tests PRIVATE -O1 -g -Wall -Wextra -fno-f
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(firelink_camera_tests PRIVATE -fsanitize=address,undefined)
 
-add_executable(burg_tests test_burg.cpp ../../src/gameplay/ai/hollow_ai_navigation.cpp ../../src/gameplay/character/player_items.cpp ../../src/gameplay/progression/player_effects.cpp ../../src/engine/anim/character.cpp ../../src/engine/nav/agent_motion.cpp ../../src/engine/assets/scene_file.cpp
+add_executable(burg_tests test_burg.cpp ../../src/gameplay/ai/hollow_ai_navigation.cpp ../../src/gameplay/character/player_items.cpp ../../src/gameplay/character/player_magic.cpp ../../src/gameplay/progression/player_effects.cpp ../../src/engine/anim/character.cpp ../../src/engine/nav/agent_motion.cpp ../../src/engine/assets/scene_file.cpp
     ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp
     ../../src/engine/nav/navmesh.cpp ../../src/engine/nav/nav_query.cpp
     ../../src/gameplay/progression/progression_state.cpp ../../src/gameplay/progression/asylum_events.cpp
@@ -255,7 +255,7 @@ target_link_options(burg_treasure_tests PRIVATE -fsanitize=address,undefined)
 add_executable(burg_recovery_tests test_burg_recovery.cpp ../../src/engine/assets/scene_file.cpp
     ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp
     ../../src/gameplay/progression/progression_state.cpp ../../src/gameplay/progression/asylum_events.cpp
-    ../../src/gameplay/character/player_items.cpp ../../src/gameplay/progression/player_effects.cpp ../../src/gameplay/character/character_controller.cpp
+    ../../src/gameplay/character/player_items.cpp ../../src/gameplay/character/player_magic.cpp ../../src/gameplay/progression/player_effects.cpp ../../src/gameplay/character/character_controller.cpp
     ../../src/gameplay/core/world_collision.cpp)
 target_include_directories(burg_recovery_tests PRIVATE ../../src)
 target_compile_options(burg_recovery_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
@@ -266,9 +266,9 @@ target_link_options(burg_recovery_tests PRIVATE -fsanitize=address,undefined)
 add_executable(runtime_input_tests test_runtime_input.cpp runtime_input_platform.cpp
     ../../src/runtime/runtime_input.cpp ../../src/runtime/runtime_player_input.cpp
     ../../src/runtime/game_runtime.cpp ../../src/runtime/runtime_development_input.cpp
-    ../../src/gameplay/character/character_controller.cpp ../../src/gameplay/character/player_items.cpp ../../src/gameplay/progression/player_effects.cpp
+    ../../src/gameplay/character/character_controller.cpp ../../src/gameplay/character/player_items.cpp ../../src/gameplay/character/player_magic.cpp ../../src/gameplay/progression/player_effects.cpp
     ../../src/gameplay/camera/third_person_camera.cpp ../../src/gameplay/camera/target_lock.cpp
-    ../../src/gameplay/progression/progression_state.cpp ../../src/gameplay/progression/asylum_events.cpp
+    ../../src/gameplay/progression/progression_state.cpp ../../src/gameplay/progression/asylum_events.cpp ../../src/gameplay/events/talk_script.cpp
     ../../src/gameplay/core/world_collision.cpp ../../src/engine/assets/scene_file.cpp
     ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp
     ../../src/engine/nav/navmesh.cpp ../../src/engine/anim/character.cpp
@@ -291,6 +291,7 @@ target_sources(runtime_input_tests PRIVATE
     ../../src/runtime/runtime_view.cpp
     ../../src/engine/audio/audio_system.cpp
     ../../src/engine/audio/ambience_system.cpp
+    ../../src/engine/audio/sound_places.cpp
     ../../src/engine/scene/scene.cpp
     ../../src/engine/scene/character_world.cpp
     ../../src/engine/scene/door_system.cpp
@@ -375,15 +376,16 @@ file(GLOB_RECURSE BURG_GAMEPLAY_SOURCES CONFIGURE_DEPENDS ../../src/gameplay/*.c
 list(APPEND BURG_INTEGRATED_SOURCES ${BURG_GAMEPLAY_SOURCES})
 set(BURG_RUNTIME_CPU map_loading runtime_actor_startup runtime_player_startup runtime_view runtime_combat
     runtime_interactions runtime_player runtime_progression runtime_shutdown map_session map_manager
-    actor_lifecycle actor_residency actor_animation actor_combat player_critical actor_helpers hollow_integration asylum_integration weapon_pack_gpu
+    actor_lifecycle actor_residency source_boss helpers people_actions actor_animation actor_combat player_critical actor_helpers actor_fall actor_revival hollow_integration asylum_integration weapon_pack_gpu weapon_rig
     runtime_diagnostics runtime_breakables maps/map_module_registry maps/asylum_module maps/burg_module maps/parish_gate maps/bell_gargoyles maps/parish_bell
-    maps/firelink_module maps/firelink_lift maps/merchant_interaction)
+    maps/firelink_module maps/firelink_lift maps/merchant_interaction
+    maps/scripted_module maps/scripted_map maps/scripted_traps maps/talk_module npc_talk)
 foreach(unit IN LISTS BURG_RUNTIME_CPU)
     list(APPEND BURG_INTEGRATED_SOURCES ../../src/runtime/${unit}.cpp)
 endforeach()
 list(APPEND BURG_INTEGRATED_SOURCES ../../src/engine/nav/ladders.cpp ../../src/engine/nav/agent_motion.cpp
     ../../src/lighting/lighting_system.cpp ../../src/lighting/lighting_file.cpp ../../src/lighting/lighting_sampler.cpp
-    ../../src/engine/renderer/fog_curve.cpp
+    ../../src/engine/renderer/fog_curve.cpp ../../src/visuals/fog_gate.cpp
     ../../src/examples/character_demo.cpp ../../src/examples/navigation_demo.cpp ../../src/examples/integration_demo.cpp)
 list(REMOVE_DUPLICATES BURG_INTEGRATED_SOURCES)
 add_executable(merchant_ui_tests test_merchant_ui.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
@@ -463,6 +465,26 @@ target_compile_options(burg_residency_tests PRIVATE -O1 -g -Wall -Wextra -fno-fa
 target_link_options(burg_residency_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
 target_link_libraries(burg_residency_tests PRIVATE Threads::Threads ds_lua50)
 
+# A waking model's vertices on a linear heap that breaks up (upper Burg and Depths bundles).
+add_executable(residency_vertices_tests test_residency_vertices.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(residency_vertices_tests PRIVATE fake_3ds ../../src)
+target_compile_definitions(residency_vertices_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
+target_compile_options(residency_vertices_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(residency_vertices_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(residency_vertices_tests PRIVATE Threads::Threads ds_lua50)
+
+# The same with a thread that reads the wakes, as on the console.
+add_executable(residency_wake_thread_tests test_residency_vertices.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(residency_wake_thread_tests PRIVATE fake_3ds ../../src)
+target_compile_definitions(residency_wake_thread_tests PRIVATE DS_RUNTIME_INPUT_HOST=1 DS_WAKE_WORKER_HOST_THREAD=1)
+target_compile_options(residency_wake_thread_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(residency_wake_thread_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(residency_wake_thread_tests PRIVATE Threads::Threads ds_lua50)
+
 add_executable(player_status_runtime_tests test_player_status_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
 target_include_directories(player_status_runtime_tests PRIVATE fake_3ds ../../src)
 target_compile_definitions(player_status_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
@@ -480,7 +502,8 @@ target_compile_options(drake_sword_runtime_tests PRIVATE -O1 -g -Wall -Wextra -f
     -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(drake_sword_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
 target_link_libraries(drake_sword_runtime_tests PRIVATE Threads::Threads ds_lua50)
-add_executable(weapon_pack_runtime_tests test_weapon_pack_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+add_executable(weapon_pack_runtime_tests test_weapon_pack_runtime.cpp runtime_burg_platform.cpp
+    ../../src/runtime/runtime_ui.cpp ${BURG_INTEGRATED_SOURCES})
 target_include_directories(weapon_pack_runtime_tests PRIVATE fake_3ds ../../src)
 target_compile_definitions(weapon_pack_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
 target_compile_options(weapon_pack_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
@@ -488,7 +511,8 @@ target_compile_options(weapon_pack_runtime_tests PRIVATE -O1 -g -Wall -Wextra -f
     -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(weapon_pack_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
 target_link_libraries(weapon_pack_runtime_tests PRIVATE Threads::Threads ds_lua50)
-add_executable(homeward_runtime_tests test_homeward_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+add_executable(homeward_runtime_tests test_homeward_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES}
+    ../../src/runtime/runtime_session_setup.cpp)
 target_include_directories(homeward_runtime_tests PRIVATE fake_3ds ../../src)
 target_compile_definitions(homeward_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
 target_compile_options(homeward_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
@@ -701,6 +725,27 @@ target_compile_options(firelink_lift_runtime_tests PRIVATE -O1 -g -Wall -Wextra 
 target_link_options(firelink_lift_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
 target_link_libraries(firelink_lift_runtime_tests PRIVATE Threads::Threads ds_lua50)
 
+# Needs converted maps with events.dsq as its argument (see the test's header).
+# One set of objects for every program that plays converted maps.
+add_library(scripted_map_objects OBJECT runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES}
+    ../../src/gameplay/progression/item_catalog.cpp ../../src/visuals/map_effects_file.cpp)
+add_executable(scripted_map_runtime_tests test_scripted_map.cpp $<TARGET_OBJECTS:scripted_map_objects>)
+add_executable(fortress_runtime_tests test_fortress.cpp $<TARGET_OBJECTS:scripted_map_objects>)
+add_executable(anor_londo_runtime_tests test_anor_londo.cpp $<TARGET_OBJECTS:scripted_map_objects>)
+add_executable(spell_runtime_tests test_spells.cpp $<TARGET_OBJECTS:scripted_map_objects>)
+target_include_directories(scripted_map_objects PRIVATE $<TARGET_PROPERTY:ds_lua50,INTERFACE_INCLUDE_DIRECTORIES>)
+foreach(program scripted_map_objects scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests)
+    target_include_directories(${program} PRIVATE fake_3ds ../../src)
+    target_compile_definitions(${program} PRIVATE DS_RUNTIME_INPUT_HOST=1)
+    target_compile_options(${program} PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+        -ffunction-sections -fdata-sections -fsanitize=address,undefined
+        -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+endforeach()
+foreach(program scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests)
+    target_link_options(${program} PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+    target_link_libraries(${program} PRIVATE Threads::Threads ds_lua50)
+endforeach()
+
 add_executable(bell_gargoyle_runtime_tests test_bell_gargoyle_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
 target_include_directories(bell_gargoyle_runtime_tests PRIVATE fake_3ds ../../src)
 target_compile_definitions(bell_gargoyle_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
@@ -755,3 +800,109 @@ target_include_directories(weapon_pack_residency_tests PRIVATE fake_3ds ../../sr
 target_compile_options(weapon_pack_residency_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(weapon_pack_residency_tests PRIVATE -fsanitize=address,undefined -Wl,--wrap=malloc)
+
+# Roadmap M2-M4 HOST probes (tests/roadmap), explicit targets only: they need a converted bundle
+# and are not part of scripts/run_tests.sh. Assertions stay active in every probe.
+add_executable(roadmap_scene_probe EXCLUDE_FROM_ALL ../roadmap/scene_probe.cpp
+    ../../src/engine/assets/scene_file.cpp ../../src/engine/collision/collision_world.cpp
+    ../../src/engine/collision/collision_query.cpp ../../src/gameplay/core/world_collision.cpp
+    ../../src/gameplay/character/character_controller.cpp)
+add_executable(roadmap_walk EXCLUDE_FROM_ALL ../roadmap/walk.cpp
+    ../../src/engine/assets/scene_file.cpp ../../src/engine/collision/collision_world.cpp
+    ../../src/engine/collision/collision_query.cpp ../../src/engine/nav/navmesh.cpp
+    ../../src/gameplay/core/world_collision.cpp ../../src/gameplay/character/character_controller.cpp)
+add_executable(roadmap_transitions EXCLUDE_FROM_ALL ../roadmap/transitions.cpp
+    ../../src/runtime/map_manager.cpp ../../src/engine/scene/scene.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp
+    ../../src/gameplay/core/world_collision.cpp ../../src/gameplay/character/character_controller.cpp)
+add_executable(roadmap_encounter EXCLUDE_FROM_ALL ../roadmap/encounter.cpp
+    ../../src/engine/assets/scene_file.cpp ../../src/engine/collision/collision_world.cpp
+    ../../src/engine/collision/collision_query.cpp ../../src/engine/combat/boss_actor.cpp
+    ../../src/engine/combat/combat_world.cpp ../../src/engine/combat/character_volumes.cpp
+    ../../src/engine/anim/character.cpp ../../src/engine/anim/pose.cpp
+    ../../src/engine/anim/animation.cpp ../../src/engine/scene/character_world.cpp
+    ../../src/gameplay/core/world_collision.cpp ../../src/gameplay/character/character_controller.cpp
+    ../../src/gameplay/boss/asylum_demon_controller.cpp ../../src/gameplay/boss/asylum_demon_runtime.cpp
+    ../../src/gameplay/progression/asylum_events.cpp ../../src/gameplay/progression/progression_state.cpp
+    ../../src/gameplay/progression/save_location.cpp)
+set(ROADMAP_PROGRESSION ../../src/gameplay/progression)
+add_executable(roadmap_guard EXCLUDE_FROM_ALL ../roadmap/save_guard.cpp
+    ${ROADMAP_PROGRESSION}/save_location.cpp ${ROADMAP_PROGRESSION}/save_queue.cpp)
+target_link_options(roadmap_guard PRIVATE -Wl,--wrap=write -Wl,--wrap=rename)
+add_executable(roadmap_rpg EXCLUDE_FROM_ALL ../roadmap/rpg.cpp
+    ${ROADMAP_PROGRESSION}/oscar_dialogue.cpp ${ROADMAP_PROGRESSION}/oscar_controller.cpp)
+add_executable(roadmap_world EXCLUDE_FROM_ALL ../roadmap/world.cpp)
+foreach(probe roadmap_guard roadmap_rpg roadmap_world)
+    target_sources(${probe} PRIVATE ${ROADMAP_PROGRESSION}/progression_state.cpp
+        ${ROADMAP_PROGRESSION}/asylum_events.cpp)
+endforeach()
+foreach(probe roadmap_scene_probe roadmap_walk roadmap_transitions roadmap_encounter roadmap_guard roadmap_rpg roadmap_world)
+    target_include_directories(${probe} PRIVATE ../../src)
+    target_compile_options(${probe} PRIVATE -UNDEBUG -O1 -g -Wall -Wextra -fno-fast-math
+        -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+    target_link_options(${probe} PRIVATE -fsanitize=address,undefined)
+endforeach()
+# Two processes on one isolated save slot through the production GameApp/PersistentSession boundary.
+add_executable(roadmap_route EXCLUDE_FROM_ALL ../roadmap/route.cpp ${MOVESET_GAMEAPP_SOURCES})
+target_include_directories(roadmap_route PRIVATE fake_3ds ../../src)
+target_compile_definitions(roadmap_route PRIVATE DS_RUNTIME_INPUT_HOST=1 DS_GAMEAPP_STARTUP_HOST=1)
+target_compile_options(roadmap_route PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -ffunction-sections -fdata-sections
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(roadmap_route PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(roadmap_route PRIVATE Threads::Threads ds_lua50)
+
+add_executable(map_tour_tests test_map_tour.cpp)
+target_include_directories(map_tour_tests PRIVATE ../../src)
+target_compile_options(map_tour_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(map_tour_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(generic_map_tests test_generic_map.cpp ../../src/engine/assets/scene_file.cpp ../../src/visuals/fog_gate.cpp
+    ../../src/engine/collision/collision_world.cpp)
+target_include_directories(generic_map_tests PRIVATE ../../src)
+target_compile_options(generic_map_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(generic_map_tests PRIVATE -fsanitize=address,undefined)
+
+# Bonfires, respawn points and saves of every map; optional arguments are existing save files.
+add_executable(world_state_tests test_world_state.cpp ${ROADMAP_PROGRESSION}/progression_state.cpp ${ROADMAP_PROGRESSION}/asylum_events.cpp
+    ${ROADMAP_PROGRESSION}/map_encounters.cpp ../../src/gameplay/combat/people_source.cpp ../../src/gameplay/character/player_magic.cpp ../../src/engine/assets/scene_file.cpp ../../src/runtime/map_manager.cpp)
+target_include_directories(world_state_tests PRIVATE ../../src)
+target_compile_options(world_state_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG -ffunction-sections -fdata-sections
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(world_state_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+
+# The enemies of a map without a hand-written module; optional arguments are converted map directories.
+add_executable(map_encounter_tests test_map_encounters.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(map_encounter_tests PRIVATE fake_3ds ../../src)
+target_compile_definitions(map_encounter_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
+target_compile_options(map_encounter_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(map_encounter_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(map_encounter_tests PRIVATE Threads::Threads ds_lua50)
+
+# Walking between neighbouring maps; the optional argument is the maps folder of a converted bundle.
+add_executable(map_seam_tests test_map_seams.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp
+    ../../src/gameplay/core/world_collision.cpp ../../src/gameplay/character/character_controller.cpp)
+target_include_directories(map_seam_tests PRIVATE ../../src)
+target_compile_options(map_seam_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(map_seam_tests PRIVATE -fsanitize=address,undefined)
+
+# The event interpreter; the optional argument is the maps folder of a converted bundle.
+add_executable(event_vm_tests test_event_vm.cpp ../../src/gameplay/events/event_data.cpp
+    ../../src/gameplay/events/event_vm.cpp ../../src/engine/assets/scene_file.cpp)
+target_include_directories(event_vm_tests PRIVATE ../../src)
+target_compile_options(event_vm_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(event_vm_tests PRIVATE -fsanitize=address,undefined)
+
+# The item catalogue and the lots it awards; the optional argument is the items folder of a converted bundle.
+add_executable(item_catalog_tests test_item_catalog.cpp ${ROADMAP_PROGRESSION}/item_catalog.cpp ${ROADMAP_PROGRESSION}/progression_state.cpp
+    ${ROADMAP_PROGRESSION}/asylum_events.cpp ../../src/engine/assets/scene_file.cpp ../../src/ui/ui_catalog.cpp)
+target_include_directories(item_catalog_tests PRIVATE ../../src)
+target_compile_options(item_catalog_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(item_catalog_tests PRIVATE -fsanitize=address,undefined)

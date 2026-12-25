@@ -1,4 +1,6 @@
+#include "bonfire_ui.h"
 #include "game_runtime.h"
+#include "lot_award.h"
 #include "gameplay/progression/optional_encounters.h"
 #include "gameplay/progression/world_object_policy.h"
 #include "gameplay/progression/neutral_npc_state.h"
@@ -60,7 +62,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
     const bool lock_controls=!paused && !ui.menuOpen() && !ui.dialogueActive() && player.health()>0 &&
         !opening_handoff && !map_.crow_nest.busy() && !map_.crow_nest.departureReady() &&
         (!map_.cameras.active() || map_.cameras.active()==map_.bow_camera) &&
-        !bow_aim.active() && !(persistent_.progression.weapon()==bow_source::kWeapon && (frame_state.held&KEY_L));
+        !bow_aim.active() && !(heldBow(persistent_.progression.weapon()) && (frame_state.held&KEY_L));
     if ((frame_state.down & KEY_DUP) && lock_controls) {
         if (lock.locked()) {
             releaseLock(LockLoss::Manual);
@@ -287,13 +289,15 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
         for (unsigned i=0;i<sizeof(player_source::kMapTreasures)/sizeof(player_source::kMapTreasures[0]);++i) {
             const auto& treasure=player_source::kMapTreasures[i];
             const Vec3 point(treasure.x,treasure.y,treasure.z);
-            if (persistent_.progression.flag(treasure.flag) || !canInteractAt(player,gameplayCollision(),point)) continue;
+            if (persistent_.progression.flag(treasure.flag) || (treasure.after && !persistent_.progression.flag(treasure.after)) ||
+                !canInteractAt(player,gameplayCollision(),point)) continue;
             const float distance=length(point-player.position());
             if (distance<nearest) {nearest=distance;map_.actors.map_treasure_hint=int(i);}
         }
     }
     if(!busy && player.state()!=CharacterState::Dead) {
-        for(const auto& b:world_maps::bonfires)if(nearBonfire(b.object)) {
+        const uint32_t here=world_maps::id(cfg.map);
+        for(const auto& b:world_maps::bonfires)if(b.map==here && nearBonfire(b.object) && BonfireController::revealed(b.object,persistent_.progression)) {
             map_.actors.bonfire_hint=int(b.object);break;
         }
     }
@@ -306,6 +310,20 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
             if(distance<nearest && !persistent_.progression.flag(t.flag) && canInteractAt(player,gameplayCollision(),point)) {
                 nearest=distance;map_.burg_treasure_hint=int(i);
             }
+        }
+        // The corpses of burg_treasure_tables.h: whole lots of the item catalogue.
+        int whole=-1;
+        if(map_.burg_treasure_hint<0 && canPillage(player)) {
+            float reach=kTreasureReachSquared;
+            const auto& rows=burg_encounter::kLotTreasures;
+            for(unsigned i=0;i<sizeof(rows)/sizeof(rows[0]);++i)
+                if(persistent_.progression.lotDue(rows[i].lot) && treasureNearer(player.position(),rows[i].place,&reach))whole=int(i);
+            if(whole>=0)map_.burg_treasure_hint=int(sizeof(burg_encounter::kTreasures)/sizeof(burg_encounter::kTreasures[0]))+whole;
+        }
+        if(whole>=0 && (frame_state.down&KEY_A) && map_.actors.door_hint<0 && map_.actors.bonfire_hint<0) {
+            awardLot(persistent_.progression,ui_ready?&ui:nullptr,burg_encounter::kLotTreasures[whole].lot);
+            map_.burg_treasure_hint=-1;
+            frame_state.down&=~KEY_A;saveProgression(false);
         }
         if((frame_state.down&KEY_A) && map_.burg_treasure_hint>=0 && map_.actors.door_hint<0 && map_.actors.bonfire_hint<0) {
             const auto& t=burg_encounter::kTreasures[map_.burg_treasure_hint];
@@ -368,8 +386,9 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
                              ? -1 : map_.ladders.findStart(player.position(), facing, &ladder_from_top);
     const auto* hinted_ladder=map_.actors.ladder_hint>=0 ? WorldObjectPolicy::ladder(world_maps::id(cfg.map),map_.ladders.ladder(uint32_t(map_.actors.ladder_hint)).foot):nullptr;
     if (map_.actors.ladder_hint>=0 &&
-        (!WorldObjectPolicy::ladderRegistered(world_maps::id(cfg.map),
-            map_.ladders.ladder(uint32_t(map_.actors.ladder_hint)).foot,persistent_.progression) ||
+        (!map_module_.get().ladderOpen(*this,map_.ladders.ladder(uint32_t(map_.actors.ladder_hint)).foot,
+            WorldObjectPolicy::ladderRegistered(world_maps::id(cfg.map),
+                map_.ladders.ladder(uint32_t(map_.actors.ladder_hint)).foot,persistent_.progression)) ||
          (hinted_ladder && hinted_ladder->entity==1011149 &&
           (!map_.source_object_action.complete() || !map_.actors.world.valid(map_.actors.source_shortcut_ladder))))) {
         if (frame_state.down&KEY_A) {
@@ -667,7 +686,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
                 bonfire_menu_health=player.health();
                 bonfire_menu_contacts=map_.actors.hits_taken+map_.actors.blocked;
                 bow_use.cancel();combat_input.clear();
-                ui.setDialogue(ds::ui::bonfireDialogue(map_.bonfire_menu,persistent_.progression));
+                showBonfireMenu(ui,map_.bonfire_menu,persistent_.progression);
                 frame_state.down=frame_state.held=0;frame_state.cp.dx=frame_state.cp.dy=0;
                 frame_state.in.move_x=frame_state.in.move_z=frame_state.in.turn=frame_state.in.look=frame_state.in.rise=0;
             }
@@ -712,7 +731,8 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
                 const auto& slot=solaire_loot::kSlots[k];
                 solaire_before[k]=persistent_.progression.quantity(inventoryKey(ItemKind(uint8_t(slot.category)),slot.item));
             }
-            const bool collected = persistent_.progression.collectEnemyLoot(uint8_t(map_.actors.enemy_loot_hint));
+            ProgressionState::LotItems taken;
+            const bool collected = persistent_.progression.collectEnemyLoot(uint8_t(map_.actors.enemy_loot_hint),&taken);
             if(collected && drop.entity==6001)for(unsigned k=0;k<9;++k) {
                 const auto& slot=solaire_loot::kSlots[k];const uint32_t key=inventoryKey(ItemKind(uint8_t(slot.category)),slot.item);
                 logf("Solaire ItemLot6000 pickup row=%lu key=%lu gained=%lu owned=%lu",(unsigned long)solaire_loot::kRows[k].lot,
@@ -722,13 +742,20 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
                  (unsigned long)drop.entity, (unsigned long)drop.lot, (unsigned long)drop.key,
                  (unsigned long)drop.count, collected ? "collected" : "rejected",
                  (unsigned long)persistent_.progression.quantity(drop.key));
+            if(taken.count>1)logf("enemy loot pickup entity=%lu: %u drops share a flag and were taken together",(unsigned long)drop.entity,taken.count);
             if (ui_ready) {
-                const uint32_t category = drop.key >> 28;
-                const ds::ui::ItemSpace space = category == 1 ? ds::ui::ItemSpace::Weapon :
-                    category == 2 ? ds::ui::ItemSpace::Armor : category == 3 ? ds::ui::ItemSpace::Ring : ds::ui::ItemSpace::Goods;
                 if (collected && drop.entity==6001) ui.postMessage("Solaire's belongings acquired",4.0f);
-                else if (collected) ui.postItemNotice({space,drop.key & 0x0fffffffu},drop.count,3.0f);
+                else if (collected) for(unsigned k=0;k<taken.count;++k)ui.queueItemNotice(ds::ui::itemOfKey(taken.items[k].key),taken.items[k].count,3.0f);
                 else ui.postMessage("Cannot pick up item",2.0f);
+            }
+            // One press takes everything the same enemy left (every row of its lot chain is a drop of its own).
+            auto& progress=persistent_.progression;
+            for(uint8_t i=0;collected && drop.entity!=6001 && i<progress.enemyLootCount();) {
+                const auto more=*progress.enemyLoot(i);
+                if(more.entity!=drop.entity || length(more.position-drop.position)>1 || !progress.collectEnemyLoot(i,&taken)){++i;continue;}
+                logf("enemy loot pickup entity=%lu lot=%lu key=%lu count=%lu result=collected",(unsigned long)more.entity,
+                     (unsigned long)more.lot,(unsigned long)more.key,(unsigned long)more.count);
+                for(unsigned k=0;ui_ready && k<taken.count;++k)ui.queueItemNotice(ds::ui::itemOfKey(taken.items[k].key),taken.items[k].count,3.0f);
             }
         }
         map_.actors.enemy_loot_hint = -1;

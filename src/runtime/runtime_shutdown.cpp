@@ -44,6 +44,7 @@ void GameRuntime::shutdown(bool final) {
     // End audible/active intervals before screenshots, durable save join and log drain.
     // No gameplay is running here; repeated map teardown stops remain idempotent.
     map_.boss_music.shutdown();
+    map_.sound_places.shutdown();
     map_.amb.shutdown();
     if (screenshot_saved && app.log().admitSnapshotPair()) {
         char top_path[192], bottom_path[192];
@@ -140,6 +141,14 @@ void GameRuntime::shutdown(bool final) {
         const AudioStats& as = map_.audio.stats();
         logf("sound: %lu played, %lu missing, %lu culled, %lu stolen", (unsigned long)as.played, (unsigned long)as.missing,
              (unsigned long)as.culled, (unsigned long)as.stolen);
+        if (map_.sound_backend.cache().active()) {
+            const auto& cs = map_.sound_backend.cache().stats();
+            const auto rs = map_.sound_backend.readStats();
+            logf("sound samples: reads=%lu failed=%lu evicted=%lu refused=%lu held=%lu KiB; waited=%lu late=%lu; read max %.1f ms, mean %.1f ms",
+                 (unsigned long)cs.reads, (unsigned long)cs.failed, (unsigned long)cs.evicted, (unsigned long)cs.refused,
+                 (unsigned long)(cs.bytes / 1024), (unsigned long)as.waited, (unsigned long)as.late, rs.max_ms,
+                 rs.reads ? rs.total_ms / float(rs.reads) : 0.f);
+        }
         logf("sound cues: tae128=%lu tae129=%lu tae130=%lu dummy_resolved=%lu origin_fallback=%lu queue_dropped=%lu",
              (unsigned long)map_.actors.sound_cues[0],(unsigned long)map_.actors.sound_cues[1],(unsigned long)map_.actors.sound_cues[2],
              (unsigned long)map_.actors.sound_dummy_resolved,(unsigned long)map_.actors.sound_dummy_fallback,

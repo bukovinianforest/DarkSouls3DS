@@ -74,9 +74,9 @@ static void stockAndFailure() {
     auto holes=fresh(1002);CHECK(holes.setFlag(FemaleMerchant::stockLedger(1207,1)));
     CHECK(f.remaining(7,holes)==3);CHECK(f.buy(7,holes)==Merchant::Purchase::Bought);
     CHECK(f.remaining(7,holes)==2);CHECK(holes.flag(FemaleMerchant::stockLedger(1207,0)));
-    // Last source exhaustion flag failure rolls the entire transaction back.
+    // A record of the stock that finds no room rolls the entire transaction back (the row's own flag has a bit).
     auto full=fresh(1001);
-    for(unsigned i=full.snapshot().flags_count;i<ProgressionState::kMaxFlags-1;++i)CHECK(full.setFlag(0x60000000u+i));
+    for(unsigned i=full.snapshot().flags_count;i<ProgressionState::kMaxFlags;++i)CHECK(full.setFlag(0x60000000u+i));
     const auto flag_full=save(full);CHECK(m.buy(0,full)==Merchant::Purchase::Capacity);CHECK(save(full)==flag_full);
     auto inventory=fresh(1001);auto snapshot=inventory.snapshot();
     while(snapshot.goods_count<ProgressionState::kMaxGoods) {
@@ -86,8 +86,19 @@ static void stockAndFailure() {
     CHECK(m.buy(1,inventory)==Merchant::Purchase::Capacity);CHECK(save(inventory)==goods_full);
     auto stack=fresh(1001);CHECK(stack.add(280,98));CHECK(m.buy(1,stack,2)==Merchant::Purchase::Capacity);
     CHECK(m.buy(1,stack)==Merchant::Purchase::Bought);CHECK(stack.quantity(280)==99);
-    auto invalid=male_merchant_source::kShop[0];invalid.quantity=9;
+    auto invalid=male_merchant_source::kShop[0];invalid.quantity=MerchantTransaction::kMaxStock+1;
     CHECK(MerchantTransaction::buy(invalid,stack,1,99)==Merchant::Purchase::Invalid);
+    // Rows 4407 and 6420 of the shops hold 10 and 13: bought out one by one and in a lot, saved, and none left after.
+    for(const int count:{10,13}) {
+        auto big=male_merchant_source::kShop[1];big.row=count==10?4407:6420;big.quantity=int16_t(count);big.price=1;big.flag=0;
+        auto buyer=fresh(1001);CHECK(MerchantTransaction::remaining(big,buyer)==unsigned(count));
+        CHECK(MerchantTransaction::buy(big,buyer,9,99)==Merchant::Purchase::Bought && MerchantTransaction::remaining(big,buyer)==unsigned(count-9));
+        AsylumSaveData kept{},read{};kept.progression=buyer.snapshot();Encoded wire{};
+        const auto n=AsylumSaveCodec::encode(kept,wire.data(),wire.size());CHECK(n && AsylumSaveCodec::decode(wire.data(),n,&read));
+        CHECK(buyer.restore(read.progression) && MerchantTransaction::remaining(big,buyer)==unsigned(count-9));
+        for(int k=9;k<count;++k)CHECK(MerchantTransaction::buy(big,buyer,1,99)==Merchant::Purchase::Bought);
+        CHECK(!MerchantTransaction::remaining(big,buyer) && MerchantTransaction::buy(big,buyer,1,99)==Merchant::Purchase::SoldOut);
+    }
     invalid.quantity=-1;invalid.row=UINT32_MAX;CHECK(!MerchantTransaction::valid(invalid));
     invalid.row=1100;invalid.price=UINT32_MAX;
     const auto overflow=save(stack);CHECK(MerchantTransaction::buy(invalid,stack,99,99)==Merchant::Purchase::NoSouls);

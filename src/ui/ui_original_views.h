@@ -28,6 +28,7 @@ int gaugeLength(int full, int32_t max, int32_t full_at);
 constexpr int32_t kHpGaugeFullAt = 1900, kStaminaGaugeFullAt = 160;
 void buildLower(const UiModel& m, const UiSkin& skin, UiDrawList& out);  // dashboard or menu + popup
 void buildLevelUp(const UiModel& model, UiDrawList& out);
+void buildService(const UiModel& model, UiDrawList& out);  // ServiceSnapshot, with or without a skin
 void buildDialoguePanel(const DialogueSnapshot& dialogue, const UiSkin& skin, UiDrawList& out);
 
 }  // namespace original

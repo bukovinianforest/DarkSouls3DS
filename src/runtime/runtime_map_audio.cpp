@@ -1,13 +1,25 @@
 #include "game_runtime.h"
+#include "map_paths.h"
 namespace ds::runtime {
 using namespace ds::app;
+namespace {
+constexpr uint32_t kStreamedSoundBlock = 512 * 1024;  // the player's own sounds and those of a fight
+}
 void GameRuntime::initializeResidentSound() {
     // Sound: the bank's samples go to linear memory for the DSP; without DSP firmware the game is silent.
 
     if (cfg.sound) {
         char sound_path[256];
-        snprintf(sound_path, sizeof(sound_path), "%s/sounds.dsb", map_.map_dir);
-        LoadError se = loadSoundBank(sound_path, &map_.sound_bank);
+        mapFile(sound_path, sizeof(sound_path), cfg.data_root, cfg.map, "sounds.dsb");
+        // A bank too large for linear memory keeps only its tables here; its samples are read while playing.
+        uint32_t sdat_offset = 0;
+        LoadError se = loadSoundBankMeta(sound_path, &map_.sound_bank, &sdat_offset);
+        const bool streamed = se == LoadError::None && (map_.sound_bank.info->flags & dsf::kSoundBankStreamed);
+        if (se == LoadError::None && !streamed) {
+            freeSoundBank(&map_.sound_bank);
+            se = loadSoundBank(sound_path, &map_.sound_bank);
+        }
+        if (streamed) map_.sound_backend.streamFrom(sound_path, sdat_offset, kStreamedSoundBlock);
         if (se != LoadError::None)
             logf("sound: %s (%s)", loadErrorString(se), sound_path);
         else if (!map_.sound_backend.init())
@@ -15,6 +27,11 @@ void GameRuntime::initializeResidentSound() {
         else if (!map_.audio.init(&map_.sound_backend, &map_.sound_bank))
             logf("sound: %lu KiB sample upload failed (linear allocation or DSP cache service), silent",
                  (unsigned long)(map_.sound_bank.adpcm_size / 1024));
+        else if (streamed)
+            logf("sound: %lu events, %lu samples, %lu KiB read while playing into %lu KiB, tables %lu B (linear free %lu KiB)",
+                 (unsigned long)map_.sound_bank.event_count, (unsigned long)map_.sound_bank.sample_count,
+                 (unsigned long)(map_.sound_bank.adpcm_size / 1024), (unsigned long)(map_.sound_backend.uploadedBytes() / 1024),
+                 (unsigned long)map_.sound_bank.size, (unsigned long)(linearSpaceFree() / 1024));
         else {
             logf("sound: %lu events, %lu samples, %lu KiB ADPCM in linear memory (linear free %lu KiB)",
                  (unsigned long)map_.sound_bank.event_count, (unsigned long)map_.sound_bank.sample_count,
@@ -61,7 +78,7 @@ void GameRuntime::initializeAudio() {
 
     if (cfg.sound) {
         char amb_path[256];
-        snprintf(amb_path, sizeof(amb_path), "%s/ambience.dsb", map_.map_dir);
+        mapFile(amb_path, sizeof(amb_path), cfg.data_root, cfg.map, "ambience.dsb");
         LoadError ae = loadAmbience(amb_path, &map_.ambience);
         if (ae != LoadError::None)
             logf("ambience: %s (%s)", loadErrorString(ae), amb_path);
@@ -76,6 +93,7 @@ void GameRuntime::initializeAudio() {
                 // After amb.init (which enables every emitter): the roof wind stays off until flag 3.
                 if (world_maps::is(cfg.map,world_maps::Burg)) bindRoofWind();
             }
+            map_.startSoundPlaces(acfg.master, map_.sound_backend.uploadedBytes());
         }
     }
     // Music retains its dedicated DSP channels in both maps.
@@ -94,6 +112,7 @@ void GameRuntime::initializeAudio() {
         } else logf("source music %s intro+loop ready, channels 22/23, source gain %.3f",cfg.map,
                     map_.boss_music_data.emitters[0].volume);
     }
+    else if (cfg.sound) if (const int32_t first = map_module_.get().firstMusic(*this)) openScriptMusic(first);
 }
 // Burg track switch (selectBurgMusic) and first open (loadBurgMusic). The caller keeps BossMusic silent: its
 // shutdown stops nothing, then the streamer's worker is joined and its buffers freed before it re-opens on

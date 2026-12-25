@@ -239,7 +239,9 @@ static void wantLoadsAndCommits() {
         w.want(23, 0);
         CHECK(!w.ready(23) && !w.pack(23) && !w.failed(23));
         CHECK(g_keys.live_bytes == 0);  // want() does not allocate
-        w.update(64);                   // the first update reads the core block only
+        w.update(64);                   // the first update opens the file, the second reads the (small) core block
+        CHECK(!w.loaded(23) && g_keys.live_blocks == 0 && g_scratch_live == 0);
+        w.update(64);
         CHECK(!w.loaded(23) && g_keys.live_blocks == 0 && g_scratch_live > 0);
         stream(w, 23);
         CHECK(w.loaded(23) && !w.pack(23) && !w.ready(23));  // loaded, not yet in the view
@@ -355,13 +357,21 @@ static void pinOverflowRefusedNotEvicted() {
         w.pin(28);
         CHECK(w.loadNow(base.data));
         CHECK(w.ready(20) && w.ready(23) && w.ready(28) && w.memory().packs == 3);
-        w.pin(30);  // a fourth pack does not fit: refused, nothing evicted
+        w.pin(32);  // the cast clips of a spell
+        CHECK(w.loadNow(base.data) && w.ready(32) && w.memory().packs == 4);
+        w.pin(25);  // Solaire's
+        w.pin(26);  // the rolls of a ring
+        w.pin(27);  // the warp between bonfires
+        w.pin(24);  // the player's reactions to heavy blows
+        w.pin(29);  // the clips of a death: the ninth and last place
+        CHECK(w.loadNow(base.data) && w.ready(25) && w.ready(26) && w.ready(27) && w.ready(24) && w.ready(29) && w.memory().packs == 9);
+        w.pin(30);  // a tenth pack does not fit: refused, nothing evicted
         CHECK(ds::app::g_log.find("weapon pack: refused group=30") != std::string::npos);
         for (int i = 0; i < 20; i++) w.update(1 << 20);
         CHECK(w.commit(base.data));
         CHECK(!w.ready(30) && !w.pack(30) && !w.failed(30));
-        CHECK(w.ready(20) && w.ready(23) && w.ready(28) && w.memory().packs == 3);
-        // A wanted group refused the same way while three are pinned or wanted.
+        CHECK(w.ready(20) && w.ready(23) && w.ready(28) && w.ready(32) && w.memory().packs == 9);
+        // A wanted group refused the same way while nine are pinned or wanted.
         w.want(20, 31);
         CHECK(!w.ready(23) && w.ready(20) && w.ready(28));
         CHECK(w.commit(base.data) && !w.pack(23));
@@ -373,6 +383,12 @@ static void pinOverflowRefusedNotEvicted() {
         stream(w, 30, 1 << 20);
         CHECK(w.commit(base.data) && w.ready(30) && w.ready(20) && w.ready(31));
         w.unpin(30);
+        w.unpin(32);
+        w.unpin(25);
+        w.unpin(26);
+        w.unpin(27);
+        w.unpin(24);
+        w.unpin(29);
     }
     CHECK(g_keys.live_bytes == 0 && g_scratch_live == 0);
     std::printf("pinOverflowRefusedNotEvicted\n");
@@ -384,12 +400,14 @@ static void abortMidStreamReleasesAll() {
         WeaponPackResidency w;
         configure(w);
         w.want(23, 0);
+        w.update(1);  // opened
         w.update(1);  // core block
         w.update(1);  // one clip
         CHECK(!w.loaded(23) && g_keys.live_blocks == 1 && g_scratch_live > 0);
         w.want(28, 0);  // dropped while streaming: aborted at once
         CHECK(g_keys.live_bytes == 0 && g_scratch_live == 0 && !w.pack(23) && !w.failed(23));
         CHECK(ds::app::g_log.find("weapon pack: abort group=23") != std::string::npos);
+        w.update(1);
         w.update(1);
         w.update(1);
         CHECK(g_keys.live_blocks == 1);
@@ -773,14 +791,14 @@ static void oomRetriedOnceMemoryReturns() {
         CHECK(g_scratch_allocations == scratch + 1 && w.failed(23) && w.outOfMemory(23));
         CHECK(g_keys.room_queries > queries && g_keys.room_queries - queries <= updates / W::kOomRetryWait);
         CHECK(ds::app::g_log.size() == log_size);  // no log while waiting
-        // Free memory reaches the need: retried within kOomRetryWait updates.
+        // Free memory reaches the need: retried within kOomRetryWait updates; the update after the start reads the core.
         g_keys.room = uint32_t(need);
         uint32_t waited = 0;
-        while (g_scratch_allocations == scratch + 1 && waited <= W::kOomRetryWait) {
+        while (g_scratch_allocations == scratch + 1 && waited <= W::kOomRetryWait + 1) {
             w.update(1);
             waited++;
         }
-        CHECK(waited <= W::kOomRetryWait);
+        CHECK(waited <= W::kOomRetryWait + 1);
         CHECK(ds::app::g_log.find("weapon pack: oom retry group=23 need=" + std::to_string(need) + " free=" +
                                   std::to_string(need) + " attempt=1 next_wait=" + std::to_string(2 * W::kOomRetryWait)) !=
               std::string::npos);
@@ -809,13 +827,13 @@ static void oomRetryWaitDoublesToCap() {
         const size_t retries = countOf(ds::app::g_log, "weapon pack: oom retry group=23"),
                      loads = countOf(ds::app::g_log, "load group=23 file=");
         w.want(23, 0);
-        // The update of each load start (its scratch block).
+        // The update of each load's core read (its scratch block), the one after its start.
         std::vector<uint32_t> starts;
         uint64_t scratch = g_scratch_allocations;
-        uint32_t total = 4;
+        uint32_t total = 5;
         for (uint32_t i = 0; i < 7; i++) {
             const uint32_t wait = W::kOomRetryWait << i;
-            total += (wait < W::kOomRetryMaxWait ? wait : W::kOomRetryMaxWait) + 1;
+            total += (wait < W::kOomRetryMaxWait ? wait : W::kOomRetryMaxWait) + 2;
         }
         for (uint32_t i = 0; i < total; i++) {
             w.update(1);
@@ -824,11 +842,11 @@ static void oomRetryWaitDoublesToCap() {
             CHECK(g_scratch_live == 0 || (starts.size() && starts.back() == i));  // a failed attempt holds nothing
         }
         CHECK(starts.size() == 8);
-        // A start, its failing step on the next update, then the wait.
+        // The core, the failing step on the next update, the wait, the next start.
         for (size_t i = 1; i < starts.size(); i++) {
             const uint32_t doubled = W::kOomRetryWait << (i - 1);
             const uint32_t wait = doubled < W::kOomRetryMaxWait ? doubled : W::kOomRetryMaxWait;
-            CHECK(starts[i] - starts[i - 1] == wait + 1);
+            CHECK(starts[i] - starts[i - 1] == wait + 2);
         }
         CHECK(w.failed(23) && w.outOfMemory(23) && g_keys.live_bytes == 0 && g_scratch_live == 0);
         CHECK(countOf(ds::app::g_log, "weapon pack: oom retry group=23") == retries + 7);
@@ -845,7 +863,7 @@ static void oomRetryWaitDoublesToCap() {
             if (g_scratch_allocations != scratch) starts.push_back(i);
             scratch = g_scratch_allocations;
         }
-        CHECK(starts.size() == 2 && starts[0] == 0 && starts[1] == W::kOomRetryWait + 1);
+        CHECK(starts.size() == 2 && starts[0] == 1 && starts[1] == W::kOomRetryWait + 3);
         // The same for a pin.
         w.want(0, 0);
         w.pin(28);
@@ -1061,7 +1079,7 @@ int main() {
         return 2;
     }
     g_dir = dir;
-    for (uint8_t g : {20, 23, 28, 30, 31}) writePack(g);
+    for (uint8_t g : {20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}) writePack(g);
     wantLoadsAndCommits();
     sameGroupBothHandsOnePack();
     switchReleasesOldAfterViewRebuild();
@@ -1080,7 +1098,7 @@ int main() {
     oomNeedKeepsLargest();
     oomNeedReportedUntilLoaded();
     oomClaimScalesByLoadedCompaction();
-    for (uint8_t g : {20, 23, 28, 30, 31}) removePack(g);
+    for (uint8_t g : {20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}) removePack(g);
     std::remove((g_dir + "/base.dsa").c_str());
     rmdir(dir);
     if (std::getenv("WEAPON_PACK_LOG")) std::fputs(ds::app::g_log.c_str(), stdout);

@@ -125,3 +125,7 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Pre-rendered far cuts of the crow's flight: the asset recipe takes them from here when they exist
+/data/cinematics/s180125.dsv
+/data/cinematics/s100225.dsv

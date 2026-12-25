@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 from soulstruct.containers import Binder, TPF
 
+from .map_zones import base_map
 from .textures import decode_bc6h_cubemap
 
 _LOG = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ def load_env_lights(env_binder, map_id: str) -> dict[int, EnvSH]:
     result: dict[int, EnvSH] = {}
     if env_binder is None:
         return result
-    prefix = f"gi_envdif_{map_id[:6]}_"   # e.g. gi_envdif_m18_01_
+    prefix = f"gi_envdif_{base_map(map_id)[:6]}_"   # e.g. gi_envdif_m18_01_
     binder = Binder.from_path(env_binder)
     for entry in binder.entries:
         for tex in TPF.from_bytes(entry.data).textures:

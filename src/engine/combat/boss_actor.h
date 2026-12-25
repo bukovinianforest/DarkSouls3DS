@@ -36,6 +36,7 @@ struct BossClipState {
 };
 
 struct BossMoveInput {
+    bool body_volumes = true;                 // false: too far for anything to hit it, so its body volumes stay as they were
     const UprightBody* bodies = nullptr;  // characters the boss must not walk through (the player)
     uint32_t body_count = 0;
     Vec3 move = Vec3(0, 0, 0);            // extra world-space move this frame (added to the root motion)
@@ -66,7 +67,7 @@ struct BossFrameResult {
 
 class BossActor {
 public:
-    static constexpr uint32_t kMaxBodyParts = 64;
+    static constexpr uint32_t kMaxBodyParts = 128;  // the hydra c3530 has 97
 
     BossActor() = default;
     BossActor(const BossActor&) = delete;
@@ -109,6 +110,9 @@ public:
     void stopAttacks();                           // ends the current swings (a stagger, death)
     void cancelAttacks(); // lifecycle cancellation also discards queued-contact receipts
     uint32_t activeAttacks(const TaeAttackDriver::Window** out) const { return driver_.activeWindows(out); }
+    // Attacks whose behaviour judge has one of these hundreds (bit n: n00 to n99) open no window from now on.
+    void muteAttacks(uint16_t groups) { driver_.mute(groups); }
+    uint16_t mutedAttacks() const { return driver_.muted(); }
     const dsf::CharAttack* attackOfSwing(int swing) const { return driver_.attackOfSwing(swing); }
     const TaeAttackDriver::Stats& attackStats() const { return driver_.stats(); }
 
@@ -120,8 +124,14 @@ public:
     }
     int bodyPartBone(int part) const;             // bone index of a HitEvent::part, -1 if none
     int bodyPartSource(int part)const;
-    void setBodyPartMask(uint64_t enabled){body_mask_=enabled;}
-    uint64_t bodyPartMask()const{return body_mask_;}
+    // Which volumes can be hit: the first 64 at once (the rest all on), or one of them.
+    void setBodyPartMask(uint64_t enabled){body_mask_[0]=enabled;body_mask_[1]=UINT64_MAX;}
+    uint64_t bodyPartMask()const{return body_mask_[0];}
+    void setBodyPart(uint32_t volume,bool on) {
+        if(volume>=kMaxBodyParts)return;
+        const uint64_t bit=uint64_t{1}<<(volume&63);
+        body_mask_[volume>>6]=on?body_mask_[volume>>6]|bit:body_mask_[volume>>6]&~bit;
+    }
     const char* bodyPartName(int part) const;     // the ragdoll body's name ("" if none)
 
 private:
@@ -145,9 +155,10 @@ private:
     int prev_clip_ = -1;
     float prev_time_ = 0.0f;
     bool restarted_ = false;  // playClip() since the last update()
-    BodyPart parts_[kMaxBodyParts];
+    BodyPart* parts_ = nullptr;             // one per volume of the model, allocated by spawn()
     uint8_t part_sources_[kMaxBodyParts]{};
-    uint64_t body_mask_=UINT64_MAX;
+    uint64_t body_mask_[2]={UINT64_MAX,UINT64_MAX};
+    uint32_t part_capacity_ = 0;
     uint32_t part_count_ = 0;
 };
 

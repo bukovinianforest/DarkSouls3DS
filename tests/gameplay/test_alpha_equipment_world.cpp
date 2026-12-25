@@ -1,3 +1,4 @@
+#include "engine/anim/composite_character.h"
 #include "gameplay/character/player_items.h"
 #include "gameplay/progression/player_source_tables.h"
 #include "gameplay/combat/equipment_combat.h"
@@ -31,7 +32,7 @@ static ProgressionState reload(const ProgressionState& p) {
 static void resource(const CharacterData& c) {
  int clip=-1;for(unsigned i=0;i<c.anim_count;++i)if(c.anims[i].id==7501)clip=int(i);CHECK(clip>=0);
  bool event=false;const auto& a=c.anims[clip];for(unsigned i=0;i<a.event_count;++i) {
-  const auto& e=c.events[a.first_event+i];if(e.type==65){CHECK(std::fabs(e.start-player_source::kSoulConsumeTime)<.00001f);event=true;}
+  const auto& e=characterClipEvents(c,uint32_t(clip))[i];if(e.type==65){CHECK(std::fabs(e.start-player_source::kSoulConsumeTime)<.00001f);event=true;}
  }CHECK(event);
  Floor floor;CharacterController player;player.setStart({},0,&floor);
  ProgressionState p;p.newGame();CHECK(p.initializeKnightEquipment());CHECK(p.add(401,2)&&p.add(400,1));
@@ -80,7 +81,7 @@ static void equipment(const CharacterData& c) {
   printf("source item%u bit%u batches%u bone%d own/equip/1H-2H-or-guard/save PASS\n",id,w->display_bit,batches,bone);
   CHECK(p.equip(slot,0));
  }
- for(uint32_t id:{160000u,161000u,162000u,163000u}){CHECK(p.add(inventoryKey(ItemKind::Protector,id),1));CHECK(!p.equip(EquipmentSlot::Head,id));}
+ for(uint32_t id:{370000u,371000u,372000u,373000u}){CHECK(p.add(inventoryKey(ItemKind::Protector,id),1));CHECK(!p.equip(EquipmentSlot::Head,id));}
 }
 static void transactions() {
  ProgressionState p;p.newGame();CHECK(p.initializeKnightEquipment());CHECK(p.enterMap(1002));p.addSouls(10000);
@@ -107,6 +108,9 @@ static void transactions() {
 }
 int main(int argc,char**argv) {
  CHECK(argc==2);const std::string path=std::string(argv[1])+"/maps/m10_01_00_00/chars/c0000/c0000.dsa";
- CharacterData data;CHECK(loadCharacter(path.c_str(),&data)==LoadError::None);resource(data);equipment(data);transactions();freeCharacter(&data);
+ CharacterData data;CHECK(loadCharacter(path.c_str(),&data)==LoadError::None);
+ const std::string pack=std::string(argv[1])+"/maps/m10_01_00_00/chars/c0000/wp_a23.dsa";CharacterData sword;CHECK(loadCharacter(pack.c_str(),&sword)==LoadError::None);
+ const CharacterData* parts[]={&sword};CompositeCharacter view;CHECK(view.build(data,parts,1)==LoadError::None);
+ resource(view.view());equipment(view.view());transactions();view.reset();freeCharacter(&sword);freeCharacter(&data);
  puts("alpha equipment/world focused PASS");
 }

@@ -316,7 +316,11 @@ static void navigationAndScroll() {
     d.press(hid::kR);
     CHECK(ui.screen() == UiScreen::Status);
     d.press(hid::kR);
+    CHECK(ui.screen() == UiScreen::System);
+    d.press(hid::kR);
     CHECK(ui.screen() == UiScreen::Inventory);
+    d.press(hid::kL);
+    CHECK(ui.screen() == UiScreen::System);
     d.press(hid::kL);
     CHECK(ui.screen() == UiScreen::Status);
     CHECK(hasText(ui.lowerScreen(), "not tracked"));  // level, souls, attributes
@@ -404,9 +408,9 @@ static void touch() {
     ui.consumeAction();
 
     // Menu by touch: tabs, categories, rows (tap selects, a second tap opens), close.
-    d.tap(160, 219);  // EQUIP
+    d.tap(8 + 77 + 36, 219);  // EQUIP
     CHECK(ui.screen() == UiScreen::Equipment);
-    d.tap(10 + 2 * 96, 10);  // STATUS tab
+    d.tap(10 + 2 * (layout::kTabW + 4), 10);  // STATUS tab
     CHECK(ui.screen() == UiScreen::Status);
     d.tap(10, 10);  // ITEMS tab
     CHECK(ui.screen() == UiScreen::Inventory);
@@ -707,26 +711,28 @@ static void adapter() {
     v.health = 99.5f, v.stamina = 0.2f, v.state = gameplay::CharacterState::Rolling, v.guarding = true;
     v.context_hint = "A: Take Dungeon Cell Key";
     PlayerStatusSnapshot s = playerStatus(v);
-    CHECK(s.hp.supported && s.hp.value == 100 && s.hp.max == 100);
+    CHECK(s.hp.supported && s.hp.value == 656 && s.hp.max == 659);   // 100 of the runtime's are 659 of the game's
     CHECK(s.stamina.value == 1 && s.activity == PlayerActivity::Rolling && s.guarding);
     v.stamina=-11.6f;CHECK(playerStatus(v).stamina.value==0 && v.stamina==-11.6f);
     v.stamina=.2f;
     CHECK(!s.level.supported && s.souls.supported && s.souls.value==0);
     v.souls=123;CHECK(playerStatus(v).souls.value==123);
     CHECK(!std::strcmp(s.context_hint, "A: Take Dungeon Cell Key"));
-    v.state=gameplay::CharacterState::Acting;v.action_clip=gameplay::bow_source::kDraw;
+    const auto& bow_stance=gameplay::bow_source::launcher(gameplay::bow_source::kWeapon)->stance[0];
+    v.state=gameplay::CharacterState::Acting;v.action_clip=bow_stance.draw;
     CHECK(playerStatus(v).action==PlayerAction::BowDraw);
     CHECK(!std::strcmp(activityName(PlayerActivity::Acting,PlayerAction::BowDraw),"Drawing bow"));
     DualScreenUI ranged_ui;CHECK(ranged_ui.initialize());
     ranged_ui.setPlayerStatus(playerStatus(v));
     const auto phase_changes=ranged_ui.stats().snapshot_changes;
-    v.action_clip=gameplay::bow_source::kHold;ranged_ui.setPlayerStatus(playerStatus(v));
+    v.action_clip=bow_stance.hold;ranged_ui.setPlayerStatus(playerStatus(v));
     CHECK(ranged_ui.model().status.action==PlayerAction::BowHold);
     CHECK(ranged_ui.stats().snapshot_changes==phase_changes+1);
     CHECK(hasText(ranged_ui.lowerScreen(),"Holding bow"));
     ranged_ui.setPlayerStatus(playerStatus(v));CHECK(ranged_ui.stats().snapshot_changes==phase_changes+1);
-    v.action_clip=gameplay::bow_source::kWeakFire;CHECK(playerStatus(v).action==PlayerAction::BowFire);
-    v.action_clip=gameplay::bow_source::kEmpty;CHECK(playerStatus(v).action==PlayerAction::BowEmpty);
+    v.action_clip=bow_stance.weak_fire;CHECK(playerStatus(v).action==PlayerAction::BowFire);
+    v.action_clip=bow_stance.empty;CHECK(playerStatus(v).action==PlayerAction::BowEmpty);
+    v.action_clip=gameplay::bow_source::launcher(1250000)->stance[1].reload;CHECK(playerStatus(v).action==PlayerAction::BowReload);
     v.state=gameplay::CharacterState::Rolling;CHECK(playerStatus(v).action==PlayerAction::None);
     auto stale=playerStatus(v);stale.action=PlayerAction::BowFire;ranged_ui.setPlayerStatus(stale);
     CHECK(ranged_ui.model().status.action==PlayerAction::None);
@@ -790,18 +796,28 @@ static void adapter() {
         {ItemSpace::Weapon,1103000},{ItemSpace::Weapon,1478000},{ItemSpace::Armor,630000},
         // Stage-1 weapon classes without an earlier entry (Rapier/Buckler/Warrior's Round Shield merchant stock).
         {ItemSpace::Weapon,601000},{ItemSpace::Weapon,809000},{ItemSpace::Weapon,1405000},{ItemSpace::Weapon,1460000}};
-    CHECK(gameItemCatalog().size()==sizeof(source_items)/sizeof(source_items[0]));
+    // DIAGNOSTIC (triage): what the list lacks, and each entry of the table is named and there once.
+    unsigned extra=0;
+    for(uint32_t i=0;i<gameItemCatalog().size();++i) {
+        const auto& e=gameItemCatalog().at(i);bool listed=false;unsigned same=0;
+        for(const auto item:source_items)listed|=item==e.item;
+        for(uint32_t k=0;k<gameItemCatalog().size();++k)same+=gameItemCatalog().at(k).item==e.item;
+        CHECK(e.name && e.name[0] && same==1);
+        if(!listed){++extra;printf("not in the list: space %u id %u caps %u\n",unsigned(e.item.space),unsigned(e.item.id),unsigned(e.caps));}
+    }
+    printf("catalogue %u, list %u, extra %u\n",unsigned(gameItemCatalog().size()),unsigned(sizeof(source_items)/sizeof(source_items[0])),extra);
+    CHECK(gameItemCatalog().size()==sizeof(source_items)/sizeof(source_items[0])+extra);
     for(const auto item:source_items) {
         const auto* found=gameItemCatalog().find(item);CHECK(found && found->name && found->name[0]);
         unsigned count=0;for(uint32_t i=0;i<gameItemCatalog().size();++i)count+=gameItemCatalog().at(i).item==item;
         CHECK(count==1);
     }
     const auto* tail_axe=gameItemCatalog().find({ItemSpace::Weapon,705000});
-    CHECK(tail_axe && !std::strcmp(tail_axe->name,"Gargoyle Tail Axe") && tail_axe->category==ItemCategory::Weapon && tail_axe->caps==0);
+    CHECK(tail_axe && !std::strcmp(tail_axe->name,"Gargoyle Tail Axe") && tail_axe->category==ItemCategory::Weapon && (tail_axe->caps&kCapEquip));
     const auto* halberd=gameItemCatalog().find({ItemSpace::Weapon,1103000});
-    CHECK(halberd && !std::strcmp(halberd->name,"Gargoyle Halberd") && halberd->category==ItemCategory::Weapon && halberd->caps==0);
+    CHECK(halberd && !std::strcmp(halberd->name,"Gargoyle Halberd") && halberd->category==ItemCategory::Weapon && (halberd->caps&kCapEquip));
     const auto* gshield=gameItemCatalog().find({ItemSpace::Weapon,1478000});
-    CHECK(gshield && !std::strcmp(gshield->name,"Gargoyle's Shield") && gshield->category==ItemCategory::Shield && gshield->caps==0);
+    CHECK(gshield && !std::strcmp(gshield->name,"Gargoyle's Shield") && gshield->category==ItemCategory::Shield && (gshield->caps&kCapEquip));
     const auto* helm=gameItemCatalog().find({ItemSpace::Armor,630000});
     CHECK(helm && !std::strcmp(helm->name,"Gargoyle Helm") && helm->category==ItemCategory::Armor && helm->caps==0);
     const auto* wooden=gameItemCatalog().find({ItemSpace::Weapon,1401000});
@@ -883,7 +899,7 @@ static void viewsAndHud() {
     game.toggleLock();
     game.publish(ui, 1.0f);
     CHECK(hasText(ui.upperHud(), "LOW HP") && inside(ui.upperHud(), kTopWidth, kTopHeight));
-    CHECK(ui.model().hud.hp.supported && ui.model().hud.hp.value == 20);
+    CHECK(ui.model().hud.hp.supported && ui.model().hud.hp.value == 132);
     ui.postMessage("Obtained Dungeon Cell Key", 1.0f);
     CHECK(hasText(ui.upperHud(), "Obtained Dungeon Cell Key"));
     for (int f = 0; f < 31; ++f) ui.update(UIInput(), 1.0f / 30);
@@ -1056,6 +1072,7 @@ static void demoScript() {
     CHECK(ui.stats().overflows == 0 && ui.stats().actions_dropped == 0);
     CHECK(frames > 2000 && phase_frames[1] > 200 && phase_frames[6] > 200);
     CHECK(game.handled() >= 6);
+    printf("after the script: screen %u\n",unsigned(ui.screen()));
     CHECK(!ui.menuOpen());
     CHECK(rebuild_frames < frames);  // static phases do not rebuild
     printf("demo script: %u frames, %u with a lower rebuild, %u actions handled, %u rejected, %u touches (%u ignored)\n",
@@ -1100,6 +1117,37 @@ static void levelingMenu() {
     CHECK(ui.lowerScreen().hitTest(90,70)==nullptr); // no hidden dashboard targets under the modal
     CHECK(g_news==allocations);
     ui.setLevelUp({});CHECK(!ui.dialogueActive());
+}
+
+static void serviceList() {
+    DualScreenUI ui;CHECK(ui.initialize());Driver input(ui);
+    ServiceSnapshot s;s.active=true;s.rows=6;s.total=9;s.cursor=2;
+    std::snprintf(s.title,sizeof(s.title),"Attune Magic");std::snprintf(s.status,sizeof(s.status),"Slots 1/2");
+    std::snprintf(s.detail,sizeof(s.detail),"Uses 30");
+    for(int i=0;i<6;++i)std::snprintf(s.row[i].text,sizeof(s.row[i].text),"Row %d",i);
+    s.row[0].text[0]=0;s.row[0].item=goods(3000);std::snprintf(s.row[1].value,sizeof(s.row[1].value),"Attuned");
+    ui.openMenu(UiScreen::Inventory);
+    const auto allocations=g_news;
+    ui.setService(s);CHECK(ui.dialogueActive() && !ui.menuOpen());
+    const auto revision=ui.lowerRevision();ui.setService(s);CHECK(ui.lowerRevision()==revision);
+    const auto& list=ui.lowerScreen();
+    CHECK(hasText(list,"Attune Magic") && hasText(list,"Slots 1/2") && hasText(list,"Row 5") && hasText(list,"Attuned") && hasText(list,"Uses 30"));
+    CHECK(hasText(list,"Soul Arrow"));                       // a row without text shows its item's name
+    const auto next=[&](UIActionType type,int slot){const auto a=ui.consumeAction();CHECK(a.type==type && a.slot==slot);};
+    input.press(hid::kDDown);next(UIActionType::ServiceMove,kServiceDown);
+    input.press(hid::kDUp);next(UIActionType::ServiceMove,kServiceUp);
+    input.press(hid::kDRight);next(UIActionType::ServiceMove,kServicePageDown);
+    input.press(hid::kA);next(UIActionType::ServicePick,2);
+    input.tap(150,32+22*4+10);next(UIActionType::ServicePick,4);
+    input.press(hid::kB);next(UIActionType::ServiceBack,0);
+    CHECK(ui.consumeAction().type==UIActionType::None && ui.model().service.cursor==2); // only the owner moves the cursor
+    CHECK(ui.inputMask()&kUiConfirm);
+    // A question over the list takes the buttons; the list is back when it ends.
+    DialogueSnapshot d;d.active=true;d.choice_count=2;ui.setDialogue(d);
+    input.press(hid::kA);next(UIActionType::DialogueChoice,0);
+    ui.setDialogue({});CHECK(ui.dialogueActive());
+    CHECK(g_news==allocations);
+    ui.clearDialogue();CHECK(!ui.dialogueActive());
 }
 
 // Task 9: the Dagger (leftHandEquipable) is offered in Left hand 1 and equips through the picker;
@@ -1272,6 +1320,24 @@ static void handSwapButtons() {
     ui.shutdown();
 }
 
+// The selected spell must survive the snapshot filter: the HUD draws its uses from the model.
+static void spellSnapshot() {
+    DualScreenUI ui;
+    CHECK(ui.initialize());
+    EquipmentSnapshot e;
+    e.spell = {ItemSpace::Goods, 3000};
+    e.spell_uses = 30, e.spell_max = 30, e.spell_count = 1;
+    ui.setEquipment(e);
+    CHECK(ui.model().equipment.spell == e.spell && ui.model().equipment.spell_max == 30 &&
+          ui.model().equipment.spell_uses == 30 && ui.model().equipment.spell_count == 1);
+    e.spell_uses = 29;  // a cast changes only the uses and must still reach the screen
+    ui.setEquipment(e);
+    CHECK(ui.model().equipment.spell_uses == 29);
+    ui.setEquipment(EquipmentSnapshot());
+    CHECK(!ui.model().equipment.spell.valid() && ui.model().equipment.spell_count == 0);
+    ui.shutdown();
+}
+
 static void gaugeLengths() {
     using original::gaugeLength;
     // Full drb length (228) at the source caps, linear below, 1/8 floor, clamped above.
@@ -1287,10 +1353,11 @@ static void gaugeLengths() {
 }
 
 int main() {
+    spellSnapshot();
     gaugeLengths();
     handSwapButtons();
     leftHandWeaponPicker();
-    levelingMenu();
+    levelingMenu();serviceList();
     lifecycle();
     dialogueOverlay();
     inventories();

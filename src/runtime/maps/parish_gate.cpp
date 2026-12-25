@@ -195,8 +195,8 @@ void BurgModule::updateParishGate(GameRuntime& rt,float dt) {
     if (boar_ai>=0 && a.actors[bi].aliveForGameplay()) {
         const int command=pg::boarCommand(p.flag(pg::kClosed),inside(*regions,1012771,actorFeet(&a,bi)),g.boar_commanded);
         auto& ai=a.enemy_ai[boar_ai];
-        if (command==1 || g.boar_commanded || ai.event_request==1) {
-            ai.event_request=command;
+        if (command==1 || g.boar_commanded || ai.event_request[0]==1) {
+            ai.event_request[0]=command;
             regions->point(command==1 ? 1012773 : 1012772,a.actors[bi].home);
         }
         g.boar_commanded=command==1;

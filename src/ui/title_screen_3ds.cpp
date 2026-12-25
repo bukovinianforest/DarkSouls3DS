@@ -49,11 +49,12 @@ TitleAction runTitleScreen3ds(Renderer& renderer, UiRenderer3ds& ui, const char*
     const bool can_continue=probe==gameplay::SaveMigration::Existing||probe==gameplay::SaveMigration::Recovered||
                             probe==gameplay::SaveMigration::Migrated;
     if(probe==gameplay::SaveMigration::IoError)return fail("Cannot safely inspect the save directory.");
-    if(!menu->initialize(skin,can_continue,probe!=gameplay::SaveMigration::NewGame,*options))
+    if(!menu->initialize(skin,can_continue,probe!=gameplay::SaveMigration::NewGame,*options,gameplay::saveRefusalText(probe)))
         return fail("Title pack is missing required logo/cursor/font data.");
     TitleAudio sound;
     if(const char* warning=sound.initialize(root))std::snprintf(error,error_cap,"%s",warning);
-    // Optional audio failure never blocks the menu; the caller writes the warning to its async log.
+    // Optional audio failure never blocks the menu; the caller writes the warning to its async log, or why there is no Continue.
+    if(const char* refusal=gameplay::saveRefusalText(probe))std::snprintf(error,error_cap,"%s kept=%s (%s)",refusal,path,gameplay::saveMigrationName(probe));
     TitleAction action=TitleAction::None;
     u64 finishing=0;
     const u64 started=svcGetSystemTick();
@@ -100,7 +101,7 @@ TitleAction runTitleScreen3ds(Renderer& renderer, UiRenderer3ds& ui, const char*
                     if(skin.loadFile(path)!=SkinError::None || !ui.setSkin(&skin))
                         return fail("Cannot restore title UI after character creation.");
                     skin.releasePageData();
-                    menu->initialize(skin,can_continue,probe!=gameplay::SaveMigration::NewGame,now);
+                    menu->initialize(skin,can_continue,probe!=gameplay::SaveMigration::NewGame,now,gameplay::saveRefusalText(probe));
                     if(devices)devices->barrier();
                     hidScanInput();
                 }

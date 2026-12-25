@@ -7,7 +7,10 @@ version-1 model that the converter no longer writes. Their net result (bundle 8d
 current converter's default player with a fixed clip order per map and production's dummy order
 (player_clip_order.json, ids only), plus c0000_h1.dsa: the hair-1 geometry over the same animation
 sections. The converter also writes dummy 1 (the Drake Sword bullet origin); production had it only
-after the Drake Sword step, which appends it itself, so it is left out here.
+after the Drake Sword step, which appends it itself, so it is left out here. The spell cast points
+(CAST_DUMMIES: source c0000 dummies 3, 7, 132, 8 and 120, named by the a00 cast clips' TAE event 64; see
+magic_source_tables.h), the points the crossbows shoot from (dsconv.player.CROSSBOW_MUZZLES) and the points a
+mimic holds the player by (THROW_DUMMIES) were never in production and follow the recorded ones.
 
 Writes <out>/<map>/{c0000.dsa, c0000_h1.dsa, *.t3x} for every map in the order file.
 """
@@ -17,6 +20,12 @@ import argparse
 import json
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+
+# c0000 FLVER dummies the spell cast clips name (magic_source::kCastClips); after the
+# recorded production order so every existing binding keeps its index.
+CAST_DUMMIES = (3, 7, 132, 8, 120)
+# The mimic's grab and the player's critical on it (ThrowParam 22700 and 12700, critical_source_tables.h).
+THROW_DUMMIES = (228, 245)
 
 
 def _convert(game: Path, out: Path, tex3ds: Path, cache: Path, order: tuple[int, ...], hair: int) -> None:
@@ -55,6 +64,12 @@ def _with_dummies(data: bytes, ids: tuple[int, ...]) -> bytes:
     return writer.build()
 
 
+def kept_dummies(recorded: list[int]) -> tuple[int, ...]:
+    from dsconv.player import CROSSBOW_MUZZLES
+
+    return (*recorded, *CAST_DUMMIES, *CROSSBOW_MUZZLES, *THROW_DUMMIES)
+
+
 def build(game: Path, order_file: Path, out: Path, tex3ds: Path, cache: Path, jobs: int) -> dict:
     from dsconv.gameplay.player_equipment_resources import replace_geometry
 
@@ -62,7 +77,7 @@ def build(game: Path, order_file: Path, out: Path, tex3ds: Path, cache: Path, jo
         raise ValueError(f"{out} exists; choose a fresh output")
     recorded = json.loads(order_file.read_text(encoding="utf-8"))
     orders = {m: tuple(ids) for m, ids in recorded["maps"].items()}
-    dummies = tuple(recorded["dummies"])
+    dummies = kept_dummies(recorded["dummies"])
     distinct = sorted(set(orders.values()))
     # Hair 1 needs only its geometry: c0000_h1.dsa keeps the hair-0 animation sections, as the
     # character-creation step made it (and as creator_resources rebuilds it later).

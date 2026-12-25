@@ -68,8 +68,11 @@ bool sameEquipment(const EquipmentSnapshot& a, const EquipmentSnapshot& b) {
     if(!sameText(a.load_summary,b.load_summary,sizeof(a.load_summary)))return false;
     for(unsigned i=0;i<3;++i)if(!sameText(a.details[i],b.details[i],sizeof(a.details[i])))return false;
     return a.quick_supported == b.quick_supported && a.quick_capacity == b.quick_capacity && a.active_quick == b.active_quick &&
-           a.ranged==b.ranged && a.under_stats==b.under_stats && a.ammo==b.ammo && a.ammo_quantity==b.ammo_quantity &&
-           a.ranged_attack==b.ranged_attack;
+           a.ranged==b.ranged && a.under_stats==b.under_stats && a.ranged_two_hands==b.ranged_two_hands &&
+           a.crossbow_right==b.crossbow_right && a.crossbow_left==b.crossbow_left && a.two_hands==b.two_hands &&
+           a.ammo==b.ammo && a.ammo_quantity==b.ammo_quantity &&
+           a.ranged_attack==b.ranged_attack && a.spell==b.spell && a.spell_uses==b.spell_uses &&
+           a.spell_max==b.spell_max && a.spell_count==b.spell_count;
 }
 
 bool sameHud(const HudState& a, const HudState& b) {
@@ -184,8 +187,8 @@ void DualScreenUI::setPlayerStatus(const PlayerStatusSnapshot& in) {
     PlayerStatusSnapshot s;
     s.hp = cleanMeter(in.hp);
     s.stamina = cleanMeter(in.stamina);
-    s.poison_buildup=cleanMeter(in.poison_buildup);
-    s.poisoned=s.poison_buildup.supported && in.poisoned;
+    s.ailment_buildup=cleanMeter(in.ailment_buildup);
+    s.ailment_kind=in.ailment_kind&3;s.ailments_active=in.ailments_active&15;
     s.level = cleanMeter(in.level);
     s.souls = cleanMeter(in.souls);
     s.humanity = cleanMeter(in.humanity);
@@ -200,9 +203,11 @@ void DualScreenUI::setPlayerStatus(const PlayerStatusSnapshot& in) {
     copyText(s.character_name,sizeof(s.character_name),in.character_name);
 
     const PlayerStatusSnapshot& o = model_.status;
+    const bool ailments_changed=!sameMeter(s.ailment_buildup,o.ailment_buildup) || s.ailment_kind!=o.ailment_kind ||
+                                s.ailments_active!=o.ailments_active;
     const bool same = sameText(s.character_name,o.character_name,sizeof(s.character_name)) && sameMeter(s.hp, o.hp) && sameMeter(s.stamina, o.stamina) && sameMeter(s.level, o.level) &&
                       sameMeter(s.souls, o.souls) && sameMeter(s.humanity, o.humanity) &&
-                      sameMeter(s.poison_buildup,o.poison_buildup) && s.poisoned==o.poisoned &&
+                      !ailments_changed &&
                       s.form_supported==o.form_supported && s.human==o.human &&
                       s.activity == o.activity && s.action == o.action && s.guarding == o.guarding &&
                       s.locked_on == o.locked_on && s.cutscene == o.cutscene && sameText(s.context_hint, o.context_hint, sizeof(s.context_hint)) &&
@@ -210,12 +215,11 @@ void DualScreenUI::setPlayerStatus(const PlayerStatusSnapshot& in) {
     if (same) return;
     const bool souls_changed = !sameMeter(s.souls, o.souls) || !sameMeter(s.humanity,o.humanity) ||
                                s.form_supported!=o.form_supported || s.human!=o.human;
-    const bool poison_changed=!sameMeter(s.poison_buildup,o.poison_buildup) || s.poisoned!=o.poisoned;
     model_.status = s;
     ++stats_.snapshot_changes;
     lowerChanged();
     const bool low = s.hp.supported && s.hp.value > 0 && s.hp.value * 4 <= s.hp.max;
-    if (low != model_.low_hp || souls_changed || poison_changed) {
+    if (low != model_.low_hp || souls_changed || ailments_changed) {
         model_.low_hp = low;
         upperChanged();
     }
@@ -228,28 +232,31 @@ void DualScreenUI::setInventory(const InventorySnapshot& in) {
     raw_inventory_.count = in.count;
     for (uint32_t i = 0; i < in.count && i < InventorySnapshot::kMaxEntries; ++i) raw_inventory_.entries[i] = in.entries[i];
     InventorySnapshot clean;
+    uint8_t order[InventorySnapshot::kMaxEntries];  // clean's category ranks
     uint32_t rejected = 0;
     const uint32_t n = in.count < InventorySnapshot::kMaxEntries ? in.count : InventorySnapshot::kMaxEntries;
     if (in.count > n) rejected += in.count - n;
     for (uint32_t i = 0; i < n; ++i) {
         const InventoryEntry& e = in.entries[i];
-        bool ok = validSpace(e.item.space) && e.item.id != 0 && e.quantity != 0;
-        for (uint32_t k = 0; ok && k < clean.count; ++k)
-            if (clean.entries[k].item == e.item) ok = false;  // duplicate id: the first one wins
-        if (!ok) {
+        const int cat = categoryOrder(categoryOf(model_.catalog, e.item));
+        // Sorted by category order, then id, then id space (only when something changed).
+        const auto before = [&](uint32_t k) {
+            const ItemRef& p = clean.entries[k].item;
+            return order[k] != cat ? order[k] < cat : p.id != e.item.id ? p.id < e.item.id : p.space < e.item.space;
+        };
+        uint32_t at = 0;
+        for (uint32_t end = clean.count; at < end;) {
+            const uint32_t mid = (at + end) / 2;
+            if (before(mid)) at = mid + 1; else end = mid;
+        }
+        // A duplicate id: the first one wins.
+        if (!validSpace(e.item.space) || e.item.id == 0 || e.quantity == 0 || (at < clean.count && clean.entries[at].item == e.item)) {
             ++rejected;
             continue;
         }
-        // Insertion sort: category order, then id (stable, small n, only when something changed).
-        const int cat = categoryOrder(categoryOf(model_.catalog, e.item));
-        uint32_t at = clean.count;
-        while (at > 0) {
-            const InventoryEntry& prev = clean.entries[at - 1];
-            const int pc = categoryOrder(categoryOf(model_.catalog, prev.item));
-            if (pc < cat || (pc == cat && prev.item.id <= e.item.id)) break;
-            clean.entries[at] = prev;
-            --at;
-        }
+        std::memmove(clean.entries + at + 1, clean.entries + at, (clean.count - at) * sizeof(InventoryEntry));
+        std::memmove(order + at + 1, order + at, clean.count - at);
+        order[at] = uint8_t(cat);
         clean.entries[at] = {e.item, e.quantity};
         ++clean.count;
     }
@@ -281,10 +288,16 @@ void DualScreenUI::setEquipment(const EquipmentSnapshot& in) {
         s.quick[i] = i<s.quick_capacity && validSpace(in.quick[i].space) ? in.quick[i] : ItemRef();
     s.active_quick = s.quick_supported && in.active_quick < s.quick_capacity ? in.active_quick : 0;
     s.ranged=in.ranged;
-    s.under_stats=in.ranged && in.under_stats;
+    s.under_stats=in.ranged && in.under_stats;s.ranged_two_hands=in.ranged && in.ranged_two_hands;
+    s.crossbow_right=in.ranged && in.crossbow_right;s.crossbow_left=in.ranged && in.crossbow_left;
+    s.two_hands=in.two_hands;
     s.ammo=in.ranged && in.ammo.space==ItemSpace::Weapon?in.ammo:ItemRef();
     s.ammo_quantity=s.ammo.valid()?in.ammo_quantity:0;
     s.ranged_attack=s.ranged && in.ranged_attack>0?in.ranged_attack:0;
+    if (validSpace(in.spell.space)) {
+        s.spell = in.spell;
+        s.spell_uses = in.spell_uses, s.spell_max = in.spell_max, s.spell_count = in.spell_count;
+    }
     if (sameEquipment(s, model_.equipment)) return;
     model_.equipment = s;
     ++stats_.snapshot_changes;
@@ -296,7 +309,7 @@ void DualScreenUI::setHud(const HudState& in) {
     if (!initialized()) return;
     HudState h;
     h.precision_aim=in.precision_aim;
-    for(unsigned i=0;i<in.projectile_count&&i<8;++i) {
+    for(unsigned i=0;i<in.projectile_count&&i<HudState::kProjectiles;++i) {
         const auto& p=in.projectiles[i];
         if(p.x0>=0&&p.x0<kTopWidth&&p.x1>=0&&p.x1<kTopWidth&&p.y0>=0&&p.y0<kTopHeight&&p.y1>=0&&p.y1<kTopHeight)
             h.projectiles[h.projectile_count++]=p;
@@ -425,6 +438,17 @@ void DualScreenUI::setLevelUp(const LevelUpSnapshot& snapshot) {
     model_.leveling=snapshot;lowerChanged();
 }
 
+void DualScreenUI::setService(const ServiceSnapshot& snapshot) {
+    if(!initialized())return;
+    if(!model_.service.active && !snapshot.active)return;
+    if(!model_.service.active && menuOpen())closeMenu();
+    ServiceSnapshot next=snapshot;
+    next.rows=std::min(next.rows,ServiceSnapshot::kRows);
+    if(next.cursor>=next.rows)next.cursor=0;
+    if(std::memcmp(&model_.service,&next,sizeof(next))==0)return;
+    model_.service=next;lowerChanged();
+}
+
 void DualScreenUI::setDeathPresentation(bool active,uint8_t alpha,bool sacrifice) {
     if(!initialized())return;
     if(model_.death_active==active && model_.death_alpha==alpha && model_.death_sacrifice==sacrifice)return;
@@ -436,6 +460,7 @@ void DualScreenUI::setDeathPresentation(bool active,uint8_t alpha,bool sacrifice
 void DualScreenUI::clearDialogue() {
     DialogueSnapshot d;
     setDialogue(d);
+    setService({});
 }
 
 void DualScreenUI::postMessage(const char* text, float seconds, bool warning) {
@@ -444,6 +469,13 @@ void DualScreenUI::postMessage(const char* text, float seconds, bool warning) {
     model_.message_time = text && text[0] && seconds > 0 ? seconds : 0;
     model_.message_warning = warning;
     upperChanged();
+}
+
+void DualScreenUI::postItemMessage(ItemRef item, const char* suffix, float seconds) {
+    if (!initialized() || !item.valid()) return;
+    Line line;
+    line.item(model_.catalog, item).add(suffix);
+    postMessage(line.c_str(), seconds, false);
 }
 
 void DualScreenUI::postItemNotice(ItemRef item, uint32_t count, float seconds) {
@@ -460,6 +492,11 @@ void DualScreenUI::postItemNotice(ItemRef item, uint32_t count, float seconds) {
         return;
     }
     upperChanged();
+}
+
+void DualScreenUI::queueItemNotice(ItemRef item, uint32_t count, float seconds) {
+    if (model_.notice_time <= 0.0f) return postItemNotice(item, count, seconds);
+    if (notice_count_ < kNotices) notices_[notice_count_++] = {item, count, seconds};
 }
 
 void DualScreenUI::applyPresentation(const UiSkin* skin, HudLayout layout) {
@@ -511,6 +548,7 @@ uint32_t DualScreenUI::inputMask() const {
     if (!initialized()) return 0;
     if(model_.leveling.active)return kUiUp|kUiDown|kUiLeft|kUiRight|kUiConfirm|kUiBack|kUiMenu|latched_;
     if (model_.dialogue.active) return kUiUp | kUiDown | kUiConfirm | kUiBack | kUiMenu | latched_;
+    if(model_.service.active)return kUiUp|kUiDown|kUiLeft|kUiRight|kUiConfirm|kUiBack|kUiMenu|latched_;
     uint32_t owned = kUiMenu;
     if (menuOpen())
         owned |= kUiUp | kUiDown | kUiLeft | kUiRight | kUiConfirm | kUiBack | kUiTabPrev | kUiTabNext;
@@ -779,6 +817,13 @@ void DualScreenUI::touchLower(int x, int y) {
         else if (hit->kind == HitKind::SwapHand) ++stats_.touches_ignored;  // drawn under the panel
         return;
     }
+    if (m.service.active) {
+        if (hit->kind == HitKind::ServiceRow) emit(UIActionType::ServicePick, ItemRef(), uint8_t(index));
+        else if (hit->kind == HitKind::ServiceBack) emit(UIActionType::ServiceBack, ItemRef(), 0);
+        else if (hit->kind == HitKind::ScrollUp) emit(UIActionType::ServiceMove, ItemRef(), kServicePageUp);
+        else if (hit->kind == HitKind::ScrollDown) emit(UIActionType::ServiceMove, ItemRef(), kServicePageDown);
+        return;
+    }
     switch (hit->kind) {
         case HitKind::OpenMenu:
         case HitKind::Tab: openMenu(UiScreen(1 + index % kMenuTabCount)); break;
@@ -834,6 +879,12 @@ void DualScreenUI::touchLower(int x, int y) {
             // The hand's other slot (RH1<->RH2, LH1<->LH2). Refused, as the equipment picker's Activate
             // and changePlayerEquipment refuse it: an empty or unsupported other slot, death, a
             // cutscene, and the player states other than standing or walking (Climbing included).
+            if (index == 2) {  // the spell row (spellRow): next attuned spell, outside menus and death
+                if (m.screen != UiScreen::Dashboard || m.death_active || m.status.cutscene || m.equipment.spell_count < 2)
+                    ++stats_.touches_ignored;
+                else emit(UIActionType::CycleSpell, ItemRef(), 0);
+                break;
+            }
             const bool left = index == 1;
             const unsigned active = left ? m.equipment.active_left : m.equipment.active_right;
             const int target = (left ? int(EquipSlot::LeftHand1) : int(EquipSlot::RightHand1)) + (active ? 0 : 1);
@@ -873,6 +924,11 @@ void DualScreenUI::update(const UIInput& in, float dt) {
             model_.notice_item = ItemRef();
             model_.notice_count = 0;
             upperChanged();
+            if (notice_count_) {
+                const Notice next = notices_[0];
+                std::memmove(notices_, notices_ + 1, --notice_count_ * sizeof(Notice));
+                postItemNotice(next.item, next.count, next.seconds);
+            }
         }
     }
     if(model_.death_active || model_.quit_requested)return; // no stale actions after death/confirmed exit
@@ -908,6 +964,11 @@ void DualScreenUI::update(const UIInput& in, float dt) {
         } else if ((p & kUiBack) && m.dialogue.cancelable) {
             emit(UIActionType::DialogueCancel, ItemRef(), 0);
         }
+    } else if (m.service.active) {
+        if (p & kUiBack) emit(UIActionType::ServiceBack, ItemRef(), 0);
+        else if (p & kUiConfirm) emit(UIActionType::ServicePick, ItemRef(), m.service.cursor);
+        else if (p & (kUiUp | kUiDown)) emit(UIActionType::ServiceMove, ItemRef(), p & kUiUp ? kServiceUp : kServiceDown);
+        else if (p & (kUiLeft | kUiRight)) emit(UIActionType::ServiceMove, ItemRef(), p & kUiLeft ? kServicePageUp : kServicePageDown);
     } else if(m.quit_confirm) {
         if(p&(kUiLeft|kUiRight|kUiUp|kUiDown)) {
             if(p&kUiLeft)m.quit_yes=true;
@@ -958,6 +1019,8 @@ const UiDrawList& DualScreenUI::lowerScreen() {
     } else if (model_.leveling.active) {
         // This is a full-screen modal: do not build hidden inventory hit regions or quads.
         original::buildLevelUp(model_, lower_);
+    } else if (model_.service.active && !model_.dialogue.active) {
+        original::buildService(model_, lower_);
     } else if (model_.skin) {
         original::buildLower(model_, *model_.skin, lower_);
     } else {

@@ -12,6 +12,7 @@ public:
     void configure(HollowAiSettings&);
     // Acknowledge the native action before FOV/loss can cancel the next FSM stage.
     bool completeAction(const HollowAiInput&);
+    bool awaitingAction()const {return awaiting_action_;} // completeAction() does nothing for anybody else
     void advance(float dt) {if(dt>0 && dt<1)seconds_+=dt;}
     uint32_t decisions()const{return decisions_;}
     uint32_t unsupported()const{return unsupported_;}
@@ -27,6 +28,7 @@ public:
     uint8_t queuedCursor()const{return cursor_;}
     const char* error()const{return failed_ ? error_ : nullptr;}
     int vmActor()const{return actor_;} // OriginalAi actor slot, -1 before attach
+    uint8_t magicSlot()const{return vm_?vm_->magicSlot(actor_):0;}
 private:
     static bool next(void*,const HollowAiInput&,HollowMeleePlan&);
     static bool interrupt(void*,const HollowAiInput&,uint32_t,HollowMeleePlan&,bool&);
@@ -36,7 +38,9 @@ private:
     bool decode(const HollowAiInput&,HollowMeleePlan&);
     bool decodePlan(const HollowAiInput&,HollowMeleePlan&);
     bool conditionals(const HollowAiInput&);
+    bool scriptGoal(const HollowAiInput&);
     OriginalAiInput observation(const HollowAiInput&)const;
+    bool humanoid()const; // its requests are NPC_ATK_* tokens for its equipment, not clips
     OriginalAi* vm_=nullptr;
     const OriginalBinding* binding_=nullptr;
     uint32_t think_=0,entity_=0;
@@ -53,6 +57,9 @@ private:
     bool activated_=false;
     bool admirer_=false;
     bool awaiting_action_=false;
+    OriginalGoal script_goal_{};    // whose goals stand in the queue before the last `script_tail_` ones, id 0: none
+    uint8_t script_tail_=0;
+    bool script_failed_=false;      // one of them failed: its Update decides
     char error_[192]{};
 };
 } // namespace ds::gameplay

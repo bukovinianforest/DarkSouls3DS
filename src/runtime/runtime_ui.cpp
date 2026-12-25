@@ -1,4 +1,6 @@
 #include "game_runtime.h"
+#include "source_boss.h"
+#include "visuals/projectile_proxy.h"
 namespace ds::runtime {
 using namespace ds::app;
 void GameRuntime::updateUi(Frame& frame_state) {
@@ -19,11 +21,12 @@ void GameRuntime::updateUi(Frame& frame_state) {
         vitals.context_hint = gameplayContextPrompt(map_.actors, player, persistent_.progression, map_.oscar_controller.awaitingChoice(),
                                                     map_.starting_treasure_pos);
         if(map_.firelink_npc_hint>=0 || map_.solaire_hint)vitals.context_hint="B: Talk";
-        if(map_.merchant_hint)vitals.context_hint="B: Talk";
+        if(map_.merchant_hint || map_.talk_hint)vitals.context_hint="B: Talk";
         if(map_.parish_gate.hint || map_.parish_bell.hint)vitals.context_hint="B: Pull lever";
         if(map_.source_object_hint)vitals.context_hint="B: Kick ladder";
         if(map_.chest_loot_hint>=0)vitals.context_hint="B: Pick up item";
         if(map_.firelink_treasure_hint>=0 || map_.burg_treasure_hint>=0 || map_.breakable_treasure_hint>=0)vitals.context_hint="B: Pick up item";
+        if(map_.script_hint)vitals.context_hint=map_.script_hint;
         if (recovery_hint) vitals.context_hint = "B: Retrieve bloodstain";
         if(map_.crow_nest_hint)vitals.context_hint=map_.crow_nest.busy()?"B: Get up":"B: Curl up like a ball";
         vitals.location = map_.scene.data().info->map_id;
@@ -32,8 +35,14 @@ void GameRuntime::updateUi(Frame& frame_state) {
         // swap buttons are refused while one owns the view.
         player_status.cutscene=map_.cameras.active() && map_.cameras.active()!=map_.bow_camera;
         const auto& effects=persistent_.player_.effects();
-        player_status.poison_buildup={int32_t(effects.poisonBuildup()),int32_t(effects.snapshot().poison_capacity),true};
-        player_status.poisoned=effects.poisoned();
+        for(unsigned k=0;k<ailment_source::kKinds;++k) {
+            const auto& a=effects.ailment(ailment_source::Kind(k));
+            const int32_t built=int32_t(effects.buildup(ailment_source::Kind(k))),most=player_status.ailment_buildup.value;
+            if(a.effect)player_status.ailments_active|=uint8_t(1u<<k);
+            if(built>0 && (!most || int64_t(built)*player_status.ailment_buildup.max>int64_t(most)*a.capacity)) {
+                player_status.ailment_buildup={built,int32_t(a.capacity),true};player_status.ailment_kind=uint8_t(k);
+            }
+        }
         std::snprintf(player_status.character_name,sizeof(player_status.character_name),"%s",persistent_.progression.characterName());
         player_status.level={int32_t(persistent_.progression.stats().level),int32_t(creation_source::maxLevel(persistent_.progression.sourceClass())),true};
         ui.setPlayerStatus(player_status);
@@ -43,6 +52,7 @@ void GameRuntime::updateUi(Frame& frame_state) {
         ds::ui::inventoryFromProgression(persistent_.progression, &inventory);
         ui.setInventory(inventory);
         auto equipment=ds::ui::equipmentFromProgression(persistent_.progression);
+        equipment.two_hands=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
         const auto& um=ui.model();
         ProgressionState preview=persistent_.progression;const ProgressionState* proposed=nullptr;
         if(um.screen==ds::ui::UiScreen::Equipment && um.popup==ds::ui::PopupKind::EquipPicker && um.popup_cursor<um.popup_count) {
@@ -58,13 +68,19 @@ void GameRuntime::updateUi(Frame& frame_state) {
             if(item.space==ds::ui::ItemSpace::Weapon) {
                 if(const auto* source=supportedEquipment(item.id)) {
                     const auto& stats=persistent_.progression.stats();
-                    const bool two=source->motion==44 || (supportedMelee(source) && persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
-                    const unsigned strength=two?unsigned(stats.get(Attribute::Strength)*moveset_source::kTwoHandStrength):stats.get(Attribute::Strength);
-                    const bool met=strength>=source->required_strength && stats.get(Attribute::Dexterity)>=source->required_dexterity;
-                    const float ar=source->left?source->physical:source->motion==44?equippedKnightArrow(item.id,persistent_.progression.ammo(),stats).source_physical:
-                        equippedKnightAttack(item.id,equippedKnightAttackClip(item.id,false,0,false,two),stats,two).source_physical;
-                    std::snprintf(equipment.details[2],sizeof(equipment.details[2]),"Item AR %.1f  STR %u DEX %u%s  Wt %.1f",ar,source->required_strength,source->required_dexterity,met?"":" !",source->weight);
+                    const auto* launcher=rangedWeapon(item.id);
+                    const bool two=heldBow(item.id) || (twoHandStance(source) && persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
+                    const bool met=meetsRequirements(*source,stats,two);
+                    const auto modifiers=attackModifiers(persistent_.progression,player.health()/player.maxHealth(),item.id);
+                    const float ar=source->left?source->physical:launcher?equippedKnightArrow(item.id,persistent_.progression.ammo(launcher->ammo),stats,modifiers,two).total():
+                        equippedKnightAttack(item.id,equippedKnightAttackClip(item.id,false,0,false,two),stats,two,0,modifiers).total();
+                    std::snprintf(equipment.details[2],sizeof(equipment.details[2]),"AR %.1f STR %u DEX %u%s Wt %.1f Dur %u/%u",ar,source->required_strength,source->required_dexterity,met?"":" !",source->weight,
+                        unsigned(persistent_.progression.wear(ItemKind::Weapon,item.id).points),unsigned(durability::max(durability::Kind::Weapon,item.id)));
                 }
+            } else if(item.space==ds::ui::ItemSpace::Armor && durability::max(durability::Kind::Armour,item.id)) {
+                auto& line=equipment.details[0];const size_t used=std::strlen(line);
+                std::snprintf(line+used,sizeof(line)-used," Dur %u/%u",unsigned(persistent_.progression.wear(ItemKind::Protector,item.id).points),
+                    unsigned(durability::max(durability::Kind::Armour,item.id)));
             }
         }
         ui.setEquipment(equipment);
@@ -72,13 +88,13 @@ void GameRuntime::updateUi(Frame& frame_state) {
         hud.precision_aim=bow_aim.active();
         hud.hp = player_status.hp;
         hud.stamina = player_status.stamina;
-        for(unsigned i=0;i<ProjectilePool::kCapacity;++i) {
-            const auto& s=map_.actors.projectiles.shots()[i];if(!s.active)continue;
+        for(unsigned i=0;i<ProjectilePool::kCapacity && hud.projectile_count<ds::ui::HudState::kProjectiles;++i) {
+            const auto& s=map_.actors.projectiles.shots()[i];if(!s.active || visuals::projectileGlows(s))continue;
             const Vec3 delta=s.position-frame_state.eye;const float distance=length(delta);
             SurfaceHit wall;int x0,y0,x1,y1;
-            if(distance<0.1f||gameplayCollision().raycast(frame_state.eye,delta*(1.0f/distance),distance-0.03f,&wall))continue;
-            if(ds::ui::projectToTopScreen(frame_state.camera_view,frame_state.view_fov,s.position,&x1,&y1)&&
-               ds::ui::projectToTopScreen(frame_state.camera_view,frame_state.view_fov,s.position-s.direction*0.35f,&x0,&y0))
+            if(distance<0.1f||!ds::ui::projectToTopScreen(frame_state.camera_view,frame_state.view_fov,s.position,&x1,&y1)||
+               !ds::ui::projectToTopScreen(frame_state.camera_view,frame_state.view_fov,s.position-s.direction*0.35f,&x0,&y0))continue;
+            if(!gameplayCollision().raycast(frame_state.eye,delta*(1.0f/distance),distance-0.03f,&wall))
                 hud.projectiles[hud.projectile_count++]={int16_t(x0),int16_t(y0),int16_t(x1),int16_t(y1)};
         }
         const bool world_treasures=map_.surfaces_ready && map_.surfaces.treasuresReady();
@@ -168,6 +184,19 @@ void GameRuntime::updateUi(Frame& frame_state) {
                 hud.boss_trail=trail;hud.boss_damage=damage;
             } else {
                 ds::ui::setSecondBossBar(&hud,true,"Bell Gargoyle",b.controller.hp(),b.controller.maxHp());
+                hud.boss2_trail=trail;hud.boss2_damage=damage;
+            }
+        }
+        for(int i=0;i<map_.actors.boss_count;++i) {
+            const auto& b=map_.actors.bosses[i];
+            if(b.bar<0 || !b.placed() || (b.dead && !b.present))continue;   // the fallen one of a pair is taken away
+            const int32_t trail=int32_t(std::ceil(b.health.visible()?b.health.trail():b.controller.hp()));
+            const int32_t damage=int32_t(std::ceil(b.health.damage()));
+            if(!hud.boss_visible) {
+                ds::ui::setBossBar(&hud,true,b.title,b.controller.hp(),b.controller.maxHp());
+                hud.boss_trail=trail;hud.boss_damage=damage;
+            } else {
+                ds::ui::setSecondBossBar(&hud,true,b.title,b.controller.hp(),b.controller.maxHp());
                 hud.boss2_trail=trail;hud.boss2_damage=damage;
             }
         }

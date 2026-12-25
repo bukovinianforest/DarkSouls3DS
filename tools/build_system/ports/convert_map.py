@@ -10,7 +10,8 @@ the position-only (sloppy) one. Production's Asylum and Firelink scenes kept the
 last scene pass (the 2026-12-03 seam fix) converted both maps with geometry._has_uv_seams forced to
 False. `--far-lod-without-uv-seams` repeats that, which keeps LOD1 at about a third (Asylum) and a half
 (Firelink) of LOD0 instead of about 87 %; with the larger LOD1 the Asylum preload uses all linear memory
-and the map is rejected. Every other argument goes to convert.py unchanged.
+and the map is rejected. It also leaves out the later rule that keeps thin pieces in LOD1
+(geometry.FAR_KEEPS_PIECES), for the same reason. Every other argument goes to convert.py unchanged.
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     profiles.PROFILES[own.quality] = dataclasses.replace(profiles.get_profile(own.quality), cutout_min=own.cutout_min)
     if own.far_lod_without_uv_seams:
         geometry._has_uv_seams = lambda mesh: False
+        geometry.FAR_KEEPS_PIECES = False
     import convert
 
     return convert.main([*rest, "--quality", own.quality])

@@ -9,6 +9,7 @@
 namespace ds::visuals {
 unsigned treasureVertices(const TreasureFrame& frame,float age,Vec3 right,Vec3 up,SurfaceVertex* vertices,unsigned capacity);
 unsigned coatingVertices(const CoatingFrame& frame,Vec3 right,Vec3 up,SurfaceVertex* vertices,unsigned capacity);
+unsigned signVertices(const TreasureFrame& frame,float age,SurfaceVertex* vertices,unsigned capacity);
 class TreasureVisuals {
 public:
     bool init(const char* dir);
@@ -21,7 +22,7 @@ public:
 private:
     // Both effects use the same source texture/blend. One upload/draw also
     // prevents overwriting a buffer still referenced by the GPU command list.
-    static constexpr unsigned kVertices=(TreasureFrame::kCapacity+CoatingFrame::kCapacity)*6;
+    static constexpr unsigned kVertices=(TreasureFrame::kCapacity+CoatingFrame::kCapacity+TreasureFrame::kMaxSigns*TreasureFrame::kSignStrokes)*6;
     C3D_Tex texture_{};
     bool texture_ready_=false;
     SurfaceVertex* vertices_=nullptr;

@@ -6,7 +6,7 @@ constexpr uint64_t SYSCLOCK_ARM11=1000000;
 #define R_FAILED(r) ((r)<0)
 #define R_SUCCEEDED(r) ((r)>=0)
 constexpr int MEMPERM_READ=1,MEMPERM_READWRITE=3;
-constexpr uint32_t KEY_R=1<<8,KEY_ZL=1<<14,KEY_ZR=1<<15,KEY_CSTICK_UP=1<<26,KEY_CSTICK_DOWN=1<<27,KEY_CSTICK_LEFT=1<<25,KEY_CSTICK_RIGHT=1<<24;
+constexpr uint32_t KEY_A=1<<0,KEY_B=1<<1,KEY_R=1<<8,KEY_ZL=1<<14,KEY_ZR=1<<15,KEY_CSTICK_UP=1<<26,KEY_CSTICK_DOWN=1<<27,KEY_CSTICK_LEFT=1<<25,KEY_CSTICK_RIGHT=1<<24;
 struct circlePosition{int16_t dx=0,dy=0;};
 enum APT_HookType{APTHOOK_ONSUSPEND,APTHOOK_ONRESTORE,APTHOOK_ONSLEEP,APTHOOK_ONWAKEUP,APTHOOK_ONEXIT};
 struct aptHookCookie{void(*callback)(APT_HookType,void*)=nullptr;void* param=nullptr;};

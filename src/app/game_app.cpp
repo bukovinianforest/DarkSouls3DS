@@ -7,6 +7,7 @@
 #include <new>
 #include "app_platform.h"
 #include "session_logs.h"
+#include "gameplay/progression/item_catalog.h"
 #include "gameplay/testing/route_resume_test.h"
 #include "gameplay/testing/recovery_input_test.h"
 #include "ui/title_screen_3ds.h"
@@ -169,7 +170,8 @@ bool GameApp::initialize() {
                  pc.renderScale,pc.minScale,pc.maxScale,pc.sharpness,ds::picascale::axisName(pc.sharpenAxis),
                  (unsigned long)pc.cycleFrames,(unsigned long)ps.vram_bytes,ps.init_error[0]?ps.init_error:"none");
     }
-    C3D_FrameRate(cfg.fps);
+    const bool catch_up = renderer.setFrameRate(cfg.fps, cfg.catch_up);
+    logf("frame pacing: fps=%.0f late frames %s", cfg.fps, catch_up ? "start at once" : "wait for the next slot");
     if (cfg.return_title) aptSetChainloader(cfg.return_title, MEDIATYPE_SD);
     const bool show_title=cfg.title_screen && cfg.game && !cfg.has_start && !cfg.bench &&
         !cfg.dev_start_cell && !cfg.dev_boss_arena && !cfg.dev_cutscene && !cfg.dev_cutscene_actor &&
@@ -201,6 +203,13 @@ void GameApp::initializeUi(const ds::gameplay::ProgressionState& progression) {
     if(ui_ready)return;
     const bool ui_requested = cfg.ui && (cfg.game || cfg.dev_opening) &&
                               (cfg.dev_cutscene == 0 || cfg.dev_opening);
+    char items[192];
+    if (std::snprintf(items, sizeof(items), "%s/items", cfg.data_root) < int(sizeof(items))) {
+        const ds::LoadError err = ds::gameplay::item_catalog::load(items);
+        const auto* known = ds::gameplay::item_catalog::active();
+        logf("item catalogue: %s, %lu items, %lu lots", ds::loadErrorString(err), (unsigned long)(known ? known->count : 0),
+             (unsigned long)(known ? known->lot_count : 0));
+    }
     if (ui_requested) {
         const bool renderer_ok = ui_renderer.initialize(1024);
         ds::ui::UiConfig ui_config;
@@ -289,10 +298,10 @@ public:
     AppMapHost(GameApp& app, ds::runtime::PersistentSession& persistent)
         : app_(app), persistent_(persistent), base_config_(app.config()) {}
     bool available(const ds::runtime::MapRequest& request) override {
-        if(next_generation_==~0u || !ds::gameplay::world_maps::id(request.id))return false;
+        if(next_generation_==~0u || !ds::gameplay::world_maps::id(request.id) ||
+           !ds::runtime::mapInData(base_config_.data_root,request.id))return false;
         char path[192];
-        const int n=std::snprintf(path,sizeof(path),"%s/maps/%s/scene.dsm",base_config_.data_root,request.id);
-        if(n<=0 || size_t(n)>=sizeof(path))return false;
+        if(!ds::runtime::mapFile(path,sizeof(path),base_config_.data_root,request.id,"scene.dsm"))return false;
         FILE* file=std::fopen(path,"rb");
         if(!file)return false;
         std::fclose(file);
@@ -300,8 +309,7 @@ public:
         // Other startup paths retain their existing diagnostic-viewer policy.
         if(request.has_position || request.requires_collision) {
             char collision[192];
-            const int length=std::snprintf(collision,sizeof(collision),"%s/maps/%s/collision.dsc",base_config_.data_root,request.id);
-            if(length<=0 || size_t(length)>=sizeof(collision))return false;
+            if(!ds::runtime::mapFile(collision,sizeof(collision),base_config_.data_root,request.id,"collision.dsc"))return false;
             FILE* coll=std::fopen(collision,"rb");
             if(!coll)return false;
             std::fclose(coll);

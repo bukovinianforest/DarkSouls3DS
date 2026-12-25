@@ -1,12 +1,12 @@
 #pragma once
 #include "runtime/burg_transition.h"
-#include "runtime/map_module.h"
+#include "talk_module.h"
 #include "gameplay/progression/solaire_state.h"
 #include "gameplay/progression/parish_passage_ambush.h"
 namespace ds::runtime {
 // Firelink Shrine and the Undead Burg share one continuous source floor edge.
 // Crossing it requests the adjacent map with the live player position.
-class BurgSeamModule : public MapModule {
+class BurgSeamModule : public TalkModule {
 public:
     bool prepareCamera(GameRuntime& rt) override;
     void afterGameplayFrame(GameRuntime& rt, const Vec3& previous) override;
@@ -29,10 +29,12 @@ public:
     void prepareVisuals(GameRuntime& rt,RuntimeFrame& frame) override;
     void beforeActorsLoad(GameRuntime& rt) override;
     void actorsLoaded(GameRuntime& rt) override;
+    void activated(GameRuntime& rt) override { settleScript(rt); }
     void worldObjectsRestored(GameRuntime& rt) override { poseLiftCopy(rt, true); }
     // The lift copy sleeps by distance (actor_residency_tables kUnits): each wake poses it from its flags.
     void residencyObjectsPlaced(GameRuntime& rt) override { poseLiftCopy(rt, true); }
     void actorsReset(GameRuntime& rt) override;
+    void playerRespawned(GameRuntime& rt) override;
     void beforeNpcUpdate(GameRuntime& rt, RuntimeFrame& frame) override;
     void afterBossUpdate(GameRuntime& rt, RuntimeFrame& frame) override;
     void afterFrame(GameRuntime& rt) override;
@@ -41,6 +43,7 @@ public:
     bool uiAction(GameRuntime& rt,const ds::ui::UIAction& action) override;
     void interaction(GameRuntime& rt,RuntimeFrame& frame) override;
 private:
+    void restoreEncounters(GameRuntime& rt);
     // The Firelink lift drawn in the Parish doorway, posed from its flags (firelink_lift.cpp).
     void poseLiftCopy(GameRuntime& rt, bool log);
     bool prepareParishGate(GameRuntime& rt);

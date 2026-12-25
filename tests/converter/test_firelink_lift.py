@@ -328,6 +328,13 @@ def test_sweep_parts_rules(tmp_path):
         bvh_sweep.sweep_parts(coll, plain, {b"pa": (-11.0, 0.0)})          # below the ground: below the range
     with pytest.raises(ValueError, match="uint16"):
         bvh_sweep.sweep_parts(coll, plain, {b"pa": (0.0, 21.0)})           # above the roof
+    for low, high in ((-11.0, 0.0), (0.0, 21.0)):          # a wider range takes both, and keeps every part covered
+        wide = bvh_sweep.cover_height(plain, 10 + low - .1, 10 + high + .1)
+        assert wide != plain and validate_bvh_bytes(wide, coll)["errors"] == []
+        assert all(covers_vertical_travel(coll, wide, part, 0.0, 0.0) for part in range(4))
+        moved = bvh_sweep.sweep_parts(coll, wide, {b"pa": (low, high)})
+        assert validate_bvh_bytes(moved, coll)["errors"] == [] and covers_vertical_travel(coll, moved, 1, low, high)
+    assert bvh_sweep.cover_height(plain, 0.0, 30.0) == plain
     with pytest.raises(ValueError, match="no collision part"):
         bvh_sweep.sweep_parts(coll, plain, {b"missing": (-1.0, 0.0)})
     with pytest.raises(ValueError, match="stored"):

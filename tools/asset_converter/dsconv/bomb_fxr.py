@@ -10,6 +10,7 @@ import struct
 LAYOUTS = {28: 'EmitterDegree:F EmitterSpread:F EmitterSpeed:F EmitterDirectionMode:v', 31: 'EmitterRadius:F EmitterDegree:F EmitterSpread:F EmitterSpeed:F EmitterDistributionMode:i EmitterMovementMode:i', 32: 'EmitterSizeX:F EmitterSizeY:F EmitterSizeZ:F EmitterDegree:F EmitterSpread:F EmitterSpeed:F EmitterDistributionMode:i EmitterMovementMode:i', 55: 'Gravity:F MovementFalloff:F MovementFalloffMult:F _:i PhaseShift:f', 59: 'Unk1:f _:i TextureID:i _:i OrientationMode:i BlendMode:i ScaleX:F ScaleY:F RotX:F RotY:F RotZ:F AnimFrameSliceCountPerRow:i AnimFrameTotalCount:i AnimFrameInitial:F AnimFrameTimeline:F UVShiftX:F UVShiftY:F ColorR:F ColorG:F ColorB:F ColorA:F Unk8:i Unk9:i _:i Unk10:i Unk11:f DS1R_Unk12:i', 61: '_:i _:i ModelID:i Orientation:i BlendMode:i Unk3_1:i Unk3_2:v Scale1X:F Scale1Y:F Scale1Z:F _:i _:i Unk5:i Unk6:f _:v Unk7:F AnimFrameSliceCountPerRow:i AnimFrameTotalCount:i AnimFrameInitial:F AnimFrameTimeline:F UVShiftX:F UVShiftY:F UVScrollX:F UVScrollY:F ColorR:F ColorG:F ColorB:F ColorA:F Unk11:i Unk12:i _:i _:i', 71: 'Duration:f DurationMult:f LifetimeVariance:f AttachedBool:i RenderDepth:f _:i TextureID:i Unk7:i OrientationMode:i BlendMode:i Unk10:i _:i Scale1X:F Scale1Y:F Scale2X:F Scale2Y:F RotX:F RotY:F RotZ:F RotSpeedX:F RotSpeedY:F RotSpeedZ:F AnimFrameSliceCountPerRow:i AnimFrameTotalCount:i AnimFrameInitial:F AnimFrameTimeline:F Color1R:F Color1G:F Color1B:F Color1A:F Color2R:F Color2G:F Color2B:F Color2A:F DS1R_UnkA1:i DS1R_UnkA2:i DS1R_UnkA3:i DS1R_UnkA4:i Unk15:i _:i _:i _:i _:i Unk16:i Unk17:i Unk18:i Unk19:f AlphaMode:i Saturation:f Unk22:i', 84: 'Gravity:F MovementFalloff:F MovementFalloffMult:F _:i PhaseShift:f TurnAngle:F TurnInterval:v', 108: 'Duration:f DurationMult:f LifetimeVariance:f AttachedBool:i Unk5:f _:i ModelID:i OrientationMode:i BlendMode:i Unk8:i DS1R_Unk8B:v Scale1X:F Scale1Y:F Scale1Z:F Scale2X:F Scale2Y:F Scale2Z:F RotX:F RotY:F RotZ:F RotSpeedX:F RotSpeedY:F RotSpeedZ:F AnimFrameSliceCountPerRow:i AnimFrameTotalCount:i AnimFrameInitial:F AnimFrameTimeline:F UVOffsetX:F UVOffsetY:F UVScrollX:F UVScrollY:F Color1R:F Color1G:F Color1B:F Color1A:F Color2R:F Color2G:F Color2B:F Color2A:F Unk12:i Unk13:i Unk14:i Unk15:f Unk16:v'}
 
 class Reader:
+    layouts=LAYOUTS
     def __init__(self, data):
         self.data=data
         if data[:8]!=b'FXR\0\0\0\1\0' or not 48<=len(data)<=1048576:
@@ -46,9 +47,9 @@ class Reader:
         if not at:return None
         kind,size=self.read('ii',at)
         if self.integer(at+32)!=container['at'] or size<40 or at+size>len(self.data):raise ValueError('invalid action ownership')
-        if kind not in LAYOUTS:return dict(kind=kind,unsupported=True)
+        if kind not in self.layouts:return dict(kind=kind,unsupported=True)
         pos=at+40;fields={}
-        for item in LAYOUTS[kind].split():
+        for item in self.layouts[kind].split():
             name,typ=item.split(':')
             value=self.field(pos) if typ=='F' else self.integer(pos) if typ=='v' else self.read(typ,pos)[0]
             if name!='_':fields[name]=value
@@ -71,7 +72,7 @@ class Reader:
             at=self.integer(table+i*8)-32
             if at<48 or at+40>len(self.data):continue
             kind,size=self.read('ii',at)
-            if kind not in LAYOUTS or size<40 or at+size>len(self.data):continue
+            if kind not in self.layouts or size<40 or at+size>len(self.data):continue
             parent=self.integer(at+32)
             if parent<=0 or parent+40>len(self.data):continue
             if self.integer(parent+24)!=at:continue

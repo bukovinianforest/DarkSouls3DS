@@ -25,7 +25,7 @@ static void progression() {
  ProgressionState p;p.newGame(7);CHECK(p.initializeKnightEquipment());CHECK(p.enterMap(1002));
  unsigned reward=0;std::set<uint32_t> keys;
  for(const auto& n:firelink_encounter::kNpcs) {
-  CHECK(keys.insert(n.key).second);CHECK(sourceNpcVariant(n.key)==&n.profile);
+  CHECK(keys.insert(n.key).second);CHECK(sourceNpcVariant(n.key)&&sourceNpcVariant(n.key)->npc==n.profile.npc);
   CHECK(p.defeatEnemy(n.key)==n.souls);CHECK(p.defeatEnemy(n.key)==0);reward+=n.souls;
  }
  CHECK(p.souls()==reward);const auto before=p.souls();CHECK(p.loseSouls({-35,-33,0}));

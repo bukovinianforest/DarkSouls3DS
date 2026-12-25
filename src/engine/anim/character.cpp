@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 
 #include "../core/finite.h"
 #include "pose_kernels.h"
@@ -40,6 +41,49 @@ bool bind(const View& v, const T** p, uint32_t* n) {
 
 bool finiteRange(float x, float lo, float hi) { return isFinite(x) && x > lo && x < hi; }
 
+constexpr uint32_t kRotBytes=4*sizeof(int16_t),kPosBytes=3*sizeof(int16_t);
+// Both channels' slots, padded to one rotation.
+constexpr uint32_t compactSlotBytes(uint32_t tracks) { return (2u*tracks*sizeof(uint16_t)+7u)&~7u; }
+uint64_t compactBytes(uint32_t frames,uint32_t tracks,uint32_t rot_constant,uint32_t pos_constant) {
+    return compactSlotBytes(tracks)+(uint64_t(rot_constant)+uint64_t(frames)*(tracks-rot_constant))*kRotBytes+
+           (uint64_t(pos_constant)+uint64_t(frames)*(tracks-pos_constant))*kPosBytes;
+}
+bool compactInFile(const CharacterData& c,uint32_t anim) { return c.clip_channels && (c.anims[anim].flags&dsf::kAnimCompactKeys); }
+// The bytes of clip `anim` in the KEYS section of its file.
+uint64_t clipFileBytes(const CharacterData& c,uint32_t anim) {
+    const uint32_t frames=c.anims[anim].frame_count,tracks=c.info->track_count;
+    if(!compactInFile(c,anim))return uint64_t(frames)*tracks*sizeof(dsf::AnimKey);
+    return compactBytes(frames,tracks,tracks-c.clip_channels[anim].rot_animated,tracks-c.clip_channels[anim].pos_animated);
+}
+// A compact block as the runtime reads it (the layout of writeCompactClip).
+CompactClipKeys compactView(const uint8_t* block,uint32_t frames,uint32_t tracks,dsf::CharClipChannels n) {
+    const auto* rot_constants=reinterpret_cast<const int16_t*>(block+compactSlotBytes(tracks));
+    const int16_t* rot_rows=rot_constants+size_t(tracks-n.rot_animated)*4;
+    const int16_t* pos_constants=rot_rows+size_t(frames)*n.rot_animated*4;
+    return {reinterpret_cast<const uint16_t*>(block),rot_constants,rot_rows,pos_constants,
+            pos_constants+size_t(tracks-n.pos_animated)*3,n.rot_animated,n.pos_animated};
+}
+// Every slot of a compact block names a constant or an animated track it has.
+bool validCompactBlock(const uint8_t* block,uint32_t tracks,dsf::CharClipChannels n) {
+    const auto* slots=reinterpret_cast<const uint16_t*>(block);
+    for(uint32_t t=0;t<2*tracks;++t) {
+        const uint32_t animated=t<tracks?n.rot_animated:n.pos_animated,slot=slots[t]&uint16_t(kConstantKeySlot-1);
+        if(slot>=(slots[t]&kConstantKeySlot?tracks-animated:animated))return false;
+    }
+    return true;
+}
+// The clips of a whole compact file held in one block: views into its own keys, for the readers of clip_keys-less data.
+bool bindFileClips(CharacterData& c) {
+    if(!c.clip_channels || !c.anim_count)return true;
+    auto* compact=const_cast<CompactClipKeys*>(c.compact_clips);
+    if(!compact)compact=static_cast<CompactClipKeys*>(malloc(size_t(c.anim_count)*sizeof(*compact)));
+    if(!compact)return false;
+    const auto* keys=reinterpret_cast<const uint8_t*>(c.keys);
+    for(uint32_t i=0;i<c.anim_count;++i)
+        compact[i]=compactInFile(c,i)?compactView(keys+c.anims[i].key_offset,c.anims[i].frame_count,c.info->track_count,c.clip_channels[i]):CompactClipKeys();
+    c.compact_clips=compact;return true;
+}
+
 // The KEYS section of a file read without it (loadSegmentedCharacter): the buffer holds every other
 // byte of the file, so a section behind the keys starts `size` bytes earlier in it.
 struct KeyGap {
@@ -54,6 +98,8 @@ LoadError parseCharacterIn(uint8_t* buf, uint32_t size, CharacterData* out, cons
     memcpy(&h, buf, sizeof(h));
     const uint64_t file_size = uint64_t(size) + (gap ? gap->size : 0);
     if (h.magic != dsf::kCharMagic) return LoadError::BadMagic;
+    const bool compact = h.version & dsf::kCharCompactKeys;
+    h.version = uint16_t(h.version & ~dsf::kCharCompactKeys);
     if (h.version != dsf::kCharVersion && h.version != dsf::kCharWearableVersion) return LoadError::BadVersion;
     if (h.file_size != file_size || h.header_size != sizeof(h) || h.section_table_offset != sizeof(h)) return LoadError::Truncated;
     uint64_t table_end = sizeof(h) + uint64_t(h.section_count) * sizeof(dsf::SectionEntry);
@@ -101,6 +147,11 @@ LoadError parseCharacterIn(uint8_t* buf, uint32_t size, CharacterData* out, cons
     c.keys = gap ? nullptr : reinterpret_cast<const dsf::AnimKey*>(keys.data);
     c.key_count = keys.count;
     const dsf::CharInfo& in = *c.info;
+    if (compact) {
+        uint32_t count = 0;
+        if (!bind(section(buf, table, n, dsf::kSecCharClipChannels), &c.clip_channels, &count) || count != c.anim_count)
+            return LoadError::MissingSection;
+    }
     if (in.bone_count != c.bone_count || in.track_count > c.bone_count || in.vertex_bytes > c.vdat_size ||
         in.vertex_bytes % 16 || reinterpret_cast<uintptr_t>(c.vdat) % 4)
         return LoadError::BadReference;
@@ -139,11 +190,44 @@ LoadError parseCharacterIn(uint8_t* buf, uint32_t size, CharacterData* out, cons
     }
     for (uint32_t i = 0; i < c.anim_count; i++) {
         const auto& a = c.anims[i];
-        uint64_t keys_needed = uint64_t(a.frame_count) * in.track_count;
-        if (a.frame_count == 0 || a.key_offset % sizeof(dsf::AnimKey) ||
-            a.key_offset / sizeof(dsf::AnimKey) + keys_needed > c.key_count || !(a.fps > 0.0f) || !(a.duration >= 0.0f) ||
+        const bool external = a.flags & dsf::kAnimExternal;  // bound from the donor when the clips are stored one by one
+        if (!external && (a.flags & dsf::kAnimCompactKeys) &&
+            (!compact || in.track_count >= kConstantKeySlot || c.clip_channels[i].rot_animated > in.track_count ||
+             c.clip_channels[i].pos_animated > in.track_count))
+            return LoadError::BadReference;
+        if (a.frame_count == 0 || (!external && (a.key_offset % sizeof(dsf::AnimKey) ||
+            a.key_offset + clipFileBytes(c, i) > uint64_t(c.key_count) * sizeof(dsf::AnimKey))) || !(a.fps > 0.0f) || !(a.duration >= 0.0f) ||
             uint64_t(a.first_event) + a.event_count > c.event_count)
             return LoadError::BadReference;
+    }
+    // optional lighter surfaces: the same checks for their indices as for the batches' own
+    View lod1 = section(buf, table, n, dsf::kSecCharLevels);
+    if (lod1.present) {
+        uint32_t count = 0;
+        if (!bind(lod1, &c.levels, &count) || !c.batch_count || count % c.batch_count) return LoadError::BadSectionTable;
+        c.level_count = count / c.batch_count;
+        for (uint32_t i = 0; i < count; i++) {
+            const auto& l = c.levels[i];
+            const auto& b = c.batches[i % c.batch_count];
+            const uint64_t end = uint64_t(l.index_offset) + uint64_t(l.index_count) * 2;
+            const float finer = i < c.batch_count ? 0.0f : c.levels[i - c.batch_count].stray;
+            if (l.index_offset % 4 || l.index_offset < in.vertex_bytes || end > c.vdat_size || l.index_count % 3 ||
+                !isFinite(l.stray) || l.stray < finer || l.stray != c.levels[i - i % c.batch_count].stray)
+                return LoadError::BadReference;
+            const uint16_t* idx = reinterpret_cast<const uint16_t*>(c.vdat + l.index_offset);
+            for (uint32_t k = 0; k < l.index_count; k++)
+                if (idx[k] >= b.vertex_count) return LoadError::BadReference;
+        }
+    }
+    View bsp1 = section(buf, table, n, dsf::kSecCharBoneSpheres);
+    if (bsp1.present) {
+        uint32_t count = 0;
+        if (!bind(bsp1, &c.bone_spheres, &count) || count != c.bone_count) return LoadError::BadSectionTable;
+        for (uint32_t i = 0; i < count; i++) {
+            const auto& s = c.bone_spheres[i];
+            if (!isFinite(s.center[0]) || !isFinite(s.center[1]) || !isFinite(s.center[2]) || !isFinite(s.radius))
+                return LoadError::BadReference;
+        }
     }
     // optional root motion (RMIX + RMOT, both or neither)
     View rmix = section(buf, table, n, dsf::kSecCharRootMotionIndex), rmot = section(buf, table, n, dsf::kSecCharRootMotion);
@@ -190,6 +274,7 @@ LoadError parseCharacterIn(uint8_t* buf, uint32_t size, CharacterData* out, cons
     }
     // optional combat data (CMB1, DMY1, ATK1, BDV1); NaN is rejected by a bit test, since under the 3DS
     // build's -ffast-math a range comparison alone lets it through
+    constexpr float kMaxReach = 200.0f;  // a point on a bone, metres from the origin: the hydra c3530 is 114 long
     auto finite_pt = [&](const float* p, float lim) {
         return finiteRange(p[0], -lim, lim) && finiteRange(p[1], -lim, lim) && finiteRange(p[2], -lim, lim);
     };
@@ -207,7 +292,7 @@ LoadError parseCharacterIn(uint8_t* buf, uint32_t size, CharacterData* out, cons
     if (dmy.present) {
         if (!bind(dmy, &c.dummies, &c.dummy_count)) return LoadError::BadSectionTable;
         for (uint32_t i = 0; i < c.dummy_count; i++)
-            if (c.dummies[i].bone >= c.bone_count || !finite_pt(c.dummies[i].pos, 100.0f)) return LoadError::BadReference;
+            if (c.dummies[i].bone >= c.bone_count || !finite_pt(c.dummies[i].pos, kMaxReach)) return LoadError::BadReference;
     }
     View atk = section(buf, table, n, dsf::kSecCharAttacks);
     if (atk.present) {
@@ -230,11 +315,16 @@ LoadError parseCharacterIn(uint8_t* buf, uint32_t size, CharacterData* out, cons
         if (!bind(bdv, &c.body_volumes, &c.body_volume_count)) return LoadError::BadSectionTable;
         for (uint32_t i = 0; i < c.body_volume_count; i++) {
             const dsf::CharHitVolume& v = c.body_volumes[i];
-            if (v.bone >= c.bone_count || !finiteRange(v.radius, 0.0f, 20.0f) || !finite_pt(v.a, 100.0f) ||
-                !finite_pt(v.b, 100.0f) || v.name[sizeof(v.name) - 1] != 0)
+            if (v.bone >= c.bone_count || !finiteRange(v.radius, 0.0f, 20.0f) || !finite_pt(v.a, kMaxReach) ||
+                !finite_pt(v.b, kMaxReach) || v.name[sizeof(v.name) - 1] != 0)
                 return LoadError::BadReference;
         }
     }
+    if (compact && !gap)
+        for (uint32_t i = 0; i < c.anim_count; i++)
+            if (compactInFile(c, i) && !(c.anims[i].flags & dsf::kAnimExternal) &&
+                !validCompactBlock(keys.data + c.anims[i].key_offset, in.track_count, c.clip_channels[i]))
+                return LoadError::BadReference;
     *out = c;
     return LoadError::None;
 }
@@ -282,7 +372,14 @@ LoadError loadCharacter(const char* path, CharacterData* out) {
     long size = 0;
     if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < long(sizeof(dsf::FileHeader))) err = LoadError::Truncated;
     else if (!(buf = static_cast<uint8_t*>(malloc(size_t(size))))) err = LoadError::OutOfMemory;
-    else if ((err = readAt(f, 0, buf, uint32_t(size))) == LoadError::None) err = parseCharacter(buf, uint32_t(size), out);
+    else if ((err = readAt(f, 0, buf, uint32_t(size))) == LoadError::None &&
+             (err = parseCharacter(buf, uint32_t(size), out)) == LoadError::None) {
+        // Clips whose keys lie in another file need the loaders that take a donor.
+        for (uint32_t i = 0; i < out->anim_count && err == LoadError::None; i++)
+            if (out->anims[i].flags & dsf::kAnimExternal) err = LoadError::BadReference;
+        if (err == LoadError::None && !bindFileClips(*out)) err = LoadError::OutOfMemory;
+        if (err != LoadError::None) *out = CharacterData();
+    }
     fclose(f);
     if (err != LoadError::None) free(buf);
     return err;
@@ -300,9 +397,9 @@ void freeCharacter(CharacterData* c) {
         }
         free(c->clip_keys);
         free(c->borrowed_clip_keys);
-        free(const_cast<CompactClipKeys*>(c->compact_clips));
     }
-    free(c->data);
+    free(const_cast<CompactClipKeys*>(c->compact_clips));
+    (c->release_data?c->release_data:std::free)(c->data);
     *c = CharacterData();
 }
 
@@ -330,6 +427,17 @@ bool sameClipKeys(const CharacterData& donor,uint32_t anim,const dsf::AnimKey* k
             if(!sameKey(clipFrameKey(rows,f,t),keys[f*tracks+t]))return false;
     return true;
 }
+// The same for a clip whose block is compact already: its views `rows`.
+bool sameClipRows(const CharacterData& donor,uint32_t anim,const ClipKeyRows& rows,uint32_t frames) {
+    const ClipKeyRows held=characterClipRows(donor,anim);
+    if(!held.rot)return false;
+    for(uint32_t f=0;f<frames;++f)
+        for(uint32_t t=0;t<rows.tracks;++t) {
+            const KeyRef a=clipFrameKey(held,f,t),b=clipFrameKey(rows,f,t);
+            if(std::memcmp(a.q,b.q,kRotBytes) || std::memcmp(a.t,b.t,kPosBytes))return false;
+        }
+    return true;
+}
 // The donor clip for `clip` (its full rows `keys`): same id and frame count, identical keys. -1 if none.
 int identicalDonorClip(const dsf::CharAnim& clip,const dsf::AnimKey* keys,uint32_t tracks,const CharacterData& donor) {
     if(!donor.info || !donor.anims || donor.info->track_count!=tracks)return -1;
@@ -349,13 +457,6 @@ bool constantTranslation(const dsf::AnimKey* keys,uint32_t frames,uint32_t track
     for(uint32_t f=1;f<frames;++f)
         if(std::memcmp(keys[f*tracks+track].t,keys[track].t,sizeof(keys[track].t)))return false;
     return true;
-}
-constexpr uint32_t kRotBytes=4*sizeof(int16_t),kPosBytes=3*sizeof(int16_t);
-// Both channels' slots, padded to one rotation.
-constexpr uint32_t compactSlotBytes(uint32_t tracks) { return (2u*tracks*sizeof(uint16_t)+7u)&~7u; }
-uint64_t compactBytes(uint32_t frames,uint32_t tracks,uint32_t rot_constant,uint32_t pos_constant) {
-    return compactSlotBytes(tracks)+(uint64_t(rot_constant)+uint64_t(frames)*(tracks-rot_constant))*kRotBytes+
-           (uint64_t(pos_constant)+uint64_t(frames)*(tracks-pos_constant))*kPosBytes;
 }
 // Layout of a block: slots, constant rotations, rotation rows, constant translations, translation rows.
 void writeCompactClip(const dsf::AnimKey* keys,uint32_t frames,uint32_t tracks,uint8_t* block,CompactClipKeys* out) {
@@ -410,6 +511,19 @@ struct KeyOwner {
     bool compact;
     uint32_t borrowed=0,saved=0;
 };
+void borrowClip(CharacterData& c,CompactClipKeys* compact,uint32_t i,const CharacterData& donor,uint32_t shared) {
+    c.clip_keys[i]=donor.clip_keys?donor.clip_keys[shared]:characterClipKeys(donor,shared);
+    if(donor.compact_clips)compact[i]=donor.compact_clips[shared];
+    c.borrowed_clip_keys[i]=1;
+}
+// A clip without keys in its file: the donor's of the same id and length.
+bool bindExternalClip(CharacterData& c,CompactClipKeys* compact,uint32_t i,const CharacterData* donor) {
+    if(!donor || !donor->info || !donor->anims || donor->info->track_count!=c.info->track_count)return false;
+    for(uint32_t k=0;k<donor->anim_count;++k)if(donor->anims[k].id==c.anims[i].id && donor->anims[k].frame_count==c.anims[i].frame_count) {
+        borrowClip(c,compact,i,*donor,k);return true;
+    }
+    return false;
+}
 // Clip `i` of `c` from its full rows `keys`, which no earlier clip shares: borrowed from the donor
 // when identical, else a block of its own, compact when that is smaller.
 bool storeClipKeys(CharacterData& c,CompactClipKeys* compact,uint32_t i,const dsf::AnimKey* keys,KeyOwner& owner) {
@@ -418,9 +532,8 @@ bool storeClipKeys(CharacterData& c,CompactClipKeys* compact,uint32_t i,const ds
     if(owner.donor) {
         const int shared=identicalDonorClip(a,keys,tracks,*owner.donor);
         if(shared>=0) {
-            c.clip_keys[i]=owner.donor->clip_keys?owner.donor->clip_keys[shared]:characterClipKeys(*owner.donor,uint32_t(shared));
-            if(owner.donor->compact_clips)compact[i]=owner.donor->compact_clips[shared];
-            c.borrowed_clip_keys[i]=1;owner.borrowed+=uint32_t(bytes);return true;
+            borrowClip(c,compact,i,*owner.donor,uint32_t(shared));
+            owner.borrowed+=uint32_t(bytes);return true;
         }
     }
     if(owner.compact) {
@@ -438,6 +551,26 @@ bool storeClipKeys(CharacterData& c,CompactClipKeys* compact,uint32_t i,const ds
     memcpy(block,keys,size_t(bytes));c.clip_keys[i]=block;
     return true;
 }
+// The same for a clip that is compact in its file: its block as it stands there. A damaged one is BadReference.
+LoadError storeCompactBlock(CharacterData& c,CompactClipKeys* compact,uint32_t i,const uint8_t* source,KeyOwner& owner) {
+    const auto& a=c.anims[i];const uint32_t tracks=c.info->track_count;const dsf::CharClipChannels n=c.clip_channels[i];
+    if(!validCompactBlock(source,tracks,n))return LoadError::BadReference;
+    const uint64_t bytes=clipFileBytes(c,i);
+    if(const CharacterData* donor=owner.donor;donor && donor->info && donor->anims && donor->info->track_count==tracks) {
+        const CompactClipKeys k=compactView(source,a.frame_count,tracks,n);
+        const ClipKeyRows rows{k.rot_rows,k.pos_rows,k.rot_constants,k.pos_constants,k.slots,k.rot_animated*4u,k.pos_animated*3u,tracks};
+        for(uint32_t j=0;j<donor->anim_count;++j)
+            if(donor->anims[j].id==a.id && donor->anims[j].frame_count==a.frame_count && sameClipRows(*donor,j,rows,a.frame_count)) {
+                borrowClip(c,compact,i,*donor,j);owner.borrowed+=uint32_t(bytes);return LoadError::None;
+            }
+    }
+    auto* block=static_cast<uint8_t*>(owner.allocate(size_t(bytes),owner.context));
+    if(!block)return LoadError::OutOfMemory;
+    memcpy(block,source,size_t(bytes));compact[i]=compactView(block,a.frame_count,tracks,n);
+    c.clip_keys[i]=reinterpret_cast<const dsf::AnimKey*>(block);
+    owner.saved+=uint32_t(uint64_t(a.frame_count)*tracks*sizeof(dsf::AnimKey)-bytes);
+    return LoadError::None;
+}
 // The per-clip arrays of a segmented character; false (nothing to free but c.data) without memory.
 bool allocateClipArrays(CharacterData& c,const CharacterData* key_donor,bool compact_keys,CompactClipKeys** compact) {
     c.clip_keys=static_cast<const dsf::AnimKey**>(malloc(size_t(c.anim_count)*sizeof(*c.clip_keys)));
@@ -449,7 +582,7 @@ bool allocateClipArrays(CharacterData& c,const CharacterData* key_donor,bool com
         memset(c.borrowed_clip_keys,0,c.anim_count);
     }
     *compact=nullptr;
-    if(compact_keys || (key_donor && key_donor->compact_clips)) {
+    if(compact_keys || c.clip_channels || (key_donor && key_donor->compact_clips)) {
         *compact=static_cast<CompactClipKeys*>(malloc(size_t(c.anim_count)*sizeof(**compact)));
         if(!*compact)return false;
         for(uint32_t i=0;i<c.anim_count;++i)(*compact)[i]=CompactClipKeys();
@@ -460,7 +593,7 @@ bool allocateClipArrays(CharacterData& c,const CharacterData* key_donor,bool com
 // An earlier clip with the same key range: clip i shares its keys (and how they are stored).
 bool shareEarlierClip(CharacterData& c,CompactClipKeys* compact,uint32_t i) {
     const auto& a=c.anims[i];
-    for(uint32_t j=0;j<i;++j)if(c.anims[j].key_offset==a.key_offset && c.anims[j].frame_count==a.frame_count) {
+    for(uint32_t j=0;j<i;++j)if(sharesKeys(c.anims[j],a)) {
         c.clip_keys[i]=c.clip_keys[j];
         if(c.borrowed_clip_keys)c.borrowed_clip_keys[i]=c.borrowed_clip_keys[j];
         if(compact)compact[i]=compact[j];
@@ -472,6 +605,7 @@ bool shareEarlierClip(CharacterData& c,CompactClipKeys* compact,uint32_t i) {
 
 uint64_t compactClipKeyBytes(const CharacterData& source,uint32_t anim) {
     const auto& clip=source.anims[anim];
+    if(compactInFile(source,anim))return clipFileBytes(source,anim);
     const auto* keys=reinterpret_cast<const dsf::AnimKey*>(reinterpret_cast<const uint8_t*>(source.keys)+clip.key_offset);
     return compactKeyBytes(keys,clip.frame_count,source.info->track_count);
 }
@@ -489,8 +623,8 @@ LoadError cloneSegmentedCharacter(const CharacterData& source,CharacterData* out
     const uint64_t key_bytes=uint64_t(source.key_count)*sizeof(dsf::AnimKey);
     if(keys<base || keys-base>source.size || key_bytes>source.size-(keys-base) || !key_bytes)return LoadError::BadReference;
     const auto begin=uint32_t(keys-base),removed=uint32_t(key_bytes),core_size=source.size-removed;
-    CharacterData c=source;c.clip_keys=nullptr;c.release_clip_keys=release_keys;
-    c.data=static_cast<uint8_t*>(malloc(core_size));
+    CharacterData c=source;c.clip_keys=nullptr;c.compact_clips=nullptr;c.release_clip_keys=release_keys;
+    c.data=static_cast<uint8_t*>(malloc(core_size));c.release_data=nullptr;
     if(!c.data)return LoadError::OutOfMemory;
     CompactClipKeys* compact=nullptr;
     if(!allocateClipArrays(c,key_donor,compact_keys,&compact)){freeCharacter(&c);return LoadError::OutOfMemory;}
@@ -499,17 +633,28 @@ LoadError cloneSegmentedCharacter(const CharacterData& source,CharacterData* out
     bool valid=true;
 #define REBASE(field,count) c.field=relocated(source,c.data,begin,removed,source.field,uint64_t(count)*sizeof(*source.field),valid)
     REBASE(info,1);REBASE(bones,c.bone_count);REBASE(textures,c.texture_count);REBASE(materials,c.material_count);
-    REBASE(batches,c.batch_count);REBASE(vdat,c.vdat_size);REBASE(anims,c.anim_count);REBASE(events,c.event_count);
+    REBASE(batches,c.batch_count);REBASE(levels,c.level_count*c.batch_count);REBASE(bone_spheres,source.bone_spheres?c.bone_count:0);
+    REBASE(vdat,c.vdat_size);REBASE(anims,c.anim_count);REBASE(events,c.event_count);
     REBASE(instances,c.instance_count);REBASE(root_motion,source.root_motion?c.anim_count:0);REBASE(root_samples,c.root_sample_count);
     REBASE(obj_action,source.obj_action?1:0);REBASE(hit_volumes,c.hit_volume_count);REBASE(combat,source.combat?1:0);
     REBASE(dummies,c.dummy_count);REBASE(attacks,c.attack_count);REBASE(body_volumes,c.body_volume_count);
+    REBASE(clip_channels,source.clip_channels?c.anim_count:0);
 #undef REBASE
     if(!valid){freeCharacter(&c);return LoadError::BadReference;}
     for(uint32_t i=0;i<c.anim_count;++i) {
-        const auto& a=source.anims[i];const uint64_t bytes=uint64_t(a.frame_count)*source.info->track_count*sizeof(dsf::AnimKey);
+        const auto& a=source.anims[i];const uint64_t bytes=clipFileBytes(source,i);
+        if(a.flags&dsf::kAnimExternal) {
+            if(!bindExternalClip(c,compact,i,key_donor)){freeCharacter(&c);return LoadError::BadReference;}
+            continue;
+        }
         if(a.key_offset>key_bytes || bytes>key_bytes-a.key_offset){freeCharacter(&c);return LoadError::BadReference;}
         if(shareEarlierClip(c,compact,i))continue;
         const auto* rows=reinterpret_cast<const dsf::AnimKey*>(reinterpret_cast<const uint8_t*>(source.keys)+a.key_offset);
+        if(compactInFile(c,i)) {
+            if(const LoadError e=storeCompactBlock(c,compact,i,reinterpret_cast<const uint8_t*>(rows),owner);e!=LoadError::None)
+                {freeCharacter(&c);return e;}
+            continue;
+        }
         if(!storeClipKeys(c,compact,i,rows,owner)){freeCharacter(&c);return LoadError::OutOfMemory;}
     }
     if(borrowed_bytes)*borrowed_bytes=owner.borrowed;
@@ -527,8 +672,10 @@ void SegmentedCharacterStream::abort() {
 
 LoadError SegmentedCharacterStream::begin(const char* path,void* (*allocate_keys)(size_t,void*),void (*release_keys)(void*),
                                           void* context,void* (*allocate_scratch)(size_t),void (*release_scratch)(void*),
-                                          const CharacterData* key_donor,bool compact_keys) {
+                                          const CharacterData* key_donor,bool compact_keys,
+                                          void* (*allocate_core)(size_t),void (*release_core)(void*)) {
     abort();
+    const bool defer=defer_core_;defer_core_=false;core_size_=core_read_=0;
     allocate_keys_=allocate_keys;context_=context;donor_=key_donor;compact_keys_=compact_keys;release_scratch_=release_scratch;
     borrowed_=saved_=scratch_size_=read_=next_=0;checked_=0;key_section_=scratch_request_=0;
     if(!path || !allocate_keys || !release_keys || !allocate_scratch || !release_scratch)return LoadError::BadReference;
@@ -554,35 +701,59 @@ LoadError SegmentedCharacterStream::begin(const char* path,void* (*allocate_keys
     if(!keys || gap.offset<table_end || uint64_t(gap.offset)+gap.size>h.meta_end || h.meta_end>size)
         {abort();return LoadError::BadSectionTable;}
     key_section_=gap.size;
-    CharacterData c;
-    c.data=static_cast<uint8_t*>(malloc(size-gap.size));
-    if(!c.data){abort();return LoadError::OutOfMemory;}
-    if((e=readAt(f,0,c.data,gap.offset))!=LoadError::None ||
-       (e=readAt(f,gap.offset+gap.size,c.data+gap.offset,size-gap.offset-gap.size))!=LoadError::None ||
-       (e=parseCharacterIn(c.data,size-gap.size,&c,&gap))!=LoadError::None){free(c.data);abort();return e;}
-    if(!c.info->track_count || !c.anim_count!=!gap.size){free(c.data);abort();return LoadError::BadReference;}
-    read_=size-gap.size;
+    if(!allocate_core || !release_core){allocate_core=[](size_t n){return std::malloc(n);};release_core=std::free;}
+    c_.data=static_cast<uint8_t*>(allocate_core(size-gap.size));
+    if(!c_.data){abort();return LoadError::OutOfMemory;}
+    c_.release_data=release_core;c_.release_clip_keys=release_keys;
+    allocate_scratch_=allocate_scratch;gap_offset_=gap.offset;gap_size_=gap.size;meta_end_=h.meta_end;meta_crc32_=h.meta_crc32;
+    core_size_=size-gap.size;
+    if(defer){return LoadError::None;}
+    if((e=readCore(UINT32_MAX))!=LoadError::None || (e=bindCore())!=LoadError::None){abort();return e;}
+    return LoadError::None;
+}
+
+// The core block: the file without its KEYS section. A step always makes progress, also with a budget of one clip.
+LoadError SegmentedCharacterStream::readCore(uint32_t budget) {
+    if(budget<kCorePiece)budget=kCorePiece;
+    while(core_read_<core_size_ && budget) {
+        const bool tail=core_read_>=gap_offset_;
+        const uint32_t left=(tail?core_size_:gap_offset_)-core_read_,n=left<budget?left:budget;
+        const LoadError e=readAt(file_,core_read_+(tail?gap_size_:0),c_.data+core_read_,n);
+        if(e!=LoadError::None)return e;
+        core_read_+=n;read_+=n;budget-=n;
+    }
+    return LoadError::None;
+}
+
+LoadError SegmentedCharacterStream::bindCore() {
+    KeyGap gap;gap.offset=gap_offset_;gap.size=gap_size_;
+    const uint32_t core=core_size_;
+    CharacterData c;c.data=c_.data;
+    LoadError e=parseCharacterIn(c.data,core,&c,&gap);
+    if(e!=LoadError::None)return e; // c_ still owns the block
+    if(!c.info->track_count || !c.anim_count!=!gap.size)return LoadError::BadReference;
     // As cloneSegmentedCharacter leaves it: the size of the file, keys included.
-    c.size=size;c.release_clip_keys=release_keys;
-    c_=c;
-    // No clips: no clip tables, no scratch; the first step checks meta_crc32 and completes.
-    if(!c_.anim_count){gap_offset_=gap.offset;gap_size_=0;meta_end_=h.meta_end;meta_crc32_=h.meta_crc32;
-        crc_=crc32(c_.data+sizeof(h),gap.offset-sizeof(h));return LoadError::None;}
-    if(!allocateClipArrays(c_,key_donor,compact_keys,&compact_)){abort();return LoadError::OutOfMemory;}
-    const uint32_t tracks=c_.info->track_count;
+    c.size=core+gap.size;c.release_clip_keys=c_.release_clip_keys;c.release_data=c_.release_data;
+    c_=c;core_size_=0;
+    // meta_crc32 covers the keys: every KEYS byte passes through the scratch block once, in file order.
+    crc_=crc32(c_.data+sizeof(dsf::FileHeader),gap.offset-sizeof(dsf::FileHeader));
+    // No clips: no clip tables, no scratch; the next step checks meta_crc32 and completes.
+    if(!c_.anim_count)return LoadError::None;
+    if(!allocateClipArrays(c_,donor_,compact_keys_,&compact_))return LoadError::OutOfMemory;
     uint64_t largest=0;
     for(uint32_t i=0;i<c_.anim_count;++i) {
-        const auto& a=c_.anims[i];const uint64_t bytes=uint64_t(a.frame_count)*tracks*sizeof(dsf::AnimKey);
-        if(a.key_offset>gap.size || bytes>gap.size-a.key_offset){abort();return LoadError::BadReference;}
+        const auto& a=c_.anims[i];const uint64_t bytes=clipFileBytes(c_,i);
+        if(a.flags&dsf::kAnimExternal) {
+            if(!bindExternalClip(c_,compact_,i,donor_))return LoadError::BadReference;
+            continue;
+        }
+        if(a.key_offset>gap.size || bytes>gap.size-a.key_offset)return LoadError::BadReference;
         largest=bytes>largest?bytes:largest;
     }
     scratch_request_=uint32_t(largest);
-    scratch_=static_cast<uint8_t*>(allocate_scratch(size_t(largest)));
-    if(!scratch_){abort();return LoadError::OutOfMemory;}
+    scratch_=static_cast<uint8_t*>(allocate_scratch_(size_t(largest)));
+    if(!scratch_)return LoadError::OutOfMemory;
     largest_=scratch_size_=uint32_t(largest);
-    gap_offset_=gap.offset;gap_size_=gap.size;meta_end_=h.meta_end;meta_crc32_=h.meta_crc32;
-    // meta_crc32 covers the keys: every KEYS byte passes through the scratch block once, in file order.
-    crc_=crc32(c_.data+sizeof(h),gap.offset-sizeof(h));
     return LoadError::None;
 }
 
@@ -590,6 +761,10 @@ LoadError SegmentedCharacterStream::step(uint32_t byte_budget,CharacterData* out
     *done=false;
     if(!file_ || !out || out->data)return LoadError::BadReference;
     LoadError e=LoadError::None;
+    if(core_size_) { // a deferred core block, then a step of its own that binds it
+        if((e=readCore(byte_budget))!=LoadError::None || (core_read_==core_size_ && (e=bindCore())!=LoadError::None)){abort();return e;}
+        if(byte_budget!=UINT32_MAX)return LoadError::None;
+    }
     const uint32_t start=read_;
     auto checkTo=[&](uint64_t end) {
         while(checked_<end) {
@@ -600,11 +775,10 @@ LoadError SegmentedCharacterStream::step(uint32_t byte_budget,CharacterData* out
         return true;
     };
     KeyOwner owner{allocate_keys_,context_,donor_,compact_keys_};owner.borrowed=borrowed_;owner.saved=saved_;
-    const uint32_t tracks=c_.info->track_count;
     for(;next_<c_.anim_count;++next_) {
         const uint32_t i=next_;
-        if(shareEarlierClip(c_,compact_,i))continue;
-        const auto& a=c_.anims[i];const uint32_t bytes=uint32_t(a.frame_count)*tracks*uint32_t(sizeof(dsf::AnimKey));
+        if((c_.anims[i].flags&dsf::kAnimExternal) || shareEarlierClip(c_,compact_,i))continue;
+        const auto& a=c_.anims[i];const uint32_t bytes=uint32_t(clipFileBytes(c_,i));
         // The clip with the keys before it that are not yet checked: stop before it would pass the
         // budget, unless it is the first of this call (a step always makes progress).
         const uint64_t ahead=bytes+(a.key_offset>checked_?a.key_offset-checked_:0);
@@ -618,7 +792,9 @@ LoadError SegmentedCharacterStream::step(uint32_t byte_budget,CharacterData* out
             crc_=crc32(scratch_+(checked_-a.key_offset),size_t(a.key_offset+uint64_t(bytes)-checked_),crc_);
             checked_=a.key_offset+uint64_t(bytes);
         }
-        if(!storeClipKeys(c_,compact_,i,reinterpret_cast<const dsf::AnimKey*>(scratch_),owner)){abort();return LoadError::OutOfMemory;}
+        if(compactInFile(c_,i)) {
+            if((e=storeCompactBlock(c_,compact_,i,scratch_,owner))!=LoadError::None){abort();return e;}
+        } else if(!storeClipKeys(c_,compact_,i,reinterpret_cast<const dsf::AnimKey*>(scratch_),owner)){abort();return LoadError::OutOfMemory;}
     }
     borrowed_=owner.borrowed;saved_=owner.saved;
     if(!checkTo(gap_size_)){abort();return e;}
@@ -652,7 +828,7 @@ LoadError loadSegmentedCharacter(const char* path,CharacterData* out,
 
 uint32_t releaseCharacterUploadData(CharacterData* character) {
     if(!character || !character->data || !character->vdat || !character->vdat_size ||
-       character->vdat_size%16)return 0;
+       character->vdat_size%16 || (character->release_data && character->release_data!=std::free))return 0; // realloc below
     const CharacterData source=*character;
     const uint64_t external=source.clip_keys?uint64_t(source.key_count)*sizeof(dsf::AnimKey):0;
     if(external>source.size)return 0;
@@ -667,11 +843,13 @@ uint32_t releaseCharacterUploadData(CharacterData* character) {
 #define REBASE_UPLOAD(field,count) result.field=relocated(view,data,begin,removed,source.field,uint64_t(count)*sizeof(*source.field),valid)
         REBASE_UPLOAD(info,1);REBASE_UPLOAD(bones,source.bone_count);REBASE_UPLOAD(textures,source.texture_count);
         REBASE_UPLOAD(materials,source.material_count);REBASE_UPLOAD(batches,source.batch_count);
+        REBASE_UPLOAD(levels,source.level_count*source.batch_count);REBASE_UPLOAD(bone_spheres,source.bone_spheres?source.bone_count:0);
         REBASE_UPLOAD(anims,source.anim_count);REBASE_UPLOAD(events,source.event_count);REBASE_UPLOAD(instances,source.instance_count);
         REBASE_UPLOAD(root_motion,source.root_motion?source.anim_count:0);REBASE_UPLOAD(root_samples,source.root_sample_count);
         REBASE_UPLOAD(obj_action,source.obj_action?1:0);REBASE_UPLOAD(hit_volumes,source.hit_volume_count);
         REBASE_UPLOAD(combat,source.combat?1:0);REBASE_UPLOAD(dummies,source.dummy_count);
         REBASE_UPLOAD(attacks,source.attack_count);REBASE_UPLOAD(body_volumes,source.body_volume_count);
+        REBASE_UPLOAD(clip_channels,source.clip_channels?source.anim_count:0);
         if(!source.clip_keys){REBASE_UPLOAD(keys,source.key_count);}
 #undef REBASE_UPLOAD
         result.vdat=nullptr;result.vdat_size=0;return valid;
@@ -684,6 +862,7 @@ uint32_t releaseCharacterUploadData(CharacterData* character) {
     // do not claim reclaimed bytes or leave pointers into discarded mesh data.
     rebase(shrunk?shrunk:source.data,compact);
     compact.size=source.size-(shrunk?removed:0);
+    if(!compact.clip_keys)(void)bindFileClips(compact); // in place: the keys moved with the block
     *character=compact;return shrunk?removed:0;
 }
 
@@ -704,6 +883,21 @@ uint32_t releaseCharacterKeys(CharacterData* c) {
     return released;
 }
 
+void rebindClipKeys(CharacterData* c,uint32_t anim,const void* to) {
+    const auto* from=reinterpret_cast<const uint8_t*>(c->clip_keys[anim]);const auto* base=static_cast<const uint8_t*>(to);
+    auto* compact=const_cast<CompactClipKeys*>(c->compact_clips); // allocateClipArrays' own block
+    // Every part of a compact clip lies in its key block (writeCompactClip).
+    auto rebase=[&](auto*& part){part=reinterpret_cast<std::remove_reference_t<decltype(part)>>(base+(reinterpret_cast<const uint8_t*>(part)-from));};
+    for(uint32_t i=0;i<c->anim_count;++i) {
+        if(reinterpret_cast<const uint8_t*>(c->clip_keys[i])!=from)continue;
+        c->clip_keys[i]=static_cast<const dsf::AnimKey*>(to);
+        if(!compact || !compact[i].slots)continue;
+        CompactClipKeys& k=compact[i];
+        rebase(k.slots);rebase(k.rot_constants);rebase(k.rot_rows);rebase(k.pos_constants);rebase(k.pos_rows);
+    }
+    if(reinterpret_cast<const uint8_t*>(c->keys)==from)c->keys=static_cast<const dsf::AnimKey*>(to);
+}
+
 LoadError adoptCharacterKeys(CharacterData* core,CharacterData* fresh) {
     if(!core || !fresh || core==fresh || core->clip_keys || !fresh->clip_keys || !core->info || !fresh->info ||
        !core->anims || !fresh->anims)return LoadError::BadReference;
@@ -712,7 +906,7 @@ LoadError adoptCharacterKeys(CharacterData* core,CharacterData* fresh) {
        std::memcmp(core->anims,fresh->anims,size_t(core->anim_count)*sizeof(*core->anims)))return LoadError::BadReference;
     core->clip_keys=fresh->clip_keys;core->borrowed_clip_keys=fresh->borrowed_clip_keys;
     core->compact_clips=fresh->compact_clips;core->release_clip_keys=fresh->release_clip_keys;core->keys=fresh->keys;
-    free(fresh->data);
+    (fresh->release_data?fresh->release_data:std::free)(fresh->data);
     *fresh=CharacterData();
     return LoadError::None;
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "critical_source_tables.h"
+#include "../progression/equipment_upgrade.h"
 #include "../../engine/anim/character.h"
 #include "../../engine/combat/combat_world.h"
 #include <algorithm>
@@ -16,7 +17,7 @@ inline const critical_source::Throw* backstabSource(uint32_t model) {
     return nullptr;
 }
 inline const critical_source::Motion* backstabMotion(uint32_t weapon) {
-    for(const auto& row:critical_source::kMotions)if(row.weapon==weapon)return &row;
+    for(const auto& row:critical_source::kMotions)if(row.weapon==weaponBase(weapon))return &row;
     return nullptr;
 }
 inline const critical_source::Throw* riposteSource(uint32_t model) {
@@ -24,7 +25,7 @@ inline const critical_source::Throw* riposteSource(uint32_t model) {
     return nullptr;
 }
 inline const critical_source::Motion* riposteMotion(uint32_t weapon) {
-    for(const auto& row:critical_source::kRiposteMotions)if(row.weapon==weapon)return &row;
+    for(const auto& row:critical_source::kRiposteMotions)if(row.weapon==weaponBase(weapon))return &row;
     return nullptr;
 }
 // Hit 1 of a two-hit backstab/riposte (TAE304 judge 501/511; its row follows hit 0 in the same
@@ -66,6 +67,21 @@ inline bool criticalFlagCrossed(const CharacterData& data,int anim,uint32_t flag
         if(actual==flag && to>=e.start && from<e.end)return true;
     }
     return false;
+}
+// What the clip lets happen to its character at `time`, by the SpEffects it holds then (TAE 66, 67; native 0x3AD3F0).
+enum class ThrowState : uint8_t { Backstab, Riposte, None };
+inline ThrowState throwState(const CharacterData& data,int anim,float time) {
+    ThrowState out=ThrowState::Backstab;
+    if(anim<0 || uint32_t(anim)>=data.anim_count)return out;
+    const dsf::TaeEvent* events=characterClipEvents(data,uint32_t(anim));
+    for(uint32_t k=0;events && k<data.anims[anim].event_count;++k) {
+        const auto& e=events[k];uint32_t id=0;
+        if((e.type!=66 && e.type!=67 && e.type!=401) || e.param_size<4 || time<e.start || time>=e.end)continue;
+        std::memcpy(&id,e.params,4);
+        for(const uint32_t effect:critical_source::kNoThrowEffects)if(id==effect)return ThrowState::None;
+        if(id==critical_source::kWeakEffect)out=ThrowState::Riposte;
+    }
+    return out;
 }
 // One transaction clock, advanced only by accepted simulation time. Actor handles,
 // transforms and resources remain with the existing runtime owners.
