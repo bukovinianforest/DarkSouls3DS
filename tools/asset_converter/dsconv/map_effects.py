@@ -9,8 +9,8 @@ direction, child emitters run once and not once per parent particle.
 
 An emitter that fills a whole field has no side to draw it from. Two kinds of them are kept another way (DFX1 version 2):
 standing mist becomes a few soft cards on the ground of its box, which hold as much mist as its particles do together, and
-small lights stay lights, which the runtime lets come and go by the emitter's own numbers. The others (lava haze that
-adds light, dust and spray that rushes) are left out and named in the report.
+small lights stay lights, which the runtime lets come and go by the emitter's own numbers. Wide additive haze is one faint mist card a place (ONE, ONE_MINUS_SRC_ALPHA, so it tints more than it adds). The
+others (dust and spray that rushes) are left out and named in the report.
 """
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +22,7 @@ import random
 import struct
 import zlib
 import numpy as np
-from . import coords, formats as F, textures as T
+from . import coords, formats as F, story_scene, textures as T
 from .bomb_fxr import LAYOUTS, Reader, value
 from .fog_gates import FOG_WALLS
 from .gamedir import detect_game, find_map_sources
@@ -34,7 +34,9 @@ EFFECT = struct.Struct('<I5f4H')                         # FXR id, width, height
 PLACED = struct.Struct('<3fHHI4I')                       # position, effect, dummy of the object or 0, entity, draw groups
 MIST = struct.Struct('<3f3f4B2bH4I')                     # ground, width, height, turn; colour, cover; slope, zero, draw groups
 LIGHTS = struct.Struct('<3f9f2ff2f2ff2f4BHH4I')          # place, half axes, size, life, pace, speed, cone, fade; colour, count, zero, draw groups
-MAX_EFFECTS, MAX_PLACED = 12, 256                        # visuals/map_effects_file.h
+MAX_EFFECTS, MAX_PLACED = 48, 256                        # visuals/map_effects_file.h
+KEPT_BIG = 12                                            # books ranked above this are baked at 32 px (16 KB, not 64 KB)
+MAX_BOOK_BYTES = 1280 * 1024                             # linear memory of one map's flip books (m12_01 needs about 1.2 MB of its 42)
 MAX_MIST, MAX_FIELDS, MAX_LIGHTS = 256, 64, 128
 FRAMES, COLUMNS = 16, 4
 OVER, ADD = (2, 6), (0, 4, 7)                            # blend modes; the others need what is behind them
@@ -44,7 +46,10 @@ ENDLESS = 20.0                                           # seconds: a longer lif
 WIDEST = 8.0                                             # metres: no card can stand for what is born all over a wood or a lava lake
 SPRAY = (12.0, 3.0)                                      # unless particles a third as wide fill it: the foot of a waterfall
 POINTS = 27                                              # the action of small round lights (KB 260)
+VEIL = 70                                                # the action of a billboard with up to three textures (fog_gates.FogReader)
 STANDS = 4.0                                             # seconds a particle lives in what is mist and not spray, dust or steam
+HAZE = 2.0                                               # the same for additive haze, which lives shorter than mist
+HAZE_COVER = (0.08, 0.15)                                # least and most cover of haze: the mist card also darkens what is behind it; fainter is left out
 MIST_SIZE = 2.0                                          # metres: smaller particles are leaves and sparks
 LAYERS = 2.0                                             # how many particles thick a bank of mist is about to be
 SIDE = 64                                                # pixels of the mist's picture
@@ -57,10 +62,19 @@ SOFT_FLOOR = 0.35                                        # the soft end over the
 BUTTONS = {(3, 5), (3, 18), (3, 19)}                     # conditions of an event script: an action button
 
 
+def veil_layout():
+    """FXR action 70 as fog_gates.FogReader reads it (SoulsFormatsNEXT ClusterAppearanceMultiTexBillboardActionData70), to Color2A."""
+    scalars = 'Duration:f DurationMult:f LifetimeVariance:f AttachedBool:i RenderDepth:f _:i TextureID1:i TextureID2:i TextureID3:i OrientationMode:i BlendMode:i Unk8:i'
+    names = ('Scale1X Scale1Y Scale2X Scale2Y RotX RotY RotZ RotSpeedX RotSpeedY RotSpeedZ Tex1UVOffsetX Tex1UVOffsetY Tex1UVScrollX Tex1UVScrollY '
+             'Tex2UVOffsetX Tex2UVOffsetY Tex2UVScrollX Tex2UVScrollY Tex3UVOffsetX Tex3UVOffsetY Tex3UVScrollX Tex3UVScrollY '
+             'Color1R Color1G Color1B Color1A Color2R Color2G Color2B Color2A').split()
+    return scalars + ' ' + ' '.join(n + ':F' for n in names)
+
+
 class Effect(Reader):
     """The emitters of an effect's nearest level of detail, whatever holds them."""
     layouts = {**LAYOUTS, POINTS: 'Duration:f DurationMult:f LifetimeVariance:f _:i RenderDepth:f _:i TextureID:i BlendMode:i _:v '
-               'Scale1X:F Scale2X:F Color1R:F Color1G:F Color1B:F Color1A:F Color2R:F Color2G:F Color2B:F Color2A:F'}
+               'Scale1X:F Scale2X:F Color1R:F Color1G:F Color1B:F Color1A:F Color2R:F Color2G:F Color2B:F Color2A:F', VEIL: veil_layout()}
 
     def pair(self, at):
         kind = self.integer(at)
@@ -86,7 +100,9 @@ class Effect(Reader):
             fields = action.get('fields', {})
             if action['kind'] == POINTS:                 # one size for both sides
                 fields['Scale2Y'] = fields['Scale2X']
-            if action['kind'] in (POINTS, 59, 71) and fields['BlendMode'] in OVER + ADD and len(found) < PARALLEL:
+            if action['kind'] == VEIL:                   # drawn as an ordinary card with its first texture; the others are not known to matter
+                fields['TextureID'] = fields['TextureID1']
+            if action['kind'] in (POINTS, 59, 71, VEIL) and fields['BlendMode'] in OVER + ADD and len(found) < PARALLEL:
                 found.append(dict(row, action=action))
             else:
                 skipped.append(dict(action=action['kind'], blend=fields.get('BlendMode'), model=fields.get('ModelID')))
@@ -289,14 +305,18 @@ class Bank:
     """Effects and textures of one map: its own files, its block's, then the ones every map has."""
 
     def __init__(self, game, map_id):
-        from soulstruct.containers import Binder
         self.entries, self.cells, self.sheets = {}, {}, {}
         names = [base_map(map_id)[:6], map_id[:3], 'CommonEffects']
+        self.game = game
         for name in names:
-            path = game / f'sfx/FRPG_SfxBnd_{name}.ffxbnd.dcx'
-            if path.is_file():
-                for e in Binder.from_path(path).entries:
-                    self.entries.setdefault(Path(e.name.replace('\\', '/')).name.lower(), e.data)
+            self.add(name)
+
+    def add(self, name):
+        from soulstruct.containers import Binder
+        path = self.game / f'sfx/FRPG_SfxBnd_{name}.ffxbnd.dcx'
+        if path.is_file():
+            for e in Binder.from_path(path).entries:
+                self.entries.setdefault(Path(e.name.replace('\\', '/')).name.lower(), e.data)
 
     def effect(self, ident):
         return self.entries.get(f'f{ident:07d}.ffx')
@@ -329,9 +349,10 @@ def standing(places, ground):
     return over[len(over) // 2]
 
 
-def bake(bank, ident, floor=None):
+def bake(bank, ident, floor=None, small=False, schedule=None):
     """The flip book of one effect, or why there is none. What lies under `floor` is not drawn, and the picture ends softly
-    there: the depth test would cut a glow in a hard line along the ground."""
+    there: the depth test would cut a glow in a hard line along the ground. `small`: at most 32 pixels, for the books of the
+    tail of a map's ranking."""
     data = bank.effect(ident)
     if data is None:
         return None, 'no effect file'
@@ -346,7 +367,7 @@ def bake(bank, ident, floor=None):
     missing = [t for t in columns if f's{t:05d}.tpf' not in bank.entries]
     if missing:
         return None, f'textures {missing} missing'
-    rows, loop = particles(found, ident)
+    rows, loop = (schedule or particles)(found, ident)   # `schedule`: strike_effects.py bakes one life, not a loop
     frames = [cards(rows, loop, i * loop / FRAMES) for i in range(FRAMES)]
     every = [i for f in frames for i in f]
     if not every:
@@ -372,7 +393,7 @@ def bake(bank, ident, floor=None):
     middle, tall = (box[1] + box[3]) / 2, (box[3] - box[1]) / 2
     if sunk:
         box = (box[0], floor, box[2], box[3])
-    pixels = 64 if max(2 * side, box[3] - box[1]) > 0.5 else 32
+    pixels = 64 if max(2 * side, box[3] - box[1]) > 0.5 and not small else 32
     line = (np.arange(2 * pixels) + 0.5) / pixels - 1
     height = box[3] - (np.arange(2 * pixels) + 0.5) * (box[3] - box[1]) / (2 * pixels)
     smooth = lambda x: np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1))
@@ -451,9 +472,15 @@ def alive(row):
     return min(count, row['limit']) if row['limit'] > 0 else count
 
 
+def is_haze(row):
+    """Wide additive puffs (the haze over lava): a mist card shows them, as it blends ONE, ONE_MINUS_SRC_ALPHA (map_effects.cpp drawBatch)."""
+    return row['action'].get('fields', {}).get('BlendMode') in ADD
+
+
 def is_mist(row):
     f = row['action'].get('fields', {})
-    return row['action']['kind'] == 71 and f['BlendMode'] in OVER and not one_card(row) and girth(row) >= MIST_SIZE and f['Duration'] * pace(f) >= STANDS
+    return (row['action']['kind'] in (71, VEIL) and f['BlendMode'] in OVER + ADD and not one_card(row) and girth(row) >= MIST_SIZE and
+            f['Duration'] * pace(f) >= (HAZE if is_haze(row) else STANDS))
 
 
 def is_light_field(row):
@@ -489,13 +516,15 @@ def banks(row, places, ground, taken, seed, thickest):
     width, high = min(2 * size, WIDEST), (sides[1] + size) / 2
     height = min(high, width / 2)
     whole = number * size * size * height / high         # what of the particles is that near to the ground, in square metres
-    cards_ = max(1, math.ceil(whole / (LAYERS * width * 2 * height)))
+    cards_ = 1 if is_haze(row) else max(1, math.ceil(whole / (LAYERS * width * 2 * height)))   # a field of haze has hundreds of places: one card each
     layers = whole / (cards_ * width * 2 * height)
     times = np.linspace(0, f['Duration'] if f['Duration'] * pace(f) <= ENDLESS else 0, 33)
     alpha = lambda t: curve(f.get('Color1A'), 0, 0.5, 1.0) * curve(f.get('Color2A'), t, 0.5, 1.0)
     settled = max([v['times'][-1] for v in f.values() if isinstance(v, dict) and v['kind'] in (4, 5, 8)] + [0.0])
     faint = np.mean([alpha(t) for t in times]) if times[-1] else alpha(settled)
     colour = np.clip([curve(f.get('Color1' + c), 0, 0.5, 1.0) * curve(f.get('Color2' + c), settled, 0.5, 1.0) for c in 'RGB'], 0, 1)
+    if is_haze(row) and thickest * faint < HAZE_COVER[0]:
+        return [], 0                                     # too faint to show over what a card hides
     rng, out, lost = random.Random(seed), [], 0
     for place, turned, groups in places:
         for _ in range(cards_):
@@ -515,7 +544,8 @@ def banks(row, places, ground, taken, seed, thickest):
             taken.append(best[1])
             turn = curve(f.get('RotSpeedZ'), 0, rng.random()) * rng.choice((-1, 1))
             out.append(dict(at=best[1], width=width, height=height, turn=turn, slope=best[2], groups=groups, colour=colour,
-                            cover=1 - (1 - min(1.0, thickest * faint)) ** layers))
+                            cover=min(HAZE_COVER[1], max(HAZE_COVER[0], thickest * faint)) if is_haze(row) else   # little cover, bright colour: it adds light
+                            1 - (1 - min(1.0, thickest * faint)) ** layers))
     return out, lost
 
 
@@ -550,7 +580,9 @@ def fields(bank, points, ground):
             if not (is_mist(row) or is_light_field(row)) or f's{texture:05d}.tpf' not in bank.entries:
                 continue
             own = note.setdefault(ident, dict(placed=len(places)))
-            if any(int(e.entity_id) > 0 for e in points[ident]):
+            if not places:
+                own['why'] = 'only a scene moves it'
+            elif any(int(e.entity_id) > 0 for e in points[ident]):
                 own['why'] = 'a script switches it'      # a field has no entity in the file
             elif is_light_field(row):
                 rows = [light_field(row, *p) for p in places]
@@ -633,13 +665,38 @@ def script_effects(game_dir, map_id, msb):
                                                    attached_part=objects[entity]) for effect, entity, dummy in sorted(lit)]
 
 
+def book_bytes(book):
+    """Linear memory of a baked book: its sheet is 4 x 4 cells of ETC1A4 (one byte a pixel), without mip levels."""
+    return (4 * book['record'][-1]) ** 2
+
+
+UNREAD = 'not read: '
+
+
 def choose(bank, points, cues, floors={}):
     """Effect -> (its flip book, None) or (None, why not). Over the limit the cues stay, then the most placed, of equals the
-    largest."""
-    baked = {i: bake(bank, i, floors.get(i)) for i in points}
+    largest. The first KEPT_BIG of them keep their pixels, the others are baked again at 32 px; what would take a map's books
+    past MAX_BOOK_BYTES is left out too."""
+    baked = {}
+    for i in points:
+        try:
+            baked[i] = bake(bank, i, floors.get(i))
+        except (ValueError, IndexError) as why:        # an effect made of what the reader does not know: named in the report
+            baked[i] = (None, UNREAD + str(why))
     area = lambda i: baked[i][0]['record'][1] * baked[i][0]['record'][2]
     ranked = sorted((i for i in points if baked[i][0]), key=lambda i: (i not in cues, -len(points[i]), -area(i), i))
-    return {**baked, **{i: (None, 'over the limit') for i in ranked[MAX_EFFECTS:]}}
+    kept, used, left = {}, 0, {}
+    for n, i in enumerate(ranked):
+        book = baked[i][0]
+        if n >= KEPT_BIG and book['record'][-1] > 32:
+            book = bake(bank, i, floors.get(i), True)[0] or book
+        if len(kept) == MAX_EFFECTS:
+            left[i] = (None, 'over the limit')
+        elif used + book_bytes(book) > MAX_BOOK_BYTES:
+            left[i] = (None, 'over the memory limit')
+        else:
+            kept[i], used = (book, None), used + book_bytes(book)
+    return {**baked, **left, **kept}
 
 
 def convert(game_dir, map_id, output, tex3ds, cache):
@@ -647,6 +704,11 @@ def convert(game_dir, map_id, output, tex3ds, cache):
     source = find_map_sources(detect_game(game_dir), map_id)
     msb, points = MSB.from_path(source.msb), {}
     cues, on_objects = script_effects(game_dir, map_id, msb)
+    in_scenes = {}                          # the fires of the map's scenes: hidden until a scene moves them (story_scene.py)
+    for ident, key in story_scene.scene_effects(game_dir, map_id):
+        in_scenes.setdefault(ident, []).append(key)
+        points.setdefault(ident, [])
+        cues.add(ident)
     for e in [*msb.vfx, *on_objects]:
         if e.attached_region is not None and int(e.vfx_id) not in FOG_WALLS:
             points.setdefault(int(e.vfx_id), []).append(e)
@@ -654,7 +716,7 @@ def convert(game_dir, map_id, output, tex3ds, cache):
     collision = output / 'collision.dsc'
     ground = Ground.read(collision) if collision.is_file() else None
     place = lambda e: coords.game_point_to_runtime(e.attached_region.translate).tolist()
-    chosen = choose(bank, points, cues, {i: standing(list(map(place, own)), ground) for i, own in points.items()} if ground else {})
+    chosen = choose(bank, points, cues, {i: standing(list(map(place, own)), ground) for i, own in points.items() if own} if ground else {})
     for ident in sorted(points, key=lambda i: (-len(points[i]), i)):
         book, why = chosen[ident]
         if book:
@@ -662,9 +724,9 @@ def convert(game_dir, map_id, output, tex3ds, cache):
             notes.append(dict(book['note'], placed=len(points[ident])))
         else:
             left[ident] = dict(placed=len(points[ident]), why=why)
-    mist, lights, wide = fields(bank, points, ground) if bank else ([], [], {})
+    mist, lights, wide = fields(bank, {i: own for i, own in points.items() if not (chosen[i][1] or '').startswith(UNREAD)}, ground) if bank else ([], [], {})
     for ident, own in wide.items():
-        if ident in left and ('mist' in own or 'lights' in own):
+        if ident in left and (own.get('mist', {}).get('cards') or 'lights' in own):
             left.pop(ident)
     over = dict(mist=max(0, len(mist) - MAX_MIST), lights=max(0, len(lights) - MAX_FIELDS))
     mist, lights = mist[:MAX_MIST], lights[:MAX_FIELDS]
@@ -679,6 +741,7 @@ def convert(game_dir, map_id, output, tex3ds, cache):
             for e in points[book['record'][0]]:
                 placed.append((*place(e), n, getattr(e, 'dummy', 0),
                                max(int(e.entity_id), 0), *draw_groups(e)))
+            placed += [(0., 0., 0., n, 0, key, 0, 0, 0, 0) for key in in_scenes.get(book['record'][0], ())]
         pictures, bright = [(f'effect_{n}', book['image']) for n, book in enumerate(books)], 1.0
         if mist:
             pictures.append(('mist', mist_picture(bank.cell(most_used(mist), 0, 1))))

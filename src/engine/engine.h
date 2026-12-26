@@ -60,6 +60,7 @@
 // rendering data that is platform independent (the PICA200 renderer itself is 3DS-only)
 #include "renderer/fog_curve.h"
 #include "renderer/foliage_sway.h"
+#include "renderer/texture_flow.h"
 #include "renderer/source_tone.h"
 #include "renderer/picascale/picascale_types.h"       // PicaScale profiles, config keys, present mapping
 #include "renderer/picascale/dynamic_resolution.h"   // PicaScale dynamic resolution controller

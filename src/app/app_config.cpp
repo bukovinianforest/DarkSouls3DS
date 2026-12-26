@@ -85,6 +85,7 @@ bool loadConfigFile(const char* path, Config* cfg) {
         else if (!strcmp(key, "dev_route_resume")) cfg->dev_route_resume = atoi(val);
         else if (!strcmp(key, "dev_firelink_input")) cfg->dev_firelink_input = atoi(val);
         else if (!strcmp(key, "dev_crow_input")) cfg->dev_crow_input = atoi(val);
+        else if (!strcmp(key, "dev_scene")) cfg->dev_scene = atoi(val);
         else if (!strcmp(key, "dev_prerender")) cfg->dev_prerender = atoi(val);
         else if (!strcmp(key, "dev_route_autoplay")) cfg->dev_route_autoplay = atoi(val) != 0;
         else if (!strcmp(key, "dev_boss_arena")) cfg->dev_boss_arena = atoi(val) != 0;

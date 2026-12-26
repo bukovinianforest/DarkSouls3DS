@@ -98,7 +98,7 @@ static void transactions() {
   if(!info->caps)CHECK(ds::ui::alphaItemLimitation(info->item));
  }
  CHECK(FemaleMerchant::buy(0,p)==FemaleMerchant::Purchase::Bought&&p.souls()==9700&&p.quantity(270)==1);
- CHECK(!ds::ui::gameItemCatalog().find(ds::ui::goods(270))->caps);p=reload(p);CHECK(p.quantity(270)==1&&p.souls()==9700);
+ CHECK(ds::ui::gameItemCatalog().find(ds::ui::goods(270))->caps);p=reload(p);CHECK(p.quantity(270)==1&&p.souls()==9700);
  ProgressionState dead;dead.newGame();CHECK(dead.enterMap(1001));CHECK(dead.setFlag(1005)&&dead.setFlag(50006000)&&dead.setFlag(50000000));CHECK(dead.add(100,1));
  CHECK(dead.ensureSolaireTreasure());CHECK(dead.enemyLootCount()==4);auto blocked=dead;while(blocked.add(900000u+blocked.snapshot().goods_count,1)){}before=encoded(blocked);
  CHECK(!blocked.collectEnemyLoot(0)&&encoded(blocked)==before);dead=reload(dead);CHECK(dead.collectEnemyLoot(0));

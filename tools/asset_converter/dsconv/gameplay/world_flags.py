@@ -100,7 +100,10 @@ def extract(game: Path) -> list[int]:
         msb = MSB.from_path(Path(game) / map_file(f"{block}_00_00"))
         objects |= {int(a.obj_act_flag) for a in msb.obj_acts if int(a.obj_act_flag) > 0}
     zoned = set()
-    for zone in map_zones.ZONES:
+    for zone, cut in map_zones.ZONES.items():
+        if cut.visit:                                   # the doors of a hand-written map's later visit are its script's
+            msb = MSB.from_path(Path(game) / map_file(map_zones.base_map(zone)))
+            zoned |= {int(a.obj_act_flag) for a in msb.obj_acts}
         events = V.load(V.script_path(game, map_zones.base_map(zone)))
         p, r = used(events, map_zones.own_events(game, zone, events, V.instances(events)))
         zoned |= p & r

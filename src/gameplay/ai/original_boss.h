@@ -16,9 +16,13 @@ public:
     const OriginalGoalPlan& queuedGoals()const{return pending_;}
     uint8_t queuedCursor()const{return cursor_;}
     int actor()const{return actor_;}
+    // EMEVD 2004[18] (native 0x4867B0): the place its goals name POINT_EVENT, until the next one or a reset.
+    void setEventPoint(uint32_t region){if(vm_)vm_->setEventPoint(actor_,region);}
     void replan(){pending_={};cursor_=0;last_result_=0;}
     // Source attack clips accepted from GOAL params (Asylum Demon/Taurus 3000-3023).
     void setAttackClips(uint16_t first,uint16_t last){attack_first_=first;attack_last_=last;}
+    // 8200, 8210: goal 520000 grows an arm and the tail again through an attack goal.
+    bool attackClip(double clip) const { return (clip>=attack_first_ && clip<=attack_last_) || clip==8200 || clip==8210; }
     // Spatial questions of the goals (OriginalAiWorld::query), as the common enemies ask them.
     void setWorld(void* context,bool (*query)(void*,OriginalAiCall&)){world_context_=context;world_query_=query;}
 private:

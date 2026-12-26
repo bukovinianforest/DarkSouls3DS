@@ -37,7 +37,7 @@ inline uint32_t pickEffects(const EffectsData& d,const uint32_t* off,const VisPa
 
 // Share of an effect the eye still sees when it comes near: the game's particles fade out before they fill the view
 // (gVC_DistanceFadeInfo of its billboard shader; its distances are not known, so these are the port's own).
-inline float effectNear(const EffectBook& b,const PlacedEffect& p,const Vec3& eye) {
+template<class Book> inline float effectNear(const Book& b,const PlacedEffect& p,const Vec3& eye) {
     const float x=eye.x-p.position[0],z=eye.z-p.position[2],low=p.position[1]+b.bottom,high=low+b.height;
     const float y=eye.y<low ? low-eye.y : eye.y>high ? eye.y-high : 0.f,whole=.8f*std::max(b.width,std::min(b.height,2*b.width));
     return std::min(1.f,std::max(0.f,(std::sqrt(x*x+y*y+z*z)-.2f*whole)/(.8f*whole)));
@@ -51,7 +51,7 @@ constexpr float kEffectScreens=1.25f;
 constexpr float kWideEffect=12.f;
 struct EffectFill {
     float left=kEffectScreens;
-    float take(const EffectBook& b,float distance,float focal,float aspect) {
+    template<class Book> float take(const Book& b,float distance,float focal,float aspect) {
         const float k=focal/std::max(distance,.1f);return take(std::min(1.f,b.height*k)*std::min(1.f,b.width*k/aspect));
     }
     float take(float area) {
@@ -63,7 +63,7 @@ struct EffectFill {
 
 // The card turns about the vertical through the effect's point. It stands in front of that point, towards the eye and that
 // much smaller: a wall right behind a torch does not cut its glow.
-inline void effectCorners(const EffectBook& b,const PlacedEffect& p,const Vec3& eye,Vec3 right,Vec3 corner[4]) {
+template<class Book> inline void effectCorners(const Book& b,const PlacedEffect& p,const Vec3& eye,Vec3 right,Vec3 corner[4]) {
     right.y=0;const float n=length(right);right=n>.001f ? right*(1/n) : Vec3(1,0,0);
     Vec3 at(p.position[0],p.position[1],p.position[2]);const Vec3 to=eye-at;const float away=length(to);
     const float ahead=std::min(b.width*.35f,away*.4f),size=away>.01f ? (away-ahead)/away : 1.f;
@@ -71,19 +71,18 @@ inline void effectCorners(const EffectBook& b,const PlacedEffect& p,const Vec3& 
     const Vec3 half=right*(b.width*.5f*size),base=at+Vec3(0,b.bottom*size,0),up(0,b.height*size,0);
     corner[0]=base-half;corner[1]=base+half;corner[2]=base+half+up;corner[3]=base-half+up;
 }
-// Two crossfaded pictures of the flip book on that card.
-inline void effectCard(const EffectBook& b,const PlacedEffect& p,uint32_t index,float seconds,const Vec3& eye,const Vec3& right,float seen,SurfaceVertex* out) {
-    Vec3 corner[4];effectCorners(b,p,eye,right,corner);
-    const float turn=seconds/b.seconds+float(index)*.381966f,at_frame=(turn-std::floor(turn))*b.frames;
+// Two crossfaded pictures of a flip book on a card, `at_frame` with its fraction; a book that goes round ends in its first.
+template<class Book> inline void flipCard(const Book& b,const Vec3 corner[4],float at_frame,bool round,float seen,SurfaceVertex* out) {
     const uint32_t first=std::min(uint32_t(at_frame),uint32_t(b.frames-1));const float next=at_frame-first;
     const float w=float(b.columns*b.pixels),h=float(b.rows*b.pixels);
     constexpr uint8_t order[6]={0,1,2,0,2,3};
     for(uint32_t k=0;k<2;++k) {
+        const bool gone=!round && first+k>=b.frames;                                     // past the last picture: nothing
         const uint32_t frame=(first+k)%b.frames;
         const float u0=(float(frame%b.columns*b.pixels)+.5f)/w,u1=u0+(b.pixels-1)/w;
         const float v1=1-(float(frame/b.columns*b.pixels)+.5f)/h,v0=v1-(b.pixels-1)/h;
         const float uv[4][2]={{u0,v0},{u1,v0},{u1,v1},{u0,v1}};
-        const uint8_t light=uint8_t(std::min(255.f,std::max(0.f,(k ? next : 1-next)*seen*b.brightness*255+.5f)));
+        const uint8_t light=gone ? 0 : uint8_t(std::min(255.f,std::max(0.f,(k ? next : 1-next)*seen*b.brightness*255+.5f)));
         for(int i=0;i<6;++i) {
             auto& v=out[k*6+i];const Vec3& c=corner[order[i]];
             v.position[0]=c.x;v.position[1]=c.y;v.position[2]=c.z;
@@ -91,5 +90,10 @@ inline void effectCard(const EffectBook& b,const PlacedEffect& p,uint32_t index,
             v.uv[0]=uv[order[i]][0];v.uv[1]=uv[order[i]][1];
         }
     }
+}
+inline void effectCard(const EffectBook& b,const PlacedEffect& p,uint32_t index,float seconds,const Vec3& eye,const Vec3& right,float seen,SurfaceVertex* out) {
+    Vec3 corner[4];effectCorners(b,p,eye,right,corner);
+    const float turn=seconds/b.seconds+float(index)*.381966f;
+    flipCard(b,corner,(turn-std::floor(turn))*b.frames,true,seen,out);
 }
 } // namespace ds::visuals

@@ -418,6 +418,8 @@ int GameApp::run() {
             if(!maps.active()){ready=false;break;}
         }
     }
+    // After an ending the title comes back. Started from a launcher (.3dsx), the player is in the launcher again.
+    if(persistent->storyEnded() && !cfg.return_title && !envIsHomebrew())aptSetChainloaderToSelf();
     input_devices_.stop(); // No reconnect or accessory IPC during final save.
     host.final_shutdown=true;
     maps.shutdown(host);

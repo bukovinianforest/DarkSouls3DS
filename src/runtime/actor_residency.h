@@ -63,7 +63,7 @@ struct Actors;
 // The per-clip key blocks a unit's map load allocated, in its order: bytes with their
 // AmbushKeyBlock header, kLinear set for linear memory. A wake takes the same blocks again.
 struct ResidencyKeyBlocks {
-    static constexpr int kMax=64;
+    static constexpr int kMax=80; // c5250: 73 clips
     static constexpr uint32_t kLinear=1u<<31;
     uint32_t block[kMax]{};
     uint16_t count=0;

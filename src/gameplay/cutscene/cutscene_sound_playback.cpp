@@ -45,7 +45,7 @@ bool CutsceneSoundPlayback::loadData(const uint8_t* data, size_t size) {
     for (uint32_t i = 0; i < h.cue_count; ++i) {
         dsf::CutsceneSoundCue cue{};
         std::memcpy(&cue, data + sizeof(h) + size_t(i) * sizeof(cue), sizeof(cue));
-        if (cue.cut_id < 1 || cue.cut_id > 9998 || cue.reserved || cue.sound_type > 255 ||
+        if (cue.cut_id > 9998 || cue.reserved || cue.sound_type > 255 ||
             !std::isfinite(cue.start_time) || !std::isfinite(cue.end_time) || cue.start_time < 0 ||
             cue.end_time < cue.start_time || (cue.cut_id < previous_cut) ||
             (cue.cut_id == previous_cut && cue.start_time < previous_time)) return false;
@@ -65,7 +65,7 @@ void CutsceneSoundPlayback::reset() {
 }
 
 uint32_t CutsceneSoundPlayback::update(uint32_t cut_id, float local_time, const Vec3& listener, AudioSystem* audio) {
-    if (!audio || !audio->initialized() || !std::isfinite(local_time) || local_time < 0 || cut_id < 1) return 0;
+    if (!audio || !audio->initialized() || !std::isfinite(local_time) || local_time < 0 || cut_id > 9998) return 0;
     if (cut_id != cut_id_ || local_time < last_time_) {
         cut_id_ = cut_id;
         last_time_ = -1.0f;

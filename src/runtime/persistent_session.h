@@ -17,7 +17,14 @@ public:
     bool prepare(ds::app::GameApp& app);
     // The data has no such map: every way to it is closed.
     bool absent(uint32_t map) const { return (absent_maps_&world_maps::bit(map))!=0; }
+    // The map a place is at this time of the story: the Asylum of the second visit, once the crow has carried the player
+    // away from the first (flag 11810000, the condition of its event 11810350) and the data holds it.
+    uint32_t mapNow(uint32_t place) const {
+        return place==world_maps::Asylum && progression.flag(11810000) && !absent(world_maps::AsylumReturn)?world_maps::AsylumReturn:place;
+    }
+    const char* mapName(uint32_t place) const { return world_maps::name(mapNow(place)); }
     const char* initialMap(const char* configured) const;
+    bool storyEnded() const { return story_ended_; }
 private:
 #ifdef DS_RUNTIME_INPUT_HOST
     friend class RuntimeInputHarness;
@@ -41,6 +48,8 @@ private:
     bool crow_departure_attempted_ = false;
     // Live transfer intent only: ordinary reloads never replay an arrival scene.
     uint32_t crow_return_arrival_ = 0;
+    uint32_t story_arrival_ = 0;            // a scene of the map the player is sent to, shown on arrival
+    bool story_ended_ = false;              // one of the two endings was played: the game goes back to its title
     uint32_t homeward_arrival_ = 0;
     bool warp_arrival_ = false; // that arrival is a warp between bonfires: the respawn point stays
     ProgressionState map_transfer_before_{}; // shared bounded rollback snapshot; never a second progression owner

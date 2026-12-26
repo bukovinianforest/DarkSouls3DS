@@ -1,5 +1,6 @@
 """Spell, self-effect and resource-item tables: generated from the game, equal to the committed headers."""
 from pathlib import Path
+import pytest
 from dsconv.gameplay import player_magic as PM
 from dsconv.gameplay import player_resources, self_effects
 
@@ -18,7 +19,7 @@ def test_every_spell_has_one_kind():
 
 def test_soul_masses_are_the_shot_of_their_child(game_dir):
     data = PM.extract(game_dir)
-    assert data["orbs"] == [dict(spell=3040, count=5, life=120.0, eye=10.0, wide=50, high=60)]
+    assert data["orbs"] == [dict(spell=s, count=5, life=120.0, eye=10.0, wide=50, high=60) for s in (3040, 3050, 3740)]
     spell = next(s for s in data["spells"] if s["id"] == 3040)
     assert (spell["bullet"], spell["attack"], spell["magic"], spell["homing"]) == (3050, 10050, 95.0, 20.0)
 
@@ -33,7 +34,7 @@ def test_flows_of_up_to_three_bullets(game_dir):
     assert flows[4050]["interval"] > 0 and not flows[4050]["placed"]
     # Chaos Fireball: the blast, then lava with an attack of its own; the mists only touch.
     assert (spells[4500]["attack"], flows[4500]["after"]["attack"], flows[4500]["after_from"]) == (13030, 13040, 2)
-    assert [flows[s]["effect"] for s in (4200, 4210, 4220, 4360)] == list(PM.TOUCHES) and spells[4200]["attack"] == 0
+    assert [flows[s]["effect"] for s in (4200, 4210, 4220, 4360)] == [1200, 1210, 1220, 630] and spells[4200]["attack"] == 0
     assert flows[4200]["colour"] and flows[3520]["lure"] > 0 and not flows[3520]["effect"]
     assert (data["retort"]["attack"], data["retort"]["blast"]) == (17000, 4.0)
 
@@ -72,3 +73,15 @@ def test_self_effects(game_dir):
 def test_resource_items(game_dir):
     data = player_resources.extract(game_dir)
     assert player_resources.header(data) == (SRC / "progression/player_source_tables.h").read_text()
+
+
+def test_oolacile_sorceries(game_dir):
+    """3720 Dark Bead: 7 pellets, 6 degrees apart, gravity 1.5 then 9.8; 3730 Dark Fog: a cloud touching with 1230; 3740 Pursuers."""
+    data = PM.extract(game_dir)
+    spells = {s["id"]: s for s in data["spells"]}
+    bead = spells[3720]
+    assert (bead["pellets"], bead["fan"], bead["gravity"], bead["far_gravity"], bead["range"]) == (7, 6.0, 1.5, pytest.approx(9.8), 15.0)
+    assert all(s["pellets"] == 1 and s["fan"] == 0 and s["far_gravity"] < 0 for i, s in spells.items() if i != 3720)
+    flows = {f["spell"]: f for f in data["flows"]}
+    assert (flows[3730]["effect"], spells[3730]["bullet"], spells[3730]["child"], spells[3730]["attack"]) == (1230, 14200, 14210, 0)
+    assert (spells[3740]["bullet"], spells[3740]["attack"], spells[3740]["homing"], spells[3740]["kind"]) == (14310, 27000, 240.0, 4)

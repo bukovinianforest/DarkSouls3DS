@@ -18,6 +18,7 @@ namespace {
 constexpr float kShotSubjectRadius=6.0f;  // the farthest root stands for a body or the bell, not a point
 constexpr float kShotIslandRadius=20.0f;   // map pieces with a chunk this close to the subject are filmed,
 constexpr float kShotIslandSpan=50.0f;     // when no side of the whole piece is longer than this
+constexpr float kStoryFarthest=90.0f;      // a scene from data: no island, and the wall of fog no farther than this
 constexpr float kShotMaxDraw=480.0f;       // draw-list depth keys stay exact to 512 m
 // Scenes whose far cuts film past the wall. The crow scenes keep the gameplay range: their far cuts
 // follow the crow out over the map (73-734 m) under the tighter REMO geometry budget, unchecked.
@@ -26,18 +27,22 @@ bool filmsPastFogWall(uint32_t scene) { return scene==gameplay::parish_bell_sour
 GameRuntime::ViewRange GameRuntime::viewRange(unsigned cut_index) const {
     ViewRange gameplay;
     gameplay.draw=cfg.draw_distance;gameplay.zfar=map_.rset.zfar;gameplay.fog_far=map_.rset.fog_far;
-    if(!map_.rset.fog_wall || !map_.crow_transfer.active() || !filmsPastFogWall(map_.crow_transfer.scene()) ||
+    if(!map_.rset.fog_wall || !map_.crow_transfer.active() || !(filmsPastFogWall(map_.crow_transfer.scene()) || map_.crow_transfer.telling()) ||
        cut_index>=map_.crow_transfer.cutCount() || cinematicVideoCovers(cut_index))return gameplay;
     const auto& shot=map_.crow_transfer.shot(cut_index);
     const float gameplay_clear=fogWallClearDistance(gameplay.fog_far);
-    const float clear=shot.reach+kShotSubjectRadius;
+    // A cut of a scene without people shows the place itself: as far as a scene may look.
+    const float clear=map_.crow_transfer.telling() && !(shot.reach>0) ? kStoryFarthest : shot.reach+kShotSubjectRadius;
     if(!(clear>gameplay_clear))return gameplay;
     // The same ramp as the gameplay wall, behind the island; the draw distance reaches the depth
     // where it is opaque in a screen corner of the widest frame of the cut.
     ViewRange r;
-    r.island=kShotIslandRadius;r.focus=shot.subject;
-    r.clear=shot.reach+kShotIslandRadius;
-    r.fog_far=r.clear+(gameplay.fog_far-gameplay_clear);
+    // A scene from data plays on the ground its people stand on, which an island leaves out when the piece is wide:
+    // it is filmed like gameplay, the wall of fog just behind the farthest of them.
+    const float wall=gameplay.fog_far-gameplay_clear;
+    if(map_.crow_transfer.telling())r.clear=std::min(clear,kStoryFarthest-wall);
+    else {r.island=kShotIslandRadius;r.focus=shot.subject;r.clear=shot.reach+kShotIslandRadius;}
+    r.fog_far=r.clear+wall;
     r.draw=std::min(kShotMaxDraw,r.fog_far/fogEdgeDepthFactor(shot.fov*180.0f/float(M_PI),400.0f/240.0f));
     if(!(r.draw>gameplay.draw) || !(r.fog_far<r.draw))return gameplay;
     r.zfar=r.draw+(gameplay.zfar-gameplay.draw);
@@ -219,7 +224,7 @@ void GameRuntime::prepareView(Frame& frame_state) {
             frame_state.env = map_.coll.parts[frame_state.part].env_index;
     }
     if(map_.crow_transfer.active())
-        if(const uint32_t* groups=CrowTransfer::sourceGroups(map_.crow_transfer.scene(),map_.crow_transfer.cut())) {
+        if(const uint32_t* groups=map_.crow_transfer.displayGroups()) {
             frame_state.vp.use_draw_groups=use_groups;
             memcpy(frame_state.vp.draw_groups,groups,sizeof(frame_state.vp.draw_groups));
         }

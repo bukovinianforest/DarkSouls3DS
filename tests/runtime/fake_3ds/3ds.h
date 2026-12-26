@@ -57,6 +57,8 @@ inline bool aptCheckHomePressRejected(){return false;} // HOST fixtures have no 
 inline void aptSetHomeAllowed(bool){} // HOST fixtures have no HOME applet.
 inline float osGet3DSliderState(){return 0.f;} // Monoscopic HOST view.
 inline bool aptMainLoop(){std::abort();} // Actual app loop is not part of this host input test.
+inline bool envIsHomebrew(){return true;}
+inline void aptSetChainloaderToSelf(){std::abort();}
 inline u32 vramSpaceFree(){return 0;}
 // Hardware topology/heap sizes are unavailable in the CPU harness.
 inline Result APT_CheckNew3DS(bool* value){*value=false;return 0;}

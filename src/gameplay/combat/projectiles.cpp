@@ -35,7 +35,7 @@ bool valid(const ProjectileSpec& s) {
            (!s.placed || (s.blast_at_origin && s.interval>0)) && (!s.linger_shares || (s.linger_bullet && s.shared && s.blast_shares)) &&
            (!s.after || (s.later.attack && s.hit_bullet && s.after<=2)) &&
            s.lure>=0 && s.lure<=60 && (s.lure==0 || (!s.source_attack && s.source_fire==0 && s.blast_radius==0 && !s.chain_count)) &&
-           (!s.hit_bullet || s.lure>0 || ((s.source_attack || s.effect || (s.own_attacks && s.blast_attack)) && s.blast_radius>0 && s.blast_max_radius>=s.blast_radius &&
+           (!s.hit_bullet || s.lure>0 || ((s.source_attack || s.effect || s.status || (s.own_attacks && s.blast_attack)) && s.blast_radius>0 && s.blast_max_radius>=s.blast_radius &&
              s.blast_max_radius<=kWidest && s.blast_spread>=0 && s.blast_lifetime>0 && s.blast_lifetime<=60));
 }
 bool validChain(const ProjectileSpec& s) {

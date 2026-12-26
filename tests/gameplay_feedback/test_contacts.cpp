@@ -57,6 +57,11 @@ static void worldContacts() {
         CHECK(meleeContact(*w,{0,1.2f,-2},{0,.3f,-1})==MeleeContactResult::Clear); // slanted blade above floor
         CHECK(meleeContact(*w,{0,4,-1},{0,4,1})==MeleeContactResult::Clear); // genuinely above obstruction
         CHECK(meleeContact(*w,{1,1,-1},{1,1,-1})==MeleeContactResult::Clear);
+        // A small boss is stopped by the wall, a giant reaches over it.
+        CHECK(bossContact(*w,{0,-3,-1},3,{0,4,1})==MeleeContactResult::Occluded);
+        CHECK(bossContact(*w,{0,-3,-1},40,{0,4,1})==MeleeContactResult::Clear);
+        CHECK(bossContact(*w,{0,-3,-1},7,{0,1,1})==MeleeContactResult::Occluded);
+        CHECK(bossContact(*w,{0,-3,-1},40,{0,1,1})==MeleeContactResult::Clear);  // from its middle, 17 m up
         CHECK(world.engine.setPartEnabled(1,false));
         CHECK(meleeContact(*w,{0,1.2f,-1},{0,1,1})==MeleeContactResult::Clear);
         CHECK(meleeContact(*w,{0,1,0},{0,-1,0})==MeleeContactResult::Occluded); // permanent floor still solid

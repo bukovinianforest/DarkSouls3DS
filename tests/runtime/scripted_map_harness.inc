@@ -2,6 +2,7 @@
 // `class RuntimeInputHarness {`) the helpers.
 #ifndef SCRIPTED_MAP_HARNESS
 #define SCRIPTED_MAP_HARNESS
+#include "gameplay/character/bomb_source_tables.h"
 #include "gameplay/progression/item_catalog.h"
 #include "runtime/game_runtime.h"
 #include "runtime/actor_integration.h"
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <string>
@@ -52,7 +54,8 @@ struct RecordingRegions : StreamBackend {
         ds::app::GameApp app;
         PersistentSession persistent;
         std::unique_ptr<GameRuntime> r;
-        ~Boot() { if(r)r->map_.shutdown(); }
+        ds::visuals::StrikesData strikes;              // no surfaces here to load it: the feed runs on the map's own file
+        ~Boot() { if(r)r->map_.shutdown();ds::visuals::freeStrikes(&strikes); }
         const ScriptedMap& script() const {
             const auto* s=static_cast<TalkModule&>(r->map_module_.get()).script();REQUIRE(s);return *s;
         }
@@ -70,6 +73,10 @@ struct RecordingRegions : StreamBackend {
         prepare(p);
         REQUIRE(m.lifecycle_.begin());std::strcpy(m.map_id_,c.map);
         REQUIRE(r.loadScene());r.initializeActors();REQUIRE(r.initializePlayer());
+        char looks[320];std::snprintf(looks,sizeof(looks),"%s/maps/%s/strikes.dfa",root,map);
+        const LoadError struck=ds::visuals::loadStrikes(looks,&b->strikes);
+        REQUIRE(struck==LoadError::None || struck==LoadError::FileNotFound);
+        if(b->strikes.book_count){m.strikes.bind(&b->strikes);m.actors.strikes=&m.strikes;}
         r.map_module_.get().activated(r);
         return b;
     }
@@ -78,6 +85,10 @@ struct RecordingRegions : StreamBackend {
         runtime_hid_host::down=down;runtime_hid_host::held=down;runtime_hid_host::up=up;runtime_hid_host::circle={0,stick};
         runtime_hid_host::advance(1.f/30);++r.frame;GameRuntime::Frame f;
         REQUIRE(r.pollInput(f));REQUIRE(r.updatePlayer(f));r.prepareView(f);r.updateCombat(f);packs(r);
+        // No scene is shown here: the one before a journey counts as seen.
+        // The Asylum's first visit is the one map without a script.
+        if(world_maps::id(r.cfg.map)!=world_maps::Asylum)
+        if(auto* script=const_cast<ScriptedMap*>(static_cast<TalkModule&>(r.map_module_.get()).script());script && script->leaving())script->takeScene();
         releaseResidencyGpu(&r.map_.actors,&r.renderer); // no frame is drawn here: what beginFrame does
     }
     static void frames(GameRuntime& r,float seconds) { for(int i=0;i<int(seconds*30+.5f);++i)frame(r); }

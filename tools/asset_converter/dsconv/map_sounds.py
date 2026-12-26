@@ -20,11 +20,13 @@ from pathlib import Path
 from . import ambience as AM
 from . import formats as F
 from . import sound as SD
+from . import story_scene
 from .gamedir import map_file
 
 # Sounds without an animation event: the bomb's burst and throw, weapon coatings, the Homeward Bone.
 PLAYER_CUES = {(1, 5300), (5, 6900), (5, 193), (5, 195), (5, 7300), (5, 21200), (5, 64406450)}
 KEEP_BYTES = 160 * 1024
+VOICE = 7                               # the sound type of a spoken line in a scene: v<id>
 PLAY_SOUND = (2010, 2)      # EMEVD: anchor entity, sound type, sound id
 
 
@@ -93,13 +95,14 @@ def build(game: Path, map_id: str, map_dir: Path, player: Path, cache: Path | No
         fevs = ["fdlc_m12", "fdlc_sm12", *fevs, "fdlc_main"]
     ambience = map_dir / "ambience.dsb.new"
     places = AM.build_ambience(msb, game / "sound", fevs, ambience, cache, scripted=True)
-    every |= {(AM.TYPE_PLACE, sound) for sound in places["place_sounds"]}
+    every |= {(AM.TYPE_PLACE, sound) for sound in places["place_sounds"]} | story_scene.scene_sounds(game, map_id)
     triangles = F.read_collision((map_dir / "collision.dsc").read_bytes()).section("CTRI", F.COLL_TRIANGLE)
     floors = {SD.floor_material(t[4]) for t in triangles} or {1}
     out = map_dir / "sounds.dsb.new"
-    report = SD.build_sound_bank(game / "sound", projects(map_id, models), every, floors, armor_material(game), out,
+    report = SD.build_sound_bank(game / "sound", projects(map_id, models) + story_scene.sound_projects(game, map_id), every, floors, armor_material(game), out,
                                  cache, SD.LONG_SECONDS, streamed=True, keep={c for c in own if c[0] != SD.TYPE_FLOOR},
-                                 keep_bytes=KEEP_BYTES)
+                                 keep_bytes=KEEP_BYTES,
+                                 explicit_names={c: f"v{c[1]:09d}" for c in every if c[0] == VOICE})
     report["ambience"] = places
     errors = validate_sound_bytes(out.read_bytes())["errors"] + validate_ambience_bytes(ambience.read_bytes())["errors"]
     if errors:

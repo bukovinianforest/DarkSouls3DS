@@ -40,7 +40,7 @@ void compare(const CharacterData& a, const CharacterData& b, bool meshes) {
     for (uint32_t i = 0; i < a.anim_count; i++) {
         const auto &x = a.anims[i], &y = b.anims[i];
         REQUIRE(x.id == y.id && x.frame_count == y.frame_count && x.duration == y.duration && x.trans_scale == y.trans_scale &&
-                (y.flags & ~dsf::kAnimCompactKeys) == x.flags && x.first_event == y.first_event && x.event_count == y.event_count);
+                (y.flags & ~dsf::kAnimCompactKeys) == (x.flags & ~dsf::kAnimCompactKeys) && x.first_event == y.first_event && x.event_count == y.event_count);
         const ClipKeyRows p = characterClipRows(a, i), q = characterClipRows(b, i);
         REQUIRE(p.rot && q.rot);
         for (uint32_t f = 0; f < x.frame_count; f++)
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
         REQUIRE(a.bytes == b.bytes);
         compare(player_a.c, player_b.c, true);
     }
-    unsigned compact_files = 0, clips = 0, donors = 0, refused = 0;
+    unsigned compact_files = 0, clips = 0, donors = 0, refused = 0, bodies = 0;
     for (size_t n = 0; n < files.size(); n += step) {
         current = files[n].string();
         const std::string a_path = (full / files[n]).string(), b_path = (packed / files[n]).string();
@@ -98,6 +98,18 @@ int main(int argc, char** argv) {
             REQUIRE(loadCharacter(b_path.c_str(), &moved.c) == LoadError::None);
             (void)releaseCharacterUploadData(&moved.c);
             compare(a.c, moved.c, false);
+        }
+        // The body alone: the same bones, mesh and materials in one block, no clip, whichever form the keys have.
+        for (const std::string& path : {a_path, b_path}) {
+            Owned body;
+            REQUIRE(loadCharacterBody(path.c_str(), &body.c, [](size_t k) { return std::malloc(k); }, std::free) == LoadError::None);
+            REQUIRE(!body.c.anim_count);
+            bodies++;
+            if (plain != LoadError::None) continue;
+            REQUIRE(same(a.c.info, body.c.info, 1) && same(a.c.bones, body.c.bones, a.c.bone_count));
+            REQUIRE(a.c.bone_count == body.c.bone_count && a.c.material_count == body.c.material_count && a.c.batch_count == body.c.batch_count);
+            REQUIRE(same(a.c.materials, body.c.materials, a.c.material_count) && same(a.c.batches, body.c.batches, a.c.batch_count));
+            REQUIRE(a.c.vdat_size == body.c.vdat_size && same(a.c.vdat, body.c.vdat, a.c.vdat_size));
         }
         if (compact && plain == LoadError::None) {
             Blocks x, y, z;
@@ -132,6 +144,6 @@ int main(int argc, char** argv) {
             }
         }
     }
-    std::printf("compact keys: %zu files, %u compact, %u clips, %u with a donor, %u damaged refused PASS\n", (files.size() + step - 1) / step,
-                compact_files, clips, donors, refused);
+    std::printf("compact keys: %zu files, %u compact, %u clips, %u with a donor, %u damaged refused, %u bodies PASS\n", (files.size() + step - 1) / step,
+                compact_files, clips, donors, refused, bodies);
 }

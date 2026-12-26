@@ -24,6 +24,14 @@ bool CollisionWorld::init(const CollisionData* data) {
     return true;
 }
 
+bool CollisionWorld::useBvh(const CollisionBvh* bvh) {
+    if (!data_ || !bvh || !bvh->nodes || bvh->triangle_count != data_->triangle_count) return false;
+    bvh_ = bvh;
+    free(stamps_);  // a triangle sits in one leaf only
+    stamps_ = nullptr;
+    return true;
+}
+
 void CollisionWorld::shutdown() {
     for (uint32_t i = 0; i < vertical_count_; ++i) setVerticalOffset(vertical_parts_[i], 0);
     for (uint32_t i = 0; i < kMaxVerticalParts; ++i) { vertical_parts_[i] = UINT32_MAX; vertical_offsets_[i] = 0; }
@@ -47,6 +55,7 @@ void CollisionWorld::shutdown() {
     stamps_ = nullptr;
     free(removed_);
     removed_ = nullptr;
+    bvh_ = nullptr;
     data_ = nullptr;
 }
 
@@ -338,7 +347,8 @@ bool CollisionWorld::testTriangle(uint32_t tri, const Vec3& o, const Vec3& d, fl
     float v = dot(d, q) * inv;
     if (v < 0.0f || u + v > 1.0f) return false;
     float dist = dot(e2, q) * inv;
-    if (dist < 0.0f || dist > max_t || dist >= best->t) return false;
+    if (dist < 0.0f || dist > max_t || dist > best->t) return false;
+    if (dist == best->t && (!bvh_ || tri >= best->triangle)) return false;
     Vec3 n = normalize(cross(e1, e2));
     if (dot(n, d) > 0) n = -n;
     best->t = dist;
@@ -350,9 +360,73 @@ bool CollisionWorld::testTriangle(uint32_t tri, const Vec3& o, const Vec3& d, fl
     return true;
 }
 
+namespace {
+constexpr float kNodeSlack = 1e-3f;  // metres: the bounds are conservative, their decoding rounds
+
+// The leaves of the nodes `enter` lets in; it is asked again when a node's turn comes.
+template <typename Enter, typename Leaf>
+void walkBvh(const CollisionBvh& bvh, Enter&& enter, Leaf&& leaf) {
+    uint32_t stack[64], sp = 0;
+    stack[sp++] = 0;
+    while (sp) {
+        const uint32_t at = stack[--sp];
+        const dsf::BvhNode& n = bvh.nodes[at];
+        const float* origin = bvh.header->origin;
+        const float* step = bvh.header->step;
+        float lo[3], hi[3];
+        for (int k = 0; k < 3; k++) {
+            lo[k] = origin[k] + float(n.mn[k]) * step[k] - kNodeSlack;
+            hi[k] = origin[k] + float(n.mx[k]) * step[k] + kNodeSlack;
+        }
+        if (!enter(lo, hi)) continue;
+        if (n.data & dsf::kBvhLeafBit) {
+            const uint32_t first = n.data & 0xFFFFFF, end = first + ((n.data >> 24) & 0x7F);
+            for (uint32_t i = first; i < end; i++) leaf(bvh.triangles[i]);
+        } else if (sp + 2 <= 64) {
+            stack[sp++] = n.data;
+            stack[sp++] = at + 1;
+        }
+    }
+}
+}  // namespace
+
+bool CollisionWorld::raycastBvh(const Vec3& o, const Vec3& d, float max_t, RayHit* hit,
+                                bool (*skip)(const dsf::CollPart& part)) const {
+    RayHit best;
+    best.t = max_t;
+    best.triangle = 0;
+    bool found = false;
+    tested_ = 0;
+    const float from[3] = {o.x, o.y, o.z}, way[3] = {d.x, d.y, d.z};
+    walkBvh(*bvh_,
+            [&](const float* lo, const float* hi) {
+                float t0 = 0, t1 = best.t;
+                for (int k = 0; k < 3; k++) {
+                    if (std::fabs(way[k]) < 1e-9f) {
+                        if (from[k] < lo[k] || from[k] > hi[k]) return false;
+                        continue;
+                    }
+                    const float inv = 1.0f / way[k];
+                    float a = (lo[k] - from[k]) * inv, b = (hi[k] - from[k]) * inv;
+                    if (a > b) { const float c = a; a = b; b = c; }
+                    if (a > t0) t0 = a;
+                    if (b < t1) t1 = b;
+                }
+                return t0 <= t1;
+            },
+            [&](uint32_t tri) {
+                if (skip && skip(data_->parts[data_->triangles[tri].part])) return;
+                tested_++;
+                found |= testTriangle(tri, o, d, max_t, &best);
+            });
+    if (found && hit) *hit = best;
+    return found;
+}
+
 bool CollisionWorld::raycast(const Vec3& o, const Vec3& d, float max_t, RayHit* hit,
                              bool (*skip)(const dsf::CollPart& part)) const {
     if (!data_) return false;
+    if (bvh_) return raycastBvh(o, d, max_t, hit, skip);
     const auto& in = *data_->info;
     RayHit best;
     best.t = max_t;
@@ -434,11 +508,42 @@ static Vec3 closestPointOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, 
     return a + ab * v + ac * w;
 }
 
+// Moves the sphere out of one triangle. False: they do not touch.
+bool CollisionWorld::pushOut(uint32_t tri, float radius, Vec3* center, Vec3* best_ground) const {
+    const auto& t = data_->triangles[tri];
+    Vec3 a = vertex(t.v[0]), b = vertex(t.v[1]), cc = vertex(t.v[2]);
+    Vec3 q = closestPointOnTriangle(*center, a, b, cc);
+    Vec3 diff = *center - q;
+    float d2 = dot(diff, diff);
+    if (!isFinite(d2) || d2 >= radius * radius) return false;  // not a number: a triangle without an area
+    float dist = std::sqrt(d2);
+    Vec3 n = dist > 1e-6f ? diff * (1.0f / dist) : normalize(cross(b - a, cc - a));
+    *center += n * (radius - dist);
+    if (n.y > best_ground->y) *best_ground = n;
+    return true;
+}
+
 int CollisionWorld::resolveSphere(Vec3* center, float radius, int iterations, Vec3* ground_normal) const {
     if (!data_) return 0;
     int contacts = 0;
     Vec3 best_ground(0, -1, 0);
     for (int it = 0; it < iterations; it++) {
+        bool moved = false;
+        if (bvh_) {
+            const Vec3 at = *center;  // the pushes of one pass stay within its reach of the first place
+            const float c[3] = {at.x, at.y, at.z}, reach = radius * 2;
+            walkBvh(*bvh_,
+                    [&](const float* lo, const float* hi) {
+                        for (int k = 0; k < 3; k++)
+                            if (lo[k] > c[k] + reach || hi[k] < c[k] - reach) return false;
+                        return true;
+                    },
+                    [&](uint32_t tri) {
+                        if (pushOut(tri, radius, center, &best_ground)) { contacts++; moved = true; }
+                    });
+            if (!moved) break;
+            continue;
+        }
         int x0, z0, x1, z1;
         if (!cellRange(center->x - radius, center->z - radius, center->x + radius, center->z + radius, &x0, &z0, &x1, &z1))
             break;
@@ -446,7 +551,6 @@ int CollisionWorld::resolveSphere(Vec3* center, float radius, int iterations, Ve
             memset(stamps_, 0, data_->triangle_count * sizeof(uint32_t));
             stamp_ = 1;
         }
-        bool moved = false;
         for (int gz = z0; gz <= z1; gz++) {
             for (int gx = x0; gx <= x1; gx++) {
                 uint32_t c = uint32_t(gz) * data_->info->grid_nx + uint32_t(gx);
@@ -454,18 +558,7 @@ int CollisionWorld::resolveSphere(Vec3* center, float radius, int iterations, Ve
                     uint32_t tri = data_->grid_indices[k];
                     if (stamps_[tri] == stamp_) continue;
                     stamps_[tri] = stamp_;
-                    const auto& t = data_->triangles[tri];
-                    Vec3 a = vertex(t.v[0]), b = vertex(t.v[1]), cc = vertex(t.v[2]);
-                    Vec3 q = closestPointOnTriangle(*center, a, b, cc);
-                    Vec3 diff = *center - q;
-                    float d2 = dot(diff, diff);
-                    if (d2 >= radius * radius) continue;
-                    float dist = std::sqrt(d2);
-                    Vec3 n = dist > 1e-6f ? diff * (1.0f / dist) : normalize(cross(b - a, cc - a));
-                    *center += n * (radius - dist);
-                    if (n.y > best_ground.y) best_ground = n;
-                    contacts++;
-                    moved = true;
+                    if (pushOut(tri, radius, center, &best_ground)) { contacts++; moved = true; }
                 }
             }
         }

@@ -21,6 +21,13 @@ constexpr float kRadians=0.01745329252f;
 Vec3 at(const float* v) { return Vec3(v[0],v[1],v[2]); }
 }
 
+// Where a script finds a point of an object, or the object itself without one: the point goes with its bone, so the
+// handle of the Archives' stairs (o7230) is on the other side once they have turned.
+void ScriptedMap::objectPoint(uint32_t object,const dsf::EventDummy* d,Vec3* point,Vec3* direction) const {
+    if(d)return posedPoint(object,*d,point,direction);
+    const dsf::EventDummy origin{-1,{0,0,0},{0,0,1},-1};
+    *point=dummyPoint(data_.objects[object],origin);*direction=dummyForward(data_.objects[object],origin);
+}
 // A point of an object where the pose of its bone has it now (native 0x222E30), and its direction. Points without such a
 // bone, and those that ride a lift, are dummyPoint's.
 void ScriptedMap::posedPoint(uint32_t object,const dsf::EventDummy& d,Vec3* point,Vec3* direction) const {

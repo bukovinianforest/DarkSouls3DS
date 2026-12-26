@@ -26,6 +26,10 @@ public:
     CollisionWorld& operator=(const CollisionWorld&) = delete;
 
     bool init(const CollisionData* data);   // data must outlive the world
+    // From now on raycast and resolveSphere search this tree of the same data in place of the file's XZ grid, which may
+    // then be dropped (dropCollisionGrid). Among triangles hit at the same distance the lowest index wins. `bvh` must
+    // outlive the world. False: it belongs to other data.
+    bool useBvh(const CollisionBvh* bvh);
     void shutdown();
     bool valid() const { return data_ != nullptr; }
 
@@ -88,7 +92,7 @@ public:
     // BVH go on listing it where it was loaded, and CollisionQuery looks for it there; raycast, raycastDown and
     // resolveSphere of this class do not see it away from that place. Cost: one pass over its vertices. setVerticalOffset
     // turns it back. False: unbound, or kMaxTurned others are turned.
-    static constexpr uint32_t kMaxTurned = 2;
+    static constexpr uint32_t kMaxTurned = 4;
     struct Turned {
         uint32_t part = 0;
         float x = 0, z = 0, sine = 0, cosine = 1, y = 0;
@@ -109,12 +113,15 @@ public:
 private:
     bool cellRange(float min_x, float min_z, float max_x, float max_z, int* x0, int* z0, int* x1, int* z1) const;
     bool testTriangle(uint32_t tri, const Vec3& o, const Vec3& d, float max_t, RayHit* best) const;
+    bool raycastBvh(const Vec3& o, const Vec3& d, float max_t, RayHit* hit, bool (*skip)(const dsf::CollPart& part)) const;
+    bool pushOut(uint32_t tri, float radius, Vec3* center, Vec3* best_ground) const;
     Vec3 vertex(uint32_t i) const { return vec3(data_->vertices + 3 * i); }
 
     bool partVertexRange(uint32_t part, uint32_t* first, uint32_t* last);
     bool removalRange(uint32_t part, uint32_t* first, uint32_t* last);
 
     const CollisionData* data_ = nullptr;
+    const CollisionBvh* bvh_ = nullptr;   // useBvh
     int verticalSlot(uint32_t part) const;  // -1 if the part is not bound
     uint32_t vertical_parts_[kMaxVerticalParts] = {};  // [0, vertical_count_)
     float vertical_offsets_[kMaxVerticalParts] = {};

@@ -45,7 +45,7 @@ from .part_volumes import part_volumes
 from .sources import Sources, binder_entry_name
 from soulstruct.flver import FLVER
 
-from .. import coords, emevd as V, formats as F
+from .. import coords, emevd as V, formats as F, ring_body
 from ..gamedir import map_file
 from ..gameparam import npc_display_mask, scan_gameparam
 from ..pipeline import _draw_groups
@@ -53,7 +53,7 @@ from ..pipeline import _draw_groups
 VAGRANTS = ("c3490", "c3491")
 HUMAN, ANCHOR = "c0000", "c1000"
 HIDDEN, HELD, WAITS, NO_RESPAWN, ADMIRER, SHOOTS, EVENTED, BOSS, PROP, PERSON, SPEAKER, FRIENDLY, HELPER, FLIES, DROPS, NAV_EDGE, NAV_LARGE, NAV_HOLE, NAV_WALL, \
-    SOFT_FALL, NO_FALL, WAYS = (1 << i for i in range(22))
+    SOFT_FALL, NO_FALL, WAYS, SETTLES, BODILESS = (1 << i for i in range(24))
 FALLING = (7060, 7061, 7062)             # off a ledge of its way: starts, falls, lands (enemyCommon.esd 0:123-125); only c2910
                                          # and c3490 have these clips, every other creature falls in the one it plays
 # A skeleton of a living necromancer (one of its standing effects has stateInfo 143, enemyCommon.esd): falls apart, lies, rises,
@@ -70,11 +70,25 @@ BOSSES: dict[int, tuple[int, ...]] = {
     1510450: (), 1510452: (), 1510451: (), 1510453: (),  # the gargoyles of Anor Londo and their tails; no health bar
     **{e: () for e in range(1300800, 1300815)},  # Pinwheel and the images of it
     1310800: (),
-    **{e: () for e in range(1600800, 1600805)}}  # the Four Kings: 1600800 is the health they share
+    **{e: () for e in range(1600800, 1600805)},  # the Four Kings: 1600800 is the health they share
+    1700700: tuple(range(130, 145)), 1700800: tuple(range(130, 145)), 1700801: (),
+    1410400: (), 1410600: (),
+    1410700: (), **{e: () for k in (1410710, 1410720) for e in range(k, k + 5)},  # the Centipede Demon, its arms and tails
+    1410800: (), 1410801: (), 1410802: (),  # the Bed of Chaos: arms, body, and the bug the fight is about
+    1800800: (),
+    1210800: (), 1210801: (), 1210802: (),  # the Sanctuary Guardian and the two that come after Artorias
+    1210810: (), 1210811: (), 1210812: (),  # their tails, once cut
+    1210820: (), 1210840: (),               # Artorias, Manus
+    1810810: (),                            # the Stray Demon under the Asylum's hall, on the second visit
+    1210400: (), 1210401: (), 1210402: (), 1210410: ()}  # Kalameet: passing over, the fight, on the bridge; the tail
+# On a side of their own without a talk, led by the script alone: the wolf Sif at Manus (its sign is a wolf that howls, no
+# summon sign), that wolf, Sif among the phantoms of the Chasm, and the cat that shows the way there. With their flags.
+STAGED = {1210500: HIDDEN | HELPER, 1210501: 0, 1210502: 0, 6760: 0}
+ORDINARY = {"c3421"}                     # npcType 1, but no fight of its own: 29 pairs of dragon legs stand in the lava of m14_01
 NO_GOAL = 11000                          # NpcThinkParam.battleGoalID of the characters without an AI script
 BOSS_BONES, BOSS_TRIANGLES = 160, 10000  # a larger model goes through model_reduction
 HEAVY_TRIANGLES = 12000                  # any other character from here on too: the Fair Lady has 36,382
-MAX_PLACED = 176  # kMaxEnemyAi (runtime/actor_state.h)
+MAX_PLACED = 208  # kMaxEnemyAi (runtime/actor_state.h)
 LOCOMOTION = (0, 200, 201, 202, 203, 500)
 REACTIONS = (2000, 2004, 2050, 2200, 2250)
 STEPS = (701, 702, 703)
@@ -83,6 +97,7 @@ FIRST_ATTACK, LAST_ATTACK = 3000, 3014   # the native attack family a Lua attack
 LAST_BOSS_ATTACK = 3029
 # Turns in place and the other lengths of a step, on top of the common clips: a goal names any of them (c3320, c4100).
 BOSS_CLIPS = (*range(600, 606), 700, *range(710, 714), *range(720, 724))
+GOAL_CLIPS = {"c5200": (8200, 8210)}  # further ones a goal names: 520000_battle.lua grows an arm and the tail again
 REQUEST, REQUEST_CLIPS = (2004, 6), {
     **{c: (a,) for c, a in ((90, 1620), (1000, 8000), (1001, 8000), (1002, 8010), (1003, 8020), (1004, 8030), (1005, 8040),
                             (1006, 8050), (1007, 8060), (1100, 3400), (1200, 2200), (1303, 7001), (1304, 7006))},
@@ -94,6 +109,7 @@ MAX_ATTACKS = 15
 SPAWN_LIMITS = (1403000, 1403001, 1403002)
 STANCE_CATEGORY = 100  # SpEffectParam.spCategory of the effects that switch a character's animation set
 WET_STATE = 122        # SpEffectParam.stateInfo: asleep unless its character stands on the floors of a water or a swamp
+WALKING = (1, 3, 4, 9)     # NpcParam.moveType: neither still (0) nor an insect that may sit on a wall (2)
 FLYING = (5, 6, 7, 8, 10)  # NpcParam.moveType: no gravity (native 0x349900, SHA-256 7316a495...)
 TAE_EFFECTS, TAE_DRAW_MASK = (66, 67, 302), 233
 # What the effects a character wears for good multiply (standing_rates): ENCOUNTER_RATE_FIELDS -> SpEffectParam.
@@ -271,9 +287,10 @@ def exclusion(model: str, npc: dict | None, think: dict | None, talk_id: int, sp
         return "no NpcParam or NpcThinkParam row"
     if model in VAGRANTS:
         return "vagrant (online item drop)"
-    if int(npc["npcType"]) == 1:
+    ordinary = int(npc["npcType"]) == 0 or model in ORDINARY
+    if int(npc["npcType"]) == 1 and not ordinary:
         return "boss"
-    if not speaks and (int(npc["npcType"]) != 0 or int(npc["teamType"]) not in (0, 1) or talk_id > 0):
+    if not speaks and (not ordinary or int(npc["teamType"]) not in (0, 1) or talk_id > 0):
         return "talking or allied NPC"
     return None
 
@@ -413,11 +430,11 @@ def model_source(src: Sources, model: str) -> dict:
         group = re.fullmatch(r"a(\d+)\.tae", binder_entry_name(e).lower())
         base = int(group.group(1)) * 10000 if group and len(files) > 1 else 0
         tae.update({base + k: v for k, v in parse_tae_ds1(bytes(e.data)).items()})
-        imports.update({base + k: base + v for k, v in tae_hkx_imports_ds1(bytes(e.data)).items()})
+        imports.update({base + k: base + v for k, v in tae_hkx_imports_ds1(bytes(e.data), skip_empty=True).items()})
     aliases = {k: v for k, v in imports.items() if k not in hkx and v in hkx}
     flver = FLVER.from_bytes(binders[2].data)
     return {"clips": hkx | set(aliases), "tae": tae, "aliases": aliases, "dummies": list(flver.dummies),
-            "meshes": len(flver.meshes)}
+            "meshes": len(flver.meshes) or len(ring_body.rings(flver)), "bodiless": not flver.meshes}
 
 
 def ways(npc: dict, think: dict) -> int:
@@ -628,7 +645,8 @@ def extract(game: Path, map_id: str, every_boss: bool = False) -> dict:
             excluded["of the hand-written module"].append(p.name)
             continue
         boss, talk = entity in BOSSES or every_boss and entity in fights, int(f["talk_id"] or 0)
-        why = None if boss or entity in rule.also else "boss" if entity in fights else H.exclusion(f, npc, talks, signs) if p.model.name == HUMAN and npc and think \
+        why = "invader (not part of the port)" if entity in H.INVADERS else \
+            None if boss or entity in rule.also or entity in STAGED else "boss" if entity in fights else H.exclusion(f, npc, talks, signs) if p.model.name == HUMAN and npc and think \
             else exclusion(p.model.name, npc, think, talk, talk in talks)
         if why:
             excluded[why].append(p.name)
@@ -681,16 +699,17 @@ def extract(game: Path, map_id: str, every_boss: bool = False) -> dict:
         keys[key] = p.name
         guard = [e for e in source["tae"].get(GUARD, ()) if e.type == 0 and len(e.params) >= 12
                  and struct.unpack_from("<3i", e.params) == (3, 0, 500)]
-        flags = gate_flags(first.state.get(entity, {})) if entity else 0
+        flags = gate_flags(first.state.get(entity, {})) | STAGED.get(entity, 0) if entity else 0
         if flags & HIDDEN and not gate_flags(later.state.get(entity, {})) & HIDDEN:
             flags &= ~HIDDEN                           # it takes a dead boss's place: until then the script hides it
         if not first_ones.get(p.name, True):
             flags |= HIDDEN | EVENTED                  # its spawner brings it
         flags |= NO_RESPAWN * bool(npc["disableRespawn"]) | ADMIRER * bool(think["thinkAttr_doAdmirer"])
+        flags |= BODILESS * source["bodiless"]
         flags |= FLIES * (int(npc["moveType"]) in FLYING)
-        flags |= ways(npc, think)
+        flags |= ways(npc, think) | SETTLES * (int(npc["moveType"]) in WALKING and not flags & (HIDDEN | HELD) and not boss)
         flags |= DROPS * (model[0] == "c" and not flags & (FLIES | BOSS))
-        flags |= SPEAKER * (talk in talks) | FRIENDLY * (entity in rule.also or talk in talks and int(npc["teamType"]) == H.FRIENDLY_TEAM)
+        flags |= SPEAKER * (talk in talks) | FRIENDLY * (entity in rule.also or entity in STAGED and not flags & HELPER or talk in talks and int(npc["teamType"]) == H.FRIENDLY_TEAM)
         # The state of an NPC's story decides on every visit whether it is here: the runtime asks the map's script.
         # A spawner brings back whoever the script put away (the Four Kings).
         flags |= SHOOTS * bool(shots) | EVENTED * (bool(flags & HIDDEN) and (entity in evented or talk in talks or p.name in first_ones))
@@ -819,7 +838,7 @@ def model_clips(d: dict, model: str, extra=()) -> list[int]:
     for a in placed(d):
         if a["model"] == model:
             for offset in {a["offset"], *(s["offset"] for s in a["stances"])}:
-                own = (*BOSS_CLIPS, *range(FIRST_ATTACK, LAST_BOSS_ATTACK + 1), *a["requests"]) if a["boss"] else ()
+                own = (*BOSS_CLIPS, *range(FIRST_ATTACK, LAST_BOSS_ATTACK + 1), *a["requests"], *GOAL_CLIPS.get(model, ())) if a["boss"] else ()
                 out.update(resolved(b, offset, clips) for b in (*LOCOMOTION, *REACTIONS, *STEPS, *victim, *a["event_clips"], *own, *extra,
                                                                     *(FALLING if a["flags"] & DROPS else ()),
                                                                     *(REVIVAL if a.get("undying") else ())))

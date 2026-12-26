@@ -98,7 +98,7 @@ def extract(game):
     b=Binder.from_path(src.path('sfx/FRPG_SfxBnd_CommonEffects.ffxbnd.dcx'))
     cores=[]
     for item in data['items']:
-        if item['hidden']:   # the weapon is not drawn, and nothing glows
+        if item['hidden'] or item.get('poison'):   # the weapon is not drawn, and nothing glows; Rotten Pine Resin's FXR 22726 is not reviewed: no glow
             continue
         if item['spell']:
             base=next(c for c in cores if c['goods']==311)

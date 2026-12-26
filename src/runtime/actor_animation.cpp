@@ -1,4 +1,5 @@
 #include "actor_integration.h"
+#include "strike_feed.h"
 #include "source_boss.h"
 #include "gameplay/character/locomotion_source_tables.h"
 #include "app/app_platform.h"
@@ -249,6 +250,13 @@ void queueSound(Actors* A, const AnimEvent& ev) {
     pushSound(A,cue,position,ev.clip_id,A->world.name(h),ev.type);
 }
 
+// The picture of an attack's effect (TAE 96, 119 ...), by the same rules as its sound.
+void queueStrike(Actors* A, const AnimEvent& ev) {
+    const CharHandle h = A->world.ofAnimation(ev.instance);
+    for(int i=0;i<A->actor_count;++i)if(A->actors[i].ch==h && !A->actors[i].visit_enabled)return;   // a boss is none of them
+    A->strikes->event(h,ev,A->world,A->anim);
+}
+
 void queuePlayerSounds(Actors* A, const Vec3& pos) {
     if (A->player_model < 0 || A->player_anim < 0) return;
     const CharacterData& c = playerView(A);
@@ -406,7 +414,9 @@ float updateActors(Actors* A, float dt, const VisParams& vp, const Config& cfg) 
     while (uint32_t n = A->anim.takeEvents(evs, 32)) {
         A->anim_events += n;
         for (uint32_t k = 0; k < n; k++) queueSound(A, evs[k]);
+        if (A->strikes) for (uint32_t k = 0; k < n; k++) queueStrike(A, evs[k]);
     }
+    if (A->strikes) A->strikes->update(A->world, A->anim, &A->projectiles, dt);
     return msSince(t0);
 }
 

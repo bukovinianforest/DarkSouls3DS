@@ -58,9 +58,8 @@ int main() {
  assert(restored.quantity(1060)==1 && restored.snapshot().loot_rng==rng && restored.defeatEnemy(1810200)==0);
  ProgressionState flags;returnState(flags,7);
  for(unsigned f=1;flags.snapshot().flags_count<ProgressionState::kMaxFlags;++f)assert(flags.setFlag(f));
- const auto before=flags.snapshot();const auto rev=flags.revision();
- assert(flags.defeatEnemy(1810213)==0 && flags.revision()==rev && flags.snapshot().loot_rng==before.loot_rng);
- assert(!flags.enemyDefeated(1810213) && flags.enemyLootCount()==0 && flags.souls()==0);
+ // The death's own flag is one of the world's, which have their places: a full list of others does not refuse it.
+ assert(flags.defeatEnemy(1810213)==1200 && flags.flag(11810851) && flags.souls()==1200);
  ProgressionState cross;returnState(cross,7);assert(cross.enterMap(1001));assert(cross.defeatEnemy(1810200)==0);
  std::printf("PASS return first/pending/completed admission, independent deaths/weighted lots, map/rest/save/Continue, capacity/RNG rollback; outcomes none=%u sword=%u shield=%u\n",none,sword,shield);
 }

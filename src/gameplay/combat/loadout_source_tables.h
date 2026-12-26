@@ -308,7 +308,7 @@ inline constexpr Ring kRings[] = {
     {115,2050,0.0f,13,false,false,true,0},
     {116,2060,0.0f,14,true,false,true,0},
     {117,36,0.0f,0,false,false,true,0},
-    {119,2080,0.0f,0,false,false,false,0},
+    {119,2080,0.0f,0,false,false,true,0},
     {120,2023,0.0f,7,false,false,true,0},
     {121,2100,0.0f,0,false,false,true,0},
     {122,2101,0.0f,16,false,false,true,0},
@@ -323,10 +323,10 @@ inline constexpr Ring kRings[] = {
     {138,2200,0.0f,0,false,false,true,0},
     {139,2210,0.0f,0,false,false,false,0},
     {141,2230,0.0f,0,false,false,false,0},
-    {142,2240,0.0f,0,false,false,false,0},
+    {142,2240,0.0f,0,false,false,true,0},
     {143,2250,0.0f,17,true,true,true,0},
     {144,2260,0.0f,0,false,false,false,0},
-    {145,2270,0.0f,0,false,false,false,0},
+    {145,2270,0.0f,0,false,false,true,0},
     {146,2090,0.0f,15,false,false,true,0},
     {147,2290,0.0f,18,false,false,true,0},
     {148,2300,0.0f,19,false,false,true,0},
@@ -336,6 +336,17 @@ inline constexpr Ring kRings[] = {
 inline const Ring* ring(uint32_t id) { for(const auto& r:kRings)if(r.id==id)return &r;return nullptr; }
 // Rings with a native rule: more casts of every spell, stronger backstabs and ripostes, the nimble roll.
 constexpr uint32_t kManyCastsRing=116,kCriticalRing=117,kNimbleRing=128;
+constexpr uint32_t kBowRangeRing=119; constexpr float kBowRangeRate=0.65f; // SpEffectParam 2080 bowDistRate: added to the launcher range factor
+constexpr uint32_t kEvilEyeRing=142,kEvilEyeEffect=2241; constexpr float kEvilEyeHeal=30.0f; // SpEffect 2241: HP given to the player by every death while state 199 is on him
+// Weapons whose hit puts a state-199 drain effect on the wielder: HP given at once, and the seconds the state lasts.
+struct EyeDrain { uint32_t weapon,effect; float heal,seconds; };
+inline constexpr EyeDrain kEyeDrains[] = {
+    {450000,6720,7.0f,0.5f},
+    {703000,6990,5.0f,0.5f},
+    {856000,6730,10.0f,0.5f},
+    {857000,6730,10.0f,0.5f},
+};
+inline const EyeDrain* eyeDrain(uint32_t weapon_base) { for(const auto& d:kEyeDrains)if(d.weapon==weapon_base)return &d;return nullptr; }
 constexpr float kCriticalRate=1.29999995f; // SpEffectParam 38, every channel of every blow
 constexpr uint32_t kNimbleMove=16,kNimbleRolls[]={735,736,737,738},kNimblePack=240;
 // A use of a spell is counted in kUseUnits; a cast takes kCastCost of them, with the ring or the crystal catalyst

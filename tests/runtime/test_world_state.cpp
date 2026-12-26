@@ -55,8 +55,10 @@ void table() {
         CHECK(b.initial_level>=1 && b.initial_level<=bonfire_source::kNormalMaxLevel);
         maps.insert(b.map);hidden+=b.required!=0;
     }
-    // The lower Undead Burg has no bonfire of its own.
-    CHECK(objects.size()==43 && maps.size()==sizeof(world_maps::kMaps)/sizeof(world_maps::kMaps[0])-1 && hidden==8);
+    // The lower Undead Burg has no bonfire of its own, and neither has the Asylum of the second visit: its place is 1801's.
+    CHECK(objects.size()==43 && maps.size()==sizeof(world_maps::kMaps)/sizeof(world_maps::kMaps[0])-2 && hidden==8);
+    CHECK(!maps.count(world_maps::LowerBurg) && !maps.count(world_maps::AsylumReturn) && maps.count(world_maps::Asylum));
+    for(const auto& b:world_maps::bonfires)CHECK(world_maps::place(b.map)==b.map);
 }
 
 void restEverywhere() {
@@ -92,8 +94,9 @@ void restEverywhere() {
 }
 
 void enemiesOfOtherMaps() {
-    for(uint32_t key:{1000201u,1020203u,1200011u,1210900u,1410200u,1800100u,1010100u,6731u,0x40000001u,0x5fffffffu})CHECK(map_encounter::savedKey(key));
-    for(uint32_t key:{0u,1u,5999u,7000u,1810100u,1910000u,1220000u,2000000u,0x60000000u,11000992u})CHECK(!map_encounter::savedKey(key));
+    // 1810100: the Asylum's second visit keeps its dead in the list (map 1802 has no module of its own).
+    for(uint32_t key:{1000201u,1020203u,1200011u,1210900u,1410200u,1800100u,1010100u,1810100u,1810200u,1820000u,6731u,0x40000001u,0x5fffffffu})CHECK(map_encounter::savedKey(key));
+    for(uint32_t key:{0u,1u,5999u,7000u,1910000u,1220000u,2000000u,0x60000000u,11000992u})CHECK(!map_encounter::savedKey(key));
     ProgressionState p=fresh();CHECK(p.enterMap(1000) && p.setFlag(1000209));
     auto s=p.snapshot();
     s.defeated[s.defeated_count++]=1000201;s.defeated[s.defeated_count++]=0x40001234;
@@ -163,6 +166,63 @@ void oldQuarrels() {
     ProgressionState p=fresh();CHECK(p.setFlag(1253) && p.setFlag(11000510));
     CHECK(aged(p,&d) && q.restore(d.progression) && !q.flag(11020516) && q.flag(11000510));
     CHECK(aged(fresh(),&d) && q.restore(d.progression));for(const Row& r:rows)CHECK(!q.flag(r.own));
+}
+
+// The second visit of the Asylum is the map 1802 of the same place: one identity for bonfires and checkpoints, one set of
+// flags, one list of the dead, and a save made on either visit loads on the other.
+void asylumReturn() {
+    namespace wm=world_maps;
+    CHECK(wm::AsylumReturn==1802 && wm::Asylum==1801 && wm::place(1802)==1801 && wm::place(1801)==1801);
+    unsigned others=0;
+    for(const auto& m:wm::kMaps){CHECK(wm::place(m.id)==(m.id==1802?1801u:m.id));others+=wm::place(m.id)!=m.id;}
+    CHECK(others==1);
+    CHECK(!std::strcmp(wm::name(1802),"m18_02_00_00") && wm::id("m18_02_00_00")==1802 && wm::id("m18_01_00_00")==1801);
+    CHECK(!std::strcmp(wm::sceneName(1802),"m18_01_00_00") && !std::strcmp(wm::sceneName(1801),"m18_01_00_00"));
+    CHECK(wm::hasModule(1801) && !wm::hasModule(1802) && !wm::hasZone(1802) && !wm::hasZone(1801));
+    CHECK(wm::otherSide(1802)==0 && wm::otherSide(1801)==0);                      // not a zone of 1801: no floors to swap
+    CHECK(wm::otherSide(wm::LowerBurg)==wm::Burg && wm::otherSide(wm::Burg)==wm::LowerBurg); // the real zone still is
+    CHECK(wm::is("m18_02_00_00",1802) && !wm::is("m18_02_00_00",1801) && !wm::is("m18_01_00_00",1802));
+    uint32_t seen=0;
+    for(const auto& m:wm::kMaps){CHECK(wm::bit(m.id) && !(seen&wm::bit(m.id)));seen|=wm::bit(m.id);}
+    CHECK(wm::bit(1234)==0);
+    // Every checkpoint of the Asylum names the place 1801, never the second visit's id.
+    unsigned asylum_rows=0;
+    for(const auto& b:wm::bonfires)if(b.map==wm::Asylum){++asylum_rows;CHECK(wm::checkpointMap(b.spawn)==wm::place(1802));}
+    CHECK(asylum_rows==2 && wm::checkpointMap(1812900)==1801);
+
+    ProgressionState p=fresh();
+    for(uint32_t f:{16u,11810001u,11810000u,11020001u,1073u})CHECK(p.setFlag(f));
+    CHECK(p.enterMap(1801) && p.add(201,1) && p.refillEstus());
+    BonfireController c;
+    CHECK(c.interact(1811961,p)==BonfireController::Result::Rested && p.restedBonfire()==1811961);
+    CHECK(p.addSouls(777)==777);
+    auto s=p.snapshot();s.defeated[s.defeated_count++]=1810200;s.defeated[s.defeated_count++]=1810213;s.defeated[s.defeated_count++]=1810203;CHECK(p.restore(s));
+    CHECK(p.enemyDefeated(1810200) && p.enemyDefeated(1810213) && p.enemyDefeated(1810203) && !p.enemyDefeated(1810201));
+    const auto first=encoded(saveOf(p,1812961));
+    AsylumSaveData d;CHECK(decoded(first,&d) && d.progression.current_map==1801 && d.checkpoint_entity==1812961);
+    // Entering the second visit changes only the map: flags, rest, dead, souls and the way home stay.
+    ProgressionState q;CHECK(q.restore(d.progression) && q.enterMap(wm::AsylumReturn) && q.currentMap()==1802);
+    for(uint32_t f:{16u,11810001u,11810000u,11020001u,1073u})CHECK(q.flag(f));
+    CHECK(q.restedBonfire()==1811961 && q.bonfireLevel(1811961)==p.bonfireLevel(1811961) && q.souls()==777);
+    CHECK(q.enemyDefeated(1810200) && q.enemyDefeated(1810213) && q.enemyDefeated(1810203) && q.quantity(201)==p.quantity(201));
+    CHECK(runtime::homewardDestination(q)==1812961 && runtime::homewardDestination(q)==runtime::homewardDestination(p));
+    CHECK(wm::checkpointMap(runtime::homewardDestination(q))==wm::place(q.currentMap()));
+    // The Asylum's own flags are the same bits on both visits: set on 1802, read after going back to 1801.
+    CHECK(q.setFlag(11810850) && q.setFlag(11810900) && q.setFlag(51810850));
+    // The rest at the second visit's bonfire and the save made there.
+    CHECK(c.interact(1811960,q)==BonfireController::Result::Rested && q.restedBonfire()==1811960);
+    const auto second=encoded(saveOf(q,1812960));
+    AsylumSaveData e;CHECK(decoded(second,&e) && e.progression.current_map==1802 && e.checkpoint_entity==1812960);
+    CHECK(e.progression.rested_bonfire==1811960 && encoded(e)==second);
+    ProgressionState r;CHECK(r.restore(e.progression) && r.currentMap()==1802 && r.restedBonfire()==1811960);
+    for(uint32_t f:{16u,11810001u,11810000u,11810850u,11810900u,51810850u})CHECK(r.flag(f));
+    CHECK(r.enemyDefeated(1810200) && r.souls()==777);
+    CHECK(r.enterMap(wm::Asylum) && r.flag(11810850) && r.flag(11810900) && r.enemyDefeated(1810213));
+    // Rest wipes the ordinary dead of the second visit as it does of any map; a one-time kill keeps its own flag.
+    q.resetEnemyDefeats();CHECK(!q.enemyDefeated(1810203) && q.enemyDefeated(1810200) && q.flag(11810850));  // the Black Knights stay dead
+    // No bonfire row names 1802 (the place's own rows serve both visits); a state on 1802 is a valid save.
+    auto bad=q.snapshot();bad.current_map=1802;CHECK(r.restore(bad));
+    unsigned bonfire_maps=0;for(const auto& b:wm::bonfires)bonfire_maps+=b.map==1802;CHECK(bonfire_maps==0);
 }
 
 void unknownMap() {
@@ -242,6 +302,6 @@ void existing(int count,char** files) {
 } // namespace
 int main(int argc,char** argv) {
     if(argc<2){std::fprintf(stderr,"usage: %s SCRATCH_FILE [SAVE...]\n",argv[0]);return 2;}
-    table();restEverywhere();enemiesOfOtherMaps();manyKills();oldQuarrels();unknownMap();mapFlags(argv[1]);fullest(argv[1]);existing(argc-2,argv+2);
+    table();asylumReturn();restEverywhere();enemiesOfOtherMaps();manyKills();oldQuarrels();unknownMap();mapFlags(argv[1]);fullest(argv[1]);existing(argc-2,argv+2);
     std::printf("world state: %d failures\n",failures);return failures!=0;
 }

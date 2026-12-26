@@ -60,6 +60,7 @@ class Options:
     sound: bool = False              # sounds.dsb (the animations' sounds) and ambience.dsb (MSB ambient regions, streamed)
     max_chunk_bytes: int = 0         # > 0: cut larger streamed chunks (the runtime reads one chunk in one block)
     gather_triangles: int = 0        # > 0: fewer triangles of a material than this join a neighbouring chunk's draw
+    near_scenery: bool = False       # background meshes leave their triangles near walkable ground in the world
     far_surface: bool = False        # the far level keeps the surface of trunks (geometry._keep_surface)
     sharper_textures: bool = False   # free video memory goes to the textures seen most (textures.sharpen)
     collision_bank: str = "h"  # map collision resources: h = foot detail, l = what characters move on (see load_collision)
@@ -133,6 +134,8 @@ def _signature(src: MapSources, opts: Options) -> str:
         h.update(f"|gather={opts.gather_triangles}".encode())
     if opts.far_surface:
         h.update(b"|far_surface")
+    if opts.near_scenery:
+        h.update(b"|near_scenery1")
     if opts.sharper_textures:
         h.update(b"|sharper_textures")
     if opts.collision_bank != "h":
@@ -552,6 +555,9 @@ def convert_map(opts: Options) -> dict:
                               simplify_guard, opts.far_surface)
     if len(coll.vertices):
         G.classify_background(world, *coll.bounds)
+    if opts.near_scenery:
+        world = G.split_near_scenery(world, coll.nav_vertices, coll.nav_triangles,
+                                     lambda material: f"{reg.keys[material].mtd} {reg.keys[material].diffuse}")
     cells = G.build_cells(world, opts.profile.cell_size_m, opts.max_chunk_bytes, opts.gather_triangles,
                           lambda material: reg.keys[material].blend in (F.BLEND_OPAQUE, F.BLEND_ALPHATEST))
     report.stage("geometry", t0)
@@ -903,6 +909,8 @@ def convert_map(opts: Options) -> dict:
             if fit:
                 dsa.write_bytes(fit.finish(dsa.read_bytes()))
                 r.stats["reduction"] = fit.report
+            for name in SO.LEVEL_STONE.get(model, ()):
+                dsa.write_bytes(CH.dim(dsa.read_bytes(), SO.LEVEL_SHARE, name))
             reach = max([max(-g.low, g.high) for p in parts for g in scripted_collision.get(p.name, ())]
                         + list(report.data["scripted_objects"][model].get("free", {}).values()), default=0.0)
             if reach:  # drawn wherever its clips take it: the bounds are those of the bind pose

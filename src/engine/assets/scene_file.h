@@ -126,6 +126,10 @@ LoadError parseCollisionBvh(uint8_t* buffer, uint32_t size, const CollisionData&
 LoadError loadCollisionBvh(const char* path, const CollisionData& collision, CollisionBvh* out);
 void freeCollisionBvh(CollisionBvh* b);
 LoadError loadCollision(const char* path, CollisionData* out);
+// Gives back the memory of the file's XZ grid once a BVH does its work (CollisionWorld::useBvh, CollisionQuery with the
+// BVH broad phase): what lies behind it moves down and the block shrinks. Every pointer into the data changes; the header
+// keeps the file's own size and checksum. Returns the bytes freed, 0 if there is no grid (any more).
+uint32_t dropCollisionGrid(CollisionData* c);
 void freeCollision(CollisionData* c);
 
 // Sound bank (sounds.dsb). Initially owns the whole file; audio backends copy `adpcm` to wherever

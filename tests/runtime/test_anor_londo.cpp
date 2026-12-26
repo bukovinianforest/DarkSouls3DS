@@ -51,7 +51,7 @@ public:
         const auto settle=[&](const Vec3& at) {
             r.player.setStart(at,0,nullptr);
             for(int i=0;i<400;++i) {
-                updateSourceBossesBefore(&A,r.player,r.map_.navmesh,false,1.f/30);
+                updateSourceBossesBefore(&A,r.player,r.map_.navmesh,r.map_.nav_query,false,1.f/30);
                 updateActorResidency(&A,&r.renderer,at,false);releaseResidencyGpu(&A,&r.renderer);
             }
         };

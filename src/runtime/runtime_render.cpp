@@ -258,6 +258,8 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
             for (int mi = 0; mi < map_.actors.model_count; mi++)
                 if (map_.actors.models[mi].world_model == items[k].model) {
                     if(map_.crow_transfer.active() && map_.crow_transfer.scene()==100225 && !strcmp(map_.actors.models[mi].name,"n6270"))continue;
+                    // A scene from data has its own people; the map's stand where the game left them.
+                    if(map_.crow_transfer.telling() && (map_.actors.models[mi].name[0]=='c' || map_.actors.models[mi].name[0]=='n'))continue;
                     const Mat34& w = items[k].world;
                     if(island && !islandHolds(Vec3(w.m[0][3],w.m[1][3],w.m[2][3])))continue;
                     // Its clip fades it: Priscilla unseen, a body going up in souls.
@@ -423,7 +425,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                                   renderer.settings(),surface_fog,map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
     }
     if(map_.surfaces_ready && !island)
-        map_.surfaces.drawEffects(render_view,frame_state.vp,renderer.settings(),surface_fog,map_.scene.data().info->fog_color,
+        map_.surfaces.drawEffects(&map_.strikes.cards(),render_view,frame_state.vp,renderer.settings(),surface_fog,map_.scene.data().info->fog_color,
                                   renderer.textures().dummy(),&rstats);
     if(primary && map_.surfaces_ready && game_mode && frame%300u==0) {
         const auto& sf=map_.surfaces.frameInfo();const Vec3 feet=player.position();
@@ -529,13 +531,15 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         if (dead_time >= 0)
             fade = (dead_time - player.combatSettings().death_time - kDeathHold) / kDeathFade;
         renderer.drawFade(fade);
-    }
+    } else if(map_.crow_transfer.telling())
+        renderer.drawFade(map_.crow_transfer.story().darkness(map_.crow_transfer.cutIndex(),map_.crow_transfer.time()));
     renderer.clearCharacterKeyLight();
     renderer.finishWorld(&rstats);
-    if (ui_active && !map_.crow_transfer.active()) {
+    // Black after a scene that may be the last one: nothing of the game shows.
+    if (ui_active && !map_.crow_transfer.active() && fade_in<=kFadeIn) {
         uint64_t ui_t0 = ticks();
         ui_renderer.renderUpperHud(ui);
         frame_state.ui_upper_ms += msSince(ui_t0);
-    }
+    } else if(ui_active && map_.crow_transfer.telling())drawStoryLine();
 }
 }

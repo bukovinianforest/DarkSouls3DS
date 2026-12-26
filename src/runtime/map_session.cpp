@@ -93,7 +93,7 @@ void MapSession::shutdown() {
          (unsigned long)renderer_.textures().residentBytes());
 }
 void MapSession::waitForGpu() { renderer_.waitIdle(); }
-void MapSession::releaseSurfaces() { surfaces.shutdown(); }
+void MapSession::releaseSurfaces() { actors.strikes=nullptr;strikes.bind(nullptr);surfaces.shutdown(); }
 void MapSession::closeMusic() {
     boss_music.shutdown(); music_streamer.shutdown();
     if(music_streamer.workerJoined()){freeAmbience(&boss_music_data);freeAmbience(&gargoyle_music_data);}
@@ -153,6 +153,8 @@ void MapSession::closeSound() {
 void MapSession::releaseCinematics() {
     crow_transfer.shutdown(cameras);
     renderer_.freeCharacter(&crow_gpu);freeCharacter(&crow_data);
+    for(auto& m:story_stage.models){renderer_.freeCharacter(&m.gpu);freeCharacter(&m.data);}
+    story_stage.model_count=story_stage.moved_count=0;
     renderer_.freeCharacter(&crow_nest_gpu);freeCharacter(&crow_nest_data);
     renderer_.freeCharacter(&bell_cinematic_gpu);freeCharacter(&bell_cinematic_data);
     free(remo_actor_skin); remo_actor_skin = nullptr;

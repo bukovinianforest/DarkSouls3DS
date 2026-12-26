@@ -385,6 +385,47 @@ LoadError loadCharacter(const char* path, CharacterData* out) {
     return err;
 }
 
+LoadError loadCharacterBody(const char* path, CharacterData* out, void* (*allocate)(size_t), void (*release)(void*)) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return LoadError::FileNotFound;
+    dsf::FileHeader h;
+    dsf::SectionEntry table[64];
+    KeyGap gap;
+    CharacterData c;
+    bool keys = false;
+    long end = 0;
+    LoadError err = fseek(f, 0, SEEK_END) != 0 || (end = ftell(f)) < long(sizeof(h)) ? LoadError::Truncated : readAt(f, 0, &h, sizeof(h));
+    const uint32_t size = uint32_t(end);
+    if (err == LoadError::None && h.magic != dsf::kCharMagic) err = LoadError::BadMagic;
+    if (err == LoadError::None && (h.section_count > 64 || h.header_size != sizeof(h) || h.section_table_offset != sizeof(h)))
+        err = LoadError::BadSectionTable;
+    if (err == LoadError::None) err = readAt(f, sizeof(h), table, h.section_count * uint32_t(sizeof(dsf::SectionEntry)));
+    if (err == LoadError::None) {
+        for (uint32_t i = 0; i < h.section_count; ++i)
+            if (table[i].type == dsf::kSecCharKeys) { gap.offset = table[i].offset; gap.size = table[i].size; keys = true; }
+        const uint64_t table_end = sizeof(h) + uint64_t(h.section_count) * sizeof(dsf::SectionEntry);
+        if (!keys || gap.offset < table_end || uint64_t(gap.offset) + gap.size > h.meta_end || h.meta_end > size)
+            err = LoadError::BadSectionTable;
+    }
+    uint8_t* block = err == LoadError::None ? static_cast<uint8_t*>(allocate(size - gap.size)) : nullptr;
+    if (err == LoadError::None && !block) err = LoadError::OutOfMemory;
+    if (err == LoadError::None) err = readAt(f, 0, block, gap.offset);
+    if (err == LoadError::None) err = readAt(f, gap.offset + gap.size, block + gap.offset, size - gap.size - gap.offset);
+    fclose(f);
+    if (err == LoadError::None) err = parseCharacterIn(block, size - gap.size, &c, &gap);
+    if (err != LoadError::None) {
+        if (block) release(block);
+        return err;
+    }
+    c.release_data = release;
+    c.anims = nullptr; c.anim_count = 0;
+    c.keys = nullptr; c.key_count = 0;
+    c.clip_channels = nullptr;
+    c.root_motion = nullptr; c.root_samples = nullptr; c.root_sample_count = 0;
+    *out = c;
+    return LoadError::None;
+}
+
 void freeCharacter(CharacterData* c) {
     if(c->clip_keys) {
         for(uint32_t i=0;i<c->anim_count;++i) {

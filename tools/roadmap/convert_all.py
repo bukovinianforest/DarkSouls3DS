@@ -72,7 +72,7 @@ def finish(game: Path, map_id: str, map_dir: Path, bundle: Path, tex3ds: Path, w
         subprocess.run([sys.executable, "-m", f"dsconv.{name}", *map(str, args)], cwd=CONVERT.parent, check=True,
                        stdout=log, stderr=subprocess.STDOUT)
     shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)
     module("streaming_cells", map_dir / "scene.dsm", work / "scene.dsm", "--max-blob-bytes", BLOB_CAP, "--per-chunk",
            "--report", work / "cells.json")
     shutil.move(work / "scene.dsm", map_dir / "scene.dsm")
@@ -109,6 +109,7 @@ def finish(game: Path, map_id: str, map_dir: Path, bundle: Path, tex3ds: Path, w
             target = map_dir / path.relative_to(work / "props")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(path, target)
+        # The scenes the engine tells itself come later, once for the whole bundle: dsconv.story_all.
         # Water surfaces: the ordinary material path leaves them out, they have no colour texture.
         for name in ("water.dsw", "water_normal.t3x", "water_report.json"):
             (map_dir / name).unlink(missing_ok=True)
@@ -117,6 +118,9 @@ def finish(game: Path, map_id: str, map_dir: Path, bundle: Path, tex3ds: Path, w
         # Torches, candles, drips: the particle effects the map places, as looping cards.
         module("map_effects", "--game-dir", game, "--map", map_id, "--out", map_dir, "--tex3ds", tex3ds, "--cache", work / "cache")
         warn_left_out_effects(map_id, map_dir)
+        # Blows that land: sparks, blood and dust of the hits, as cards with textures of their own.
+        module("strike_effects", "--game-dir", game, "--map", map_id, "--map-dir", map_dir, "--tex3ds", tex3ds,
+               "--cache", work / "cache", "--report")
         # The clips of a blow that bounces off a shield have sounds of their own.
         module("gameplay.bounce_clips", "--game-dir", game, "--map-dir", map_dir, "--tex3ds", tex3ds, "--cache", work / "cache")
         # Of everything above: the player, enemies, objects, scripts and props of the map name its sounds.
@@ -137,7 +141,7 @@ def run(game: Path, map_id: str, out: Path, bundle: Path | None = None, tex3ds: 
                              "--collision-bank", "h" if map_id in HAND_WRITTEN else "l",
                              *(() if map_id in HAND_WRITTEN else ("--scripted-objects", "--posed-objects",
                                                                          "--gather-triangles", str(GATHER),
-                                                                         "--far-surface", "--sharper-textures")),
+                                                                         "--near-scenery", "--far-surface", "--sharper-textures")),
                              *(x for area in TEXTURE_AREAS.get(map_zones.base_map(map_id)[:6], ()) for x in ("--texture-area", area)),
                              "--out", str(out), "--cache", str(out / "cache" / map_id), "--jobs", "4"],
                             stdout=f, stderr=subprocess.STDOUT).returncode

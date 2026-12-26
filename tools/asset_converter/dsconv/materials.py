@@ -29,7 +29,7 @@ class MaterialKey:
     lightmap: str
     diffuse2: str
     mtd: str = field(compare=False, hash=False)  # first MTD seen; informational only
-    sway: int = 0           # F.SWAY_*: which way the wind moves it; set when the mesh is placed
+    sway: int = 0           # F.SWAY_*: which way the wind moves it, set when the mesh is placed; F.FLOW_SHIFT
 
 
 @dataclass

@@ -18,7 +18,7 @@ from . import map_events
 
 GROUP = 99          # no weapon motion group: src/runtime/maps/talk_module.cpp kActionPack
 PLAYER = 10000      # EMEVD id of the player
-FORCED = {(2003, 1): 4, (2003, 18): 4}      # ForceAnimation: offset of the clip id, the character is at 0
+FORCED = {(2003, 1): 4, (2003, 18): 4, (2003, 46): 4}      # ForceAnimation: offset of the clip id, the character is at 0
 
 
 def wanted_clips(msb, instances, events, act_rows: dict) -> list[int]:

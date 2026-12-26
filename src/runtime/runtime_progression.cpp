@@ -41,7 +41,7 @@ void GameRuntime::saveProgression(bool force) {
     persistent_.save_data.checkpoint_position = active_respawn_position;
     persistent_.save_data.checkpoint_yaw = active_respawn_yaw;
     persistent_.checkpoint_ready_ = persistent_.save_data.checkpoint_valid;
-    const char* checkpoint_map=world_maps::name(world_maps::checkpointMap(active_respawn_entity));
+    const char* checkpoint_map=persistent_.mapName(world_maps::checkpointMap(active_respawn_entity));
     if(checkpoint_map)std::snprintf(persistent_.checkpoint_map_,sizeof(persistent_.checkpoint_map_),"%s",checkpoint_map);
     if (persistent_.save_worker.submit(persistent_.save_data,revision)) persistent_.progression_save_attempted_revision = revision;
 }
@@ -186,7 +186,7 @@ void GameRuntime::respawn(const char* why) {
     persistent_.progression.refillSpells(); // death respawns at the last bonfire: uses refill as at rest
     persistent_.player_.effects().reset();
     if(map_.bonfire_menu.active()){map_.bonfire_menu.interrupt(player);ui.clearDialogue();ui.setLevelUp({});}
-    const uint32_t checkpoint_map=world_maps::checkpointMap(active_respawn_entity);
+    const uint32_t checkpoint_map=persistent_.mapNow(world_maps::checkpointMap(active_respawn_entity));
     if(checkpoint_map && checkpoint_map!=world_maps::id(cfg.map) && maps_) {
         // Death before resting in Burg returns to the prior map's checkpoint.
         // The new map places the reset controller; no transient cross-map teleport.

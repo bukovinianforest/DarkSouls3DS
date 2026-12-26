@@ -116,6 +116,7 @@ bool Renderer::init(bool rgb565, bool source_tone, const picascale::UpscaleConfi
     loc_world_key_dir_ = shaderInstanceGetUniformLocation(program_.vertexShader,"keyDirection");
     loc_world_key_color_ = shaderInstanceGetUniformLocation(program_.vertexShader,"keyColor");
     loc_sway_ = shaderInstanceGetUniformLocation(program_.vertexShader, "sway");
+    loc_flow_ = shaderInstanceGetUniformLocation(program_.vertexShader, "flow");
     C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_sway_, 0, 0, 0, 0);  // still vertices multiply it by 0: it has to be a number
     loc_lamp_at_ = shaderInstanceGetUniformLocation(program_.vertexShader, "lampAt");
     loc_lamp_scale_ = shaderInstanceGetUniformLocation(program_.vertexShader, "lampScale");
@@ -141,7 +142,7 @@ bool Renderer::init(bool rgb565, bool source_tone, const picascale::UpscaleConfi
     static const int16_t kCorners[16] = {-1, -1, 0, 1, 1, -1, 0, 1, -1, 1, 0, 1, 1, 1, 0, 1};  // strip
     memcpy(fade_quad_, kCorners, sizeof(kCorners));
     GSPGPU_FlushDataCache(fade_quad_, sizeof(kCorners));
-    return loc_mvp_ >= 0 && loc_uv_ >= 0 && loc_sh_[0] >= 0 && loc_sway_ >= 0 && loc_lamp_at_ >= 0 && sk_mvp_ >= 0 && sk_bones_ >= 0 && sk_dqs_ >= 0;
+    return loc_mvp_ >= 0 && loc_uv_ >= 0 && loc_sh_[0] >= 0 && loc_sway_ >= 0 && loc_flow_ >= 0 && loc_lamp_at_ >= 0 && sk_mvp_ >= 0 && sk_bones_ >= 0 && sk_dqs_ >= 0;
 }
 
 void Renderer::shutdown() {
@@ -826,6 +827,8 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
     float cur_uv[3] = {-1, -1, -1};
     float cur_sway[3];
     bool sway_uploaded = false;
+    float cur_flow[2] = {0, 0};
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_flow_, 0, 0, 0, 0);  // always: the skinned shader's registers are the same ones
     const bool lamp = lamp_lit_ && lamp_.fade_end > lamp_.fade_begin;
     const float lamp_fade = lamp ? 1.0f / (lamp_.fade_end - lamp_.fade_begin) : 0.0f;
     if (lamp) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_lamp_color_, lamp_.color[0], lamp_.color[1], lamp_.color[2], lamp_fade);
@@ -1089,6 +1092,15 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
                 sway = sway_uploaded = true;
             }
         }
+        bool flow = false;
+        if (m.reserved >> dsf::kFlowShift || cur_flow[0] != 0 || cur_flow[1] != 0) {
+            float next[2];
+            flow_.shift(m.reserved, b.uv_scale[0], next);
+            if (next[0] != cur_flow[0] || next[1] != cur_flow[1]) {
+                memcpy(cur_flow, next, sizeof(next));
+                flow = true;
+            }
+        }
         // Batches of one chunk share a vertex group (converter): reconfigure the buffer only on change.
         const uint8_t* vbuf = blob + b.vertex_offset;
         const bool buffer = vbuf != cur_vbuf;
@@ -1124,6 +1136,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             }
             if (uv) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_uv_, b.uv_scale[0], b.uv_scale[1], b.uv_scale[2], 0.0f);
             if (sway) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_sway_, cur_sway[0], cur_sway[1], cur_sway[2], 0.0f);
+            if (flow) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_flow_, cur_flow[0], cur_flow[1], 0.0f, 0.0f);
             if (buffer) {
                 C3D_BufInfo* buf = C3D_GetBufInfo();
                 BufInfo_Init(buf);
@@ -1143,6 +1156,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             }
             if (uv) shortcut.vec(loc_uv_, b.uv_scale[0], b.uv_scale[1], b.uv_scale[2], 0.0f);
             if (sway) shortcut.vec(loc_sway_, cur_sway[0], cur_sway[1], cur_sway[2], 0.0f);
+            if (flow) shortcut.vec(loc_flow_, cur_flow[0], cur_flow[1], 0.0f, 0.0f);
             if (buffer) shortcut.buffer(vbuf, dsf::kVertexStride[b.vertex_format], uint32_t(attributes), permutation);
             shortcut.drawTriangles(index_count, indices_pa);
             ++fast_draws_;
@@ -1153,6 +1167,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
         if (split_submit && ++submit_draws_ >= submit_split_draws_) splitSubmit();
     }
     // Leave a neutral state for anything drawn afterwards.
+    if (cur_flow[0] != 0 || cur_flow[1] != 0) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_flow_, 0, 0, 0, 0);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
     if (stats) *stats = st;

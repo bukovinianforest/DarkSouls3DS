@@ -469,7 +469,7 @@ def place_instances(instances: list[Instance], reg: MaterialRegistry, error_m: f
             key, sway = mesh.material.key, None
             if mesh.sway is not None:
                 way, sway = along_one_axis(coords.to_runtime_points(mesh.sway, inst.linear, 0.0), mesh.sway_vertical)
-                key = replace(key, sway=way)
+                key = replace(key, sway=key.sway | way)
             mat = reg.get(key)
             ck = (inst.model.name, mesh.mesh_index)
             tris, err = lod0[ck]["tris"], lod0[ck]["error_m"]
@@ -507,6 +507,52 @@ def classify_background(meshes: list[WorldMesh], play_min: np.ndarray, play_max:
         huge = bool(np.max(mx - mn) > 600.0)
         if outside or huge:
             m.category = F.CAT_BACKGROUND
+
+
+# Near scenery: how close to walkable ground a triangle of a background mesh stays part of the world (the fog of the
+# console's draw distance hides everything from 32 m on), and the widest one that may (skies and cloud sheets are wider).
+NEAR_SCENERY_M = 40.0
+WIDEST_NEAR_M = 128.0
+_FAR_LAYERS = ("sky", "cloud", "shaft", "_fog", "mist")
+
+
+def _samples(corners: np.ndarray) -> np.ndarray:
+    """Corners, middles of the sides and the centre of (n, 3, 3) triangles as (n, 7, 3)."""
+    weights = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [.5, .5, 0], [0, .5, .5], [.5, 0, .5], [1 / 3] * 3])
+    return np.einsum("wk,tkc->twc", weights, corners.astype(np.float64))
+
+
+def split_near_scenery(meshes: list[WorldMesh], nav_vertices: np.ndarray, nav_triangles: list[tuple],
+                       material_name=lambda material: "") -> list[WorldMesh]:
+    """classify_background goes by whole meshes, and a piece can be both: a lava field of 600 m that the player walks
+    on. Each background mesh leaves its triangles near the navmesh in the world as a mesh of its own; the rest stays
+    background. Vertices are shared, triangles neither change nor repeat. No navmesh: nothing to go by, no split."""
+    if not len(nav_triangles):
+        return meshes
+    from scipy.spatial import cKDTree
+    ground = np.asarray(nav_vertices, np.float64)[np.array([t[0] for t in nav_triangles], np.int64)]
+    tree = cKDTree(_samples(ground).reshape(-1, 3))
+
+    def near(m: WorldMesh, tris: np.ndarray) -> np.ndarray:
+        if not len(tris):
+            return np.zeros(0, bool)
+        corners = m.positions[tris]
+        reach = tree.query(_samples(corners).reshape(-1, 3), distance_upper_bound=NEAR_SCENERY_M)[0]
+        return np.isfinite(reach).reshape(len(tris), -1).any(1) & (np.ptp(corners, axis=1).max(1) <= WIDEST_NEAR_M)
+
+    out = []
+    for m in meshes:
+        name = material_name(m.material).lower() if m.category == F.CAT_BACKGROUND else ""
+        if m.category != F.CAT_BACKGROUND or any(word in name for word in _FAR_LAYERS):
+            out.append(m)
+            continue
+        lod1 = m.triangles if m.triangles_lod1 is None else m.triangles_lod1
+        keep, keep1 = near(m, m.triangles), near(m, lod1)
+        if keep.any():
+            out.append(replace(m, category=F.CAT_MAP_PIECE, triangles=m.triangles[keep], triangles_lod1=lod1[keep1]))
+        if not keep.all():
+            out.append(replace(m, triangles=m.triangles[~keep], triangles_lod1=lod1[~keep1]))
+    return out
 
 
 def _uv_scale(uv: np.ndarray) -> float:

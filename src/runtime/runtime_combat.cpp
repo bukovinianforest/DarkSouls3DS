@@ -78,6 +78,8 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         updateHollowAi(&map_.actors, player, frame_state.combat_dt, frame, map_.navmesh, map_.nav_query, map_.col_query, gameplayCollision(),
                        estus_use.active()||soul_item_use.active()||bomb_use.active() || spell_use.active() ||effect_item_use.active());
         updateNpcAttacks(&map_.actors, player, frame_state.combat_dt, gameplayCollision());
+        if(const float eye=sweepDeathsForEvilEye(&map_.actors,persistent_.progression,player.health()>0,frame_state.combat_dt);eye>0)player.heal(eye);
+        for(int step=0;step<frame_state.simulation_steps;++step)burnEnemiesOnFloor();
         frame_state.ai_ms = msSince(subsystem_start);
         logSlowAiFrame(&map_.actors, frame, frame_state.ai_ms);
         if (world_maps::is(cfg.map,world_maps::Asylum) && !firstAsylumJourneyCompleted(persistent_.progression)) {
@@ -299,7 +301,7 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         emitPlayerArrow(&map_.actors,bow_use,player,persistent_.progression,map_.col_query,bow_aim.active() || lock.locked(),
                         bow_aim.active()?bow_aim.target():lock.targetFeet()+Vec3(0,0.9f,0),
                         bow_aim.active()?&precision_eye:nullptr);
-        emitPlayerBomb(&map_.actors,bomb_use,player,persistent_.progression,map_.col_query,lock.locked(),lock.targetFeet()+Vec3(0,.9f,0),lock.target());
+        emitPlayerBomb(&map_.actors,bomb_use,player,persistent_.progression,map_.col_query,lock.locked(),lock.targetFeet()+Vec3(0,.9f,0),lock.target(),&persistent_.player_.effects());
         if(emitPlayerSpell(&map_.actors,spell_use,player,persistent_.progression,persistent_.player_.effects(),map_.col_query,
                            lock.locked(),lock.targetFeet()+Vec3(0,.9f,0),lock.target()))spell_return_=kSpellReturn;
         emitPlayerBullet(&map_.actors,player,map_.col_query);

@@ -34,6 +34,7 @@
 #include "engine/combat/character_volumes.h"
 #include "engine/combat/boss_actor.h"
 #include "taurus_diagnostics.h"
+#include "gameplay/progression/evil_eye.h"
 #include "animation_sets.h"
 #include "weapon_pack_residency.h"
 #include "helpers.h"
@@ -140,22 +141,22 @@ using ds::app::Config;
 // (loadGargoyleTail). Registry slots only: a sleeping unit (actor_residency.h) keeps its slot and metadata.
 constexpr int kModuleModels = 33;
 // A map run by its event script (maps/scripted_module.h) also draws up to 28 object models of that script.
-constexpr int kMaxModels = 48;
+constexpr int kMaxModels = 56;
 // The Burg loads 89 map actors (75 encounters, 10 Parish specials, ambush, BK, Solaire and Andre); the most of any
-// map is the Demon Ruins' 169, then Blighttown's 134.
-constexpr int kMaxActors = 180;
+// map is the Demon Ruins' 202, then Blighttown's 134.
+constexpr int kMaxActors = 212;
 // 24 object instances +89 map actors +2 source dragon appearances, plus spare slots; +1 for the Bell
 // Gargoyle's severed tail c5352 (the whole Burg roster awake used all 117, Task 13 Azahar) and +1 for Andre.
 constexpr int kModuleInstances = 119;
 // A scripted map: its enemies, the player and up to 48 script objects.
-constexpr int kMaxWorldInstances = 230;
+constexpr int kMaxWorldInstances = 262;
 // One controller per reviewed Burg placement and Parish special, plus the existing ambush,
 // BK and Solaire. Never silently truncate the source roster at the former 13-controller limit.
 constexpr int kResidentEnemyAi = int(sizeof(burg_encounter::kNpcs)/sizeof(burg_encounter::kNpcs[0]))+
                                  int(sizeof(parish_special::kNpcs)/sizeof(parish_special::kNpcs[0]))+3;
 // The most enemies a generic map places (MAX_PLACED of dsconv/gameplay/map_encounters.py). A map above the
 // resident controllers allocates the rest for its stay (EnemyAiTable).
-constexpr int kMaxEnemyAi = 176;
+constexpr int kMaxEnemyAi = 208;
 static_assert(kResidentEnemyAi>=13 && kResidentEnemyAi<=kMaxEnemyAi && kMaxEnemyAi<=kMaxActors,"source NPC roster exceeds actor capacity");
 // Above the capacity the script machine refuses to load and no enemy of the map has an AI.
 static_assert(uint32_t(kMaxEnemyAi)<=gameplay::OriginalAi::kMaxActorCapacity,"the script machine holds the largest roster");
@@ -243,6 +244,7 @@ struct Actor : AnimationSets { // one MSB instance; variant_offset is an explici
     bool interaction_only = false; // initial friendly map NPC: no combat adapter yet
     bool friendly = false; // interaction_only until the map's script makes it hostile, but it can be hit (kEncounterFriendly)
     bool dead = false;
+    DeathWatch death_watch;  // Ring of the Evil Eye: the run saw it alive, then dead
     bool kneels = false;       // exhausted by its own blow until its script lets it rise (boss_requests.h, kKneel)
     bool visit_enabled = true; // EMEVD visit presence is independent of death/respawn
     // Its residency unit sleeps: no instance, combat volume or AI update; all state is kept.
@@ -589,6 +591,8 @@ struct Actors {
     };
     BellGargoyle gargoyles[2];
     Helpers helpers;
+    EvilEye evil_eye;        // state 199 of the player: drain-weapon window; DeathWatch of every boss below
+    DeathWatch boss_watch[16],gargoyle_watch[2];
     SourceBoss* bosses=nullptr; // of a map without a hand-written module (source_boss.h)
     int boss_count=0;
     BossActor gargoyle_statue;
@@ -714,6 +718,7 @@ struct Actors {
     ActorResidency residency;
     Actor actors[kMaxActors];
     int actor_count = 0;
+    class StrikeFeed* strikes=nullptr; // the effects of the map's attacks (strike_feed.h), when it has any
     uint32_t anim_events = 0;        // TAE events delivered in the last frame (overlay)
     PendingSound sounds[kMaxPendingSounds];
     int sound_count = 0;
@@ -771,6 +776,7 @@ struct Actors {
     EnemyAiTable enemy_ai;
     int enemy_ai_count = 0;
     int ai_nav_owner = -1; // one shared sliced NavQuery job, advanced incrementally
+    bool boss_nav_search = false; // that job is a boss's (source_boss.cpp) and still searches
     int ai_nav_cursor = 0;
     uint32_t legacy_attack_starts = 0, legacy_player_hits = 0, legacy_player_blocks = 0;
     uint32_t legacy_player_guard_breaks = 0;

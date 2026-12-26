@@ -19,10 +19,11 @@ from .platform_utils import BuildError, remove_tree
 APP = "low/sdmc/3ds/DarkSouls3DS"
 ASYLUM, BURG, FIRELINK = "m18_01_00_00", "m10_01_00_00", "m10_02_00_00"
 MAPS = (ASYLUM, BURG, FIRELINK)
-# The maps that run from the game's own data; m10_03 is the lower Undead Burg, a zone of m10_01 (dsconv.map_zones).
+# The maps that run from the game's own data; m10_03 is the lower Undead Burg, a zone of m10_01, and
+# m18_02 the second visit to the Asylum, a zone of m18_01 (dsconv.map_zones).
 DATA_MAPS = ("m10_00_00_00", "m10_03_00_00", "m11_00_00_00", "m12_00_00_00", "m12_01_00_00", "m13_00_00_00",
              "m13_01_00_00", "m13_02_00_00", "m14_00_00_00", "m14_01_00_00", "m15_00_00_00", "m15_01_00_00",
-             "m16_00_00_00", "m17_00_00_00", "m18_00_00_00")
+             "m16_00_00_00", "m17_00_00_00", "m18_00_00_00", "m18_02_00_00")
 CONVERT_ALL = ROOT / "tools" / "roadmap" / "convert_all.py"
 SEAM_FILES = ("scene.dsm", "collision.dsc", "collision.bvh", "breakables.dbk")  # dsconv.map_seams reads or rewrites these
 # What moves in a map (dsconv.breakable_pack.sweep_moving_parts): its travel is in collision.bvh, so map_seams needs it too.
@@ -705,7 +706,7 @@ def map_seams(ctx: StepContext) -> None:
             if (source / map_id / name).is_file():
                 (maps / map_id / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source / map_id / name, maps / map_id / name)
-    if "m10_03_00_00" in ids:
+    if {"m10_03_00_00", "m18_02_00_00"} & set(ids):
         game = ctx.scratch("zone-game")
         ctx.module("dsconv.map_zones", "--game-dir", ctx.game, "--out", game)
     ctx.module("dsconv.map_seams", "--game-dir", game, "--maps-dir", maps, "--report", ctx.root / "seams.json")
@@ -714,6 +715,15 @@ def map_seams(ctx: StepContext) -> None:
             old = source / map_id / path.name
             if not old.is_file() or not same_file(old, path):
                 ctx.take(path, f"maps/{map_id}/{path.name}")
+
+
+def story_scenes(ctx: StepContext) -> None:
+    # The game's scenes from data, for the maps written by hand too. The people and objects of a scene are models of its own map or
+    # of another one, so it runs once for all maps, before a map that is not published is taken out again.
+    out = ctx.scratch("story")
+    ctx.module("dsconv.story_all", "--game-dir", ctx.game, "--maps-dir", ctx.dataset / "maps", "--player", ctx.dataset / "chars" / "c0000",
+               "--tex3ds", ctx.tex3ds, "--cache", ctx.scratch("story-cache"), "--out", out, "--jobs", ctx.jobs, "--report", ctx.root / "story.json")
+    ctx.take_tree(out, "maps")
 
 
 def out_of_view(ctx: StepContext) -> None:
@@ -884,6 +894,9 @@ def production_steps(maps: tuple[str, ...] = MAPS + DATA_MAPS) -> list[Step]:
         Step("map-seams", 7, map_seams, reads_bundle=True,
              requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in SEAM_FILES),
              description="the borders between the maps: seams.dsw and the neighbour's floor and walls there"),
+        Step("story-scenes", 7, story_scenes, reads_bundle=True, weight=4, requires=("chars/c0000/c0000.dsa",),
+             params={n: _file_digest(CONVERTER / "dsconv" / n) for n in ("story_all.py", "story_scene.py", "story_props.py", "cutscene_camera.py", "cutscene_audio.py")},
+             description="the game's scenes, told by the engine: cutscene_<id>.dst/.dcc/.dcs and the models only they show"),
         Step("unpublished-maps", 7, unpublished(keep), params={"keep": list(keep)}, reads_bundle=True,
              description="takes out the maps that are not published"),
         Step("out-of-view", 7, out_of_view, reads_bundle=True,

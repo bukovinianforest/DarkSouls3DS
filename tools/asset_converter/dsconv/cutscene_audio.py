@@ -61,7 +61,7 @@ def encode_cues(cues: tuple[SoundCue, ...] | list[SoundCue]) -> bytes:
     payload = bytearray()
     previous = None
     for cue in cues:
-        if not 1 <= cue.cut_id <= 9998 or cue.sound_type > 255 or cue.sound_id > 0xFFFFFFFF or \
+        if not 0 <= cue.cut_id <= 9998 or cue.sound_type > 255 or cue.sound_id > 0xFFFFFFFF or \
                 not math.isfinite(cue.start) or not math.isfinite(cue.end) or cue.start < 0 or cue.end < cue.start:
             raise ValueError("invalid REMO sound cue")
         key = (cue.cut_id, cue.start)
@@ -89,7 +89,7 @@ def validate_cues(data: bytes) -> dict:
     previous = None
     for i in range(count):
         cut, sound_type, pad, sound_id, start, end = CUE.unpack_from(payload, i * CUE.size)
-        if cut < 1 or cut > 9998 or pad or not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start:
+        if cut > 9998 or pad or not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start:
             raise ValueError("invalid DCS cue record")
         key = (cut, start)
         if previous is not None and key < previous:

@@ -16,6 +16,7 @@
 #include "gameplay/progression/progression_state.h"
 #include "gameplay/progression/world_maps.h"
 #include "runtime/game_runtime.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -239,7 +240,9 @@ void manyKills(const std::string& maps) {
     for(const char* name:{"m14_01_00_00","m14_00_00_00","m16_00_00_00"})killAll(p,maps,name,&unpaid,&killed);
     AsylumSaveData back;const uint32_t size=saveSize(p,&back);
     std::printf("three neighbours: %u kills, %u without souls or record, save %u bytes, %u recorded\n",killed,unpaid,size,unsigned(back.progression.defeated_count));
-    CHECK(killed>128 && !unpaid && size && back.progression.defeated_count==killed && !p.takeForgottenDefeat());
+    // Every enemy of the three at once is 389 kills without a rest: just past the limit.
+    constexpr unsigned kLimit=ProgressionState::kMaxDefeatedEnemies;
+    CHECK(killed>128 && !unpaid && size && back.progression.defeated_count==std::min(killed,kLimit) && !p.takeForgottenDefeat()==(killed<=kLimit));
     const uint32_t first=back.progression.defeated[0],oldest=back.progression.defeated[1];
     // The oldest one's drop still lies there: its owner's record stays, the next one's goes.
     auto s=p.snapshot();s.loot[s.loot_count++]={first,33000000,240,1,Vec3(1,2,3)};CHECK(p.restore(s));
@@ -318,6 +321,7 @@ void everyRow(const std::string& dir) {
         for(unsigned seed=1;seed<9;++seed) {
             ProgressionState p;p.newGame(seed*7919+key);CHECK(p.enterMap(map));
             const bool pays=p.defeatEnemy(key,&ground)>0;
+            if(key==optional_encounter::kHollowOscar)CHECK(pays);   // the first visit's rules are not the roster's
             if(!pays){p.recordScriptedDeath(key);p.dropMandatoryLoot(key,ground);}
             if(!pays && !p.enemyLootCount())break;
             fallen+=seed==1;drops+=p.enemyLootCount();
@@ -544,13 +548,13 @@ bool strikes(const CharacterData& c,int clip) {
     return false;
 }
 // Attack clips that hurt nobody in the game's own tables: their BehaviorParam rows name AtkParam_Npc rows the game does not
-// have (292008-292012, 524020, 524024-524026) or nothing (228600200-220), or there is no row (226500170). The one of c2870
+// have (292008-292012, 524020, 524024-524026, 523030-523043) or nothing (228600200-220), or there is no row (226500170). The one of c2870
 // carries an effect (SpEffectParam 5466) and the one of c4160 a cloud of poison without a blow (Bullet 41610 -> 41611): the
 // port plays the clips and does neither.
 bool emptyInTheGame(const char* model,uint32_t clip) {
     const auto of=[&](const char* name,uint32_t first,uint32_t last){return !std::strcmp(model,name) && clip>=first && clip<=last;};
     return of("c2920",13000,13004) || of("c5240",33002,33002) || of("c5240",33004,33004) || of("c2860",3010,3012) ||
-           of("c2650",3001,3001) || of("c2870",3011,3011) || of("c4160",3004,3004);
+           of("c5230",3010,3016) || of("c2650",3001,3001) || of("c2870",3011,3011) || of("c4160",3004,3004);
 }
 // Every placed enemy of a converted map against its model file, by the runtime's own binding functions.
 void convertedMap(const std::string& dir) {

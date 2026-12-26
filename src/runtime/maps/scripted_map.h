@@ -46,11 +46,16 @@ public:
     // went: the caller carries them and the camera.
     // `turn` (optional): how far a floor that turns took him round, radians.
     Vec3 moveLifts(float dt,float* turn=nullptr);
-    // Where the script sends the player after a cutscene (this port has none of them), and the respawn point it sets.
-    // True once.
-    struct Travel { uint32_t map=0;Vec3 position;float yaw=0; };
-    bool takeTravel(Travel* out) { if(!travel_.map || travel_hold_)return false;*out=travel_;travel_={};return true; }
+    // Where the script sends the player, once its cutscene (takeScene) was shown, and the respawn point it sets. True once.
+    // `scene`: the one that goes on where the player arrives.
+    struct Travel { uint32_t map=0;Vec3 position;float yaw=0;uint32_t scene=0; };
+    bool takeTravel(Travel* out) { if(!leaving() || travel_hold_ || scene_)return false;*out=travel_;travel_={};return true; }
+    bool leaving() const { return travel_.map!=0; }
     int32_t firstMusic() const;
+    // A scene the script shows here and now (2002[03], [04], [05]); the script waits while the runtime plays it. And the end of the
+    // story (2003[21], the game's next cycle, which this port has not): the runtime ends the game after the scene.
+    uint32_t takeScene() { const uint32_t v=scene_;scene_=0;return v; }
+    bool storyEnded() const { return story_ended_; }
     uint32_t takeRespawnPoint() { const uint32_t v=respawn_;respawn_=0;return v; }
     void pauseHint();
     // Bonfire rest, after respawnActors.
@@ -102,8 +107,10 @@ public:
         uint32_t glow=0;             // the effect the script lit on it (2006[04]); no script of the game lights two at once
     };
     const Object* object(int32_t entity) const;
+    CharHandle objectNamed(const char* part) const;     // by its MSB name
     // Where a point of data().objects[object] is now, and the way it looks along the ground.
     void posedPoint(uint32_t object,const dsf::EventDummy&,Vec3* point,Vec3* direction) const;
+    void objectPoint(uint32_t object,const dsf::EventDummy*,Vec3* point,Vec3* direction) const;
     // A collision part that rides a bone of its object (EventLift).
     struct Lift {
         int part=-1,bone=-1;float height=0;bool closed=true;
@@ -258,7 +265,7 @@ private:
     // the respawn point of the arrival. This map runs on for as long.
     static constexpr uint8_t kTravelHold=3;
     uint8_t travel_hold_=0;
-    uint32_t respawn_=0;
+    uint32_t respawn_=0,scene_=0;bool story_ended_=false;
     Act* acts_=nullptr;
     Character* characters_=nullptr;
     uint8_t *effects_=nullptr,*ladders_=nullptr,*treasures_=nullptr,*flags_=nullptr; // one byte an entry; flags_: a bit each

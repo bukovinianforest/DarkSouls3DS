@@ -1081,6 +1081,7 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
             if(!A->projectiles.shotOf(h)) {
                 Vec3 anchor;
                 int32_t source_entity=0;
+                const SourceBoss* giant=nullptr;
                 bool eligible=false;
                 if(h.attacker==A->player_combat) {
                     anchor=player->position()+Vec3(0,kHumanoidContactAnchor,0);
@@ -1099,7 +1100,7 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     anchor=b.boss.feet()+Vec3(0,kBossContactAnchor,0);source_entity=g?bell_gargoyle_source::kSecond:bell_gargoyle_source::kFirst;
                     eligible=liveMeleeOwner(b.controller.active(),b.controller.hp(),!b.boss.attacksEnabled());
                 } else if(const SourceBoss* b=sourceBossOfCombatant(A,h.attacker)) {
-                    anchor=b->actor.feet()+Vec3(0,kBossContactAnchor,0);source_entity=b->npc->entity;
+                    anchor=b->actor.feet();giant=b;source_entity=b->npc->entity;
                     eligible=liveMeleeOwner(b->placed(),b->controller.hp(),!b->actor.attacksEnabled());
                 } else {
                     const int actor=actorOfCombatant(A,h.attacker);
@@ -1114,7 +1115,7 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                     continue;
                 }
                 SurfaceHit wall;
-                const auto visibility=meleeContact(collision,anchor,h.point,&wall);
+                const auto visibility=giant?bossContact(collision,anchor,giant->top,h.point,&wall):meleeContact(collision,anchor,h.point,&wall);
                 if(visibility!=MeleeContactResult::Clear) {
                     if(visibility==MeleeContactResult::Occluded)++A->melee_occluded;else ++A->melee_invalid;
                     log->add("combat contact attacker_entity=%ld target=%d swing=%d result=%s point=%.3f %.3f %.3f part=%d normal=%.3f %.3f %.3f frame=%lu",
@@ -1323,6 +1324,8 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
             ProjectileSpec strike;
             if(spec && spec->after && unsigned(ProjectilePool::phaseOf(h))>=spec->after){strike=spec->afterwards();spec=&strike;}
             if(spec && spec->effect){touchEnemy(A,h,spec->effect,log,frame);continue;}
+            // Dung Pie: its flight only stops at the body; the blast's sphere builds the toxic up (SpEffect 3120), no damage.
+            if(spec && spec->status){if(ProjectilePool::phaseOf(h)!=ProjectilePool::kFlight)touchEnemy(A,h,spec->status,log,frame);continue;}
             // The arrow carries its attack values for its whole lifetime. A later
             // equipment change or melee combo cannot redirect projectile damage.
             if(!shot && !A->attack.ownsSwing(h.swing))continue;
@@ -1580,7 +1583,16 @@ void applyHits(Actors* A, CharacterController* player, ProgressionState& progres
                 a.health = a.left(actual_damage,weapon_versus::divine(versus));
                 a.health_feedback.hit(hp_before,a.health);
                 A->hits++;
+                if(!shot)A->evil_eye.hit(A->attack.weapon); // state 199 of the drain weapons 6720/6730/6990; their HP: blowStatus
                 if(blow && statused)blowStatus(blow,a.ailments,variant->npc,0,player,progression,effects,log,frame);
+                if(coating && coating->poison && !shot)  // Rotten Pine Resin: SpEffect 3191 builds poison up on every blow it coats
+                    if(const auto* npc_row=sourceNpcVariant(a.progression_key);npc_row && a.progression_key!=SolaireState::kEntity &&
+                       !(a.progression_key==neutral_source::kEntity && !map_encounter::byKey(neutral_source::kEntity)))
+                        if(const auto* row=ailment_source::effect(coating->poison)) {
+                            const auto status=a.ailments.contact(npc_row->npc,row,0);
+                            log->add("coating status contact entity=%ld effect=%lu result=%u frame=%lu",long(a.progression_key),
+                                (unsigned long)row->id,unsigned(status),(unsigned long)frame);
+                        }
                 if(const auto* body=shot?nullptr:sourceNpcVariant(a.progression_key);body && !critical)
                     if(const int hard=npcSteadiness(body->npc).body)
                         bouncePlayer(A,player,progression,equippedKnightAttack(A->attack.weapon,A->attack.clip,A->attack.stats,A->attack.two_hand,melee_hit).attack,hard);
@@ -1916,7 +1928,7 @@ void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, co
 }
 
 void emitPlayerBomb(Actors* A,BombUse& use,const CharacterController& player,ProgressionState& inventory,
-                    const CollisionQuery& collision,bool locked,Vec3 target,int lock_id) {
+                    const CollisionQuery& collision,bool locked,Vec3 target,int lock_id,PlayerEffects* effects) {
     const uint32_t goods=use.takeRelease();if(!goods)return;
     const auto* b=bomb_source::item(goods);
     if(!b || !inventory.has(goods) || player.health()<=0 || A->player_model<0 || !A->scratch_model || !collision.valid())return;
@@ -1936,6 +1948,9 @@ void emitPlayerBomb(Actors* A,BombUse& use,const CharacterController& player,Pro
     if(locked && lock_id>=0)spec.home=lock_id;else spec.homing=0;
     const bool spawned=A->projectiles.spawn(A->combat,A->player_combat,origin,playerBombAim(delta,b->pitch),spec);
     if(spawned){inventory.consume(goods);observePlayerCombat(A,HollowTargetShot);}
+    if(spawned && b->goods==bomb_source::kDungPie && effects) // Bullet 150 spEffectIDForShooter: the thrower gets toxic too
+        if(const auto* row=ailment_source::effect(bomb_source::kDungPieShooter);row && effects->contact(row,true,1,0)!=PlayerEffects::Contact::Rejected)
+            inventory.markPlayerStateChanged();
     logf("%s TAE65 goods=%lu clip=%lu dummy=%lu bullet=%lu child=%lu attack=%lu spawned=%u remaining=%lu origin=(%.4f %.4f %.4f); %s",
          b->lure>0?"Alluring Skull":b->physical>0?"Throwing knife":"Firebomb",(unsigned long)goods,(unsigned long)style.clip,(unsigned long)style.dummy,
          (unsigned long)b->bullet,(unsigned long)b->child,(unsigned long)b->attack,unsigned(spawned),
@@ -2027,7 +2042,10 @@ uint32_t emitPlayerSpell(Actors* A,SpellUse& use,CharacterController& player,Pro
     ProjectileSpec spec=playerSpellSpec(*spell,adjust);
     if(locked && lock_id>=0 && (!flow || flow->aimed))spec.home=lock_id;else spec.homing=0;
     const Vec3 origin=flow && flow->placed?player.position():m.at,way=spellWay(m,flow,locked,target,player.yaw());
-    const bool spawned=(adjust>0 || spec.effect || spec.lure>0) && A->projectiles.spawn(A->combat,A->player_combat,origin,way,spec);
+    bool spawned=false;
+    if(adjust>0 || spec.effect || spec.lure>0)  // a fan (Dark Bead) is one cast of `pellets` bullets, one use
+        for(unsigned n=0;n<spell->pellets;++n)
+            spawned|=A->projectiles.spawn(A->combat,A->player_combat,origin,pelletWay(way,n,spell->pellets,spell->fan),spec);
     if(spawned){progression.consumeSpellUse();observePlayerCombat(A,HollowTargetShot);}
     else use.runDry();
     logf("spell %lu TAE64 hand=%u dummy=%ld%s bullet=%lu adjust=%.1f spawned=%u uses=%u origin=(%.3f %.3f %.3f) way=(%.2f %.2f %.2f)",
@@ -2038,6 +2056,21 @@ uint32_t emitPlayerSpell(Actors* A,SpellUse& use,CharacterController& player,Pro
 void emitRetort(Actors* A,const CharacterController& player,float power) {
     const bool out=A->projectiles.spawn(A->combat,A->player_combat,player.position()+Vec3(0,1.1f,0),Vec3(0,0,1),playerSpellSpec(magic_source::kRetort,power*100));
     logf("Karmic Justice answers power=%.2f spawned=%u",power,unsigned(out));
+}
+
+// Ring of the Evil Eye (native 0x32D6F0, caller of the death handler): a death while the player lives and state 199 is
+// on him gives +30 HP. Every character counts: enemies, NPCs, bosses and the ones a script kills. Edge-detected here,
+// once per frame, so no death path needs its own hook.
+float sweepDeathsForEvilEye(Actors* A,const ProgressionState& progression,bool player_alive,float dt) {
+    A->evil_eye.update(dt);
+    unsigned deaths=0;
+    for(int i=0;i<A->actor_count;++i)
+        deaths+=A->actors[i].death_watch.observe(A->actors[i].dead);
+    if(A->bosses)for(int i=0;i<A->boss_count && i<16;++i)deaths+=A->boss_watch[i].observe(A->bosses[i].dead);
+    for(int i=0;i<2;++i)deaths+=A->gargoyle_watch[i].observe(A->gargoyles[i].dead);
+    const float hp=A->evil_eye.deaths(progression,deaths,player_alive);
+    if(deaths)logf("evil eye: %u death(s), +%.0f HP (ring/drain state %u)",deaths,hp,unsigned(A->evil_eye.active(progression)));
+    return hp;
 }
 
 static void launchPlayerShot(Actors* A,const BowUse& bow,const bow_source::Shot& shot,const CharacterController& player,
@@ -2068,7 +2101,7 @@ static void launchPlayerShot(Actors* A,const BowUse& bow,const bow_source::Shot&
     if(!attack.supported)return;
     ProjectileSpec spec;
     spec.speed=ammo->speed;spec.acceleration=ammo->acceleration;
-    spec.max_speed=ammo->max_speed;spec.gravity=ammo->gravity;spec.range=ammo->range*bow.launcher()->range;
+    spec.max_speed=ammo->max_speed;spec.gravity=ammo->gravity;spec.range=ammo->range*equippedBowRange(inventory,bow.launcher()->range);
     spec.far_acceleration=ammo->far_acceleration;spec.far_gravity=ammo->far_gravity;
     spec.lifetime=ammo->lifetime;spec.radius=ammo->radius;spec.source_bullet=ammo->bullet;
     spec.source_physical=attack.source_physical;

@@ -247,7 +247,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
     development_.firelink_input={};
     development_.crow_input={};
     if(cfg.dev_crow_input && avatar_ready) {
-        CrowReturnInput::View v;v.feet=player.position();v.map=world_maps::id(cfg.map);
+        CrowReturnInput::View v;v.feet=player.position();v.map=world_maps::place(world_maps::id(cfg.map));
         v.alive=player.health()>0;v.grounded=player.grounded();v.phase=map_.crow_nest.phase();
         v.state=player.state();
         v.available=map_.crow_nest.available(v.map,persistent_.progression,player);

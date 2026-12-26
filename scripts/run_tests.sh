@@ -30,6 +30,7 @@ elif [ -f "$REAL/scene.dsm" ]; then
 else
     "$ROOT/build/host-tests/engine_tests" "$FIX"
 fi
+"$ROOT/build/host-tests/collision_grid_drop_tests" "$FIX"
 
 
 echo "== audio and I/O lifecycle (host DSP recorder, ASan/UBSan; not hardware audio)"

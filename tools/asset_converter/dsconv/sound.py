@@ -31,7 +31,7 @@ from . import formats as F
 
 SAMPLE_RATE = 22050
 MAX_SECONDS = 6.0          # longer waveforms are streamed sounds (ambience, music): not in this bank
-LONG_SECONDS = 12.0        # ... of a streamed bank, which holds only what plays: gates, lifts, a giant's death cry
+LONG_SECONDS = 13.0        # ... of a streamed bank, which holds only what plays: gates, lifts, a giant's death cry
 PREFIX = {0: "a", 1: "c", 3: "o", 4: "p", 5: "s", 8: "c", 9: "c"}  # sound types this bank resolves
 TYPE_FLOOR, TYPE_ARMOR = 8, 9
 ANY_MATERIAL = 0xFFFF
@@ -113,8 +113,12 @@ def unpad_mpeg(data: bytes) -> bytes:
 
 def decode_sample(s: FsbSample) -> np.ndarray:
     """PCM as float32 in [-1, 1], shape (frames, channels), trimmed to the header's length."""
-    import soundfile as sf
-    pcm, _rate = sf.read(io.BytesIO(unpad_mpeg(s.data)), dtype="float32", always_2d=True)
+    if s.mode & 0x10 and not s.mode & 0x200:  # 16-bit PCM as it stands (scene 120110), not MPEG
+        n = len(s.data) // (2 * s.channels)
+        pcm = np.frombuffer(s.data, "<i2", n * s.channels).reshape(n, s.channels).astype(np.float32) / 32768.0
+    else:
+        import soundfile as sf
+        pcm, _rate = sf.read(io.BytesIO(unpad_mpeg(s.data)), dtype="float32", always_2d=True)
     return pcm[:s.length] if len(pcm) >= s.length else np.pad(pcm, ((0, s.length - len(pcm)), (0, 0)))
 
 

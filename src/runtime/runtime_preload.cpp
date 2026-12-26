@@ -139,7 +139,7 @@ void GameRuntime::preloadMap() {
     if (preload_part >= 0)
         memcpy(preload_view.draw_groups, map_.coll.parts[preload_part].display_groups, sizeof(preload_view.draw_groups));
     if(map_.crow_transfer.active())
-        if(const uint32_t* groups=CrowTransfer::sourceGroups(map_.crow_transfer.scene(),map_.crow_transfer.cut())) {
+        if(const uint32_t* groups=map_.crow_transfer.displayGroups()) {
             preload_view.use_draw_groups=use_groups;memcpy(preload_view.draw_groups,groups,sizeof(preload_view.draw_groups));
         }
     pre= map_.scfg;

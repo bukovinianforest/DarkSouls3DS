@@ -31,7 +31,7 @@ def test_every_step_opens_the_same_map_file():
     files = [*(ROOT / "tools/asset_converter/dsconv").rglob("*.py"), *(ROOT / "tools/roadmap").glob("*.py")]
     from_an_id = re.compile(r"MapStudio.*(\{(?!B?\.?MAP\}|BURG\}|FIRELINK\})|/ ?\((?!MAP ))")
     assert [f"{p.name}:{n}" for p in files if p.name not in HAND | {"gamedir.py"}
-            for n, line in enumerate(p.read_text().splitlines(), 1) if from_an_id.search(line)] == []
+            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if from_an_id.search(line)] == []
 
 
 def test_events_and_borders_come_from_it(game_dir):

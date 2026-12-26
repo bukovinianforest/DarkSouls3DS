@@ -63,6 +63,7 @@ MATERIAL = struct.Struct("<3HBBBBHf32s")
 # Its uint16 in a scene is the way the wind moves the material (foliage_sway.py), 0: not at all.
 SWAY_AXES = 8                  # its low bits: a level axis, in eighths of half a turn from +x towards +z of the runtime
 SWAY_MOVES, SWAY_VERTICAL = 0x10, 0x20
+FLOW_SHIFT = 8                 # its high byte: how its first texture moves (texture_flow.py)
 ENV_LIGHT = struct.Struct("<i12f3f")
 CELL = struct.Struct("<hhI2I2I2I2I3f3fIIII")
 CHUNK = struct.Struct("<3f3f3f3f4IIIIHBBI3I")
@@ -87,6 +88,18 @@ CHAR_INFO = struct.Struct("<8sHH3f3f3f3ffI4I")
 CHAR_BONE = struct.Struct("<hh12f3f4f24s")
 SKIN_BATCH = struct.Struct(f"<HHIIIIf{MAX_PALETTE}H")
 CHAR_LEVEL = struct.Struct("<IIf")             # LOD1, per lighter level and batch: index offset, count, metres it strays
+# cutscene_<id>.dst (story_scene.py, gameplay/cutscene/story_scene.h): header, cuts, actors, props, cues, data, texts
+# Version 2: cuts carry flags/map (bit 0: the scenery is another map's), props (moving map objects and pieces), bones may be
+# scaled across (`wide`), the header counts the props.
+STORY_VERSION = 2
+STORY_HEADER = struct.Struct("<4s6H4I3f")      # magic, version, cuts, actors, cues, props, turn (degrees), scene, data, texts, crc, origin of the camera
+STORY_CUT = struct.Struct("<If8H4I")           # id, seconds, first actor, actors, first cue, cues, first prop, props, flags, map, groups[4]
+STORY_ACTOR = struct.Struct("<8sIHHfII")
+STORY_PROP = struct.Struct("<16s8siHHIHHfII")  # part, model, entity, map, kind, skeleton, bones, frames, rate, stride, offset
+STORY_CUE = struct.Struct("<HxxIIffI")
+STORY_BONE = struct.Struct("<4f3f3f4H")        # q, t, scale, offsets of turns / moves / scale rows, wide (scale rows of 3 floats)
+STORY_CUT_ELSEWHERE = 1
+STORY_PROP_OBJECT, STORY_PROP_PIECE = 0, 1
 CHAR_BONE_SPHERE = struct.Struct("<3ff")       # BSP1, per bone: bind-pose sphere round the vertices it moves, radius -1: none
 CHAR_ANIM = struct.Struct("<IHHfffIII16s")
 ANIM_KEY = struct.Struct("<4h3hh")

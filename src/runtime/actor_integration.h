@@ -302,6 +302,8 @@ uint32_t shotAttack(const ProjectilePool::Shot& shot,ProjectilePool::Phase by,ui
 void applyHits(Actors* A, CharacterController* player, ProgressionState& progression, const WorldCollision& collision,
                uint32_t frame, DeferredLog* log, PlayerEffects* effects=nullptr);
 void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, const WorldCollision& world);
+// Ring of the Evil Eye (native 0x32D6F0): HP the player gets for the deaths seen since the last call.
+float sweepDeathsForEvilEye(Actors* A, const ProgressionState& progression, bool player_alive, float dt);
 bool playHollowLocomotion(Actors* A, Actor& a, uint32_t id);
 void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint32_t frame, NavMesh& navmesh,
                     NavQuery& nav_query, const CollisionQuery& collision, const WorldCollision& world,bool player_using_item);
@@ -309,7 +311,7 @@ void logSlowAiFrame(Actors* A, uint32_t frame, float total_ms);  // one bounded 
 // Lua garbage the AI may keep between collections, from the free normal heap (OriginalAi::setGarbageBudget).
 void updateAiGarbageBudget(Actors* A, uint32_t frame, size_t max_bytes);
 void emitPlayerBomb(Actors* A,BombUse& use,const CharacterController& player,ProgressionState& inventory,
-                    const CollisionQuery& collision,bool locked,Vec3 target,int lock_id=-1);
+                    const CollisionQuery& collision,bool locked,Vec3 target,int lock_id=-1,PlayerEffects* effects=nullptr);
 // Releases the spell SpellUse cued this frame: a projectile from the cast point toward the lock (or
 // straight ahead; lock_id: the lock-on id a homing shot follows), a blast around the player, an effect on
 // the player or a coating of the right weapon. Uses one charge of the attuned spell on success.

@@ -126,6 +126,7 @@ struct LargeBodyDesc {
     float ground_radius = 0.5f;   // legacy support footprint; source-bound actors may use their body radius
     bool ground_reference_known = false;
     float ground_reference_y = 0; // source NVM support: step limits stay relative to the walk surface
+    bool walls = true;            // false: only the ground carries it, nothing in its way stops it
 };
 
 struct LargeBodyMove {

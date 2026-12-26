@@ -55,6 +55,7 @@ bool SurfaceEffects::init(const char* dir,bool water,bool required_bombs,bool re
     if((required_bombs && !bombs_ready) || (required_gates && !gates_.init(dir))){shutdown();return false;}
     if(!treasures_.init(dir))printf("treasure core unavailable: compatibility markers retained\n");
     effects_.init(dir);                                  // a map without placed effects has none
+    strikes_.init(dir);
     if(!water)return true;
     snprintf(path,sizeof(path),"%s/water.dsw",dir);water_error_=loadWater(path,&water_);
     if(water_error_!=LoadError::None)return true; // contact shadows work without optional water assets
@@ -80,7 +81,7 @@ bool SurfaceEffects::init(const char* dir,bool water,bool required_bombs,bool re
 }
 
 void SurfaceEffects::shutdown() {
-    effects_.shutdown();
+    effects_.shutdown();strikes_.shutdown();
     treasures_.shutdown();
     gates_.shutdown();
     bombs_.shutdown();
@@ -101,7 +102,7 @@ void SurfaceEffects::shutdown() {
     replay_=false;shadow_used_=projectile_used_=flame_used_=0;
 }
 uint32_t SurfaceEffects::gpuBytes() const {
-    return effects_.gpuBytes()+treasures_.gpuBytes()+gates_.gpuBytes()+bombs_.gpuBytes()+(shadows_ ? kShadowVertices*sizeof(SurfaceVertex) : 0)+
+    return effects_.gpuBytes()+strikes_.gpuBytes()+treasures_.gpuBytes()+gates_.gpuBytes()+bombs_.gpuBytes()+(shadows_ ? kShadowVertices*sizeof(SurfaceVertex) : 0)+
            (projectiles_ ? kProjectileVertexBudget*sizeof(SurfaceVertex) : 0)+
            (water_gpu_ ? water_.header->vertices*sizeof(SurfaceVertex) : 0)+
            (indices_ ? water_.header->indices*2 : 0)+(normal_ready_ ? 128*128/2 : 0)+
@@ -109,7 +110,7 @@ uint32_t SurfaceEffects::gpuBytes() const {
 }
 void SurfaceEffects::advance(float dt) {
     frame_=SurfaceFrameInfo();
-    shadow_used_=projectile_used_=flame_used_=0;bombs_.forget();gates_.forget();treasures_.forget();effects_.forget();
+    shadow_used_=projectile_used_=flame_used_=0;bombs_.forget();gates_.forget();treasures_.forget();effects_.forget();strikes_.forget();
     bombs_shown_=treasures_shown_=false;fog_lut_ready_=false;
     gates_.advance(dt);
     if(std::isfinite(dt) && dt>=0)clock_=std::fmod(clock_+dt,1000.0f);
@@ -201,7 +202,11 @@ void SurfaceEffects::drawProjectiles(const gameplay::ProjectilePool& pool,const 
                                      const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats) {
     if(!ready() || !projectiles_)return;
     if(!replay_) {
-        const auto drawn=[](const gameplay::ProjectilePool::Shot& s){return projectileGlows(s) && BombPresentation::bombVariant(s.spec.source_bullet)<0;};
+        const auto* looks=strikes_.data();
+        const auto drawn=[looks](const gameplay::ProjectilePool::Shot& s) {
+            const auto* look=looks && !s.detonated ? findStrikeBullet(*looks,int32_t(s.spec.source_bullet)) : nullptr;
+            return !(look && look->flight>=0) && projectileGlows(s) && BombPresentation::bombVariant(s.spec.source_bullet)<0;
+        };
         uint32_t shots=0,pools=0,count=0;
         for(unsigned i=0;i<gameplay::ProjectilePool::kCapacity;++i)if(const auto& s=pool.shots()[i];drawn(s)){++shots;pools+=s.pool();}
         const uint32_t room=proxyRoom(shots+waitingSoulMasses(masses),pools);
@@ -267,15 +272,17 @@ void SurfaceEffects::drawBonfires(const dsl::FlameRecord* records,uint32_t count
     if(stats){++stats->draw_calls;stats->triangles+=used/3;stats->vertices+=used;++stats->texture_binds;++stats->buffer_setups;}
 }
 
-void SurfaceEffects::drawEffects(const Mat4& view,const VisParams& vis,const RenderSettings& settings,
+void SurfaceEffects::drawEffects(const StrikePool* strikes,const Mat4& view,const VisParams& vis,const RenderSettings& settings,
                                  const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats) {
-    if(!ready() || !effects_.ready())return;
+    const bool placed=effects_.ready(),struck=strikes && strikes_.ready() && (replay_ || strikes->live());
+    if(!ready() || !(placed || struck))return;
     // Cards add light and cover smoke in one picture, and fog must take both: they fade on the CPU.
     float visibility[kFogLutEntries];
     const float* seen=settings.fog ? fogTable(settings,fog,fog_color,visibility) : nullptr;
     RenderSettings clear=settings;clear.fog=false;
     setup(view,clear,nullptr,fog_color,dummy);
-    frame_.effects_shown=effects_.draw(view,vis,settings,seen,fog ? fog->color : fog_color,clock_,stats,replay_);
+    if(placed)frame_.effects_shown=effects_.draw(view,vis,settings,seen,fog ? fog->color : fog_color,clock_,stats,replay_);
+    if(struck)frame_.strikes_shown=strikes_.draw(*strikes,view,vis,settings,seen,stats,replay_);
 }
 
 void SurfaceEffects::drawWater(const Mat4& view,const VisParams& vis,const RenderSettings& settings,

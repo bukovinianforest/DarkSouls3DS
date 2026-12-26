@@ -352,14 +352,15 @@ void ProgressionState::recordDefeat(uint32_t entity) {
 }
 
 uint32_t ProgressionState::defeatEnemy(uint32_t entity, const Vec3* loot_ground) {
-    const auto* knight=black_knights::byKey(entity);
+    const auto* knight=map_encounter::byKey(entity)?nullptr:black_knights::byKey(entity); // a roster has its own row
+    const bool oscar=entity==optional_encounter::kHollowOscar && !map_encounter::byKey(entity);
     const auto* parish=parishDeath(entity);
     if(parish && currentMap()!=world_maps::Burg)return 0;
     if(knight && (currentMap()!=knight->map ||
        (knight->map==1801 && !firstAsylumJourneyCompleted(*this))))return 0;
     if(entity==6001 && currentMap()!=1001)return 0;
     if(entity==neutral_source::kEntity && currentMap()!=neutral_source::kMap)return 0;
-    if(entity==optional_encounter::kHollowOscar && (currentMap()!=1801 || !flag(optional_encounter::kOscarHollow)))return 0;
+    if(oscar && (currentMap()!=1801 || !flag(optional_encounter::kOscarHollow)))return 0;
     const uint32_t reward=enemySoulReward(entity);
     unsigned reborn=0;
     while(reborn<reborn_count_ && reborn_[reborn]!=entity)++reborn;
@@ -375,7 +376,7 @@ uint32_t ProgressionState::defeatEnemy(uint32_t entity, const Vec3* loot_ground)
     // transaction before changing flags/RNG if durable pending storage is full.
     const bool award_on_death=knight || (parish && parish->award_on_death);
     if((award_on_death && !makeLootRoom(entity,2)) ||
-       ((parish || entity==optional_encounter::kHollowOscar) && !makeLootRoom(entity,1)))return refuse();
+       ((parish || oscar) && !makeLootRoom(entity,1)))return refuse();
     if(permanent && !setFlag(permanent))return refuse();
     if(entity==6001) {
         for(uint32_t f=1000;f<=1029;++f)if(f!=permanent)setFlag(f,false);
@@ -388,7 +389,7 @@ uint32_t ProgressionState::defeatEnemy(uint32_t entity, const Vec3* loot_ground)
         for(uint32_t f=neutral_source::kFirst;f<=neutral_source::kLast;++f)if(f!=permanent)setFlag(f,false);
         if(!setFlag(neutral_source::kDeadEvent))return refuse();
     }
-    if(entity==optional_encounter::kHollowOscar) {
+    if(oscar) {
         for(unsigned f=1060;f<=1074;++f)if(f!=permanent)setFlag(f,false);
         if(!setFlag(optional_encounter::kOscarDeathEvent))return refuse();
     }
@@ -397,7 +398,7 @@ uint32_t ProgressionState::defeatEnemy(uint32_t entity, const Vec3* loot_ground)
     if(!parish)recordDefeat(entity);
     const uint8_t loot_before=state_.loot_count;
     const float* home=knight ? knight->home : parish ? parish->home : nullptr;
-    if(entity==optional_encounter::kHollowOscar)home=optional_encounter::kOscarHome;
+    if(oscar)home=optional_encounter::kOscarHome;
     if(home)rollEnemyLoot(entity,loot_ground?*loot_ground:Vec3(home[0],home[1],home[2]));
     else if(entity!=6001 && loot_ground)rollEnemyLoot(entity,*loot_ground);
     // EMEVD AwardItemLot collects the roll immediately. If inventory is full,
@@ -2195,6 +2196,9 @@ BonfireController::Result BonfireController::interact(uint32_t entity_id, Progre
 }
 
 uint8_t ProgressionState::bonfireLevel(uint32_t entity) const {
+    // EMEVD event 0 registers these two anew with initial_kindle_level=30, the most there is: the altar once its door is
+    // open, Firelink's once its keeper has her soul back.
+    if((entity==1801960 && flag(11800210)) || (entity==1021960 && flag(11020108)))return bonfire_source::kMaxLevel;
     for(unsigned i=0;i<sizeof(world_maps::bonfires)/sizeof(world_maps::bonfires[0]);++i)
         if(world_maps::bonfires[i].object==entity)return uint8_t(world_maps::bonfires[i].initial_level+
             (i<kBonfireCount ? state_.kindling[i] : 0));

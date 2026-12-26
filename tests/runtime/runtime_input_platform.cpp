@@ -105,7 +105,8 @@ bool publishOscarDialogue(ds::ui::DualScreenUI&,const OscarController&,const Osc
 bool startPlayerAttack(Actors*,CharacterController*,uint32_t,bool,float,uint32_t,const CharacterStats&,uint32_t){unexpected("attack");}
 bool startPlayerLeftAttack(Actors*,CharacterController*,uint32_t,uint32_t,float,const CharacterStats&){unexpected("left attack");}
 uint8_t weaponPackGroup(uint32_t){unexpected("weapon pack class");}
-const ds::gameplay::ailment_source::Floor* GameRuntime::playerFloor(){return nullptr;} // a plain floor: no map floor effects here
+int GameRuntime::playerFloor(){return -1;} // a plain floor: no map floor effects here
+void GameRuntime::burnOnFloor(int material,float){if(material>=0)unexpected("a burning floor");}
 bool GameRuntime::bindPlayerLocomotion(){unexpected("deep-water movement clips");}
 void GameRuntime::streamWeaponPacks(){if(map_.actors.weapon_packs_active)unexpected("weapon pack stream");}
 int findEnemyAi(const Actors*,int){unexpected("NPC query outside input-only fixture");}

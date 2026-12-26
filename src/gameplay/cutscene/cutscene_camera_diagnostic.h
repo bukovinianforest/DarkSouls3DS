@@ -29,10 +29,11 @@ enum class CameraOrientationHypothesis : uint8_t {
 // never touches event flags, and uses CutsceneController only for per-track interpolation.
 class CutsceneCameraDiagnostic {
 public:
+    // `origin` and `turn` (runtime coordinates, radians about y): where the file's positions count from and how its axes lie.
     bool load(const char* path, CameraPositionHypothesis position_hypothesis,
-              CameraOrientationHypothesis orientation_hypothesis);
+              CameraOrientationHypothesis orientation_hypothesis, const Vec3& origin = {}, float turn = 0);
     bool loadData(const uint8_t* data, size_t size, CameraPositionHypothesis position_hypothesis,
-                  CameraOrientationHypothesis orientation_hypothesis);
+                  CameraOrientationHypothesis orientation_hypothesis, const Vec3& origin = {}, float turn = 0);
     bool startTrack(uint32_t index);
     bool startSequence();
     // Ends an ordered sequence at the final source track so the normal handoff can run.
@@ -94,6 +95,8 @@ private:
     float sequence_elapsed_ = 0.0f;
     float sequence_duration_ = 0.0f;
     bool sequence_active_ = false;
+    Vec3 origin_;
+    float turn_ = 0;
     CameraPositionHypothesis position_hypothesis_ = CameraPositionHypothesis::RemoToRuntimeY200ZMirror;
     CameraOrientationHypothesis orientation_hypothesis_ = CameraOrientationHypothesis::XzyWorldAndLocalMirror;
 };

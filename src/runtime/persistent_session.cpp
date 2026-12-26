@@ -93,11 +93,11 @@ bool PersistentSession::prepare(GameApp& app) {
     }
     if (!prepared_) OscarController::initializeState(progression);
     prepared_ = true;
-    const char* checkpoint=world_maps::name(world_maps::checkpointMap(save_data.checkpoint_entity));
+    const char* checkpoint=mapName(world_maps::checkpointMap(save_data.checkpoint_entity));
     if(checkpoint)std::snprintf(checkpoint_map_,sizeof(checkpoint_map_),"%s",checkpoint);
     return true;
 }
 const char* PersistentSession::initialMap(const char* configured) const {
-    return progression_save_loaded ? world_maps::name(progression.currentMap()) : configured;
+    return progression_save_loaded ? mapName(world_maps::place(progression.currentMap())) : configured;
 }
 }

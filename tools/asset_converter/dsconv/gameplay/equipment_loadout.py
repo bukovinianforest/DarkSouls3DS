@@ -14,19 +14,24 @@ ARMOR = tuple(ident for ident, _ in PLAYER_ARMOR) + PLAYER_PACK_ARMOR
 ARMOR_SLOT = {5: 4, 2: 5, 1: 6, 6: 7}
 # Rings whose whole effect the port applies. The other rows are wearable and say so with supported = false.
 SUPPORTED_RINGS = (100, 101, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 116, 117, 120, 121, 122, 123, 124, 125, 126, 127, 128,
-                   138, 143, 146, 147, 148, 149, 150)
+                   119, 138, 142, 145, 143, 146, 147, 148, 149, 150)
 # Rings whose rule is a stateInfo and lives in ProgressionState: item discovery (itemDiscovery), the two rings that
 # break at death (resolveDeath; native 0x401DD0 and 0x362160 treat states 159 and 160 alike, 160 also under a curse).
 STATE_RINGS = {121: (2100, 66), 126: (2130, 159), 127: (2131, 160)}
 # Rings whose whole effect another table or a rule of the runtime holds: 123 hearingSearchEnemyCut (hearing_tables,
 # equippedNoise), 124 the sight cut (Ring.sight, equippedSight), 125 the priority that keeps the water's penalty off
-# (ailments.kDryRings, GameRuntime::bindPlayerLocomotion), 138 nothing but its effect id, which the scripts of m16 ask for.
-RULE_ELSEWHERE = (123, 124, 125, 138)
+# (ailments.kDryRings, GameRuntime::bindPlayerLocomotion), 138 nothing but its effect id, which the scripts of m16 ask for,
+# 145 maxDurability 10 (SpEffect 2270): the wear counter's limit is 10 + that (durability.h kThriftyRing, native 0x74BA80, kb 305).
+RULE_ELSEWHERE = (123, 124, 125, 138, 145)
 # Rings with a native rule about one field: the ring's SpEffect, the field and its value.
 # 116 (0x2D94A0): a cast takes 2 of the 3 units one use is counted in; the catalyst 1306000 (state 203) 6, both 3.
 # 117 (0x3AD3F0, 0x3AD560, 0x387E30): backstab and riposte use the ThrowParam rows + 100000, whose clips put CRITICAL_EFFECT
 # on the attacker during every blow. 128 (0x2DFF10): below a quarter of the load the MoveParam row is 16.
-RULE_FIELDS = {116: (2060, "stateInfo", 194), 117: (36, "throwCondition", 5), 128: (2121, "stateInfo", 115)}
+# 119 (0x402D80, 0x4296C0, 0x2E05E0): the shooter's bowDistRate adds to the weapon's: Bullet.dist x ((weapon rate + 100) / 100 + ring rate / 100).
+# 142 (0x32D6F0): a death processed while the player lives and state 199 is on him puts SpEffect 2241 (changeHpPoint -30 = +30 HP)
+# on him; the weapon effects EYE_DRAIN_STATE carry state 199 too and last their endurance after the hit that applied them.
+EYE_RING, EYE_EFFECT, EYE_STATE = 142, 2241, 199
+RULE_FIELDS = {142: (2240, "stateInfo", 199), 119: (2080, "stateInfo", 168), 116: (2060, "stateInfo", 194), 117: (36, "throwCondition", 5), 128: (2121, "stateInfo", 115)}
 CRITICAL_EFFECT = 38
 USE_UNITS, CAST_COST, CHEAP_CAST_COST, DEAR_CAST_COST = 3, 3, 2, 6
 DEAR_CATALYST = 1306000
@@ -35,10 +40,8 @@ NIMBLE_ROLLS = (735, 736, 737, 738)                 # in the clip pack weapon_pa
 # Why a ring does nothing yet (its SpEffectParam field or stateInfo -> the missing system).
 RING_GAPS = {
     102: "covenant state 190", 103: "covenant state 188",
-    119: "bowDistRate / state 168 not recovered",
     130: "covenant state 169", 137: "talk condition", 139: "state 186: no lava", 141: "state 193 not recovered",
-    142: "atkOccurrenceSpEffectId 2241, state 199: no effect on kill", 144: "physicsAttackRate under state 197 not recovered",
-    145: "no durability loss"}
+    144: "physicsAttackRate under state 197 not recovered"}
 NEUTRAL_EFFECT = 2320   # a covenant ring: every rate 1, every value 0 (stateInfo aside)
 CHANNELS = ("physics", "magic", "fire", "thunder")
 RESISTANCES = tuple(f"regist{k}ChangeRate" for k in ("Poizon", "Illness", "Blood", "Curse"))
@@ -52,7 +55,7 @@ EFFECT_FIELDS = {"maxHpRate", "maxStaminaRate", "equipWeightChangeRate", "soulRa
 DESCRIPTIVE = re.compile(r"effectTarget|vowType|iconId|spCategory|categoryPriority|vfx|stateInfo|useSpEffectEffect|"
                          r"(wep|mag|miracle)ParamChange|bCurrHPIndependeMaxHP|dmgLv_")
 # The hearing cut: hearing_tables.py; the sight cut: Ring.sight; throwCondition: RULE_FIELDS.
-ELSEWHERE_FIELDS = ("hearingSearchEnemyCut", "sightSearchEnemyCut", "throwCondition")
+ELSEWHERE_FIELDS = ("hearingSearchEnemyCut", "sightSearchEnemyCut", "throwCondition", "bowDistRate", "atkOccurrenceSpEffectId", "maxDurability")
 # Armor residents the port does not apply: contact damage of 200000-203000 (states 123-126), and 570000's soul rate,
 # whose cyclic HP loss (cycleOccurrenceSpEffectId 6961) has no system; the bonus alone would be wrong.
 ARMOR_GAPS = {6310: "state 123", 6320: "state 124", 6330: "state 125", 6340: "state 126", 6960: "cyclic HP loss 6961"}
@@ -150,7 +153,24 @@ def extract(game_dir):
     blow = {effects[CRITICAL_EFFECT][c + "AttackRate"] for c in CHANNELS}
     if len(blow) != 1:
         raise ValueError(f"effect {CRITICAL_EFFECT}: attack rate differs between channels")
-    return dict(armor=armor, rings=rings, critical_rate=blow.pop(), source_manifest=src.manifest(), param_report=report)
+    if effects[2240]["atkOccurrenceSpEffectId"] != EYE_EFFECT or effects[EYE_EFFECT]["changeHpPoint"] >= 0:
+        raise ValueError("effect 2240 / 2241 changed")
+    drains = {}
+    for ident, row in sorted(tables["EquipParamWeapon"].rows.items()):
+        for k in ("spEffectBehaviorId0", "spEffectBehaviorId1", "spEffectBehaviorId2"):
+            e = effects.get(row[k]) if row[k] > 0 else None
+            if e and e["stateInfo"] == EYE_STATE and e["changeHpPoint"] < 0:
+                if ident % 1000 == 0:
+                    drains[ident] = dict(weapon=ident, effect=int(row[k]), heal=-e["changeHpPoint"], seconds=e["effectEndurance"])
+                elif ident // 1000 * 1000 not in drains:
+                    raise ValueError(f"weapon {ident}: drain effect without its base weapon")
+    if effects[2270]["maxDurability"] != 10:
+        raise ValueError("effect 2270: maxDurability changed (durability.h kThriftyUses)")
+    bow_rate = effects[RULE_FIELDS[119][0]]["bowDistRate"]
+    if not 0 < bow_rate <= 999:
+        raise ValueError(f"effect 2080: bowDistRate {bow_rate}")
+    return dict(armor=armor, rings=rings, bow_range_rate=bow_rate / 100, eye_heal=-effects[EYE_EFFECT]["changeHpPoint"],
+                eye_drains=list(drains.values()), critical_rate=blow.pop(), source_manifest=src.manifest(), param_report=report)
 
 
 def header(data):
@@ -198,6 +218,12 @@ def header(data):
     lines += ['};', 'inline const Ring* ring(uint32_t id) { for(const auto& r:kRings)if(r.id==id)return &r;return nullptr; }',
               '// Rings with a native rule: more casts of every spell, stronger backstabs and ripostes, the nimble roll.',
               'constexpr uint32_t kManyCastsRing=116,kCriticalRing=117,kNimbleRing=128;',
+              f'constexpr uint32_t kBowRangeRing=119; constexpr float kBowRangeRate={f(data["bow_range_rate"])}; // SpEffectParam 2080 bowDistRate: added to the launcher range factor',
+              f'constexpr uint32_t kEvilEyeRing={EYE_RING},kEvilEyeEffect={EYE_EFFECT}; constexpr float kEvilEyeHeal={f(data["eye_heal"])}; // SpEffect 2241: HP given to the player by every death while state 199 is on him',
+              '// Weapons whose hit puts a state-199 drain effect on the wielder: HP given at once, and the seconds the state lasts.',
+              'struct EyeDrain { uint32_t weapon,effect; float heal,seconds; };',
+              'inline constexpr EyeDrain kEyeDrains[] = {', *('    {%d,%d,%s,%s},' % (d['weapon'], d['effect'], f(d['heal']), f(d['seconds'])) for d in data['eye_drains']), '};',
+              'inline const EyeDrain* eyeDrain(uint32_t weapon_base) { for(const auto& d:kEyeDrains)if(d.weapon==weapon_base)return &d;return nullptr; }',
               f'constexpr float kCriticalRate={f(data["critical_rate"])}; // SpEffectParam {CRITICAL_EFFECT}, every channel of every blow',
               f'constexpr uint32_t kNimbleMove={NIMBLE_MOVE},kNimbleRolls[]={{{",".join(map(str, NIMBLE_ROLLS))}}},kNimblePack={ROLL_PACK};',
               '// A use of a spell is counted in kUseUnits; a cast takes kCastCost of them, with the ring or the crystal catalyst',

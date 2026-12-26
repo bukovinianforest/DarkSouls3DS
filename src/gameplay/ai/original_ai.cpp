@@ -257,18 +257,23 @@ struct OriginalAi::Impl {
         if(!std::strcmp(method,"GetDistYSigned"))return push(a->in.distance_y);
         if(!std::strcmp(method,"GetHpRate")) {
             const int target=luaL_checkint(l,2);
-            if(target!=-1&&target!=0)return luaL_error(l,"unsupported HP target");
-            return push(target==0?a->in.player_health_ratio:a->in.health_ratio);
+            if(target!=-1&&target!=0&&target!=21)return luaL_error(l,"unsupported HP target");
+            if(target==21&&a->in.escort)return push(a->in.host_health_ratio);
+            return push(target==-1?a->in.health_ratio:a->in.player_health_ratio);
         }
         if(!std::strcmp(method,"GetEventRequest")) {
             const int slot=lua_isnumber(l,2)?int(lua_tonumber(l,2)):0;
             return push(slot>=0 && slot<int(a->in.event_request.size())?a->in.event_request[slot]:0);
         }
         if(!std::strcmp(method,"GetPartsDmg")) {
+            // Native 0x5B13F0: what the event script last told it in that slot (AICommand), 10: lost, 20: for good. The
+            // hand-written fights say themselves which of their parts are gone.
             const int part=luaL_checkint(l,2);
-            if(part<0 || part>=8 || !(a->in.known_parts&(1u<<part)))return luaL_error(l,"source part state unavailable");
+            const bool asked=part>=0 && part<int(a->in.event_request.size());
+            const int told=asked?a->in.event_request[part]:0;
+            const bool gone=part>=0 && part<8 && (a->in.known_parts&a->in.broken_parts&(1u<<part));
             lua_getref(l,a->env);
-            lua_pushstring(l,(a->in.broken_parts&(1u<<part))?"PARTS_DMG_FINAL":"PARTS_DMG_NONE");
+            lua_pushstring(l,told==20 || gone?"PARTS_DMG_FINAL":told==10?"PARTS_DMG_LV1":"PARTS_DMG_NONE");
             lua_gettable(l,-2);
             if(!lua_isnumber(l,-1))return luaL_error(l,"source part enum unavailable");
             return 1;
@@ -850,6 +855,9 @@ bool OriginalAi::onIf(int actor,const OriginalAiInput& in,int code,OriginalGoalP
     lua_settop(s->L,top);s->active=nullptr;
     s->afterSourceCall(); // same boundary for source OnIf callbacks
     if(!ok){a=saved;a.dirty=true;std::snprintf(error_,sizeof(error_),"%s",s->error);return false;}out=a.plan;return true;
+}
+void OriginalAi::setEventPoint(int actor,uint32_t region) {
+    if(impl_ && actor>=0 && uint32_t(actor)<impl_->actor_count)impl_->actors[actor].event_target=region;
 }
 bool OriginalAi::point(int actor,int target,const OriginalAiInput& in,Vec3& out,uint32_t event_target)const {
     if(impl_ && target==102 && event_target)return impl_->source_data.point(event_target,out);

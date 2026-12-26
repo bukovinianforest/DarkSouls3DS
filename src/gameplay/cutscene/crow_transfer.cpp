@@ -18,7 +18,7 @@ bool CrowTransfer::fail(const char* error) {
     error_=error;state_=State::Failed;clearPoses();return false;
 }
 void CrowTransfer::shutdown(CameraSystem& cameras) {
-    clearPoses();sounds_.reset();
+    clearPoses();sounds_.reset();story_.shutdown();
     if(handle_) { if(cameras.active()==handle_)cameras.setActive({});cameras.destroy(handle_);handle_={}; }
     camera_=CutsceneCameraDiagnostic{};
     state_=State::Idle;
@@ -60,22 +60,40 @@ bool CrowTransfer::startBell(const char* dir,const CharacterData* player,const C
     models_[0]=player;models_[1]=bell;models_[2]=nullptr;models_[3]=nullptr;
     return begin(cameras);
 }
+bool CrowTransfer::loadStory(const char* dir,uint32_t scene,CameraSystem& cameras) {
+    shutdown(cameras);scene_=scene;error_="none";arrival_=false;
+    if(!dir || std::strlen(dir)>=sizeof(directory_))return fail("missing map/model binding");
+    std::snprintf(directory_,sizeof(directory_),"%s",dir);
+    char path[256];std::snprintf(path,sizeof(path),"%s/cutscene_%lu.dst",dir,(unsigned long)scene);
+    if(!story_.load(path,scene)) {const char* why=story_.error();return fail(why);}
+    cut_count_=story_.cutCount();
+    for(unsigned i=0;i<cut_count_;++i)cuts_[i]=story_.cut(i).id;
+    for(auto& model:models_)model=nullptr;
+    return true;
+}
+bool CrowTransfer::startStory(CameraSystem& cameras) {
+    if(!story_.ready())return fail("missing map/model binding");
+    return begin(cameras);
+}
 bool CrowTransfer::begin(CameraSystem& cameras) {
     const char* dir=directory_;
     char path[256];std::snprintf(path,sizeof(path),"%s/cutscene_%lu.dcc",dir,(unsigned long)scene());
-    const bool asylum=scene_/10000==18;
+    const bool asylum=scene_/10000==18 && !telling();    // the Asylum's scenes are 200 m up; the Kiln's stand where its map does
     if(!camera_.load(path,asylum ? CameraPositionHypothesis::RemoToRuntimeY200ZMirror : CameraPositionHypothesis::ZMirrorNoYOffset,
-                     CameraOrientationHypothesis::XzyWorldAndLocalMirror) ||
+                     CameraOrientationHypothesis::XzyWorldAndLocalMirror,telling() ? story_.origin() : Vec3(),telling() ? story_.axesTurn() : 0) ||
        camera_.trackCount()!=cut_count_ || !camera_.startSequence() || camera_.trackId()!=cuts_[0])
         return fail("source camera unavailable");
     // The bell scene has no cues: its TAE has no PlaySound and its bank only 'blank'. The ringing is
     // EMEVD 11015170, which the map module plays during the scene.
     std::snprintf(path,sizeof(path),"%s/cutscene_%lu.dcs",dir,(unsigned long)scene());
     if(scene_==parish_bell_source::kCutscene)sounds_.clear(); // no cues left from an earlier scene
-    else if(!sounds_.load(path))return fail("source sound cues unavailable");
+    else if(!sounds_.load(path)) {
+        if(!telling())return fail("source sound cues unavailable");
+        sounds_.clear();                        // some scenes of the game have none
+    }
     handle_=cameras.create();
     if(!handle_)return fail("camera allocation failed");
-    if(!loadPoses() || !measureShots())return false;
+    if((!telling() && !loadPoses()) || !measureShots())return false;
     if(!sample() || !camera_.update(0,false,cameras,handle_)) {
         if(state_!=State::Failed)fail("camera/pose setup failed");
         return false;
@@ -123,6 +141,7 @@ bool CrowTransfer::loadPoses() {
     return true;
 }
 bool CrowTransfer::sample() {
+    if(telling())return story_.sample(cut_index_,time()) || fail("source pose sample failed");
     for(auto& pose:poses_[cut_index_])if(pose.visible && !pose.playback.sample(time(),&pose.root,pose.skin,pose.model->bone_count))
         return fail("source pose sample failed");
     return true;
@@ -131,7 +150,7 @@ bool CrowTransfer::measureShots() {
     // Six samples a second of the source camera and of every root the cut animates. Skins written
     // here are sampled again before they are drawn (sample() below and on each cut's first frame).
     constexpr float kStep=1.0f/6.0f;
-    for(unsigned i=0;i<3;++i)shots_[i]=Shot{};
+    for(auto& shot:shots_)shot=Shot{};
     for(unsigned i=0;i<cut_count_;++i) {
         const float duration=camera_.trackDuration(i);
         Shot& shot=shots_[i];
@@ -140,13 +159,18 @@ bool CrowTransfer::measureShots() {
             CutsceneCameraPose camera;
             if(!camera_.sampleTrack(i,t,&camera))return fail("source camera sample failed");
             shot.fov=std::max(shot.fov,camera.fov);
-            for(auto& pose:poses_[i]) {
+            const auto see=[&](const Vec3& at) {
+                const float reach=length(at-camera.position);
+                if(reach>shot.reach) {shot.reach=reach;shot.subject=at;}
+            };
+            if(telling()) {
+                if(!story_.sample(i,t,false))return fail("source pose sample failed");
+                for(uint32_t p=0;p<story_.people();++p)see(story_.person(p).root.position);
+            } else for(auto& pose:poses_[i]) {
                 if(!pose.visible)continue;
                 CharTransform root;
                 if(!pose.playback.sample(t,&root,pose.skin,pose.model->bone_count))return fail("source pose sample failed");
-                const Vec3 d=root.position-camera.position;
-                const float reach=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
-                if(reach>shot.reach) {shot.reach=reach;shot.subject=root.position;}
+                see(root.position);
             }
             if(t>=duration)break;
         }
@@ -162,11 +186,17 @@ bool CrowTransfer::update(float dt, CameraSystem& cameras, AudioSystem* audio) {
     if(audio && time()+dt>=end)sounds_.update(previous,end,listener,audio);
     if(!camera_.update(dt,false,cameras,handle_))return fail("source camera sample failed");
     if(!camera_.sequenceActive()) {state_=State::Finished;return true;}
-    cut_index_=camera_.trackIndex();
+    // The scenery of another map is not in memory: the cuts it stands in are passed over.
+    for(cut_index_=camera_.trackIndex();telling() && story_.elsewhere(cut_index_);cut_index_=camera_.trackIndex()) {
+        if(!camera_.update(std::max(0.f,camera_.duration()-camera_.time())+1e-3f,false,cameras,handle_))return fail("source camera sample failed");
+        if(!camera_.sequenceActive()) {state_=State::Finished;return true;}
+    }
     // The first animated pose of the cut (the player in every crow cut; the bell alone in bell cut 35).
     const Pose* lead=nullptr;
-    if(cut_index_<3)for(const auto& pose:poses_[cut_index_])if(pose.visible) {lead=&pose;break;}
-    if(!lead || lead->playback.cutId()!=cut())return fail("uncached source cut");
+    if(telling()) {
+        if(cut_index_>=cut_count_ || cuts_[cut_index_]!=cut())return fail("uncached source cut");
+    } else if(cut_index_<kPoseCuts)for(const auto& pose:poses_[cut_index_])if(pose.visible) {lead=&pose;break;}
+    if(!telling() && (!lead || lead->playback.cutId()!=cut()))return fail("uncached source cut");
     if(!sample())return false;
     if(audio) { cameras.position(handle_,&listener);audio->setListener(listener,camera_.yaw());sounds_.update(cut(),time(),listener,audio); }
     return true;
@@ -196,8 +226,11 @@ const uint32_t* CrowTransfer::sourceGroups(uint32_t scene,uint32_t cut) {
         for(unsigned i=0;i<3;++i)if(parish_bell_source::kCutsceneCuts[i]==cut)return parish_bell_source::kCutsceneGroups[i];
     return nullptr;
 }
+const uint32_t* CrowTransfer::displayGroups() const {
+    return telling() ? cut_index_<story_.cutCount() ? story_.cut(cut_index_).groups : nullptr : sourceGroups(scene_,cut());
+}
 size_t CrowTransfer::residentBytes() const {
-    size_t bytes=0;for(const auto& cut:poses_)for(const auto& p:cut)
+    size_t bytes=story_.residentBytes();for(const auto& cut:poses_)for(const auto& p:cut)
         bytes+=p.playback.residentBytes()+(p.skin?p.model->bone_count*sizeof(Mat34):0);
     return bytes;
 }

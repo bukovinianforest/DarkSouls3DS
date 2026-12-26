@@ -12,6 +12,7 @@
 #include "gameplay/character/player_appearance.h"
 #include "engine/collision/collision_world.h"
 #include "gameplay/progression/bonfire_menu.h"
+#include "gameplay/progression/enemy_ailments.h"
 #include "ui/ui_gameplay_adapter.h"
 #include <algorithm>
 #include <cstdio>
@@ -97,7 +98,7 @@ static void every_spell() {
   CombatWorld cw;CHECK(cw.init());const int owner=cw.add({.35f,1.7f,0},{0,0,2});ProjectilePool pool;
   CHECK(pool.spawn(cw,owner,{0,1,0},{0,0,-1},playerSpellSpec(s,300)));
  }
- CHECK(kinds[kShot]>=10 && kinds[kBurst]>=2 && kinds[kSelf]>=11 && kinds[kWeaponBuff]==6 && kinds[kOrbs]==1 && kinds[kFlow]==14 && kinds[kReturn]==1);
+ CHECK(kinds[kShot]>=10 && kinds[kBurst]>=2 && kinds[kSelf]>=11 && kinds[kWeaponBuff]==6 && kinds[kOrbs]==3 && kinds[kFlow]==15 && kinds[kReturn]==1);
 }
 struct Range { // an owner at z=0 with the world floor, bodies added by the test
  World w;CombatWorld cw;ProjectilePool pool;int owner=-1;unsigned hits[8]={};float time=0;
@@ -106,6 +107,34 @@ struct Range { // an owner at z=0 with the world floor, bodies added by the test
   const auto n=pool.filterHits(h,cw.takeHits(h,32));for(unsigned i=0;i<n;++i)if(h[i].target<8)++hits[h[i].target];}
  void run(float seconds){for(float t=0;t<seconds;t+=1.f/30)step();}
 };
+// Oolacile sorceries: Dark Bead (Bullet 14100: 7 pellets 6 degrees apart, gravity 1.5 until 15 m then 9.8), Dark Fog (a thrown
+// cloud whose touch is SpEffect 1230) and Pursuers (5 soul masses whose body is Bullet 14310).
+static void oolacile_sorceries() {
+ using namespace magic_source;
+ const auto* bead=spell(3720);CHECK(bead && bead->kind==kShot && bead->pellets==7 && bead->fan==6.f && bead->far_gravity==9.8f && bead->gravity==1.5f && bead->range==15.f);
+ CHECK(bead->bullet==14100 && bead->attack==26000 && bead->magic==110.f && bead->uses==6 && bead->intelligence==16);
+ for(const auto& sp:kSpells)if(sp.id!=3720)CHECK(sp.pellets==1 && sp.fan==0.f && sp.far_gravity<0);   // the older rows are untouched
+ const auto spec=playerSpellSpec(*bead,100);CHECK(spec.gravity==1.5f && spec.far_gravity==9.8f);
+ CHECK(playerSpellSpec(*spell(3710),100).far_gravity==playerSpellSpec(*spell(3710),100).gravity);
+ // the fan is centred on the aim and symmetric: -18, -12, -6, 0, 6, 12, 18 degrees
+ const Vec3 aim(0,0,1);float sum=0;Vec3 ways[7];
+ for(unsigned i=0;i<7;++i){ways[i]=pelletWay(aim,i,7,6.f);sum+=ways[i].x;CHECK(near(length(ways[i]),1.f,1e-4f));}
+ CHECK(near(sum,0,1e-4f) && near(ways[3].x,0,1e-5f) && near(ways[3].z,1,1e-5f));
+ CHECK(near(std::fabs(ways[0].x),std::sin(18.f*float(M_PI)/180),1e-4f) && ways[0].x*ways[6].x<0 && near(ways[1].x,-ways[5].x,1e-4f));
+ const Vec3 one=pelletWay(Vec3(.3f,0,.9f),0,1,6.f);CHECK(one.x==.3f && one.z==.9f);
+ {CombatWorld cw;CHECK(cw.init());const int owner=cw.add({.35f,1.7f,0},{0,0,2});ProjectilePool pool;
+  for(unsigned i=0;i<bead->pellets;++i)CHECK(pool.spawn(cw,owner,{0,1,0},pelletWay(Vec3(0,0,-1),i,bead->pellets,bead->fan),spec));
+  CHECK(pool.activeCount()==7);}
+ // each pellet of a fan strikes the body on its own line; the ones to the sides miss a body on the centre line
+ {Range r;const int c=r.cw.add({.35f,1.7f,1},{0,0,-5});
+  for(unsigned i=0;i<7;++i)CHECK(r.pool.spawn(r.cw,r.owner,{0,1,-.6f},pelletWay(Vec3(0,0,-1),i,7,6.f),spec));
+  r.run(2);CHECK(r.hits[c]>=1 && r.hits[c]<7);}
+ const auto* fog=spell(3730);const auto* f=flow(3730);
+ CHECK(fog && fog->kind==kFlow && fog->motion==22 && fog->bullet==14200 && fog->child==14210 && f && f->effect==1230 && ailment_source::effect(1230));
+ const auto* pursuers=spell(3740);const auto* o=orbs(3740);
+ CHECK(pursuers && pursuers->kind==kOrbs && o && o->count==5 && o->life==120.f && pursuers->bullet==14310 && pursuers->attack==27000 && pursuers->homing==240.f);
+ CHECK(pursuers->intelligence==32 && pursuers->slots==2 && pursuers->uses==3);
+}
 // Bullet.isPenetrate: a lightning spear hits every body on its line once; an arrow of the pool stops.
 static void piercing() {
  const magic_source::Spell* pierce=nullptr;
@@ -181,6 +210,24 @@ static void weapon_buffs() {
  const auto hit=sourceElementalDamage(none,item,entity,1.5f);
  CHECK(near(hit.channel[0],damageAfterDefense(item->magic*1.5f,npc->defense[4])) && hit.channel[1]==0 && hit.channel[2]==0);
  CHECK(!e.coat(3100,201000,0,0) && !PlayerEffects().canCoat(3100,1300000,0));
+}
+// Rotten Pine Resin (goods 313, SpEffect 3190): no damage of its own; every coated blow carries SpEffect 3191, poison 30.
+static void rotten_pine_resin() {
+ const auto* item=coating_source::item(313);CHECK(item && coating_source::resin(313) && item->poison==3191 && item->state==152 && item->duration==60.f);
+ CHECK(item->magic==0 && item->fire==0 && item->lightning==0 && !item->spell && !item->hidden);
+ for(const auto& x:coating_source::kItems)if(x.goods!=313)CHECK(x.poison==0);                 // the other rows are untouched
+ CHECK(ProgressionState::quickItemSupported(313));
+ PlayerEffects e;CHECK(e.canCoat(313,201000,0) && e.coat(313,201000,0,1.f) && e.coating().goods==313 && !e.canCoat(310,201000,0));
+ const auto* row=ailment_source::effect(item->poison);
+ CHECK(row && row->kind==ailment_source::kPoison && row->power==30 && row->hp==3 && row->duration==180.f && near(row->interval,1.02f));
+ const float none[3]={0,0,0};const auto hit=sourceElementalDamage(none,item,1810103,1.f);CHECK(hit.total()==0);   // no added damage
+ const ailment_source::Target* target=nullptr;
+ for(const auto& t:ailment_source::kTargets)if(t.resist[0]>=90 && t.resist[0]<=400){target=&t;break;}
+ CHECK(target);if(!target)return;
+ EnemyAilments poisoned;const unsigned capacity=target->resist[0];unsigned hits=0;
+ while(hits<40 && !poisoned.ailment(ailment_source::kPoison).effect){CHECK(poisoned.contact(target->id,row,0)!=PlayerEffects::Contact::Rejected);++hits;}
+ CHECK(hits==(capacity+29)/30 && poisoned.ailment(ailment_source::kPoison).effect==row->id);       // 30 per blow until the tolerance breaks
+ CHECK(poisoned.ailment(ailment_source::kToxic).effect==0);
 }
 // The sorceries of Oolacile, with their SpEffectParam rows.
 static void hidden_body() {                                 // Magic 3410 -> 530: 30 s, sight cut 90
@@ -619,6 +666,6 @@ static void caster_classes() {
  }
 }
 int main() {
- data();every_spell();piercing();homing();bursts();self_effects();weapon_buffs();hidden_body();chameleon();cast_light();hidden_weapon();soul_masses();cast_costs();soul_items();attunement();bonfireAttunement();bonfireWarp();cast();flows();wards();catalyst_pack();caster_classes();caster_save();
+ data();every_spell();oolacile_sorceries();rotten_pine_resin();piercing();homing();bursts();self_effects();weapon_buffs();hidden_body();chameleon();cast_light();hidden_weapon();soul_masses();cast_costs();soul_items();attunement();bonfireAttunement();bonfireWarp();cast();flows();wards();catalyst_pack();caster_classes();caster_save();
  std::printf("player magic: %u checks, %u failures\n",checks,failures);return failures?1:0;
 }

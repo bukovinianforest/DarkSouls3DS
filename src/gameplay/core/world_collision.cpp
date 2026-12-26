@@ -77,7 +77,7 @@ bool StaticWorldCollision::bind(const CollisionWorld* world, const CollisionQuer
     world_ = nullptr;
     filtered_query_ = nullptr;accept_ = nullptr;filter_user_ = nullptr;
     stamp_ = 0;has_zone_only_ = false;
-    if (!world || !world->valid()) return false;
+    if (!world || !world->valid() || !world->data()->grid_offsets) return false;  // dropCollisionGrid
     stamps_ = static_cast<uint32_t*>(calloc(world->data()->triangle_count + 1, sizeof(uint32_t)));
     if (!stamps_) return false;
     world_ = world;

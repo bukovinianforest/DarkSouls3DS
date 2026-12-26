@@ -10,6 +10,10 @@ namespace ds::visuals {
 // per flip book in view, one for the mist and one for the lights.
 class MapEffects {
 public:
+    // A picture of map data (ETC1A4), clamped and filtered; `bytes` grows by its size.
+    static bool loadPicture(const char* dir,const char* name,C3D_Tex* tex,uint32_t* bytes);
+    // The blend of pictures whose colour is already multiplied by its cover, and the one vertex buffer they are drawn from.
+    static void bindCards(const SurfaceVertex* vertices,RenderStats* stats);
     bool init(const char* dir);
     void shutdown();                                   // SurfaceEffects' owner waits for the GPU first
     bool ready()const{return ready_;}
@@ -28,7 +32,6 @@ public:
     uint32_t lightsShown()const{return lights_.count/kLightVertices;}
 private:
     struct Batch { uint32_t first=0,count=0; };
-    bool loadPicture(const char* dir,const char* name,C3D_Tex* tex);
     void drawBatch(const Batch& batch,C3D_Tex* picture,bool* set,RenderStats* stats);
     EffectsData data_{};
     C3D_Tex textures_[kMaxEffectBooks]{};

@@ -312,6 +312,7 @@ target_sources(runtime_input_tests PRIVATE
     ../../src/gameplay/progression/oscar_dialogue.cpp
     ../../src/gameplay/boss/asylum_demon_controller.cpp
     ../../src/gameplay/cutscene/crow_transfer.cpp
+    ../../src/gameplay/cutscene/story_scene.cpp
     ../../src/gameplay/cutscene/remo_actor_playback.cpp
     ../../src/gameplay/cutscene/cutscene_controller.cpp
     ../../src/gameplay/cutscene/cutscene_camera_diagnostic.cpp
@@ -376,7 +377,7 @@ file(GLOB_RECURSE BURG_GAMEPLAY_SOURCES CONFIGURE_DEPENDS ../../src/gameplay/*.c
 list(APPEND BURG_INTEGRATED_SOURCES ${BURG_GAMEPLAY_SOURCES})
 set(BURG_RUNTIME_CPU map_loading runtime_actor_startup runtime_player_startup runtime_view runtime_combat
     runtime_interactions runtime_player runtime_progression runtime_shutdown map_session map_manager
-    actor_lifecycle actor_residency source_boss helpers people_actions actor_animation actor_combat player_critical actor_helpers actor_fall actor_revival hollow_integration asylum_integration weapon_pack_gpu weapon_rig
+    actor_lifecycle actor_residency source_boss helpers people_actions actor_animation strike_feed actor_combat player_critical actor_helpers actor_fall actor_revival hollow_integration asylum_integration weapon_pack_gpu weapon_rig
     runtime_diagnostics runtime_breakables maps/map_module_registry maps/asylum_module maps/burg_module maps/parish_gate maps/bell_gargoyles maps/parish_bell
     maps/firelink_module maps/firelink_lift maps/merchant_interaction
     maps/scripted_module maps/scripted_map maps/scripted_traps maps/talk_module npc_talk)
@@ -385,7 +386,7 @@ foreach(unit IN LISTS BURG_RUNTIME_CPU)
 endforeach()
 list(APPEND BURG_INTEGRATED_SOURCES ../../src/engine/nav/ladders.cpp ../../src/engine/nav/agent_motion.cpp
     ../../src/lighting/lighting_system.cpp ../../src/lighting/lighting_file.cpp ../../src/lighting/lighting_sampler.cpp
-    ../../src/engine/renderer/fog_curve.cpp ../../src/visuals/fog_gate.cpp
+    ../../src/engine/renderer/fog_curve.cpp ../../src/visuals/fog_gate.cpp ../../src/visuals/strike_effects_file.cpp
     ../../src/examples/character_demo.cpp ../../src/examples/navigation_demo.cpp ../../src/examples/integration_demo.cpp)
 list(REMOVE_DUPLICATES BURG_INTEGRATED_SOURCES)
 add_executable(merchant_ui_tests test_merchant_ui.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
@@ -729,7 +730,7 @@ target_link_libraries(firelink_lift_runtime_tests PRIVATE Threads::Threads ds_lu
 # One set of objects for every program that plays converted maps.
 add_library(scripted_map_objects OBJECT runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES}
     ../../src/gameplay/progression/item_catalog.cpp ../../src/visuals/map_effects_file.cpp)
-add_executable(scripted_map_runtime_tests test_scripted_map.cpp $<TARGET_OBJECTS:scripted_map_objects>)
+add_executable(scripted_map_runtime_tests test_scripted_map.cpp ../../src/runtime/runtime_session_setup.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(fortress_runtime_tests test_fortress.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(anor_londo_runtime_tests test_anor_londo.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(spell_runtime_tests test_spells.cpp $<TARGET_OBJECTS:scripted_map_objects>)
@@ -906,3 +907,13 @@ target_include_directories(item_catalog_tests PRIVATE ../../src)
 target_compile_options(item_catalog_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(item_catalog_tests PRIVATE -fsanitize=address,undefined)
+
+# Ring of the Evil Eye: the death sweep over the runtime's actors (actor_combat.cpp).
+add_executable(evil_eye_runtime_tests test_evil_eye_runtime.cpp runtime_burg_platform.cpp ${BURG_INTEGRATED_SOURCES})
+target_include_directories(evil_eye_runtime_tests PRIVATE fake_3ds ../../src ../../src/runtime)
+target_compile_definitions(evil_eye_runtime_tests PRIVATE DS_RUNTIME_INPUT_HOST=1)
+target_compile_options(evil_eye_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -ffunction-sections -fdata-sections -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(evil_eye_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
+target_link_libraries(evil_eye_runtime_tests PRIVATE Threads::Threads ds_lua50)

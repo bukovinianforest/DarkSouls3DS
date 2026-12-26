@@ -10,6 +10,7 @@
 #include "gameplay/character/bow_source_tables.h"
 #include "gameplay/combat/equipment_combat.h"
 #include "gameplay/combat/projectiles.h"
+#include "gameplay/combat/player_bombs.h"
 #include "engine/anim/character.h"
 #include "engine/collision/collision_world.h"
 #include "engine/combat/character_volumes.h"
@@ -209,6 +210,28 @@ static void projectiles() {
 static void enemyBullets() {
     constexpr float kStep=1.0f/30;
     World w(true);
+    {   // Dung Pie (Bullet 150/151): no attack row; the flight stops at the body, only the blast reaches targets, every contact carries the status
+        CombatWorld combat;CHECK(combat.init());ProjectilePool pool;HitEvent hit[8];
+        const auto* item=bomb_source::item(bomb_source::kDungPie);CHECK(item && item->attack==0 && item->child==151);
+        ProjectileSpec s=playerBombSpec(*item);
+        CHECK(s.status==3120 && s.source_attack==0 && !s.effect && s.source_fire==0);
+        CHECK(ailment_source::effect(bomb_source::kDungPieShooter) && ailment_source::effect(bomb_source::kDungPieShooter)->kind==ailment_source::kToxic);
+        // Every other thrown item keeps its old spec: no status.
+        for(const auto& b:bomb_source::kItems)if(b.goods!=bomb_source::kDungPie)CHECK(playerBombSpec(b).status==0);
+        const int thrower=combat.add({0.35f,1.7f,1},{0,0,0}),struck=combat.add({0.35f,1.7f,0},{0,0,-3}),beside=combat.add({0.35f,1.7f,0},{1.0f,0,-3});
+        CHECK(pool.spawn(combat,thrower,{0,1,0},{0,0,-1},s));
+        unsigned flight=0,blast[2]={};
+        for(int f=0;f<120;++f) {
+            pool.update(combat,w.query,kStep);
+            const unsigned n=pool.filterHits(hit,combat.takeHits(hit,8));
+            for(unsigned i=0;i<n;++i) {
+                const auto* shot=pool.shotOf(hit[i]);CHECK(shot && shot->spec.status==3120);
+                if(ProjectilePool::phaseOf(hit[i])==ProjectilePool::kFlight)++flight;else ++blast[hit[i].target==beside];
+            }
+        }
+        CHECK(flight==0 && blast[0]==1 && blast[1]==1); // the flight has no attack row: no hit of its own; the blast sphere (0.6 -> 1.4 m) reaches the neighbour once
+        CHECK(pool.activeCount()==0);
+    }
     {
         CombatWorld combat;CHECK(combat.init());ProjectilePool pool;HitEvent hit[8];
         const int breather=combat.add({0.35f,1.7f,1},{0,0,0}),target=combat.add({0.35f,1.7f,0},{0,0,-2});

@@ -16,13 +16,13 @@ bool MapEffects::init(const char* dir) {
     for(uint32_t i=0;i<data_.book_count;++i) {
         char name[24];snprintf(name,sizeof(name),"effect_%lu.t3x",(unsigned long)i);
         C3D_Tex& tex=textures_[i];const auto& b=data_.books[i];
-        if(!loadPicture(dir,name,&tex)){shutdown();return false;}
+        if(!loadPicture(dir,name,&tex,&texture_bytes_)){shutdown();return false;}
         ++textures_ready_;
         if(tex.width!=b.columns*b.pixels || tex.height!=b.rows*b.pixels){shutdown();return false;}
     }
     // The flip books do without the fields: a map whose mist has no picture keeps its torches.
-    mist_ready_=data_.mist_count && loadPicture(dir,"mist.t3x",&mist_picture_);
-    lights_ready_=data_.light_count && loadPicture(dir,"lights.t3x",&light_picture_);
+    mist_ready_=data_.mist_count && loadPicture(dir,"mist.t3x",&mist_picture_,&texture_bytes_);
+    lights_ready_=data_.light_count && loadPicture(dir,"lights.t3x",&light_picture_,&texture_bytes_);
     if((data_.mist_count && !mist_ready_) || (data_.light_count && !lights_ready_))printf("map effects: a field has no picture\n");
     mist_start_=data_.placed_count ? kMaxShownEffects*kEffectCardVertices : 0;
     light_start_=mist_start_+(mist_ready_ ? std::min(data_.mist_count,kMaxShownMist)*kMistVertices : 0);
@@ -34,14 +34,14 @@ bool MapEffects::init(const char* dir) {
            (unsigned long)data_.mist_count,(unsigned long)data_.light_count,(unsigned long)gpuBytes());
     return true;
 }
-bool MapEffects::loadPicture(const char* dir,const char* name,C3D_Tex* tex) {
+bool MapEffects::loadPicture(const char* dir,const char* name,C3D_Tex* tex,uint32_t* bytes) {
     char path[512];snprintf(path,sizeof(path),"%s/%s",dir,name);
     FILE* f=fopen(path,"rb");if(!f)return false;
     const Tex3DS_Texture t=Tex3DS_TextureImportStdio(f,tex,nullptr,false);fclose(f);
     if(!t)return false;
     Tex3DS_TextureFree(t);
     if(tex->fmt!=GPU_ETC1A4){C3D_TexDelete(tex);return false;}
-    texture_bytes_+=tex->size;
+    *bytes+=tex->size;
     C3D_TexSetFilter(tex,GPU_LINEAR,GPU_LINEAR);C3D_TexSetWrap(tex,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
     return true;
 }
@@ -111,17 +111,17 @@ uint32_t MapEffects::draw(const Mat4& view,const VisParams& vis,const RenderSett
     drawBatch(lights_,&light_picture_,&set,stats);
     return drawn;
 }
+void MapEffects::bindCards(const SurfaceVertex* vertices,RenderStats* stats) {
+    // The pictures hold colour already multiplied by its cover: what only adds light has no cover.
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA,GPU_ZERO,GPU_ONE);
+    auto* env=C3D_GetTexEnv(0);C3D_TexEnvSrc(env,C3D_Both,GPU_TEXTURE0,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env,C3D_Both,GPU_MODULATE);
+    auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,vertices,sizeof(SurfaceVertex),3,0x210);
+    if(stats)++stats->buffer_setups;
+}
 void MapEffects::drawBatch(const Batch& b,C3D_Tex* picture,bool* set,RenderStats* stats) {
     if(!b.count)return;
-    if(!*set) {
-        // The pictures hold colour already multiplied by its cover: what only adds light has no cover.
-        C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA,GPU_ZERO,GPU_ONE);
-        auto* env=C3D_GetTexEnv(0);C3D_TexEnvSrc(env,C3D_Both,GPU_TEXTURE0,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);
-        C3D_TexEnvFunc(env,C3D_Both,GPU_MODULATE);
-        auto* buf=C3D_GetBufInfo();BufInfo_Init(buf);BufInfo_Add(buf,vertices_,sizeof(SurfaceVertex),3,0x210);
-        if(stats)++stats->buffer_setups;
-        *set=true;
-    }
+    if(!*set){bindCards(vertices_,stats);*set=true;}
     C3D_TexBind(0,picture);C3D_DrawArrays(GPU_TRIANGLES,b.first,b.count);
     if(stats){++stats->draw_calls;++stats->texture_binds;stats->vertices+=b.count;stats->triangles+=b.count/3;}
 }

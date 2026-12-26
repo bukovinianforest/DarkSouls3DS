@@ -159,7 +159,7 @@ static void coatings() {
         ProgressionState inv;inv.newGame(7);CHECK(inv.initializeKnightEquipment());CHECK(inv.add(goods,2));CHECK(inv.add(201,3));
         const uint32_t weapon=inv.weapon();CHECK(weapon==202000);
         PlayerEffects effects;CHECK(!effects.canCoat(goods,0,0));CHECK(!effects.canCoat(goods,1452000,0));
-        CHECK(!effects.canCoat(goods,weapon,2));CHECK(!effects.canCoat(313,weapon,0));
+        CHECK(!effects.canCoat(goods,weapon,2));CHECK(!effects.canCoat(312,weapon,0));
         CharacterController p;p.setStart({},0,&floor);EffectItemUse use;
         CharacterController::ActionClip clip;clip.clip_id=7530;clip.duration=2.3f;
         CHECK(use.begin(p,inv,goods,clip,coating_source::kCommit,weapon,0));

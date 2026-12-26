@@ -21,7 +21,7 @@ bool GameRuntime::activate(uint32_t spawn_entity) {
     if (!initialized_ || shutting_down_) return false;
     const uint32_t pending=persistent_.crow_return_arrival_;
     const uint32_t pending_map=crowArrivalMap(pending);
-    if(pending && pending_map!=world_maps::id(cfg.map)) {
+    if(pending && pending_map!=world_maps::place(world_maps::id(cfg.map))) {
         persistent_.progression=persistent_.map_transfer_before_;persistent_.crow_return_arrival_=0;
         logf("crow return: previous map restored; progression rollback complete");
     }
@@ -37,9 +37,9 @@ bool GameRuntime::activate(uint32_t spawn_entity) {
     ProgressionState next=persistent_.progression;
     if(!next.enterMap(map_id))return false;
     if(!map_module_.get().enterMap(*this,next))return false;
-    if(pending_map==map_id && pending && !beginCrowScene(pending))return false;
+    if(pending_map==world_maps::place(map_id) && pending && !beginCrowScene(pending))return false;
     persistent_.progression=next;
-    if(pending_map==map_id && pending)persistent_.crow_return_arrival_=0;
+    if(pending_map==world_maps::place(map_id) && pending)persistent_.crow_return_arrival_=0;
     if(persistent_.homeward_arrival_) {
         if(homewardArrival(persistent_.homeward_arrival_,entry_request_)) {
             // All fallible placement/map activation checks succeeded. Do not
@@ -63,6 +63,9 @@ bool GameRuntime::activate(uint32_t spawn_entity) {
     logf("map activated: %s spawn=%lu checkpoint=%lu",cfg.map,(unsigned long)spawn_entity,(unsigned long)active_respawn_entity);
     saveProgression(true);
     map_module_.get().activated(*this);
+    if(const uint32_t scene=persistent_.story_arrival_?persistent_.story_arrival_:uint32_t(cfg.dev_scene)) {
+        persistent_.story_arrival_=0;cfg.dev_scene=0;beginStoryScene(scene);
+    }
     if (playersFilm()) consoleClear();   // what the loading printed
     return true;
 }
@@ -158,21 +161,22 @@ void GameRuntime::updateZoneSide() {
     const bool sent=maps_->requestAdjacent(target,p,player.yaw(),p,false);
     logf("map zone: %s -> %s pos=(%.3f %.3f %.3f): %s",cfg.map,target,p.x,p.y,p.z,sent?"sent":"refused");
 }
-bool GameRuntime::sendPlayer(uint32_t map,const Vec3& p,float yaw) {
+bool GameRuntime::sendPlayer(uint32_t map,const Vec3& p,float yaw,uint32_t scene) {
     const char* target=world_maps::name(map);
     const bool here=map==world_maps::id(cfg.map);
     const bool sent=target && player.health()>0 && (here?player.shortMove(p,yaw,&gameplayCollision(),true):
         maps_ && !maps_->pending() && maps_->requestAdjacent(target,p,yaw,player.position(),true));
     logf("event script: player -> %s (%.2f %.2f %.2f) yaw=%.2f: %s",target?target:"?",p.x,p.y,p.z,yaw,sent?"sent":"refused");
+    if(sent && !here)persistent_.story_arrival_=scene;
     if(!sent || !here)return sent;
     last_safe_soul_position=player.position();
     follow.reset(player.position(),player.yaw(),&cameraCollision());
-    preloadMap();fade_in=kFadeIn;
+    if(!scene || !beginStoryScene(scene)){preloadMap();fade_in=kFadeIn;}
     return true;
 }
 void GameRuntime::setRespawnPoint(uint32_t entity) {
     Vec3 position=player.position();float yaw=player.yaw();
-    const uint32_t map=world_maps::checkpointMap(entity);
+    const uint32_t map=persistent_.mapNow(world_maps::checkpointMap(entity));
     if(!map || (map==world_maps::id(cfg.map) && !sceneSpawnPoint(entity,&position,&yaw))) {
         logf("event script: respawn point %lu unknown",(unsigned long)entity);return;
     }
@@ -203,6 +207,7 @@ void GameRuntime::run(MapManager& maps) {
             if(cfg.dev_prerender)f.dt=prerenderStep();
             map_.crow_transfer.update(f.dt,map_.cameras,&map_.audio);
             if(!map_.crow_transfer.active()) {finishCrowTransfer();continue;}
+            if(map_.crow_transfer.telling())poseStoryProps();
             map_module_.get().cinematicFrame(*this,f.dt);
             updateCinematicVideo();
             if(old_cut!=map_.crow_transfer.cut())logf("crow scene=%lu cut=%lu pose_bytes=%lu",
@@ -227,6 +232,10 @@ void GameRuntime::run(MapManager& maps) {
             if(ui_ready)ui.postMessage("Crow cinematic unavailable",4.0f,true);
         }
         map_module_.get().afterFrame(*this);
+        if(persistent_.story_ended_) {
+            logf("the story has ended: map %s",cfg.map);
+            break;
+        }
     }
     maps_=nullptr;
 }

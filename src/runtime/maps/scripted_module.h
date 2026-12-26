@@ -20,5 +20,7 @@ public:
     void beforePlayerSteps(GameRuntime&,RuntimeFrame&,float dt) override;
     bool ladderOpen(GameRuntime&,const Vec3& foot,bool registered) override;
     void prepareVisuals(GameRuntime&,RuntimeFrame&) override;
+    void afterGameplayFrame(GameRuntime&,const Vec3& previous_position) override;
+    CharHandle objectNamed(GameRuntime&,const char* part) override;
 };
 } // namespace ds::runtime

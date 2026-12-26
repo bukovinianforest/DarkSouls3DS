@@ -5,8 +5,8 @@
 // object sounds 130300002 at the bell o1303 1011111, 0.5-2.0 s apart, heard during the cutscene.
 // Cutscene 100100 plays through CrowTransfer (camera, player and bell o1303 poses from REMO; the
 // lever holds still in it). Without its files the lever falls back to the ObjAct player clip 8000.
-// Not ported: 100105 (100100 plays instead), the lever object's own clip 0 (o1202 is a
-// static scene part), network sync and achievement 29.
+// 100105 is a scene from data (StoryScene); without its file 100100 plays instead. Not ported: the lever object's own
+// clip 0 (o1202 is a static scene part), network sync and achievement 29.
 #include "burg_module.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/progression/parish_bell_source.h"
@@ -45,7 +45,7 @@ void BurgModule::useBellLever(GameRuntime& rt, RuntimeFrame& f) {
         return;
     }
     if (!p.setFlag(pb::kRung)) { logf("Parish bell lever: persistent flag capacity"); return; }
-    // Quelaag's bell first: this one opens Sen's Fortress. Its cutscene 100105 is not converted; 100100 plays instead.
+    // Quelaag's bell first: this one opens Sen's Fortress.
     if (p.flag(pb::kSecondBell) && !p.setFlag(pb::kBothBells)) logf("Parish bell lever: persistent flag capacity");
     b.sounds_left = uint8_t(pb::kSoundRepeats); b.sound_wait = 0;
     b.cutscene_pending = true;
@@ -61,6 +61,8 @@ void BurgModule::startBellCutscene(GameRuntime& rt) {
     auto& m = session(rt); auto& b = m.parish_bell;
     if (!b.cutscene_pending) return;
     b.cutscene_pending = false;
+    const auto& p = persistentSession(rt).progression;
+    if (p.flag(pb::kSecondBell) && beginStoryScene(rt, pb::kCutsceneBothBells)) return;
     if (beginCrowScene(rt, pb::kCutscene)) return;
     auto& player = playerCharacter(rt);
     CharacterController::ActionClip clip;

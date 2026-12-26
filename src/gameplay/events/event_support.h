@@ -37,7 +37,7 @@ constexpr Support support(uint32_t category,uint32_t index) {
     case kind(4,9):                                                            // AI state: calm or fighting
     case kind(4,6):case kind(4,8):                                             // health of a boss's part, state of its clip
     case kind(5,0):case kind(5,1):case kind(5,2):                              // object destroyed, struck, ObjAct performed
-    case kind(3,12):case kind(4,12):                                           // number kept in flags, the player's covenant
+    case kind(3,12):case kind(4,11):case kind(4,12):                           // number kept in flags, the player's class, covenant
     case kind(3,24):                                                           // how many white phantoms are here
     case kind(4,4):case kind(4,10):                                            // whom it fights, the player's Skull Lantern
     case kind(11,2):                                                           // the map collision the player stands on
@@ -45,7 +45,7 @@ constexpr Support support(uint32_t category,uint32_t index) {
     // Actions
     case kind(1005,1):case kind(1005,2):                                       // skip or return by an object's destruction
     case kind(2002,4):case kind(2002,5):case kind(2003,23):                    // the player's place after a cutscene, respawn point
-    case kind(2003,1):case kind(2003,18):                                      // animation
+    case kind(2003,1):case kind(2003,18):case kind(2003,46):                                      // animation
     case kind(2003,24):case kind(2003,35):                                     // take an item from the player, move remains
     case kind(2003,25):case kind(2009,4):                                      // summon sign, a boss's health for the phantoms
     case kind(2003,4):case kind(2003,36):                                      // give the player an item lot
@@ -65,6 +65,7 @@ constexpr Support support(uint32_t category,uint32_t index) {
     case kind(2004,43):                                                        // reset animation
     case kind(2004,8):case kind(2004,21):                                      // effect of an enemy on or off
     case kind(2004,17):case kind(2004,20):case kind(2004,26):                  // AI request, new AI decision, optional model part
+    case kind(2004,18):                                                        // the place its AI knows as POINT_EVENT
     case kind(2004,32):                                                        // AI request with the number of flags that are on
     case kind(2004,12):case kind(2004,33):                                     // cannot be killed, who else takes its damage
     case kind(2005,5):case kind(2005,11):                                      // perform an ObjAct, object to a character
@@ -75,10 +76,11 @@ constexpr Support support(uint32_t category,uint32_t index) {
     case kind(2003,5):                                                         // a shot nobody fires
     case kind(2006,1):case kind(2006,2):                                       // fog walls and other placed effects
     case kind(2006,4):case kind(2006,5):                                       // effect on an object's dummy
-    case kind(2007,1):case kind(2007,3):case kind(2010,2):                     // message, sound
+    case kind(2007,1):case kind(2007,3):case kind(2007,4):case kind(2010,2):    // message, sound
     case kind(2009,0):                                                         // ladder
     case kind(2011,1):case kind(2012,1):                                       // map collision, map piece
     case kind(2003,19):                                                        // the light of the map's second set
+    case kind(2002,3):case kind(2003,21):                                      // cutscene that leaves the player in place, the end of the story
         return Support::Act;
     // Nothing to do
     case kind(1000,9):                                                         // network approval
@@ -94,7 +96,6 @@ constexpr Support support(uint32_t category,uint32_t index) {
     case kind(2009,3):case kind(2009,6):                                       // bonfires (world_bonfires.h), notice of a boss fight
         return Support::Silent;
     // Presentation and details still missing
-    case kind(2002,3):                                                         // cutscene that leaves the player in place
     case kind(2006,3):                                                         // short effects
     case kind(2003,13):                                                        // navigation mesh attribute
     case kind(2004,24):                                                        // effects of a hit part
