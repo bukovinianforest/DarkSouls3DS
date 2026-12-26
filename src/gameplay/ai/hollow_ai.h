@@ -157,7 +157,7 @@ struct HollowAiInput {
     // (no_target) they are the host's. TARGET_LOCALPLAYER of its script is `host`.
     bool escort=false,no_target=false;
     Vec3 host;
-    float host_radius=-1;
+    float host_radius=-1,host_health_ratio=1;
     void* source_world=nullptr;
     bool (*source_query)(void*,OriginalAiCall&)=nullptr;
 };

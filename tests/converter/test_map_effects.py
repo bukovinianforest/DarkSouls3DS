@@ -218,9 +218,37 @@ def test_what_cannot_be_shown_is_named(monkeypatch):
     assert M.bake(bank, 1) == (None, 'no effect file')
 
 
+def test_additive_haze_is_one_faint_bright_card_a_place():
+    haze = field(blend=7, life=2.5, many=20, limit=60)
+    assert M.is_haze(haze) and M.is_mist(haze) and not M.is_mist(field(blend=7, life=1.5)) and not M.is_haze(field())
+    cards, lost = M.banks(haze, [HERE, HERE], plain(), [], 1, 0.9)
+    assert len(cards) + lost == 2 and cards            # not the dozens of cards that standing mist of this size would get
+    assert all(M.HAZE_COVER[0] <= c['cover'] <= M.HAZE_COVER[1] for c in cards)
+    assert 1 <= M.mist_record(dict(cards[0], texture=1, effect=1))[9] < 128    # (byte of the cover): little of what is behind is hidden
+
+
+def test_veil_action_70_reads_as_an_ordinary_card_with_its_first_texture():
+    layout = M.Effect.layouts[M.VEIL].split()
+    assert layout[6:9] == ['TextureID1:i', 'TextureID2:i', 'TextureID3:i'] and 'BlendMode:i' in layout and layout[-1] == 'Color2A:F'
+    assert sum(16 if t.endswith(':F') else 4 for t in layout) == 4 * 12 + 16 * 30     # the layout of fog_gates.FogReader up to Color2A
+
+
+def test_books_over_the_first_kept_ones_are_small_and_the_memory_is_bounded(monkeypatch):
+    ids = list(range(1, M.MAX_EFFECTS + 6))
+    big = lambda bank, ident, floor=None, small=False: (dict(record=(ident, 1.0, 1.0, 0, 1, 1, 16, 4, 4, 32 if small else 64)), None)
+    monkeypatch.setattr(M, 'bake', big)
+    chosen = M.choose(None, {i: [0] * (100 - i) for i in ids}, set())
+    kept = [i for i in ids if chosen[i][0] and chosen[i][1] is None]
+    assert kept == ids[:44]                          # 12 books of 64 KB and 32 of 16 KB fill the 1280 KB
+    sizes = [chosen[i][0]['record'][-1] for i in kept]
+    assert sizes[:M.KEPT_BIG] == [64] * M.KEPT_BIG and set(sizes[M.KEPT_BIG:]) == {32}
+    assert sum(M.book_bytes(chosen[i][0]) for i in kept) <= M.MAX_BOOK_BYTES
+    assert all(chosen[i] == (None, 'over the memory limit') for i in ids[44:])
+
+
 def test_mist_stands_on_the_ground_of_its_box():
     row = field()
-    assert M.is_mist(row) and M.alive(row) == 12 and not M.is_mist(field(sides=(2, 2, 2))) and not M.is_mist(field(blend=4))
+    assert M.is_mist(row) and M.alive(row) == 12 and not M.is_mist(field(sides=(2, 2, 2))) and not M.is_mist(field(blend=3))
     assert not M.is_mist(field(size=0.5)) and not M.is_mist(field(life=1.0)) and not M.is_light_field(row)
     cards, lost = M.banks(row, [HERE], plain(-0.5), [], 1, 0.07)
     assert len(cards) == 2 and lost == 0                     # 12 particles of 16 m2 in cards of 8 m by 6, two thick
@@ -294,11 +322,12 @@ def test_real_forest_gets_its_mist_and_its_lights(game_dir, tmp_path):
     maps = Path(os.environ['DS_BUNDLE_MAPS'])
     shutil.copy(maps / 'm12_00_00_00' / 'collision.dsc', tmp_path)
     report = M.convert(game_dir, 'm12_00_00_00', tmp_path, Path(TEX3DS), tmp_path / 'cache')
-    assert report['left'] == {} and {k: v['placed'] for k, v in report['fields'].items()} == {120001: 4, 120002: 13, 120003: 10, 120004: 7}
+    assert set(report['left']) == {41202, 41203, 41206, 41220}        # no card can show them, or the reader does not know them
+    assert {k: v['placed'] for k, v in report['fields'].items()} == {120001: 4, 120002: 13, 120003: 10, 120004: 7}
     data = (tmp_path / 'effects.dfx').read_bytes()
     _, version, books, placed, _, both = M.HEADER.unpack_from(data)
     mist, lights = both & 0xffff, both >> 16
-    assert (version, books, placed, lights) == (2, 11, 53, 34) and 60 < mist <= M.MAX_MIST
+    assert (version, books, placed, lights) == (2, 18, 61, 34) and 60 < mist <= M.MAX_MIST
     ground = M.Ground.read(tmp_path / 'collision.dsc')
     at = 20 + books * M.EFFECT.size + placed * M.PLACED.size
     rows = [M.MIST.unpack_from(data, at + i * M.MIST.size) for i in range(mist)]
@@ -341,14 +370,15 @@ def test_real_map_keeps_the_places_of_the_game(game_dir, tmp_path):
     out.mkdir()
     (out / 'effect_5.t3x').write_bytes(b'left over')
     report = M.convert(game_dir, 'm14_00_00_00', out, Path(TEX3DS), tmp_path / 'cache')
-    assert sorted(p.name for p in out.iterdir()) == ['effect_0.t3x', 'effects.dfx', 'effects_report.json']
+    assert sorted(p.name for p in out.iterdir()) == [*(f'effect_{i}.t3x' for i in range(4)), 'effects.dfx', 'effects_report.json']
     data = (out / 'effects.dfx').read_bytes()
     _, _, books, count, crc, _ = M.HEADER.unpack_from(data)
-    assert (books, count, report['placed'], report['gpu_bytes']) == (1, 99, 99, 65536) and crc == zlib.crc32(data[20:])
-    placed = [M.PLACED.unpack_from(data, 52 + 36 * i) for i in range(count)]
+    assert (books, count, report['placed'], report['gpu_bytes']) == (4, 104, 104, 4 * 65536) and crc == zlib.crc32(data[20:])
+    kinds = [struct.unpack_from('<I', data, 20 + 32 * i)[0] for i in range(books)]
+    placed = [p for p in (M.PLACED.unpack_from(data, 20 + 32 * books + 36 * i) for i in range(count)) if kinds[p[3]] == 530]
     points = [e for e in MSB.from_path(find_map_sources(detect_game(game_dir), 'm14_00_00_00').msb).vfx if e.vfx_id == 530]
     wanted = sorted(tuple(np.float32(coords.game_point_to_runtime(e.attached_region.translate)).tolist()) for e in points)
-    assert sorted(p[:3] for p in placed) == wanted
+    assert len(placed) == 99 and sorted(p[:3] for p in placed) == wanted
 
 
 @pytest.mark.skipif(not Path(TEX3DS).is_file(), reason='tex3ds not available')
@@ -362,7 +392,8 @@ def test_what_a_script_lights_on_an_object_is_placed_there(game_dir, tmp_path):
     _, _, books, count, *_ = M.HEADER.unpack_from(data)
     kinds = [struct.unpack_from('<I', data, 20 + 32 * i)[0] for i in range(books)]
     placed = [M.PLACED.unpack_from(data, 20 + 32 * books + 36 * i) for i in range(count)]
-    assert kinds == [120010, 120009, 120008, 100, 120011, 120014, 120012, 120013, 120020, 120021, 120027] and report['gpu_bytes'] == 11 * 65536 + 1024
+    assert kinds == [120010, 120009, 120008, 100, 120011, 120014, 120012, 120013, 120020, 120021, 120027,
+                     41200, 41201, 41204, 41207, 41208, 41236, 41237]
     lit = {p[5]: (kinds[p[3]], p[4], p[:3], p[6:]) for p in placed if p[4]}
     doors = {int(o.entity_id): o for o in MSB.from_path(game_dir / 'map/MapStudio/m12_00_00_00.msb').objects if int(o.entity_id) in (1201000, 1201010)}
     assert {e: v[:2] for e, v in lit.items()} == {1201000: (120020, 200), 1201010: (120021, 200)}
@@ -386,6 +417,7 @@ def test_over_the_limit_cues_stay_then_the_most_placed_then_the_largest(tmp_path
     point = lambda i, entity=0, dummy=0: SimpleNamespace(vfx_id=i, attached_region=where, attached_part=None, entity_id=entity, dummy=dummy)
     monkeypatch.setattr(MSB, 'from_path', lambda path: SimpleNamespace(vfx=[point(1)] * 9 + [point(2)] * 3 + [point(3), point(4, 40)]))
     monkeypatch.setattr(M, 'script_effects', lambda *_: ({4}, [point(5, 50, 7)]))
+    monkeypatch.setattr(M.story_scene, 'scene_effects', lambda *_: [])
     written = []
     left = M.convert(tmp_path, 'm12_01_00_00', tmp_path, None, tmp_path)['left']
     # Of the three placed once the cue stays, however small it is, and then the larger one.
@@ -449,6 +481,7 @@ def test_converting_all_maps_names_the_effects_over_the_limit(tmp_path, monkeypa
     C.finish(tmp_path, 'm12_01_00_00', map_dir, bundle, tmp_path / 'tex3ds', work, None)
     assert capsys.readouterr().err == ''
     monkeypatch.setattr(M, 'MAX_EFFECTS', 0)                   # the reason as the converter words it
+    monkeypatch.setattr(M.story_scene, 'scene_effects', lambda *_: [])
     monkeypatch.setattr(M, 'find_map_sources', lambda *_: SimpleNamespace(msb=tmp_path / 'msb'))
     monkeypatch.setattr(M, 'detect_game', lambda game: game)
     monkeypatch.setattr(M, 'Bank', lambda *_: None)

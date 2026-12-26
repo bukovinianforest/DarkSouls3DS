@@ -9,9 +9,11 @@ import pytest
 def test_source_coating_contract(game_dir):
     d=weapon_coating.extract(game_dir)
     assert [(r['goods'],r['effect'],r['duration'],r['magic'],r['fire'],r['lightning'])for r in d['items']]==[
-        (310,3160,60,0,80,0),(311,3170,60,0,0,150),
+        (310,3160,60,0,80,0),(311,3170,60,0,0,150),(313,3190,60,0,0,0),
         (3100,1000,60,80,0,0),(3110,1010,60,110,0,0),(3120,1020,60,140,0,0),(3400,1060,60,0,0,0),(5900,1070,60,0,0,180),(5910,1080,60,180,0,0)]
     assert d['clip']==7530 and abs(d['commit']-.7)<1e-7
+    # Rotten Pine Resin: no added damage, its coated blows carry SpEffect 3191 (poison build-up 30, 180 s)
+    assert [(r['goods'],r['poison'],r['state'],r['fxr']) for r in d['items'] if r['poison']]==[(313,3191,152,22726)]
     # every right-hand weapon with isEnhance, the whips too; a catalyst, a bow, a crossbow and the Drake Sword are none of them
     assert {202000,203000,201000,206000,200000}<=set(d['weapons']) and len(set(d['weapons']))==len(d['weapons'])==71
     assert {1600000,1601000,9019000}<=set(d['weapons']) and not {1300000,1330000,1200000,1250000}&set(d['weapons'])

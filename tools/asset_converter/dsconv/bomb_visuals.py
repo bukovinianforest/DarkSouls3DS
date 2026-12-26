@@ -52,7 +52,8 @@ def bake(reader,variant):
             t=time-p['born']
             if t<0 or t>=p['life']:continue
             f=p['f'];r=p['r'];particle=p['kind']!=59
-            pos=p['pos']+p['velocity']*t+np.array([0,p['gravity']*.5*t*t,0])
+            # Gravity pulls down, as in map_effects: the fire's own is negative (it rises), the splinters' positive.
+            pos=p['pos']+p['velocity']*t-np.array([0,p['gravity']*.5*t*t,0])
             scale=[];rot=[];base_x=1
             for c in 'XYZ':
                 base='Scale1'+c if particle else 'Scale'+c

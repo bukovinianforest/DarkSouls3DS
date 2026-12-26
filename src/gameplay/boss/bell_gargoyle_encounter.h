@@ -4,7 +4,7 @@
 namespace ds::gameplay {
 // Port of the m10_01 Bell Gargoyle EMEVD chain (KB gameplay semantics 23):
 //   11015390 boss fog walk (flag set by the runtime when the walk completes),
-//   11010000 statue swap when the player enters 1012999 after the walk (cutscene 100110 not played),
+//   11010000 statue swap when the player enters 1012999 after the walk (cutscene 100110),
 //   11015393 battle start in 1012996, 11015392 first AI and bar in 1012990,
 //   11015396 second gargoyle at HealthRatio(1010800) <= 0.6: ShortMove 1012650 + clip 7001, then AI and bar,
 //   11010001 both dead: flag 3, KillBoss(GameAreaParam 1010800), both fog walls removed.

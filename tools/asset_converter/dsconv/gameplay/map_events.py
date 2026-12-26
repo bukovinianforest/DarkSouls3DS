@@ -29,7 +29,7 @@ from ..object_collision import UnsupportedShape
 from . import npc_data as N, people, talk_scripts, world_flags
 
 EVENT_TEXT, NAME_FMG = "Event_text", "NPC_name"
-PROMPTS = {(3, 5): 24, (3, 18): 24, (3, 19): 24, (2007, 1): 0, (2007, 3): 0}
+PROMPTS = {(3, 5): 24, (3, 18): 24, (3, 19): 24, (2007, 1): 0, (2007, 3): 0, (2007, 4): 0}
 TENDENCY = (3, 11)
 SUMMON_SIGN = (2003, 25)            # sign kind, character, region, flag when called, flag when sent away
 TRAVEL = (2002, 4)                             # PlayCutsceneAndMoveSpecificPlayer
@@ -349,6 +349,8 @@ def script(game: Path, map_id: str, neighbours: bool = True) -> tuple[dict, list
         events, msb = story_layout(game, map_id, msb, events, neighbours)
     else:
         said, asked = world_flags.talk_flags(src, f"{map_id[:6]}_00_00", {int(c.talk_id) for c in msb.characters})
+    for event in map_zones.ZONES[map_id].without if map_id in map_zones.ZONES else ():
+        events[event] = V.Event(event, events[event].rest, (), ())      # it starts and is over
     own = map_zones.own_events(game, map_id, events, V.instances(events))
     return *shared_events(game, events, own, said, present, asked), msb, asked
 

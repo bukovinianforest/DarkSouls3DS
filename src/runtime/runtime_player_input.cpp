@@ -345,7 +345,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 v.menu=map_.bonfire_menu.stage();v.result=map_.bonfire_menu.result();v.selected=ui.model().dialogue.selected_choice;
                 if(v.menu==BonfireMenu::Stage::Actions) {   // the choice under the list's cursor
                     BonfireMenu::Entry rows[BonfireMenu::kMaxEntries];
-                    const unsigned count=BonfireMenu::entries(p,rows),row=map_.bonfire_menu.cursor();
+                    const unsigned count=BonfireMenu::entries(p,rows,map_.bonfire_menu.bonfire()),row=map_.bonfire_menu.cursor();
                     v.selected=uint8_t(row<count?rows[row]:BonfireMenu::Entry::Leave);
                 }
                 v.humanity=p.humanity();v.hard=p.quantity(p.consumable());v.estus=p.quantity(201);v.human=p.human();v.rite=p.flag(bonfire_source::kRiteFlag);
@@ -523,7 +523,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             }
             if(cfg.dev_crow_input==6) {
                 CrowReturnInput::View view{player.position(),world_maps::id(cfg.map),player.health()>0,player.grounded(),
-                    map_.crow_nest.available(world_maps::id(cfg.map),persistent_.progression,player),map_.crow_nest.phase(),player.state()};
+                    map_.crow_nest.available(world_maps::place(world_maps::id(cfg.map)),persistent_.progression,player),map_.crow_nest.phase(),player.state()};
                 const auto input=persistent_.crow_return_input_.tick(FixedStep::kStep,view,6);
                 development_.crow_input=input;
                 development_.crow_pending_a|=input.a;development_.crow_pending_exit|=input.exit;
@@ -842,7 +842,9 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             }
             if(player.health()>0) {
                 auto& effects=persistent_.player_.effects();
-                effects.stand(playerFloor());
+                const int floor=playerFloor();
+                effects.stand(floor<0?nullptr:ailment_source::floor(unsigned(floor)));
+                if(map_.floor_burns)burnOnFloor(floor,FixedStep::kStep);
                 if(effects.movement()!=player_movement_)bindPlayerLocomotion();
                 const auto step=effects.advance(FixedStep::kStep);
                 if(step.floor_effect) {

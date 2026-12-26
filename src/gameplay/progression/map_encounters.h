@@ -149,7 +149,8 @@ inline bool savedKey(uint32_t key) {
     if(key>=6000 && key<7000)return true;
     const uint32_t map=key/100000*100+key/10000%10;
     return key>=1000000 && key<2000000 && world_maps::name(map) &&
-        (!world_maps::hasModule(map) || world_maps::hasZone(map) || map==world_maps::Firelink); // Firelink: its graveyard's dead
+        (!world_maps::hasModule(map) || world_maps::hasZone(map) || map==world_maps::Firelink || map==world_maps::Asylum); // Firelink: its
+                                                      // graveyard's dead; the Asylum: those of the second visit
 }
 
 // Reads and checks the file and makes its rows the active roster. FileNotFound: the map has none; every

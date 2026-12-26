@@ -10,6 +10,7 @@
 #include "treasure_visuals.h"
 #include "contact_shadow.h"
 #include "map_effects.h"
+#include "strike_visuals.h"
 #include "gameplay/character/soul_mass.h"
 #include "gameplay/combat/projectiles.h"
 #include <algorithm>
@@ -26,7 +27,7 @@ struct SurfaceFrameInfo {
     uint32_t shadow_vertices=0,water_patches=0,water_lit=0;
     uint32_t shadow_queries=0,shadow_clipped_rays=0;
     uint32_t shadow_receiver_overflows=0;
-    uint32_t bonfire_quads=0,effects_shown=0;
+    uint32_t bonfire_quads=0,effects_shown=0,strikes_shown=0;
     Vec3 first_shadow_ground;
     float first_shadow_alpha=0;
 };
@@ -50,10 +51,12 @@ public:
     void drawBonfires(const dsl::FlameRecord* flames,uint32_t count,uint32_t lit_mask,
                       const Mat4& view,const VisParams& visibility,const RenderSettings& settings,
                       const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats);
-    // The effects the map places (MapEffects), after everything they glow over.
-    void drawEffects(const Mat4& view,const VisParams& visibility,const RenderSettings& settings,
+    // The effects the map places (MapEffects) and those of attacks, after everything they glow over.
+    void drawEffects(const StrikePool* strikes,const Mat4& view,const VisParams& visibility,const RenderSettings& settings,
                      const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats);
     MapEffects& effects(){return effects_;}
+    const StrikesData* strikes()const{return strikes_.data();}
+    // A shot whose flight has a picture among the attack effects gets no plain glow.
     void drawProjectiles(const gameplay::ProjectilePool& pool,const gameplay::SoulMasses& masses,const Mat4& view,const RenderSettings& settings,
                          const FogOverride* fog,const float fog_color[3],C3D_Tex* dummy,RenderStats* stats);
     BombVisuals& bombs(){return bombs_;}
@@ -83,6 +86,7 @@ private:
     int mvp_=-1,flow_=-1,uv_scale_=-1;
     BombVisuals bombs_;
     MapEffects effects_;
+    StrikeVisuals strikes_;
     FogGateVisuals gates_;
     TreasureVisuals treasures_;
     WaterData water_;

@@ -188,6 +188,8 @@ def test_batch_three_from_the_game_files(game_dir):
     assert {10000, 10200, *range(13000, 13005)} <= set(M.model_clips(wood, "c5210"))
     assert {10000, 12200, 12250, 13000, 13001, 7000, 7001} <= set(M.model_clips(wood, "c3230"))
     assert butterfly["flags"] & M.FLIES and not (sif["flags"] | hydra["flags"]) & M.FLIES
+    assert any(a["flags"] & M.SETTLES for a in wood["actors"])
+    assert not any(a["flags"] & M.SETTLES and a["flags"] & (M.FLIES | M.BOSS | M.HELD | M.HIDDEN) for a in wood["actors"])
     assert wood["heals"] == [(5444, pytest.approx(.001), pytest.approx(.2), pytest.approx(1))]
     assert (sif["boss"]["flag"], sif["boss"]["souls"], butterfly["boss"]["flag"], butterfly["boss"]["souls"]) == (5, 40000, 11200900, 10000)
     # The hydra's event waits for its death or for that of its seven necks.

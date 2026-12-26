@@ -187,7 +187,7 @@ BossFrameResult BossActor::update(const CollisionQuery* query, const CollisionFi
     if (in.root_motion && clip >= 0) rootMotionWorld(clip, t0, t1, in.clip_space_root, &r.root_delta, &r.root_yaw);
     const Vec3 delta = r.root_delta + in.move;
     if (query) {
-        auto description=desc_;description.ground_radius=in.ground_radius;
+        auto description=desc_;description.ground_radius=in.ground_radius;description.walls=in.walls;
         description.ground_reference_known=in.ground_reference_known && !falling_;description.ground_reference_y=in.ground_reference_y;
         const bool gravity=in.fall_on_unsupported && in.follow_ground;
         r.move = moveLargeBody(*query, filter, description, feet_, delta, in.bodies, in.body_count,

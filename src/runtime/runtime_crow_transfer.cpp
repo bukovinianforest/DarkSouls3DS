@@ -1,5 +1,8 @@
 #include "game_runtime.h"
+#include "map_paths.h"
 #include "gameplay/progression/parish_bell_source.h"
+#include "ui/ui_draw_list.h"
+#include <sys/stat.h>
 namespace ds::runtime {
 using namespace ds::app;
 bool GameRuntime::beginCrowTransfer(bool arrival) {
@@ -18,7 +21,10 @@ bool GameRuntime::beginCrowScene(uint32_t scene) {
     logf("crow preparation: reclaimed_geometry=%lu linear_free=%lu normal_used=%lu",
          (unsigned long)previous_geometry,(unsigned long)linearSpaceFree(),
          (unsigned long)mallinfo().uordblks);
-    char directory[224],path[256];
+    char directory[224],path[256],scenes[sizeof(map_.map_dir)];
+    // The Asylum's second visit has its scenes in the folder of the whole map.
+    if(!mapFile(scenes,sizeof(scenes),cfg.data_root,cfg.map,"cinematics"))std::snprintf(scenes,sizeof(scenes),"%s",map_.map_dir);
+    else if(char* last=std::strrchr(scenes,'/'))*last=0;
     // Cutscene 100100 (Parish bell): the cinematic bell o1303 takes the crow's place.
     const bool bell=scene==gameplay::parish_bell_source::kCutscene;
     // The far cuts of a scene as pre-rendered frames, when its pack is installed: textures before the pose cache.
@@ -26,7 +32,7 @@ bool GameRuntime::beginCrowScene(uint32_t scene) {
     CharacterData& cinematic_data=bell ? map_.bell_cinematic_data : map_.crow_data;
     CharacterGpu& cinematic_gpu=bell ? map_.bell_cinematic_gpu : map_.crow_gpu;
     const char* cinematic=bell ? "o1303" : "c3510";
-    snprintf(directory,sizeof(directory),"%s/cinematics/%s",map_.map_dir,cinematic);
+    snprintf(directory,sizeof(directory),"%s/cinematics/%s",scenes,cinematic);
     snprintf(path,sizeof(path),"%s/c3510.dsa",directory);
     const CharacterData* crest=nullptr;
     for(int i=0;i<map_.actors.model_count;++i)
@@ -35,8 +41,8 @@ bool GameRuntime::beginCrowScene(uint32_t scene) {
     const char* failed_stage="player binding";
     LoadError load_error=LoadError::None;
     if(scene==180130) {
-        snprintf(path,sizeof(path),"%s/cinematics/o8550/o8550.dsa",map_.map_dir);
-        char textures[224];snprintf(textures,sizeof(textures),"%s/cinematics/o8550",map_.map_dir);
+        snprintf(path,sizeof(path),"%s/cinematics/o8550/o8550.dsa",scenes);
+        char textures[224];snprintf(textures,sizeof(textures),"%s/cinematics/o8550",scenes);
         failed_stage="nest DSA";
         load_error=loadCharacter(path,&map_.crow_nest_data);
         nest_ready=load_error==LoadError::None;
@@ -47,8 +53,8 @@ bool GameRuntime::beginCrowScene(uint32_t scene) {
     if(ready) {failed_stage=bell?"bell DSA":"crow DSA";load_error=loadCharacter(path,&cinematic_data);ready=load_error==LoadError::None;}
     if(ready) {failed_stage=bell?"bell GPU":"crow GPU";ready=renderer.loadCharacter(cinematic_data,directory,&cinematic_gpu);}
     if(ready) {failed_stage="source playback";ready=bell ?
-        map_.crow_transfer.startBell(map_.map_dir,&map_.actors.models[map_.actors.player_model].data,&cinematic_data,map_.cameras) :
-        map_.crow_transfer.startScene(map_.map_dir,scene,
+        map_.crow_transfer.startBell(scenes,&map_.actors.models[map_.actors.player_model].data,&cinematic_data,map_.cameras) :
+        map_.crow_transfer.startScene(scenes,scene,
         &map_.actors.models[map_.actors.player_model].data,&map_.crow_data,crest,map_.cameras,
         scene==180130?&map_.crow_nest_data:nullptr);}
     if(!ready) {
@@ -76,7 +82,173 @@ bool GameRuntime::beginCrowScene(uint32_t scene) {
     preloadMap();frame_start=ticks();
     return true;
 }
+// A model of the scene: the one the map has loaded, else read for the scene alone.
+const CharacterData* GameRuntime::storyModel(const char* name) {
+    for(int m=0;m<map_.actors.model_count;++m) {
+        const auto& own=map_.actors.models[m];
+        if(!strcmp(own.name,name) && own.data.data && own.gpu.data)return &own.data;
+    }
+    auto& stage=map_.story_stage;
+    for(uint32_t i=0;i<stage.model_count;++i)if(!strcmp(stage.models[i].name,name))return &stage.models[i].data;
+    if(stage.model_count==stage.kModels)return nullptr;
+    auto& next=stage.models[stage.model_count];
+    for(const char* folder:{"cinematics","chars","objs"}) {
+        char directory[224],path[256];struct stat info;
+        char place[32];std::snprintf(place,sizeof(place),"%s/%s",folder,name);
+        if(!mapFile(directory,sizeof(directory),cfg.data_root,cfg.map,place))continue;
+        std::snprintf(path,sizeof(path),"%s/%s.dsa",directory,name);
+        if(stat(path,&info))continue;
+        // In linear memory, which the streamed world has just left: the normal heap of a large map has no room for it.
+        const LoadError error=loadCharacterBody(path,&next.data,[](size_t n)->void*{return linearAlloc(n);},linearFree);
+        if(error==LoadError::None && renderer.loadCharacter(next.data,directory,&next.gpu)) {
+            std::snprintf(next.name,sizeof(next.name),"%s",name);
+            ++stage.model_count;return &next.data;
+        }
+        renderer.freeCharacter(&next.gpu);freeCharacter(&next.data);
+        logf("scene model %s: %s",name,error==LoadError::None?"no room for its mesh":loadErrorString(error));return nullptr;
+    }
+    logf("scene model %s: not in the data",name);
+    return nullptr;
+}
+// The model of a prop from its MSB name: o1190_0000, A15B01_o5100_0000.
+void GameRuntime::storyPropModel(const char* part,char (&name)[8]) {
+    const char* at=part;
+    while(*at && !(*at=='o' && at[1]>='0' && at[1]<='9'))++at;
+    std::snprintf(name,sizeof(name),"%.5s",*at?at:part);
+}
+// The map's objects take the places the scene gives them; the others it moves are drawn with its people.
+void GameRuntime::poseStoryProps() {
+    auto& stage=map_.story_stage;auto& world=map_.actors.world;auto& story=map_.crow_transfer.story();
+    const uint32_t cut=map_.crow_transfer.cutIndex();
+    for(uint32_t i=0;i<story.propCount(cut);++i) {
+        const auto* prop=story.prop(cut,i,map_.crow_transfer.time());
+        if(!prop || prop->kind!=gameplay::StoryScene::PropKind::Object)continue;
+        const CharHandle ch=map_module_.get().objectNamed(*this,prop->name);
+        if(!world.valid(ch))continue;
+        uint32_t at=0;while(at<stage.moved_count && stage.moved[at].ch!=ch)++at;
+        if(at==stage.moved_count) {
+            if(at==gameplay::StoryScene::kMaxProps)continue;
+            auto& m=stage.moved[stage.moved_count++];m.ch=ch;world.getTransform(ch,&m.home);m.visible=world.visible(ch);
+        }
+        world.setTransform(ch,prop->root);world.setVisible(ch,true);
+        world.setExternalSkinMatrices(ch,prop->skin,prop->skin && prop->model ? prop->model->bone_count : 0);
+    }
+}
+// The scene is over: its own models go, the map's objects return.
+void GameRuntime::strikeStory() {
+    auto& stage=map_.story_stage;auto& world=map_.actors.world;
+    for(uint32_t i=0;i<stage.moved_count;++i) {
+        const auto& m=stage.moved[i];
+        world.setExternalSkinMatrices(m.ch,nullptr,0);world.setTransform(m.ch,m.home);world.setVisible(m.ch,m.visible);
+    }
+    for(uint32_t i=0;i<stage.model_count;++i){renderer.freeCharacter(&stage.models[i].gpu);freeCharacter(&stage.models[i].data);}
+    stage.model_count=stage.moved_count=0;
+}
+bool GameRuntime::beginStoryScene(uint32_t scene) {
+    char file[32],path[256];struct stat info;
+    std::snprintf(file,sizeof(file),"cutscene_%lu.dst",(unsigned long)scene);
+    if(!game_mode || map_.actors.player_model<0 || !mapFile(path,sizeof(path),cfg.data_root,cfg.map,file) || stat(path,&info)) {
+        logf("scene %lu: not in the data of %s, the game goes on",(unsigned long)scene,cfg.map);return false;
+    }
+    path[std::strlen(path)-std::strlen(file)-1]=0;  // the folder
+    renderer.waitIdle();
+    renderer.beginFrame();renderer.drawFade(1.0f);renderer.endFrame();renderer.waitIdle();
+    map_.scene.unloadAll();renderer.waitIdle();     // room for the scene, as in beginCrowScene
+    auto& player_transfer=map_.crow_transfer;
+    bool ready=player_transfer.loadStory(path,scene,map_.cameras);
+    auto& story=player_transfer.story();
+    const char* stage="scene file";
+    for(uint32_t i=0;ready && i<story.modelCount();++i) {
+        stage=story.modelName(i);
+        const CharacterData* model=!strcmp(stage,"c0000") ? &map_.actors.models[map_.actors.player_model].data : storyModel(stage);
+        ready=model && story.bind(i,model);
+    }
+    if(ready) {stage="camera and sounds";ready=player_transfer.startStory(map_.cameras);}
+    if(!ready) {
+        logf("scene %lu unavailable at %s: %s / %s",(unsigned long)scene,stage,player_transfer.error(),story.error());
+        player_transfer.shutdown(map_.cameras);strikeStory();
+        follow.reset(player.position(),player.yaw(),&cameraCollision());preloadMap();fade_in=kFadeIn;
+        return false;
+    }
+    paused=false;fixed_clock.reset();combat_input.clear();releaseLock(LockLoss::Reset);
+    pending_roll=pending_jump=b_tracking=b_jump_press=false;bow_aim.reset();ui.clearDialogue();
+    map_.actors.sound_count=0;
+    // An object of its own that the scene moves without bones: named by no model row. Without it the scene goes on.
+    for(uint32_t cut=0;cut<story.cutCount();++cut)for(uint32_t i=0;i<story.propCount(cut);++i)
+        if(const auto* prop=story.prop(cut,i,0,false);prop && prop->kind==gameplay::StoryScene::PropKind::Object &&
+           !map_.actors.world.valid(map_module_.get().objectNamed(*this,prop->name))) {
+            char name[8];storyPropModel(prop->name,name);storyModel(name);
+        }
+    poseStoryProps();
+    uint32_t own=0;for(const auto& m:map_.story_stage.models)own+=m.gpu.gpu_bytes;
+    logf("scene %lu start: cuts=%lu bytes=%lu own_models=%lu/%lu normal_used=%lu linear_free=%lu",(unsigned long)scene,
+         (unsigned long)player_transfer.cutCount(),(unsigned long)player_transfer.residentBytes(),
+         (unsigned long)map_.story_stage.model_count,(unsigned long)own,(unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree());
+    preloadMap();frame_start=ticks();
+    return true;
+}
+const CharacterGpu* GameRuntime::storyGpu(const CharacterData* model) const {
+    for(int m=0;m<map_.actors.model_count;++m)if(&map_.actors.models[m].data==model)return &map_.actors.models[m].gpu;
+    for(uint32_t m=0;m<map_.story_stage.model_count;++m)if(&map_.story_stage.models[m].data==model)return &map_.story_stage.models[m].gpu;
+    return nullptr;
+}
+void GameRuntime::drawStoryScene(Frame& f) {
+    const auto& story=map_.crow_transfer.story();
+    const float(*light)[4]=map_.scene.data().envs[f.env].sh;
+    for(uint32_t i=0;i<story.people();++i) {
+        const auto& person=story.person(i);const Mat34 world=transformMatrix(person.root);
+        const auto& mine=map_.actors.models[map_.actors.player_model];
+        if(person.model==&mine.data) {
+            renderer.drawCharacter(mine.gpu,person.skin,world,f.eye,f.camera_view,light,
+                playerAppearanceMask(equipmentDisplayMask(persistent_.progression),persistent_.progression.human(),
+                                     equippedArmor(persistent_.progression)),&rstats);
+            for(const auto& armor:map_.actors.armor_packs)if(armor.armor && armor.gpu.data)
+                renderer.drawCharacter(armor.gpu,person.skin,world,f.eye,f.camera_view,light,
+                                       armorPackMask(equippedArmor(persistent_.progression)),&rstats);
+            continue;
+        }
+        if(const CharacterGpu* gpu=storyGpu(person.model))renderer.drawCharacter(*gpu,person.skin,world,f.eye,f.camera_view,light,0,&rstats);
+    }
+    auto& played=map_.crow_transfer.story();const uint32_t cut=map_.crow_transfer.cutIndex();
+    for(uint32_t i=0;i<played.propCount(cut);++i) {
+        const auto* prop=played.prop(cut,i,map_.crow_transfer.time());
+        if(!prop || prop->kind!=gameplay::StoryScene::PropKind::Object || map_.actors.world.valid(map_module_.get().objectNamed(*this,prop->name)))continue;
+        char name[8];storyPropModel(prop->name,name);
+        const CharacterData* model=nullptr;
+        for(int m=0;m<map_.actors.model_count;++m)if(!strcmp(map_.actors.models[m].name,name))model=&map_.actors.models[m].data;
+        for(uint32_t m=0;m<map_.story_stage.model_count;++m)if(!strcmp(map_.story_stage.models[m].name,name))model=&map_.story_stage.models[m].data;
+        if(const CharacterGpu* gpu=storyGpu(model);gpu && gpu->data) {
+            static const auto rest=[]{std::array<Mat34,gameplay::StoryScene::kMaxBones> all;for(auto& b:all)b=transformMatrix({});return all;}();
+            if(prop->skin || model->bone_count<=rest.size())
+                renderer.drawCharacter(*gpu,prop->skin?prop->skin:rest.data(),transformMatrix(prop->root),f.eye,f.camera_view,light,0,&rstats);
+        }
+    }
+}
+void GameRuntime::drawStoryLine() {
+    using namespace ds::ui;
+    const char* line=map_.crow_transfer.story().line(map_.crow_transfer.cutIndex(),map_.crow_transfer.time());
+    if(!line)return;
+    constexpr int kWidth=368,kLines=3,kBottom=232;
+    DrawCmd commands[2*kLines];char text[512];UiDrawList list;
+    list.attach({commands,2*kLines,text,sizeof(text),nullptr,0});
+    const char* starts[kLines];int lengths[kLines];bool more=false;
+    const UiSkin* skin=ui_renderer.skin();
+    const int height=skin ? skin->lineHeight(SkinFont::Body) : 12;
+    const int rows=skin ? wrapSkinText(*skin,SkinFont::Body,line,kWidth,kLines,starts,lengths,&more)
+                        : wrapText(line,kWidth/UiDrawList::kGlyph,kLines,starts,lengths,&more);
+    for(int r=0;r<rows;++r) {
+        const int y=kBottom-(rows-r)*height;const bool cut=more && r==rows-1;
+        char row[160];std::snprintf(row,sizeof(row),"%.*s%s",std::min(lengths[r],150),starts[r],cut?"..":"");
+        for(const int shade:{1,0}) {
+            const uint32_t color=shade?0xff000000u:0xffe8e8e8u;
+            if(skin)list.skinTextCentered(*skin,SkinFont::Body,shade,400,y+shade,row,color);
+            else list.text((400-textWidth(row))/2+shade,y+shade,row,color);
+        }
+    }
+    ui_renderer.renderOverlay(list);
+}
 void GameRuntime::finishCrowTransfer() {
+    const bool told=map_.crow_transfer.telling();
     const uint32_t scene=map_.crow_transfer.scene();
     const bool completed=map_.crow_transfer.state()==CrowTransfer::State::Finished;
     logf("crow scene=%lu finish status=%u reason=%s",(unsigned long)map_.crow_transfer.scene(),
@@ -88,17 +260,23 @@ void GameRuntime::finishCrowTransfer() {
     map_.crow_transfer.shutdown(map_.cameras);renderer.freeCharacter(&map_.crow_gpu);freeCharacter(&map_.crow_data);
     renderer.freeCharacter(&map_.crow_nest_gpu);freeCharacter(&map_.crow_nest_data);
     renderer.freeCharacter(&map_.bell_cinematic_gpu);freeCharacter(&map_.bell_cinematic_data);
+    strikeStory();
     logf("crow released scene=%lu pose_bytes=%lu crow_gpu=%lu nest_gpu=%lu normal_used=%lu linear_free=%lu",
          (unsigned long)scene,(unsigned long)map_.crow_transfer.residentBytes(),(unsigned long)map_.crow_gpu.gpu_bytes,
          (unsigned long)map_.crow_nest_gpu.gpu_bytes,(unsigned long)mallinfo().uordblks,(unsigned long)linearSpaceFree());
     map_.scfg.geometry_budget=gameplayGeometryBudget();
     fixed_clock.reset();combat_input.clear();frame_start=ticks();
+    if(told) {
+        // The script goes on where it was; it may end the game at once, so the picture stays black a little longer.
+        follow.reset(player.position(),player.yaw(),&cameraCollision());preloadMap();fade_in=2*kFadeIn;
+        return;
+    }
     if(scene==180125 || scene==100230 || scene==180126) {
         map_.crow_nest.abort(player);
         if(completed) {
             saveProgression(true);persistent_.map_transfer_before_=persistent_.progression;
             persistent_.crow_return_arrival_=scene==180125?100225:scene==100230?180130:100226;
-            const char* destination=world_maps::name(scene==100230?world_maps::Asylum:world_maps::Firelink);
+            const char* destination=persistent_.mapName(scene==100230?world_maps::Asylum:world_maps::Firelink);
             const uint32_t region=scene==180125?1022960:scene==100230?1812110:1022121;
             if(maps_ && persistent_.player_.canTravel() &&
                maps_->requestTransition(destination,region,player.position(),player.yaw())) {
@@ -154,6 +332,7 @@ float GameRuntime::prerenderStep() {
     return kStep;
 }
 void GameRuntime::drawCrowTransfer(Frame& f) {
+    if(map_.crow_transfer.telling()){drawStoryScene(f);return;}
     for(unsigned i=0;i<4;++i) {
         const auto& pose=map_.crow_transfer.pose(i);if(!pose.visible)continue;
         const CharacterGpu* gpu=&map_.crow_gpu;
@@ -183,7 +362,7 @@ void GameRuntime::updateCrowNest(Frame& f) {
         map_.crow_completed_scene=0;saveProgression(true);
     }
     auto& nest=map_.crow_nest;const auto before=nest.phase();
-    const uint32_t map=world_maps::id(cfg.map);
+    const uint32_t map=world_maps::place(world_maps::id(cfg.map));
     const bool gameplay_ui=!ui.menuOpen() && !ui.dialogueActive() && !map_.bonfire_menu.active();
     const bool a=gameplay_ui && (f.down&KEY_A)!=0;
     if(nest.busy()) {nest.tick(f.dt,a,persistent_.progression,player);f.down&=~KEY_A;}

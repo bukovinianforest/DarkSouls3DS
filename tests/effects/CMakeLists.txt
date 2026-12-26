@@ -19,7 +19,7 @@ add_executable(surface_draw_tests test_surface_draw.cpp ${SRC}/visuals/surface_e
     ${SRC}/visuals/treasure_visuals.cpp ${SRC}/visuals/treasure_vertices.cpp
     ${SRC}/visuals/fog_gate_visuals.cpp ${SRC}/visuals/fog_gate.cpp
     ${SRC}/visuals/bomb_visuals.cpp ${SRC}/visuals/bomb_fx_file.cpp
-    ${SRC}/visuals/water_file.cpp ${SRC}/visuals/map_effects_file.cpp ${SRC}/visuals/map_effects.cpp
+    ${SRC}/visuals/water_file.cpp ${SRC}/visuals/map_effects_file.cpp ${SRC}/visuals/map_effects.cpp ${SRC}/visuals/strike_effects_file.cpp ${SRC}/visuals/strike_visuals.cpp
     ${SRC}/engine/renderer/fog_curve.cpp
     ${SRC}/engine/assets/scene_file.cpp)
 target_include_directories(surface_draw_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../renderer_gpu/gpu_spy ${SRC})
@@ -34,3 +34,8 @@ target_include_directories(fog_map_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../
 target_compile_options(fog_map_tests PRIVATE -O1 -g -fno-fast-math -UNDEBUG
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(fog_map_tests PRIVATE -fsanitize=address,undefined)
+add_executable(strike_pool_tests test_strike_pool.cpp ${SRC}/visuals/strike_effects_file.cpp ${SRC}/engine/assets/scene_file.cpp)
+target_include_directories(strike_pool_tests PRIVATE ${SRC})
+target_compile_options(strike_pool_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(strike_pool_tests PRIVATE -fsanitize=address,undefined)

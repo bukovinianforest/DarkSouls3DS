@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <new>
+#include "engine/scene/character_world.h"
 #include "engine/math3d.h"
 namespace ds { class Renderer; }
 namespace ds::app { struct Config; }
@@ -67,6 +68,8 @@ public:
     virtual void afterBossUpdate(GameRuntime&, RuntimeFrame&) {}  // unpaused, after boss movement
     virtual void afterGameplayFrame(GameRuntime&, const Vec3& /*previous_position*/) {} // not during cinematics
     virtual void prepareVisuals(GameRuntime&, RuntimeFrame&) {}    // presentation state after gameplay, before drawing
+    // The instance of an object by its MSB name, for the scenes that move it; invalid: the map has none.
+    virtual CharHandle objectNamed(GameRuntime&, const char* /*part*/) { return {}; }
     virtual void afterFrame(GameRuntime&) {}                      // every frame, after core transitions
     virtual void cinematicFrame(GameRuntime&, float /*dt*/) {}    // instead of the gameplay hooks while a source cinematic plays
 
@@ -89,10 +92,11 @@ protected:
     static uint32_t respawnEntity(const GameRuntime&);
     static void saveProgression(GameRuntime&, bool force);
     static void improvedEquipment(GameRuntime&);  // GameRuntime::equipmentImproved
-    static bool sendPlayer(GameRuntime&, uint32_t map, const Vec3& position, float yaw);
+    static bool sendPlayer(GameRuntime&, uint32_t map, const Vec3& position, float yaw, uint32_t scene=0);
     static void setRespawnPoint(GameRuntime&, uint32_t entity);
     static bool beginCrowTransfer(GameRuntime&, bool arrival);
     static bool beginCrowScene(GameRuntime&, uint32_t scene);
+    static bool beginStoryScene(GameRuntime&, uint32_t scene);
 };
 
 // Owns the module of one map session in fixed storage: binding allocates nothing.

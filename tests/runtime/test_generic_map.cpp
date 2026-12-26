@@ -32,7 +32,11 @@ static void identities() {
         ++count;CHECK(world_maps::id(m.name)==m.id);CHECK(!std::strcmp(world_maps::name(m.id),m.name));
         for(const auto& o:world_maps::kMaps)CHECK(&o==&m || (o.id!=m.id && std::strcmp(o.name,m.name)));
     }
-    CHECK(count==18);
+    CHECK(count==19);
+    // The second visit to the Asylum is a visit of the first one's map: no module, the same scene, the same place.
+    CHECK(!world_maps::hasModule(world_maps::AsylumReturn) && !std::strcmp(world_maps::sceneName(world_maps::AsylumReturn),"m18_01_00_00"));
+    CHECK(world_maps::place(world_maps::AsylumReturn)==world_maps::Asylum && world_maps::place(world_maps::Burg)==world_maps::Burg);
+    CHECK(!std::strcmp(world_maps::name(world_maps::AsylumReturn),"m18_02_00_00") && world_maps::id("m18_02_00_00")==1802);
     // The lower Burg is a zone of the Burg's map: the game's files know it by the name of the whole map.
     CHECK(!world_maps::hasModule(world_maps::LowerBurg) && !std::strcmp(world_maps::sceneName(world_maps::LowerBurg),"m10_01_00_00"));
     CHECK(world_maps::otherSide(world_maps::LowerBurg)==world_maps::Burg && world_maps::otherSide(world_maps::Burg)==world_maps::LowerBurg);

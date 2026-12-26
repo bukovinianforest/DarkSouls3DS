@@ -40,8 +40,18 @@ def test_full_distance_fog_has_explicit_off_switch_and_matching_depth():
     assert 'C3D_DepthMap(true,-1.0f,0.0f);' in renderer # restore Z for screen-space passes
 
 
+STANDING, FLOWING = "mul outtc0, uvScale.xxxx, intc0", "add r3,     flow, intc0\n\tmul outtc0, uvScale.xxxx, r3"
+
+
+def standing_shader(source):
+    """The shader without the shift of moving textures."""
+    assert source.count(FLOWING) == 1
+    return source.replace(FLOWING, STANDING)
+
+
 def reference_shader(source):
     """Reconstruct the preserved 23-instruction path for this bounded optimization."""
+    source = standing_shader(source) if FLOWING in source else source
     for i, component in enumerate("xyz"):
         direct = f"mul outtc{i}, uvScale.{component * 4}, intc{i}"
         assert source.count(direct) == 1
@@ -87,7 +97,7 @@ def test_world_vsh_reduces_instructions_with_identical_compiled_interface(tmp_pa
     picasso = ROOT / "third_party/devkitpro/tools/bin/picasso"
     if not picasso.is_file():
         pytest.skip("picasso absent")
-    source = SHADER.read_text()
+    source = standing_shader(SHADER.read_text())
     binaries = []
     for name, text in (("reference", reference_shader(source)), ("candidate", source)):
         path = tmp_path / (name + ".v.pica")
@@ -101,7 +111,8 @@ def test_world_vsh_reduces_instructions_with_identical_compiled_interface(tmp_pa
     # Preserve the original four-instruction UV/alpha saving independently of
     # that feature, and keep its compiled cost bounded at three.
     assert reference["instructions"]-candidate["instructions"] == 4
-    assert candidate["instructions"] <= 19+3
+    # The lamp in the hand adds a block of fifteen, skipped while it does not burn.
+    assert candidate["instructions"] <= 19+3+15
     for name in ("outputs", "constants", "uniforms"):
         assert reference[name] == candidate[name]
     # Position/depth/W arithmetic is not part of this optimization.
@@ -129,8 +140,24 @@ def test_plants_sway_without_another_instruction(tmp_path):
         built.append(compiled_contract(binary.read_bytes()))
     assert built[0]["instructions"] == built[1]["instructions"]
     assert built[0]["outputs"] == built[1]["outputs"] and built[0]["constants"] == built[1]["constants"]
-    old, new = (dict((n, (a, b)) for n, a, b in row["uniforms"]) for row in built)
+    old, new = (dict((n, (a, b)) for n, a, b in row["uniforms"]
+                      if n != "flow" and not n.startswith("lamp")) for row in built)   # both are set by name
     assert new.pop("sway")[0] > max(end for _, end in new.values()) and new == old   # behind the others, which stay
+
+
+def test_moving_textures_cost_one_instruction(tmp_path):
+    """The shift is added to the stored numbers of the first texture alone, before their scale."""
+    picasso = ROOT / "third_party/devkitpro/tools/bin/picasso"
+    if not picasso.is_file():
+        pytest.skip("picasso absent")
+    built = []
+    for name, text in (("still", standing_shader(SHADER.read_text())), ("flow", SHADER.read_text())):
+        path, binary = tmp_path / (name + ".v.pica"), tmp_path / (name + ".shbin")
+        path.write_text(text)
+        subprocess.run([str(picasso), "-o", str(binary), str(path)], check=True, capture_output=True)
+        built.append(compiled_contract(binary.read_bytes()))
+    assert built[1]["instructions"] == built[0]["instructions"] + 1
+    assert built[0]["outputs"] == built[1]["outputs"] and built[0]["constants"] == built[1]["constants"]
 
 
 def test_skinning_palette_still_fits_pica_uniform_file(tmp_path):
@@ -171,7 +198,7 @@ def test_world_vsh_uv_outputs_are_direct_single_writes(index, component):
     source = SHADER.read_text()
     writes = re.findall(rf"^\s*\w+\s+outtc{index}(?:\.[xyzw]+)?,.*$", source, re.M)
     assert len(writes) == 1
-    assert writes[0].strip() == f"mul outtc{index}, uvScale.{component * 4}, intc{index}"
+    assert writes[0].strip() == f"mul outtc{index}, uvScale.{component * 4}, {'r3' if index == 0 else f'intc{index}'}"
     assert not re.search(r"^\s*mov\s+outtc", source, re.M)
     reference = reference_shader(source)
     assert f"mul r1.xy, uvScale.{component * 2}, intc{index}" in reference

@@ -1,4 +1,5 @@
 #include "gameplay/combat/equipment_combat.h"
+#include "gameplay/progression/evil_eye.h"
 #include "gameplay/character/player_appearance.h"
 #include "ui/ui_gameplay_adapter.h"
 #include "ui/ui_system.h"
@@ -75,6 +76,29 @@ static void ringsWithRules(){
  CHECK(equippedWeightClass(p)==1 && equippedRollClass(p)==kNimbleRollClass);
  CHECK(p.equip(EquipmentSlot::Ring1,138));CHECK(equippedRollClass(p)==1);
  CHECK(loadout_source::ring(138)->effect==2200 && loadout_source::ring(138)->supported);
+ // 142: state 199 (native 0x32D6F0): +30 HP for every death processed while the player lives, with the ring or the drain window.
+ {EvilEye eye;DeathWatch w;
+  CHECK(loadout_source::ring(142)->effect==2240 && loadout_source::ring(142)->supported && loadout_source::kEvilEyeHeal==30.f);
+  CHECK(p.add(inventoryKey(ItemKind::Accessory,142),1));CHECK(p.equip(EquipmentSlot::Ring1,0));CHECK(p.equip(EquipmentSlot::Ring2,0));
+  CHECK(!eye.active(p) && eye.deaths(p,3,true)==0);
+  CHECK(p.equip(EquipmentSlot::Ring2,142));CHECK(eye.active(p) && eye.deaths(p,1,true)==30.f && eye.deaths(p,3,true)==90.f);
+  CHECK(eye.deaths(p,1,false)==0 && eye.deaths(p,0,true)==0);
+  // a drain weapon (6720 450000 +7, 6990 703000 +5, 6730 856000 +10; the HP come from ailment_source::kBlows) opens the state and keeps state 199 for 0.5 s without the ring
+  CHECK(p.equip(EquipmentSlot::Ring2,0));CHECK(!eye.hit(1100000) && !eye.active(p));
+  CHECK(eye.hit(450203) && eye.hit(703000) && eye.hit(856100) && eye.hit(857000));
+  for(const auto& d:loadout_source::kEyeDrains){const auto* b=ailment_source::blow(d.weapon);CHECK(b && float(b->own_hp)==d.heal);} // the HP are the ailment table's
+  CHECK(eye.active(p) && eye.deaths(p,1,true)==30.f);
+  for(unsigned i=0;i<14;++i)eye.update(1.f/30);CHECK(eye.active(p));  // 0.467 s
+  eye.update(1.f/30);eye.update(1.f/30);CHECK(!eye.active(p) && eye.deaths(p,1,true)==0);
+  // a character counts once, when it goes from alive to dead; one never seen alive (dead from the save) does not
+  CHECK(!w.observe(false) && w.observe(true) && !w.observe(true) && !w.observe(true) && !w.observe(false) && w.observe(true));
+  DeathWatch loaded;CHECK(!loaded.observe(true) && !loaded.observe(true));}
+ // 119: SpEffect 2080 bowDistRate 65 (native 0x402D80 / 0x4296C0): Bullet.dist x (weapon factor + 0.65), added not multiplied.
+ CHECK(loadout_source::ring(119)->effect==2080 && loadout_source::ring(119)->supported);
+ CHECK(p.add(inventoryKey(ItemKind::Accessory,119),1));CHECK(p.equip(EquipmentSlot::Ring1,0));
+ CHECK(equippedBowRange(p,1.f)==1.f && equippedBowRange(p,1.2f)==1.2f);
+ CHECK(p.equip(EquipmentSlot::Ring2,119));CHECK(near(equippedBowRange(p,1.f),1.65f) && near(equippedBowRange(p,1.2f),1.85f));
+ CHECK(p.equip(EquipmentSlot::Ring2,0));CHECK(p.equip(EquipmentSlot::Ring1,119));CHECK(near(equippedBowRange(p,1.f),1.65f));
 }
 
 int main(int argc,char**argv){

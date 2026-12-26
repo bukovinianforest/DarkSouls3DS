@@ -195,6 +195,8 @@ public:
         ProgressionState::Snapshot kept;unsigned solid=0,broke=0,tough=0;
         {
             auto b=boot(root,map,nullptr,nothing);auto& r=*b->r;auto& B=r.map_.breakables;
+            // The Kiln has nothing to break.
+            if(!std::strcmp(map,"m18_00_00_00")){REQUIRE(!B.on);std::printf("props %s: none\n",map);return;}
             REQUIRE(B.on && B.debris && B.broken==0);
             const uint32_t own=B.scripted_first<B.table.record_count?B.scripted_first:B.table.record_count;
             REQUIRE(own>0);
@@ -745,6 +747,7 @@ public:
     }
 #include "scripted_map_pinwheel.inc"
 #include "scripted_map_nito.inc"
+#include "scripted_map_lava.inc"
 #include "scripted_map_new_londo.inc"
 #include "scripted_map_undead.inc"
 #include "scripted_map_levers.inc"
@@ -753,6 +756,21 @@ public:
 #include "scripted_map_patches.inc"
 #include "scripted_map_doll.inc"
     // Whom the data mark as put away at the start of a new game, and who is there all the same.
+    // Nobody hangs over the floor: the game drops a character whose place in its file is above it.
+    static void heights(const char* root,const char* map) {
+        auto b=boot(root,map,nullptr,[](ProgressionState&){});auto& r=*b->r;frames(r,1);
+        const auto& A=r.map_.actors;int bad=0;
+        for(int i=0;i<A.actor_count;++i) {
+            const Actor& a=A.actors[i];SurfaceHit floor;CharTransform t;
+            if(!A.world.getTransform(a.ch,&t))continue;
+            const bool hit=r.gameplayCollision().ground(t.position+Vec3(0,.5f,0),40,&floor);const float gap=hit?t.position.y-floor.point.y:99;
+            REQUIRE(!(map_encounter::flags(a.progression_key)&dsf::kEncounterSettles) || gap<.6f || gap>8);
+            if(gap<.35f)continue;
+            std::printf("HEIGHT %s %s entity=%d gap=%.2f flags=%x visit=%d held=%d ai=%d\n",map,A.world.name(a.ch),a.entity_id,gap,
+                        unsigned(map_encounter::flags(a.progression_key)),a.visit_enabled,a.event_controlled,enemyAiForActor(&A,i));++bad;
+        }
+        std::printf("heights %s: %d of %d\n",map,bad,A.actor_count);
+    }
     static void present(const char* root,const char* map) {
         auto b=boot(root,map,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
         frames(*b->r,60);
@@ -1840,6 +1858,13 @@ public:
     };
     static void whole(GameRuntime& r) { r.player.heal(r.player.maxHealth()); }
     static void stand(GameRuntime& r,float seconds) { for(int i=0;i<int(seconds*30+.5f);++i){whole(r);frame(r);} }
+#include "scripted_map_ruins.inc"
+#include "scripted_map_seath.inc"
+#include "scripted_map_kiln.inc"
+#include "scripted_map_oolacile.inc"
+#include "scripted_map_scenes.inc"
+#include "scripted_map_items3.inc"
+#include "scripted_map_asylum.inc"
     // The player's own swings until `blows` of them have hurt it: each from beside the body volume at the sword's height.
     static uint32_t strike(Boot& b,SourceBoss& d,uint32_t blows,float floor) {
         auto& r=*b.r;auto& A=r.map_.actors;const uint32_t struck=A.hits;
@@ -2290,7 +2315,8 @@ public:
             Vec3 middle;for(int i=0;i<60;++i){if(i==30)middle=r.player.position();frame(r,0,0,150);}
             const Vec3 gone=r.player.position()-middle;
             REQUIRE(ds::isFinite(gone));
-            if(!r.player.grounded() || !r.playerFloor()!=to_plain)continue;
+            const int floor=r.playerFloor();
+            if(!r.player.grounded() || (floor<0 || !ailment_source::floor(unsigned(floor)))!=to_plain)continue;
             return std::sqrt(gone.x*gone.x+gone.z*gone.z);
         }
         return -1;
@@ -2357,7 +2383,8 @@ public:
                     const float a=float(k)*float(M_PI)/8;
                     if(!tryPlace(r,pool->ground+Vec3(std::sin(a),0,std::cos(a))*away,Vec3(0,0,-1)) || std::fabs(r.player.position().y-pool->ground.y)>1)continue;
                     bool other=false;                    // of another pool
-                    for(unsigned j=0;j<ProjectilePool::kCapacity;++j)if(const auto& shot=A.projectiles.shots()[j];shot.active && &shot!=pool)other|=length(shot.position-r.player.position())<6;
+                    for(unsigned j=0;j<ProjectilePool::kCapacity;++j)if(const auto& shot=A.projectiles.shots()[j];shot.active && &shot!=pool)
+                        other|=length(shot.position-r.player.position())<(shot.pool()?shot.radius()+1.5f:6);   // a volley lies close together
                     if(!other || away<=0)return true;
                 }
                 return false;
@@ -2481,11 +2508,11 @@ public:
             auto& r=*b->r;auto& e=b->persistent.player_.effects();
             frames(r,.5f);noEnemies(r);
             const float dry=walk(*b,23,true,true,8);
-            REQUIRE(!r.playerFloor() && !e.wading());
+            REQUIRE((r.playerFloor()<0 || !ailment_source::floor(unsigned(r.playerFloor()))) && !e.wading());
             frames(r,3);REQUIRE(!e.buildup(ailment_source::kPoison));
             REQUIRE(walk(*b,23,true,false,6)>0 && e.wading());      // at a run from the shore into it
             const unsigned built=e.buildup(ailment_source::kPoison);
-            const float wet=walk(*b,23,false,false,8);const auto* floor=r.playerFloor();
+            const float wet=walk(*b,23,false,false,8);const auto* floor=r.playerFloor()<0?nullptr:ailment_source::floor(unsigned(r.playerFloor()));
             std::printf("SWAMP walk %.2f m/s, beside it %.2f; poison %u of %u on the way in\n",wet,dry,built,unsigned(e.ailment(ailment_source::kPoison).capacity));
             REQUIRE(floor && floor->effect==4021 && e.wading() && dry>2 && wet>0 && wet<dry*.6f && built>0);
             int waited=0;for(;waited<30*20 && !e.active(ailment_source::kPoison);++waited)frame(r);
@@ -2769,10 +2796,10 @@ public:
     static bool visit(Boot& b,int32_t entity,float off,bool must=true) {
         if(!actor(b,entity).ch){b.r->player.setStart(actor(b,entity).rest()+Vec3(0,.1f,0),0,&b.r->gameplayCollision());for(int i=0;i<300 && !actor(b,entity).ch;++i)frame(*b.r);}  // awake
         const Vec3 at=feet(b,entity),f=facing(b,entity);
-        for(int k=0;k<8;++k) {
+        for(const float step:{.3f,1.f})for(int k=0;k<8;++k) {   // on its own floor first, on a step beside it last
             const float turn=float(k%2?(k+1)/2:-(k/2))*.785398f;
             const Vec3 d(f.x*std::cos(turn)+f.z*std::sin(turn),0,f.z*std::cos(turn)-f.x*std::sin(turn));
-            if(tryPlace(*b.r,at+d*off,d*-1.f) && std::fabs(b.r->player.position().y-at.y)<1 && length(b.r->player.position()-(at+d*off))<.3f)return true;
+            if(tryPlace(*b.r,at+d*off,d*-1.f) && std::fabs(b.r->player.position().y-at.y)<step && std::hypot(b.r->player.position().x-at.x-d.x*off,b.r->player.position().z-at.z-d.z*off)<.3f)return true;
         }
         if(!must)return false;
         std::fprintf(stderr,"nowhere to stand before %ld\n",long(entity));REQUIRE(false);
@@ -2922,7 +2949,8 @@ public:
             std::printf("SPEAKER %s entity=%ld talk=%lu present=%d friendly=%d armed=%d",map,long(a.entity_id),(unsigned long)m.talk(),
                         a.visit_enabled,a.friendly,a.attack_count);
             if(!a.visit_enabled){std::puts("");continue;}
-            if(!visit(*b,a.entity_id,1.6f,false)){std::puts(" OUT OF REACH");continue;}
+            if(!visit(*b,a.entity_id,1.6f,false)){const Vec3 at=feet(*b,a.entity_id),me=r.player.position();
+                std::printf(" OUT OF REACH at (%.1f %.1f %.1f), the player lands at (%.1f %.1f %.1f)\n",at.x,at.y,at.z,me.x,me.y,me.z);continue;}
             r.player.heal(r.player.maxHealth());
             for(int k=0;k<150 && talk.offered()!=int(i);++k)frame(r);
             std::printf(" clip=%lu state=%u offered=%d",(unsigned long)clipOf(*b,a),m.state(),talk.offered()==int(i));
@@ -4011,9 +4039,38 @@ int main(int argc,char** argv) {
     else if(!std::strcmp(argv[2],"patches"))H::patches(argv[1]);
     else if(!std::strcmp(argv[2],"doll"))H::doll(argv[1]);
     else if(!std::strcmp(argv[2],"nito"))H::nito(argv[1]);
+    else if(!std::strcmp(argv[2],"lava"))H::lava(argv[1]);
+    else if(!std::strcmp(argv[2],"seath"))H::seath(argv[1]);
+    else if(!std::strcmp(argv[2],"firesage"))H::firesage(argv[1]);
+    else if(!std::strcmp(argv[2],"ceaseless"))H::ceaseless(argv[1]);
+    else if(!std::strcmp(argv[2],"ceaseleap"))H::ceaseless(argv[1],true);
+    else if(!std::strcmp(argv[2],"centipede"))H::centipede(argv[1]);
+    else if(!std::strcmp(argv[2],"chaos"))H::chaos(argv[1]);
+    else if(!std::strcmp(argv[2],"vessel"))H::vessel(argv[1]);
+    else if(!std::strcmp(argv[2],"shortcut"))H::shortcut(argv[1]);
+    else if(!std::strcmp(argv[2],"walk"))H::walk(argv[1],argv[3],argc-4,argv+4);
+    else if(!std::strcmp(argv[2],"foot"))H::onFoot(argv[1],argv[3],argc-4,argv+4);
+    else if(!std::strcmp(argv[2],"floors"))H::floors(argv[1],argv[3],argv+4);
+    else if(!std::strcmp(argv[2],"prison"))H::prison(argv[1]);
+    else if(!std::strcmp(argv[2],"stairs"))H::stairs(argv[1]);
+    else if(!std::strcmp(argv[2],"kiln"))H::kiln(argv[1]);
+    else if(!std::strcmp(argv[2],"oolacile"))H::oolacile(argv[1]);
+    else if(!std::strcmp(argv[2],"guardian"))H::guardian(argv[1]);
+    else if(!std::strcmp(argv[2],"artorias"))H::artorias(argv[1]);
+    else if(!std::strcmp(argv[2],"manus"))H::manus(argv[1]);
+    else if(!std::strcmp(argv[2],"phantoms"))H::phantoms(argv[1]);
+    else if(!std::strcmp(argv[2],"kalameet"))H::kalameet(argv[1]);
+    else if(!std::strcmp(argv[2],"alvina"))H::alvina(argv[1]);
+    else if(!std::strcmp(argv[2],"portal"))H::portal(argv[1]);
+    else if(!std::strcmp(argv[2],"gough"))H::gough(argv[1]);
+    else if(!std::strcmp(argv[2],"stray"))H::stray(argv[1]);
+    else if(!std::strcmp(argv[2],"items3"))H::items3(argv[1]);
+    else if(!std::strcmp(argv[2],"journeys"))H::journeys(argv[1]);
+    else if(!std::strcmp(argv[2],"scenes") && argc>3)H::scenes(argv[1],argv[3],argc>4?uint32_t(std::atoi(argv[4])):0);
     else if(!std::strcmp(argv[2],"skeletons"))H::skeletons(argv[1]);
     else if(!std::strcmp(argv[2],"ghosts"))H::ghosts(argv[1]);
     else if(!std::strcmp(argv[2],"newlondo"))H::newLondo(argv[1]);
+    else if(!std::strcmp(argv[2],"heights"))for(int i=3;i<argc;++i)H::heights(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"present"))for(int i=3;i<argc;++i)H::present(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"helpers"))H::helpers(argv[1]);
     else {H::doors(argv[1]);H::objects(argv[1]);H::enemies(argv[1]);H::props(argv[1],"m10_00_00_00");H::rollThroughBarrel(argv[1]);H::statuses(argv[1]);H::hearing(argv[1]);H::offMesh(argv[1]);H::bossProps(argv[1]);H::volleys(argv[1]);}

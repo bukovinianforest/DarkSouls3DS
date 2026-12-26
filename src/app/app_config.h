@@ -66,6 +66,7 @@ struct Config {
     // 1: pre-render a crow or bell cutscene (Azahar only, docs/ASSET_RECIPE.md): the cutscene
     // advances in fixed 1/30 s steps, each held until the view's streaming has settled, and every
     // frame's top screen is written to prerender_root as a PPM. Not for the console.
+    int dev_scene = 0;                // one story scene (cutscene_<id>.dst) right after the map load
     int dev_prerender = 0;
     bool dev_route_autoplay = false;  // test-only input for the boss-arena segment (gate, entrance, escape); requires start=
     bool dev_boss_arena = false;      // explicit direct-arena boss integration test; never used by normal progression

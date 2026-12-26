@@ -126,6 +126,9 @@ bool GameRuntime::loadScene() {
         } else {
             logf("collision.bvh: %s; file grid used", loadErrorString(bvh_err));
         }
+        // With the tree nothing reads the grid of collision.dsc: on the largest maps it is 2.7 MB of the tight normal heap.
+        if (bvh_err == LoadError::None && !cfg.bench_spatial && !cfg.legacy_player_collision && map_.world.useBvh(&map_.coll_bvh))
+            logf("collision: %lu KiB of its grid dropped", (unsigned long)(dropCollisionGrid(&map_.coll) / 1024));
     }
 
     if (cerr == LoadError::None) {
@@ -164,9 +167,12 @@ bool GameRuntime::loadScene() {
             logf("collision query: %s; file grid used", map_.col_query.lastError());
             map_.col_query.init(&map_.world);
         }
-        map_.floor_effects = false;
-        for (uint32_t i = 0; i < map_.coll.triangle_count && !map_.floor_effects; i++)
-            map_.floor_effects = gameplay::ailment_source::floor(map_.coll.triangles[i].material) != nullptr;
+        map_.floor_effects = map_.floor_burns = false;
+        for (uint32_t i = 0; i < map_.coll.triangle_count && !map_.floor_burns; i++) {
+            const uint32_t material = map_.coll.triangles[i].material;
+            map_.floor_burns = gameplay::ailment_source::burns(material);
+            map_.floor_effects |= map_.floor_burns || gameplay::ailment_source::floor(material) != nullptr;
+        }
         uint32_t objects = 0, doors = 0, switched = 0;
         for (uint32_t p = 0; p < map_.world.partCount(); p++) {
             const uint32_t f = map_.world.partFlags(p);

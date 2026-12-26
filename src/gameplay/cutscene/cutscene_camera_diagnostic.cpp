@@ -82,7 +82,7 @@ bool orthonormal(const Matrix3& m) {
 }  // namespace
 
 bool CutsceneCameraDiagnostic::load(const char* path, CameraPositionHypothesis position_hypothesis,
-                                    CameraOrientationHypothesis orientation_hypothesis) {
+                                    CameraOrientationHypothesis orientation_hypothesis, const Vec3& origin, float turn) {
     if (!path) return false;
     FILE* f = std::fopen(path, "rb");
     if (!f) return false;
@@ -92,13 +92,15 @@ bool CutsceneCameraDiagnostic::load(const char* path, CameraPositionHypothesis p
     std::vector<uint8_t> bytes(static_cast<size_t>(n));
     const bool ok = bytes.empty() || std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size();
     std::fclose(f);
-    return ok && loadData(bytes.data(), bytes.size(), position_hypothesis, orientation_hypothesis);
+    return ok && loadData(bytes.data(), bytes.size(), position_hypothesis, orientation_hypothesis, origin, turn);
 }
 
 bool CutsceneCameraDiagnostic::loadData(const uint8_t* data, size_t size,
                                         CameraPositionHypothesis position_hypothesis,
-                                        CameraOrientationHypothesis orientation_hypothesis) {
+                                        CameraOrientationHypothesis orientation_hypothesis, const Vec3& origin, float turn) {
     controller_.reset();
+    origin_ = origin;
+    turn_ = turn;
     definition_ = {};
     frame_ = {};
     sequence_active_ = false;
@@ -125,7 +127,7 @@ bool CutsceneCameraDiagnostic::loadData(const uint8_t* data, size_t size,
     for (uint32_t i = 0; i < h.track_count; ++i) {
         dsf::CutsceneCameraTrack t{};
         std::memcpy(&t, data + sizeof(h) + size_t(i) * sizeof(t), sizeof(t));
-        if (t.track_id < 1 || t.track_id > 9998 || t.track_id <= previous_id || t.flags != 0 ||
+        if (t.track_id > 9998 || (i && t.track_id <= previous_id) || t.flags != 0 ||
             t.clip_start > t.clip_end || t.transform_count == 0 || t.transform_count > kMaxKeysPerTrack ||
             t.fov_count == 0 || t.fov_count > kMaxKeysPerTrack ||
             !span(size, t.transform_offset, t.transform_count, sizeof(dsf::CutsceneCameraTransform), table_end) ||
@@ -249,6 +251,12 @@ bool CutsceneCameraDiagnostic::prepareTrack(uint32_t index) {
         if (!decodePosition(source.position, position_hypothesis_, &position) ||
             !decodeOrientation(source.rotation, position_hypothesis_, orientation_hypothesis_, &yaw, &pitch)) return false;
 
+        if (turn_ != 0) {
+            const float c = std::cos(turn_), s = std::sin(turn_);
+            position = Vec3(position.x * c + position.z * s, position.y, position.z * c - position.x * s);
+            yaw += turn_;
+        }
+        position += origin_;
         std::array<float, 4> rotation{};
         if (orientation_hypothesis_ == CameraOrientationHypothesis::XzyWorldAndLocalMirror) {
             remo::CameraTransform transform;
@@ -257,6 +265,11 @@ bool CutsceneCameraDiagnostic::prepareTrack(uint32_t index) {
                      position_hypothesis_ == CameraPositionHypothesis::Y200NoZMirror) ? 200.0f : 0.0f,
                     &transform)) return false;
             for (int q = 0; q < 4; ++q) rotation[q] = transform.rotation[q];
+            if (turn_ != 0) {
+                const float c = std::cos(turn_ * 0.5f), s = std::sin(turn_ * 0.5f);
+                const std::array<float, 4> r = rotation;
+                rotation = {{c * r[0] + s * r[2], c * r[1] + s * r[3], c * r[2] - s * r[0], c * r[3] - s * r[1]}};
+            }
         } else {
             // Alternate viewer hypotheses are retained for comparison; the source-backed path above
             // is the only one used as the default interpretation.
@@ -309,7 +322,7 @@ bool CutsceneCameraDiagnostic::rebuildTrack(uint32_t index) {
     // Capacity reserved for every cut at load: transitions perform no allocations.
     active_keys_.assign(t.keys.begin(), t.keys.end());
     active_rotations_.assign(t.rotations.begin(), t.rotations.end());
-    definition_ = CutsceneDefinition{t.id, active_keys_.back().time, 0.0f, active_keys_.data(),
+    definition_ = CutsceneDefinition{t.id + 1, active_keys_.back().time, 0.0f, active_keys_.data(),
                                      static_cast<uint32_t>(active_keys_.size()), nullptr, 0, 0, 0};
     current_track_ = index;
     return restart();

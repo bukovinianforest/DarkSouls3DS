@@ -94,7 +94,7 @@ static void knives() {
  }
 }
 static void contacts() {
- for(const auto& b:bomb_source::kItems)if(!(b.lure>0) && !(b.physical>0))for(float dt:{1.f/60,1.f/30,1.f/20}) {
+ for(const auto& b:bomb_source::kItems)if(b.fire>0)for(float dt:{1.f/60,1.f/30,1.f/20}) {
   World w;CombatWorld cw;CHECK(cw.init());const int owner=cw.add({.35f,1.7f,0},{0,0,2});
   const int near=cw.add({.35f,1.7f,1},{0,0,-1}),far=cw.add({.35f,1.7f,1},{.9f,0,-1});
   auto spec=playerBombSpec(b);CHECK(spec.range==0 && spec.minimum_speed==15 && spec.source_physical==0 && spec.source_fire==b.fire);

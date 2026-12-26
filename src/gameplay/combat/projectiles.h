@@ -81,6 +81,9 @@ struct ProjectileSpec {
     // It hurts nobody: who it touches gets this SpEffectParam row (a mist's poison, Undead Rapport). Its first bullet passes
     // everybody then.
     uint32_t effect=0;
+    // A thrown pot with no attack row (Dung Pie, Bullet 151): the blast hurts nobody, but whoever its sphere reaches gets this
+    // SpEffectParam build-up. Unlike `effect` the flight still stops at a body and opens the blast.
+    uint32_t status=0;
     // From phase `after` on (ProjectilePool::Phase) it strikes with another blow: the lava a fire leaves. 0: the same always.
     struct Blow {
         uint32_t attack=0;

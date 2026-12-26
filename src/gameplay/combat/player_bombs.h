@@ -2,6 +2,7 @@
 #include "projectiles.h"
 #include "equipment_combat.h"
 #include "../character/bomb_source_tables.h"
+#include "../progression/ailment_source_tables.h"
 namespace ds::gameplay {
 inline ProjectileSpec playerBombSpec(const bomb_source::Item& b) {
     ProjectileSpec s;
@@ -14,6 +15,7 @@ inline ProjectileSpec playerBombSpec(const bomb_source::Item& b) {
     s.homing=b.homing;s.homing_begin=b.homing_begin;s.homing_stop=b.homing_stop;
     s.source_fire=b.fire;s.source_poise=b.poise;s.stamina_damage=b.stamina;s.damage_level=b.level;s.unblockable=b.unblockable;
     s.lure=b.lure;
+    if(!b.attack && !b.lure && b.child && b.blast>0)if(const auto* row=ailment_source::ofBullet(b.child))s.status=row->id; // Bullet child's SpEffect
     return s;
 }
 inline float playerBombDamage(float fire,uint32_t entity) {

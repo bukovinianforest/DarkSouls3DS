@@ -104,7 +104,7 @@ OriginalAiInput OriginalHollow::observation(const HollowAiInput& in)const {
     o.positions_valid=true;o.equipment_valid=true;
     if((o.escort=in.escort)) {
         const Vec3 to=in.host-in.feet;
-        o.host=in.host;o.host_distance=length(to);
+        o.host=in.host;o.host_distance=length(to);o.host_health_ratio=in.host_health_ratio;
         if(binding_)sourceAttackDistance(to,humanoid() && in.self_radius>=0?in.self_radius:binding_->radius,in.host_radius,o.host_distance);
     }
     // Only a source-bound humanoid caller can report a completed hand-mode

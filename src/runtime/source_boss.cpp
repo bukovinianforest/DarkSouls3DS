@@ -42,7 +42,7 @@ void restart(Actors* A,SourceBoss& b) {
     b.controller.reset(false);b.controller.enterEncounter();
     b.command={};b.health.reset();b.ailments.reset();
     b.reset(b.npc->key,b.own_offset);b.mending=nullptr;
-    b.present=true;b.faded=b.startled=false;b.ai_on=!b.prop;b.dead=b.invincible=b.forced=b.looping=b.drops=b.hit=b.blocked=b.parked=b.walled=false;b.look=b.blind=0;
+    b.present=true;b.faded=b.startled=false;b.ai_on=!b.prop;b.dead=b.invincible=b.forced=b.looping=b.drops=b.hit=b.blocked=b.parked=b.walled=false;b.look=b.blind=0;b.route_count=b.route_at=0;b.route_asked=false;b.held_up=0;
     b.event_request={};b.bar=-1;b.part_count=b.effect_count=0;b.paid=b.nest_set=false;b.actor.muteAttacks(0);b.wall_normal=Vec3();b.dt=0;b.shot_clip=-1;b.shot_time=0;
     b.dying=0;b.message=0;
     b.standby=b.npc->profile.idle_clip && b.actor.hasClip(b.npc->profile.idle_clip)?b.npc->profile.idle_clip:kIdleClip;
@@ -184,7 +184,7 @@ bool SourceBoss::hasEffect(uint32_t effect) const {
 void SourceBoss::addEffect(uint32_t effect) {
     if(!npc || hasEffect(effect))return;
     if(set(effect)){changeSet(*this,effect);return;}
-    if(effect_count==kMaxParts)return;
+    if(effect_count==kMaxEffects)return;
     effects[effect_count++]=effect;applyEffects(*this);
 }
 void SourceBoss::removeEffect(uint32_t effect) {
@@ -257,6 +257,8 @@ void spawnSourceBosses(Actors* A,int model) {
                                                       b.npc->key,b.npc->profile.goal,b.npc->profile.think);
         if(b.thinks)b.ai.setAttackClips(3000,3029);
         else if(!b.prop)logf("boss %lu has no AI: %s",(unsigned long)b.npc->key,A->original_ai.error());
+        b.top=b.npc->height;
+        for(uint32_t i=0;i<data.body_volume_count;++i)b.top=std::fmax(b.top,std::fmax(data.body_volumes[i].a[1],data.body_volumes[i].b[1]));
         restart(A,b);
         logf("boss %lu model=%s hp=%.0f radius=%.2f height=%.2f clips=%lu bodies=%lu AI=%u goal=%lu",(unsigned long)b.npc->key,
              b.npc->model,p.hp,b.npc->radius,b.npc->height,(unsigned long)data.anim_count,(unsigned long)data.body_volume_count,
@@ -329,7 +331,54 @@ static void partner(const Actors& A,const SourceBoss& b,AsylumDemonInput& in) {
         in.friend_known=true;in.friend_feet=o.actor.feet();in.friend_distance=far;
     }
 }
-void updateSourceBossesBefore(Actors* A,const CharacterController& player,const NavMesh& nav,bool using_item,float dt) {
+// The native approach goes over the navigation mesh. Here a boss walks straight, and one a wall stops asks for a way round.
+// The search is the enemies' own sliced job: one at a time.
+static constexpr float kColossal=20;
+static constexpr int kBossNavOwner=0x4000;
+static constexpr float kNewWay=3,kPassed=2,kStuck=1.5f,kNoWay=3,kResting=1,kOffMesh=8,kWidestBend=20;
+static void dropRoute(Actors* A,int i,float pause=0) {
+    SourceBoss& b=A->bosses[i];
+    if(A->ai_nav_owner==kBossNavOwner+i)A->ai_nav_owner=-1;
+    b.route_count=b.route_at=0;b.route_asked=false;b.held_up=-pause;
+}
+// Called for one on its way from `from` to `to`, before it moves. Afterwards route[route_at] is where to go next, if any.
+static void findRoute(Actors* A,int i,const NavMesh& nav,NavQuery& query,const Vec3& from,const Vec3& to,float dt) {
+    SourceBoss& b=A->bosses[i];
+    b.pace=b.rested>0 || !(dt>0)?0:std::fmax(b.pace*.95f,length(from-b.was)/dt);
+    b.was=from;b.rested=0;
+    if((b.route_count || b.route_asked) && length(to-b.route_to)>kNewWay)dropRoute(A,i);
+    if(b.route_count) {
+        const auto flat=[&](const Vec3& p){const float x=p.x-from.x,z=p.z-from.z;return std::sqrt(x*x+z*z);};
+        // One that turns slowly for its pace (c5250: 10 m/s, 30 degrees a second) would circle round a corner for ever.
+        const float rate=std::fmax(b.row->turn*kDegree,.1f),bend=b.blocked?0:std::fmin(b.pace/rate,kWidestBend);
+        while(b.route_at<b.route_count && flat(b.route[b.route_at])<kPassed+b.npc->radius+bend)++b.route_at;
+        b.held_up=b.blocked?b.held_up+dt:0;
+        if(b.route_at>=b.route_count)dropRoute(A,i);
+        else if(b.held_up>kStuck+3.14159265f/rate)dropRoute(A,i,kNoWay);
+        return;
+    }
+    if(!b.route_asked) {
+        if(b.held_up<0)b.held_up=std::fmin(0.f,b.held_up+dt);
+        if(!b.blocked || b.held_up<0 || A->ai_nav_owner>=0 || length(to-from)<kNewWay)return;
+        NavFilter ways;NavLocateResult a,z;
+        if(locateOnNavmesh(nav,from,2,4,kOffMesh,ways,&a)==NavLocate::None || locateOnNavmesh(nav,to,2,4,kOffMesh,ways,&z)==NavLocate::None ||
+           query.beginPath(a.point,z.point,ways)!=NavStatus::InProgress){b.held_up=-kNoWay;return;}
+        b.route_asked=true;b.route_to=to;A->ai_nav_owner=kBossNavOwner+i;A->boss_nav_search=true;
+    }
+    if(A->ai_nav_owner!=kBossNavOwner+i){dropRoute(A,i);return;}
+    if(A->boss_nav_search){A->boss_nav_search=query.stepPath(48)==NavStatus::InProgress;return;}
+    NavPath& path=A->taurus_nav_path;       // the upper Burg's own boss is never on a map with these
+    const auto got=query.finishPathSliced(&path,8);
+    if(got==NavStatus::InProgress)return;
+    const Vec3 end=got==NavStatus::Success && path.point_count?path.points[path.point_count-1]:from;
+    const bool nearer=got==NavStatus::Success && length(end-to)+kNewWay<length(from-to);
+    logf("boss %lu goes round: result=%s partial=%u points=%lu length=%.1f to (%.1f %.1f %.1f)",(unsigned long)b.npc->key,navStatusString(got),
+         unsigned(path.partial),(unsigned long)path.point_count,path.length,to.x,to.y,to.z);
+    dropRoute(A,i,nearer?0:kNoWay);
+    if(nearer)for(uint32_t p=1;p<path.point_count && b.route_count<SourceBoss::kMaxRoute;++p)b.route[b.route_count++]=path.points[p];
+}
+void updateSourceBossesBefore(Actors* A,const CharacterController& player,const NavMesh& nav,NavQuery& query,bool using_item,float dt) {
+    int walking=-1;      // whose search went on in this frame
     for(int i=0;i<A->boss_count;++i) {
         SourceBoss& b=A->bosses[i];
         b.dt=dt;
@@ -357,7 +406,7 @@ void updateSourceBossesBefore(Actors* A,const CharacterController& player,const 
             else if(alive){b.ai.replan();b.controller.replanSource();}
         }
         if(b.prop) {
-            if(b.wild && b.controller.hp()<=0)killSourceBoss(A,b);
+            if(b.controller.hp()<=0)killSourceBoss(A,b);        // health gone is death without a mind too (the bug of 1410802)
             else if(b.plainClip(b.actor.clipState().anim_id)!=b.standby && b.present && b.actor.hasClip(b.standby))b.play(b.standby,true,.15f);
             continue;
         }
@@ -397,17 +446,18 @@ void updateSourceBossesBefore(Actors* A,const CharacterController& player,const 
         in.target_distance_known=sourceAttackDistance(gap,b.npc->radius,foe.radius,in.target_distance);
         in.target_distance_xz=std::fmax(0.f,std::sqrt(gap.x*gap.x+gap.z*gap.z)-b.npc->radius-foe.radius);
         in.source_combo=clip.clip>=0 && sourceActionFlag(*b.actor.data(),unsigned(clip.clip),clip.time,23);
-        in.attack_hit=b.hit;b.hit=false;in.movement_blocked=b.blocked;
+        if(Vec3 to;b.controller.sourceMovementTarget(feet,&to)) {
+            findRoute(A,i,nav,query,from,to,dt);
+            if(A->ai_nav_owner==kBossNavOwner+i)walking=i;
+        }
+        else if((b.rested+=dt)>kResting && b.route_count)dropRoute(A,i);
+        in.attack_hit=b.hit;b.hit=false;in.movement_blocked=b.blocked && !b.route_count && !b.route_asked;
         in.backstep_available=b.actor.hasClip(701);in.step_clips=stepClips(b.actor);in.run_available=b.actor.hasClip(500);
         in.sides_available=b.actor.hasClip(201) && b.actor.hasClip(202) && b.actor.hasClip(203);
         in.player_attacking=foe.id==kPlayerHome?A->attack.swing>=0:foe.attacking;
         in.player_attack_serial=foe.serial;in.player_using_item=foe.using_item;
         in.source_event_request=b.event_request;
         in.source_home_known=b.nest_set;in.source_home=b.nest;
-        for(int k=0;k<b.part_count;++k) {              // GetPartsDmg counts the parts in the order the script made them
-            in.known_parts|=uint8_t(1u<<k);
-            if(b.parts[k].broken())in.broken_parts|=uint8_t(1u<<k);
-        }
         in.observe_mask=observed(A,b,feet);
         partner(*A,b,in);
         in.stances=b.stances;in.stance_count=b.stance_count;in.stance=b.stance;
@@ -421,10 +471,12 @@ void updateSourceBossesBefore(Actors* A,const CharacterController& player,const 
         Vec3 destination;
         if(b.controller.sourceMovementTarget(feet,&destination)) {
             // Along a wall contact, at the source turn rate; collision stays authoritative.
-            Vec3 heading=destination-from;heading.y=0;
+            const bool round=b.route_count>0;
+            Vec3 heading=(round?b.route[b.route_at]:destination)-from;heading.y=0;
             const float into=dot(heading,b.wall_normal);
-            if(b.blocked && into<0) {
-                heading=heading-b.wall_normal*into;
+            const bool wall=b.blocked && into<0;
+            if(wall || round) {
+                if(wall)heading=heading-b.wall_normal*into;
                 const float most=b.row->turn*kDegree*dt;
                 if(dot(heading,heading)>0)
                     cmd.turn=std::clamp(std::remainder(std::atan2(heading.x,heading.z)-in.boss_yaw,6.283185307f),-most,most);
@@ -442,6 +494,7 @@ void updateSourceBossesBefore(Actors* A,const CharacterController& player,const 
         if(cmd.victory){b.dead=true;b.actor.setHittable(false);logf("boss %lu dead",(unsigned long)b.npc->key);}
         if(b.ai.error() && !b.error){b.error=true;logf("boss %lu unsupported action: %s",(unsigned long)b.npc->key,b.ai.error());}
     }
+    if(const int owner=A->ai_nav_owner-kBossNavOwner;owner>=0 && owner<A->boss_count && owner!=walking)dropRoute(A,owner);   // it died, sleeps or does something else
 }
 void updateSourceBossesAfter(Actors* A,const CharacterController& player,const CollisionQuery& collision) {
     const UprightBody body{player.position(),player.settings().radius,player.settings().height};
@@ -467,6 +520,9 @@ void updateSourceBossesAfter(Actors* A,const CharacterController& player,const C
         const auto clip=b.actor.clipState();
         const auto flag=[&](int32_t f){return clip.clip>=0 && sourceActionFlag(*b.actor.data(),unsigned(clip.clip),clip.time,f);};
         move.follow_ground=move.fall_on_unsupported=!b.drops && !flag(kNoGravity) && (!b.flies || flag(kGravity));
+        // The navigation mesh says where its way goes: the rocks at the edges do not stop c5250, 60 m tall on a body of 0.5 m,
+        // and under one of them it does not fall.
+        if(b.top>kColossal){move.walls=!b.route_count;move.fall_on_unsupported=false;}
         move.fall_dt=b.dt;move.gravity=player.settings().gravity;move.terminal_speed=player.settings().terminal_speed;
         // A boss the player can stand under is not stopped by them: its limbs push instead.
         if(b.npc->radius<=kLargeBody){move.bodies=&body;move.body_count=1;}

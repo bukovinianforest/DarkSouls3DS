@@ -321,7 +321,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         input.home = a.helper ? host : ai.nest_set ? ai.nest : a.home;
         if (a.helper) {
             input.escort = true;input.no_target = ai.quarrel.foe == kNoFoe;
-            input.host = host;input.host_radius = player.settings().radius;
+            input.host = host;input.host_radius = player.settings().radius;input.host_health_ratio = player.health()/player.maxHealth();
         }
         input.event_request = ai.event_request;
         input.stances=a.stances;input.stance_count=a.stance_count;input.stance=a.stance;

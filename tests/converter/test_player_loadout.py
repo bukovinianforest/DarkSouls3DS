@@ -45,7 +45,7 @@ def test_naked_parts_keep_their_bits_whatever_the_hair(monkeypatch):
 def test_selected_armor_defenses_match_existing_native_binding():
  from dsconv.gameplay.equipment_loadout import header as equipment_header
  # Exact row layout preserves neutral/strike/slash/thrust ordering.
- data={'armor':[dict(id=390000,slot=4,weight=4.2,defense=[14,13.3,16.24,13.72,6,8,5],poise=8,recovery=-.1,durability=400,worn=None)],'rings':[],'critical_rate':1.3}
+ data={'armor':[dict(id=390000,slot=4,weight=4.2,defense=[14,13.3,16.24,13.72,6,8,5],poise=8,recovery=-.1,durability=400,worn=None)],'rings':[],'critical_rate':1.3,'bow_range_rate':.65,'eye_heal':30,'eye_drains':[dict(weapon=450000,effect=6720,heal=7,seconds=.5)]}
  h=equipment_header(data)
  assert '{390000,4,4.2' in h and '14.0f,13.3f,16.24f,13.72f,6.0f,8.0f,5.0f' in h
 
@@ -69,3 +69,14 @@ def test_rings_with_a_rule_of_the_engine(game_dir):
  assert (rings[116]['state'],rings[128]['state'])==(194,115)
  assert rings[124]['sight']==70 and sum(r['sight'] for r in rings.values())==70
  assert data['critical_rate']==pytest.approx(1.3)
+
+
+def test_rings_of_items2_have_native_rules(game_dir):
+ """119 Hawk (bowDistRate 65, state 168), 142 Evil Eye (2241 heals 30, state 199, three drain weapons), 145 (maxDurability 10)."""
+ from dsconv.gameplay.equipment_loadout import extract
+ data=extract(game_dir);rings={r['id']:r for r in data['rings']}
+ assert all(rings[i]['supported'] for i in (119,142,145))
+ assert (rings[119]['effect'],rings[119]['state'],rings[142]['effect'],rings[142]['state'],rings[145]['effect'])==(2080,168,2240,199,2270)
+ assert data['bow_range_rate']==pytest.approx(.65) and data['eye_heal']==30
+ assert {(d['weapon'],d['effect'],d['heal']) for d in data['eye_drains']}=={(450000,6720,7),(703000,6990,5),(856000,6730,10),(857000,6730,10)}
+ assert {i for i,r in rings.items() if not r['supported']}=={102,103,130,137,139,141,144}

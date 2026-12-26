@@ -8,7 +8,18 @@ from pathlib import Path
 
 import numpy as np
 
-from . import formats as F
+from . import formats as F, texture_flow
+
+
+def material_motion_errors(value: int) -> list[str]:
+    """The uint16 of a material that says what moves: the low byte its vertices in the wind, the high one its texture."""
+    sway, flow = value & (1 << F.FLOW_SHIFT) - 1, value >> F.FLOW_SHIFT
+    errors = []
+    if sway & ~(F.SWAY_AXES - 1 | F.SWAY_MOVES | F.SWAY_VERTICAL) or (sway and not sway & F.SWAY_MOVES):
+        errors.append(f"unknown sway {sway:#x}")
+    if flow > len(texture_flow.SPEEDS):
+        errors.append(f"unknown texture flow {flow}")
+    return errors
 
 
 def _cstr(b: bytes) -> str:
@@ -93,8 +104,7 @@ def validate_scene_bytes(data: bytes, texture_dir: Path | None = None) -> dict:
             errors.append(f"material {i}: lightmap type without lightmap")
         if m[3] == F.MAT_LIGHTMAP_BLEND2 and m[2] == F.NO_TEXTURE:
             errors.append(f"material {i}: blend2 type without second diffuse")
-        if m[7] & ~(F.SWAY_AXES - 1 | F.SWAY_MOVES | F.SWAY_VERTICAL) or (m[7] and not m[7] & F.SWAY_MOVES):
-            errors.append(f"material {i}: unknown sway {m[7]:#x}")
+        errors += [f"material {i}: {e}" for e in material_motion_errors(m[7])]
     checks.append("material references")
 
     total_tris = 0
@@ -170,7 +180,7 @@ def validate_scene_bytes(data: bytes, texture_dir: Path | None = None) -> dict:
                     tol = scale * 1.01 + 1e-4
                     if np.any(pos < amin - tol) or np.any(pos > amax + tol):
                         errors.append(f"batch {bi}: dequantised vertices outside chunk AABB")
-                    if (lod or not materials[mat][7]) and icount and int(idx.max()) < vcount and (q[idx, 5] >> 8).any():
+                    if (lod or not materials[mat][7] & (1 << F.FLOW_SHIFT) - 1) and icount and int(idx.max()) < vcount and (q[idx, 5] >> 8).any():
                         errors.append(f"batch {bi}: sway of vertices that stand still")
                     vertices_checked += vcount
                     chunk_tris += icount // 3

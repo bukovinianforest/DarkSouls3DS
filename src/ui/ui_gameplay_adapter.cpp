@@ -245,14 +245,14 @@ ServiceSnapshot bonfireService(const gameplay::BonfireMenu& menu,const gameplay:
     using namespace gameplay;
     if(menu.stage()==BonfireMenu::Stage::Actions) {
         BonfireMenu::Entry list[BonfireMenu::kMaxEntries];
-        const unsigned total=BonfireMenu::entries(state,list);
+        const unsigned total=BonfireMenu::entries(state,list,menu.bonfire());
         ServiceSnapshot s=serviceWindow("Bonfire",menu.cursor(),total);
         for(unsigned r=0;r<s.rows;++r) {
             const auto entry=list[s.first+r];
             copy(s.row[r].text,sizeof(s.row[r].text),
                 entry==BonfireMenu::Entry::LevelUp?"Level Up":entry==BonfireMenu::Entry::ReinforceWeapon?"Reinforce Weapon":
                 entry==BonfireMenu::Entry::ReinforceArmor?"Reinforce Armor":entry==BonfireMenu::Entry::Repair?"Repair Equipment":entry==BonfireMenu::Entry::AttuneMagic?"Attune Magic":
-                entry==BonfireMenu::Entry::Warp?"Warp":
+                entry==BonfireMenu::Entry::Warp?"Warp":entry==BonfireMenu::Entry::OfferSouls?"Offer Lord Souls":
                 entry==BonfireMenu::Entry::Kindle?bonfire_source::text(15000170):
                 entry==BonfireMenu::Entry::ReverseHollowing?bonfire_source::text(15000270):"Leave");
         }
@@ -313,7 +313,7 @@ DialogueSnapshot bonfireDialogue(const gameplay::BonfireMenu& menu,const gamepla
         const auto* to=warp_source::place(menu.target());
         std::snprintf(d.text,sizeof(d.text),"Warp to %s?",to?to->name:"the bonfire");
         d.choice_count=2;copy(d.choices[0],sizeof(d.choices[0]),"Yes");copy(d.choices[1],sizeof(d.choices[1]),"No");
-    } else if(menu.stage()==BonfireMenu::Stage::Warping) {
+    } else if(menu.stage()==BonfireMenu::Stage::Warping || menu.stage()==BonfireMenu::Stage::Offering) {
         d.active=false;
     } else if(menu.stage()==BonfireMenu::Stage::Performing) {
         d.cancelable=false;copy(d.text,sizeof(d.text),menu.action()==BonfireMenu::Action::Kindle?
@@ -326,7 +326,7 @@ DialogueSnapshot bonfireDialogue(const gameplay::BonfireMenu& menu,const gamepla
         d.cancelable=false;copy(d.text,sizeof(d.text),"Leaving bonfire...");
     } else {
         const uint32_t message=BonfireController::messageFor(menu.result());
-        const char* text=menu.cutOff()?"This bonfire is cut off. No warping from here.":message?bonfire_source::text(message):
+        const char* text=menu.soulless()?"You have no Lord Soul to offer.":menu.cutOff()?"This bonfire is cut off. No warping from here.":message?bonfire_source::text(message):
             menu.result()==BonfireMenu::Result::Reversed?"Humanity restored":
             menu.result()==BonfireMenu::Result::Kindled?"Bonfire kindled":"Cannot perform this action";
         copy(d.text,sizeof(d.text),text);

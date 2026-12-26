@@ -27,6 +27,7 @@ using ev::Call;
 using ev::kind;
 namespace {
 constexpr int32_t kPlayer=10000;
+constexpr uint8_t kWarrior=0;               // the class every game of the port starts with
 // SpEffects with sightSearchEnemyCut and hearingSearchEnemyCut 100 that scripts give the player, and how long they last.
 constexpr struct { uint32_t effect; float seconds; } kUnseen[]={{4130,.1f},{4140,2}};
 float unseenBy(uint32_t effect) {
@@ -44,7 +45,10 @@ float priorityOf(uint32_t effect) {
     return 0;
 }
 // The SpEffects whose presence the port knows. A question about another one keeps its event from starting.
+// Sunlight Maggot (EquipParamProtector 110, residentSpEffectId3): SpEffect 6950, stateInfo 147 like Cast Light (620), endless.
+constexpr uint32_t kSunlightMaggot=110000,kMaggotLight=6950;
 bool playerCanHave(uint32_t effect) {
+    if(effect==kMaggotLight)return true;
     for(const auto& r:gameplay::loadout_source::kRings)if(r.supported && r.effect==effect)return true;
     for(const auto& e:gameplay::effect_source::kEffects)if(e.effect==effect && e.duration!=0)return true;
     for(const auto& c:gameplay::coating_source::kItems)if(c.effect==effect)return true;
@@ -54,6 +58,7 @@ bool playerCanHave(uint32_t effect) {
 constexpr float kOpenAt=.35f;
 constexpr float kActionSlack=.35f;                     // DoorSystem::Config
 constexpr float kMessageSeconds=4.f;
+constexpr float kBodilessEnd=.9f;
 constexpr float kFallGravity=18.f,kFallSpeed=25.f;     // CharacterController settings
 constexpr float kFallReach=60.f;
 constexpr float kSunk=.5f;                             // metres: the places the scripts name lie up to 0.3 under the floor
@@ -662,6 +667,7 @@ bool ScriptedMap::knows(const Call& c) const {
     case kind(2003,3):return spawnerOf(c.i32(0))>=0;
     case kind(4,4):return isCharacter(c.i32(4)) && c.i32(4)!=kPlayer && c.i32(8)==kPlayer;
     case kind(11,2):return floorPart(c.i32(4),0)>=0;
+    case kind(2004,18):return find(c.i32(0)).kind==Kind::Boss && data_.region(c.i32(4));  // the script gives it to a boss only
     case kind(2004,32):return isCharacter(c.i32(0)) && c.i32(0)!=kPlayer;
     case kind(2004,33):return find(c.i32(0)).kind==Kind::Boss && find(c.i32(4)).kind==Kind::Boss;
     case kind(2005,5):return actOf(c.i32(0),c.i32(4),0)>=0;
@@ -741,8 +747,10 @@ bool ScriptedMap::test(const Call& c) {
         return (!std::strncmp(gameplay::world_maps::sceneName(map_),there,6))==(c.u8(1)!=0);
     }
     case kind(3,11):return ev::compare(c.s8(2),0,float(c.s8(3)));
+    case kind(3,21):return c.u8(1)!=0;                   // the added chapters are owned: Remastered holds them
     case kind(3,24):return ev::compare(c.s8(1),float(helpersPresent(&A)),float(c.u8(2)));
     case kind(3,12):return ev::compare(c.s8(9),float(number(uint32_t(c.i32(4)),c.u8(8))),float(c.i32(12)));
+    case kind(4,11):return c.u8(1)==kWarrior;
     case kind(4,12):return p.covenant()==c.u8(1);
     case kind(4,0):return isDead(actor(c.i32(4)),*s_.player)==(c.u8(8)!=0);
     case kind(4,1): {
@@ -888,9 +896,14 @@ ev::Answer ScriptedMap::answer(const ev::Question& q) {
 // Items, covenant, humanity and level are the player's saved state, and every change of that moves its revision.
 bool ScriptedMap::counted(const Call& c) const {
     switch(c.kind()) {
-    case kind(3,4):case kind(3,11):case kind(3,12):case kind(4,3):case kind(4,12):case kind(4,13):return !trial_;
+    case kind(3,4):case kind(3,11):case kind(3,12):case kind(3,21):case kind(4,3):case kind(4,11):case kind(4,12):case kind(4,13):return !trial_;
     default:return false;
     }
+}
+CharHandle ScriptedMap::objectNamed(const char* part) const {
+    for(uint32_t i=0;i<data_.objects.count;++i)
+        if(!std::strncmp(data_.objects[i].part,part,sizeof(data_.objects[i].part)))return objects_[i].ch;
+    return {};
 }
 Vec3 ScriptedMap::dummyPoint(const dsf::EventObject& o,const dsf::EventDummy& d) const {
     CharTransform t;t.position=at(o.position)+objects_[size_t(&o-data_.objects.begin())].shift;std::memcpy(t.rotation,o.rotation,sizeof(t.rotation));
@@ -958,8 +971,8 @@ bool ScriptedMap::button(const Call& c) {
         if(i<0)return false;
         const auto& o=data_.objects[uint32_t(i)];
         const auto* d=c.s16(16)>=0?data_.dummy(o,c.s16(16)):nullptr;
-        const dsf::EventDummy origin{-1,{0,0,0},{0,0,1}};
-        here=ev::atAnchor(who,dummyPoint(o,d?*d:origin),dummyForward(o,d?*d:origin),c.f32(20),degrees);
+        Vec3 p,f;objectPoint(uint32_t(i),d,&p,&f);
+        here=ev::atAnchor(who,p,f,c.f32(20),degrees);
     } else {
         Vec3 p,f;
         const Binding b=find(entity);
@@ -1003,9 +1016,11 @@ float ScriptedMap::act(const Call& c) {
         const int o=data_.object(c.i32(4));
         return o>=0 && objects_[o].destroyed==(c.u8(1)!=0)?1.f:0.f;
     }
-    case kind(2003,1):case kind(2003,18): {
+    case kind(2003,1):case kind(2003,18):case kind(2003,46): {
         const int32_t clip=c.i32(4);const bool loop=c.u8(8);float seconds=0;
         if(clip<0)return 0;
+        // 46 (0x7CC520) first brings the character into the world and gives the wait a clock of its own.
+        if(c.index==46){Character* it=nullptr;if(Actor* a=character(entity,&it))setPresent(*a,*it,true);}
         if(entity==kPlayer){seconds=forcePlayer(uint32_t(clip),loop);if(seconds>0 && wall_>=0 && clip==kThroughWallClip)walkThrough(wall_);}
         else if(SourceBoss* b=boss(entity)) {
             seconds=forceSourceBoss(&s_.map->actors,*b,uint32_t(clip),loop);
@@ -1016,24 +1031,28 @@ float ScriptedMap::act(const Call& c) {
             if(c.kind()==kind(2003,1) && objects_[o].moving && objects_[o].clip==clip)return 0;
             seconds=play(uint32_t(o),clip,loop,false);
         }
+        if(c.index==46 && c.f32(12)>0)seconds=std::fmin(seconds,c.f32(12));
         return c.u8(9) && !loop?seconds:0;
     }
     case kind(2002,4):
         if(const auto* t=data_.travel(c.i32(8))){
             // An event may run round before the player is gone (m11 11100710): the wait goes on, it does not begin again.
-            if(!travel_.map)travel_hold_=kTravelHold;
-            travel_={t->map,at(t->position),playerHeading(t->yaw)};
+            if(!leaving()){travel_hold_=kTravelHold;scene_=uint32_t(entity);}
+            // A scene that ends in the other map goes on there with its last cuts (dsconv.story_scene LANDS); most have none.
+            travel_={t->map,at(t->position),playerHeading(t->yaw),uint32_t(t->map)!=map_?uint32_t(entity):0};
         }
         return 0;
     case kind(2002,5): {
-        // The cutscene itself is not shown (2002[03]); after it the player stands where the bridge took them. Its axis and
-        // angle (whole degrees) are of the game's space, whose z the port turns over.
+        // After the scene the player stands where the bridge took them. Its axis and angle (whole degrees) are of the game's
+        // space, whose z the port turns over.
         const float x=c.f32(8),z=-c.f32(12),angle=-float(c.i32(16))*(3.14159265f/180.f);auto& player=*s_.player;
         const Vec3 from=player.position()-Vec3(x,0,z);const float sine=std::sin(angle),cosine=std::cos(angle);
         const Vec3 moved(cosine*from.x+sine*from.z-from.x,c.f32(20),cosine*from.z-sine*from.x-from.z);
         player.carry(moved,angle);
-        return 0;
+        scene_=uint32_t(entity);return 0;
     }
+    case kind(2002,3):(leaving() ? travel_.scene : scene_)=uint32_t(entity);return 0;   // after a journey: shown there
+    case kind(2003,21):story_ended_=true;return 0;
     case kind(2003,23):respawn_=uint32_t(entity);return 0;
     case kind(2003,25):placeSign(c);return 0;
     case kind(2003,35): {                          // 0x489E40, 0x3FC860: the bloodstain and the drops of one box go to another
@@ -1115,7 +1134,7 @@ float ScriptedMap::act(const Call& c) {
     case kind(2006,4):case kind(2006,5):
         if(const int o=data_.object(entity);o>=0)objects_[o].glow=c.index==4?uint32_t(c.i32(8)):0;
         return 0;
-    case kind(2007,1):case kind(2007,3):message(entity);return 0;
+    case kind(2007,1):case kind(2007,3):case kind(2007,4):message(entity);return 0;
     case kind(2009,0):
         for(uint32_t i=0;i<data_.ladders.count;++i)if(data_.ladders[i].entity==c.i32(8))ladders_[i]=1;
         return 0;
@@ -1306,6 +1325,7 @@ void ScriptedMap::kill(Actor& a,Character& c,bool reward,bool played) {
 void ScriptedMap::setTeam(Actor& a,Character& c,uint8_t team) {
     const bool hostile=team==3 || team==4 || team==6 || team==7 || team==9;
     c.turned=true;
+    if(a.helper && !hostile)return;                         // it fights on the player's side as it is (2: a white phantom)
     if(a.interaction_only!=hostile)return;
     a.friendly=a.interaction_only=!hostile;
     a.engaged=!hostile;
@@ -1409,6 +1429,11 @@ void ScriptedMap::updateCharacters(float dt) {
             const AnimHandle h=A.world.animation(a.ch);
             if(A.anim.state(h)==AnimState::Playing)A.anim.pause(h);
         }
+        if(a.ch && a.dead && gameplay::map_encounter::flags(a.progression_key)&dsf::kEncounterBodiless) {
+            // Its effect ends in the death clip's first 0.9 s, where the clip lets the last one go (c4170 clip 2000).
+            const AnimHandle h=A.world.animation(a.ch);
+            if(A.anim.time(h)>=kBodilessEnd || A.anim.state(h)!=AnimState::Playing)A.world.setVisible(a.ch,false);
+        }
         if(a.ch && a.visit_enabled && !a.dead) {
             // TAE action flag 46 takes away whoever plays the clip, as the scripts do (0x33E390 -> 0x323970, KB 297): the
             // crystal lizard's burrow. A rest brings it back.
@@ -1484,10 +1509,7 @@ void ScriptedMap::move(int32_t entity,const Call& c) {
         if(!r)return;
         p=at(r->position);f=ev::forward(*r)*-1.f;  // 0x47F580 copies the region's yaw, and a character at yaw 0 looks along -z
     } else if(const int i=type==0?data_.object(destination):-1;i>=0) {
-        const auto& o=data_.objects[uint32_t(i)];
-        const auto* d=dummy>=0?data_.dummy(o,dummy):nullptr;
-        const dsf::EventDummy origin{-1,{0,0,0},{0,0,1}};
-        p=dummyPoint(o,d?*d:origin);f=dummyForward(o,d?*d:origin);
+        objectPoint(uint32_t(i),dummy>=0?data_.dummy(data_.objects[uint32_t(i)],dummy):nullptr,&p,&f);
     } else if(type==2) {
         if(!characterPoint(destination,dummy,&p,&f))return;
         f=f*-1.f;  // 0x4AB110 copies the yaw of the point's +z axis (0x233C90), an object's 0x47F740 turns it round
@@ -1558,6 +1580,7 @@ void ScriptedMap::actBoss(SourceBoss& b,const Call& c) {
     case kind(2004,15):b.invincible=c.u8(4);return;
     case kind(2004,17):if(c.u8(8)<b.event_request.size())b.event_request[c.u8(8)]=c.i32(4);return;
     case kind(2004,32):if(c.u8(8)<b.event_request.size())b.event_request[c.u8(8)]=c.i32(4)+flagsOn(c.i32(12),c.i32(16));return;
+    case kind(2004,18):b.ai.setEventPoint(uint32_t(c.i32(4)));return;
     case kind(2004,12):b.immortal=c.u8(4);return;
     case kind(2004,33):b.bearer=boss(c.i32(4));return;
     case kind(2004,20):if(!b.prop){b.ai.replan();b.controller.replanSource();}return;
@@ -2018,6 +2041,7 @@ bool ScriptedMap::approach(const dsf::EventObjAct& act,int side,ev::Approach* ou
     return true;
 }
 bool ScriptedMap::playerHas(uint32_t effect) const {
+    if(effect==kMaggotLight && s_.persistent->progression.equipped(gameplay::EquipmentSlot::Head)==kSunlightMaggot)return true;
     for(const auto slot:{gameplay::EquipmentSlot::Ring1,gameplay::EquipmentSlot::Ring2})
         if(const auto* r=gameplay::loadout_source::ring(s_.persistent->progression.equipped(slot));r && r->supported && r->effect==effect)return true;
     return s_.persistent->player_.effects().running(effect) || (unseenBy(effect)>0 && s_.map->actors.player_unseen>0) ||

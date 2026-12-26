@@ -31,6 +31,7 @@ from . import character_levels as L
 from . import coords
 from . import formats as F
 from . import geometry as G
+from . import ring_body
 from . import textures as T
 from .materials import classify, texture_stem
 from .profiles import Profile
@@ -366,6 +367,18 @@ def grow_radius(dsa: bytes, metres: float) -> bytes:
     out = bytearray(dsa)
     at = F.read_character(dsa).sections["INFO"][0] + struct.calcsize("<8sHH12f")
     struct.pack_into("<f", out, at, struct.unpack_from("<f", out, at)[0] + metres)
+    update_crc(out)
+    return bytes(out)
+
+
+def dim(dsa: bytes, share: float, name: bytes | None = None) -> bytes:
+    """The same model with `share` of the light on its materials (all, or those called `name`)."""
+    from .collision_roles import update_crc
+    out = bytearray(dsa)
+    at = F.read_character(dsa).sections["MATL"][0]
+    for i, row in enumerate(F.read_character(dsa).section("MATL", F.MATERIAL)):
+        if name is None or row[-1].rstrip(b"\0") == name:
+            struct.pack_into("<f", out, at + i * F.MATERIAL.size + 12, row[-2] * share)
     update_crc(out)
     return bytes(out)
 
@@ -757,6 +770,20 @@ def convert_character(chr_dir: Path | None, model: str, instances: list[tuple], 
         batches_src.append(dict(mat=mat_keys[key], pos=pos_rt, nrm=nrm_rt, uv=uv_gl, bones=bone_new, w=weights,
                                 part=part_name if remap is not None else "",
                                 levels=[tris] * 3 if simplify is not None else L.surfaces(mesh)))
+
+    for m in ring_body.meshes(flver) if not batches_src else ():
+        lib[m["name"]] = SimpleNamespace(image=m["image"])
+        usage[m["name"]] = u = G.TexUsage()
+        u.world_area, u.uv_area = 1.0, 1.0
+        tex_names.append(m["name"])
+        materials.append([m["name"], F.MAT_LIT, F.BLEND_OPAQUE, 0, m["name"], -1, m["gain"]])
+        material_specular.append("")
+        material_sources.append({"material": m["name"], "mtd": "", "diffuse_gain": m["gain"], "status": "ring body"})
+        bones = np.vectorize(lambda o: new_of[int(o)])(m["bones"])
+        pos_rt, nrm_rt = m["pos"] * coords.MIRROR, m["nrm"] * coords.MIRROR
+        pos_all.append(pos_rt)
+        batches_src.append(dict(mat=len(materials) - 1, pos=pos_rt, nrm=nrm_rt, uv=np.full((len(pos_rt), 2), 0.5), bones=bones,
+                                w=m["w"], part="", levels=[m["tris"]] * 3))
 
     full_triangles = sum(len(src["levels"][0]) for src in batches_src)
     full_surface = L.choose(batches_src, detail)

@@ -33,7 +33,7 @@ from . import weapon_class_source as WC
 
 HUMAN = "c0000"
 HUMAN_RADIUS, HUMAN_HEIGHT = 0.35, 1.7      # the port's humanoid capsule: c0000's NpcParam body is zero
-INVADERS = frozenset({6530, 6551, 6560, 6561, 6562, 6570})
+INVADERS = frozenset({6731, 6732, 6530, 6551, 6560, 6561, 6562, 6570})
 FRIENDLY_TEAM = 2                            # ... of a character the player can talk to
 HELPER_TEAM = 7                              # NpcParam.teamType of a summoned character
 # Entity // 10 -> name shown while it speaks: NpcParam.nameId is 0 for nearly all of them.

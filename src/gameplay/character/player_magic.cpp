@@ -24,7 +24,7 @@ ProjectileSpec playerSpellSpec(const magic_source::Spell& s, float adjust) {
     // A burst never travels: its blast opens where it starts on the first step.
     p.speed=burst?1.f:s.initial;p.minimum_speed=std::min(s.minimum,p.speed);p.max_speed=std::max(s.maximum,p.speed);
     p.acceleration=p.far_acceleration=s.acceleration;p.accel_delay=s.accel_time;
-    p.gravity=p.far_gravity=s.gravity;p.range=s.range;p.lifetime=s.lifetime;p.radius=s.radius;
+    p.gravity=p.far_gravity=s.gravity;if(s.far_gravity>=0)p.far_gravity=s.far_gravity;p.range=s.range;p.lifetime=s.lifetime;p.radius=s.radius;
     p.source_bullet=s.bullet;p.source_attack=s.attack;p.impact_attack=s.attack;
     p.source_physical=s.physical*scale;p.damage=p.source_physical;
     p.element[0]=s.magic*scale;p.element[1]=s.fire*scale;p.element[2]=s.lightning*scale;

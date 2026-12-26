@@ -10,9 +10,9 @@ def test_source_bindings(game_dir):
     assert header(facts)==generated.read_text()
     assert set(REQUIRED_CLIPS)<=set(PLAYER_ANIMS)
     assert facts["cue"]==1.1666666269302368 and facts["dummy"]==17
-    assert [(r["goods"],r["attack"],r["fire"]) for r in facts["items"]]==[(292,1052,180),(297,1054,250),(294,0,0),(290,1050,0),(291,1051,0)]
+    assert [(r["goods"],r["attack"],r["fire"]) for r in facts["items"]]==[(292,1052,180),(297,1054,250),(294,0,0),(293,0,0),(290,1050,0),(291,1051,0)]
     assert [(s["clip"],s["dummy"]) for s in facts["styles"]]==[(7550,17),(7540,1)]
-    knives=facts["items"][3:5]
+    knives=facts["items"][4:6]
     assert [(k["physical"],k["attribute"],k["child"],k["style"],k["range"],k["homing"]) for k in knives]==[(100,3,0,1,7.0,10),(60,3,0,1,7.0,10)]
     skull=facts["items"][2]
     assert (skull["style"],skull["lure"],skull["child"],skull["lifetime"])==(1,5.0,121,4.0)

@@ -206,6 +206,10 @@ bool CollisionQuery::init(const CollisionWorld* world, const CollisionQueryConfi
         grid_.indices = idx;
         grid_.refs = uint32_t(refs);
     } else {
+        if (!d.grid_offsets || !d.grid_indices) {
+            error_ = "the file's grid was dropped";
+            return false;
+        }
         want = CollisionBroadPhase::FileGrid;
         grid_.ox = d.info->grid_origin[0];
         grid_.oz = d.info->grid_origin[1];

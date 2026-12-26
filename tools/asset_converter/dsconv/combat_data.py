@@ -66,7 +66,9 @@ def attached_dummy_source(part, bone: int, attachment, rotation=None):
 
 def _hk_transform(flat) -> np.ndarray:
     """hkTransform as stored: three rotation columns and the translation, each a 4-vector."""
-    return np.array(flat, dtype=np.float64).reshape(4, 4).T
+    matrix = np.array(flat, dtype=np.float64).reshape(4, 4).T
+    matrix[3] = 0, 0, 0, 1      # the fourth numbers of the columns are padding: c5230 has rubbish there
+    return matrix
 
 
 def _body_capsule(shape, depth=0):

@@ -4,6 +4,7 @@
 // Taurus, Bell Gargoyles, Hellkite), which this follows. Allocated when the map loads; a map without bosses has none.
 #pragma once
 #include "engine/combat/boss_actor.h"
+#include "engine/nav/nav_query.h"
 #include "gameplay/ai/original_ai_world.h"
 #include "gameplay/ai/original_boss.h"
 #include "gameplay/combat/part_damage.h"
@@ -23,7 +24,8 @@ struct SourceBoss : AnimationSets {
         gameplay::PartDamage damage;
         bool broken() const { return damage.health()<=0; }
     };
-    static constexpr int kMaxParts=8;                    // the original's hydra has seven
+    static constexpr int kMaxParts=10;                   // the Centipede Demon: five arms and five tails, one after another
+    static constexpr int kMaxEffects=8;
     // Made again, a part is whole again.
     bool createPart(int32_t id,uint8_t group,const gameplay::PartDamageProfile&);
     const Part* part(int32_t id) const;
@@ -63,6 +65,7 @@ struct SourceBoss : AnimationSets {
     bool hit=false,blocked=false,error=false;
     bool flies=false;                                    // kEncounterFlies
     uint32_t own_offset=0;                               // NpcParam.animIdOffset
+    float top=0;                                         // the highest of its body volumes over its feet, as it is built
     uint32_t asked=0,played=0;                           // the last clip: its plain id, and the one that stands for it
     uint32_t dying=0;                                    // the clip it dies in, 0: the common one (BossPose)
     uint16_t message=0;bool told=false;                  // what its pose tells the event scripts: `told`, for a frame
@@ -81,13 +84,16 @@ struct SourceBoss : AnimationSets {
     uint8_t part_count=0;
     // It fights where it stands, without a wall, a health bar or a boss's reward: its death gives what an enemy's gives.
     bool wild=false,paid=false;
-    uint32_t effects[kMaxParts]{};                       // SpEffectParam rows the script gave it
+    uint32_t effects[kMaxEffects]{};                       // SpEffectParam rows the script gave it
     uint8_t effect_count=0;
     uint32_t player_hits=0;                              // blows of the player, for its talk script
     bool nest_set=false;Vec3 nest;                       // SetNest: the place its AI goes back to
     Quarrel quarrel;                                     // whom it fights
     float health_rate=1;                                 // of its own maximum: more white phantoms, more health
     Vec3 home,wall_normal;
+    // The way round the wall that stopped it, over the floor's navigation mesh; held_up < 0: none is asked for that long.
+    static constexpr int kMaxRoute=24;
+    Vec3 route[kMaxRoute],route_to;uint8_t route_count=0,route_at=0;bool route_asked=false;float held_up=0,rested=0,pace=0;Vec3 was;
     float home_yaw=0,dt=0;
     int shot_clip=-1;float shot_time=0;                  // bullets of the clip up to here are out
 };
@@ -102,7 +108,7 @@ void resetSourceBosses(Actors*);                         // rest and death: back
 void reviveSourceBoss(Actors*,SourceBoss&,const Vec3& feet,float yaw);
 void releaseSourceBosses(Actors*);
 // Before the characters' animation, and after it.
-void updateSourceBossesBefore(Actors*,const gameplay::CharacterController&,const NavMesh&,bool using_item,float dt);
+void updateSourceBossesBefore(Actors*,const gameplay::CharacterController&,const NavMesh&,NavQuery&,bool using_item,float dt);
 void updateSourceBossesAfter(Actors*,const gameplay::CharacterController&,const CollisionQuery&);
 
 SourceBoss* sourceBossOfEntity(Actors*,int32_t entity);

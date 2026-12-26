@@ -304,7 +304,7 @@ LargeBodyMove moveLargeBody(const CollisionQuery& query, const CollisionFilter& 
         out.iterations++;
         CollisionHit hit;
         const Vec3 a = pos + Vec3(0.0f, lo, 0.0f), b = pos + Vec3(0.0f, hi, 0.0f);
-        const bool contact=query.sweepCapsule(a, b, r, rem, filter, &hit);
+        const bool contact=d.walls && query.sweepCapsule(a, b, r, rem, filter, &hit);
         if(diagnostics){auto& trace=diagnostics->sweeps[diagnostics->sweep_count++];
             trace.a=a;trace.b=b;trace.delta=rem;trace.contact=contact;if(contact)trace.hit=hit;}
         if (!contact) {

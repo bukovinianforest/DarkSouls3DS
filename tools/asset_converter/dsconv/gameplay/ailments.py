@@ -36,7 +36,9 @@ GRAPH = 110                                                                     
 HALF_LIFE = 71                                                                   # SpEffectParam: the curse itself
 OUTBREAKS = {33: 117, 34: 136}                                                   # replaceSpEffectId -> stateInfo
 DEEP_WATER = 4                                                                   # SpEffectParam.moveType
-LAVA = (4030, 4031)                                                              # damage by BehaviorParam: no system yet
+SHOOTER_TOXIC = (3121,)  # Dung Pie (Bullet 150 spEffectIDForShooter): the build-up its thrower gets
+COATING_POISON = (3191,)  # Rotten Pine Resin (SpEffect 3190 atkOccurrenceSpEffectId): the build-up of every coated blow; coating_source
+BLOW = 142                                                                       # SpEffectParam.stateInfo: each tick deals the blow of behaviorId (native 0x4021A0)
 
 
 TARGET_RESIST = ("resist_poison", "resist_desease", "resist_blood")             # NpcParam; no player attack curses
@@ -72,6 +74,8 @@ def extract(game_dir: Path) -> dict:
         used.update({e["id"]: e for e in found})
         return [e["id"] for e in found]
 
+    carried(COATING_POISON)
+    carried(SHOOTER_TOXIC)
     attacks = [dict(id=i, effects=ids) for i, row in sorted(tables["AtkParam_Npc"].rows.items())
                if not row["disableHitSpEffect"] and (ids := carried(row[f"spEffectId{k}"] for k in range(5)))]
     bullets = [dict(id=i, effects=ids) for i, row in sorted(tables["Bullet"].rows.items())
@@ -120,6 +124,24 @@ def extract(game_dir: Path) -> dict:
             raise ValueError(f"NpcParam {ident}: two bleed rates")
         if any(resist):
             targets.append(dict(id=ident, resist=resist, guard=[int(row[k]) for k in TARGET_GUARD], bleed=bleed.pop()))
+    def burn(ident: int, effect: dict) -> dict:
+        """An effect of a floor that strikes whoever stands there: the Demon Ruins' lava."""
+        behavior = tables["BehaviorParam"].rows[effect["behaviorId"]]
+        attack = tables["AtkParam_Npc"].rows[behavior["refId"]]
+        if behavior["refType"] or any(attack[k] for k in ("atkPhys", "atkMag", "atkThun", "atkStam", "dmgLevel")) or not attack["disableGuard"]:
+            raise ValueError(f"SpEffectParam {ident}: an unreviewed blow")
+        category = int(effect["spCategory"])
+
+        def better(i: int) -> bool:
+            return bool(category) and i in effects and effects[i]["spCategory"] == category and \
+                effects[i]["categoryPriority"] < effect["categoryPriority"]
+        return dict(id=int(behavior["refId"]), fire=attack["atkFire"], attribute=attack["atkAttribute"],
+                    undodged=bool(attack["isDisableNoDamage"]), endurance=f32(effect["effectEndurance"]),
+                    interval=f32(effect["motionInterval"]), enemies=bool(effect["effectTargetEnemy"] and effect["effectTargetAI"]),
+                    rings=[i for i, r in sorted(tables["EquipParamAccessory"].rows.items()) if better(r["refId"])],
+                    proof=[i for i, r in sorted(tables["NpcParam"].rows.items())
+                           if any(better(int(r[f"spEffectID{k}"])) for k in range(8))])
+
     floors = []
     for ident, row in sorted(tables["HitMtrlParam"].rows.items()):
         ids = [i for k in range(2) if (i := int(row[f"spEffectIdOnHit{k}"])) > 0]
@@ -131,8 +153,8 @@ def extract(game_dir: Path) -> dict:
             floors.append(dict(id=ident, wade=f32(deep[0]["effectEndurance"]) if deep else 0,
                                effect=given[0][1][0] if given else 0,
                                delay=f32(effects[given[0][0]]["effectEndurance"]) if given else 0,
-                               gap=[i for i in ids if i in LAVA]))
-            if len(deep) + len(given) + len(floors[-1]["gap"]) != len(ids):
+                               burns=[burn(i, effects[i]) for i in ids if effects[i]["stateInfo"] == BLOW]))
+            if len(deep) + len(given) + len(floors[-1]["burns"]) != len(ids):
                 raise ValueError(f"HitMtrlParam {ident}: unreviewed effects {ids}")
     dry = [i for i, row in sorted(tables["EquipParamAccessory"].rows.items()) if effects.get(row["refId"], {}).get("spCategory") == 1000
            and not effects[row["refId"]]["moveType"]]
@@ -197,6 +219,22 @@ def header(d: dict) -> str:
             "inline const Floor* floor(unsigned material) {for(const auto& f:kFloors)if(f.material==material%100)return &f;return nullptr;}",
             "// Rings of the same effect category with a better priority: deep water does not slow their wearer.",
             "inline constexpr uint32_t kDryRings[]={" + ",".join(map(str, d["dry_rings"])) + "};"]
+    burns = [(r["id"], b) for r in d["floors"] for b in r["burns"]]
+    rings = {(m, i) for m, b in burns for i in b["rings"]}
+    if len({i for _, i in rings}) != 1 or len({m for m, _ in burns}) != 1 or sum(b["enemies"] for _, b in burns) != 1:
+        raise ValueError("unreviewed burning floors")
+    proof = next(b["proof"] for _, b in burns if b["enemies"])
+    out += ["// Floors that strike whoever stands on them (SpEffectParam stateInfo 142): the fire of the AtkParam_Npc row, every",
+            "// `interval` seconds, until `endurance` seconds after the last step. No guard holds it. shielded: kBurnRing and the",
+            "// effect of the kBurnProof enemies keep it off; only such a blow falls on enemies at all.",
+            "struct Burn { uint8_t material; bool shielded,undodged; uint8_t attribute; uint32_t attack; float fire,endurance,interval; };",
+            "inline constexpr Burn kBurns[]={" + ",".join(
+                f"{{{m},{str(bool(b['rings'])).lower()},{str(b['undodged']).lower()},{b['attribute']},{b['id']},{f(b['fire'])},{f(b['endurance'])},{f(b['interval'])}}}"
+                for m, b in burns) + "};",
+            f"constexpr uint32_t kBurnRing={rings.pop()[1]};",
+            "inline constexpr uint32_t kBurnProof[]={" + ",".join(map(str, proof)) + "}; // NpcParam",
+            "inline bool burns(unsigned material) {for(const auto& b:kBurns)if(b.material==material%100)return true;return false;}",
+            "inline bool burnProof(uint32_t npc) {for(uint32_t id:kBurnProof)if(id==npc)return true;return false;}"]
     out += [f"inline constexpr float kHalfLife={f(d['half_life'])}; // maximum HP while cursed (SpEffect {HALF_LIFE}, flag 751)",
             "template<typename Row,unsigned N> inline const Row* find(const Row (&rows)[N],uint32_t id) {",
             "    unsigned lo=0,hi=N;",

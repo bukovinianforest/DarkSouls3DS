@@ -1,5 +1,6 @@
 #include "talk_module.h"
 #include "scripted_map.h"
+#include "runtime/bonfire_ui.h"
 #include "runtime/game_runtime.h"
 #include "runtime/source_boss.h"
 #include "gameplay/progression/talk_geometry.h"
@@ -116,11 +117,26 @@ bool TalkModule::busy(GameRuntime& rt) {
            (state!=CharacterState::Idle && state!=CharacterState::Moving && state!=CharacterState::Running) || playerUsingItem(rt) ||
            A.bonfire_hint>=0 || A.enemy_loot_hint>=0;
 }
+bool TalkModule::playScene(GameRuntime& rt) {
+    uint32_t scene=map_ ? map_->takeScene() : 0;
+    if(!scene)scene=told_;
+    told_=0;
+    return scene && beginStoryScene(rt,scene);
+}
 void TalkModule::updateScript(GameRuntime& rt,RuntimeFrame& frame,bool busy) {
     if(by_speaker_)holdActionPack(rt,session(rt).talk_distance<(pinned_?kActionPackFar:kActionPackNear));
     if(map_->update(frame.dt,(frame.down&KEY_A)!=0,busy)) {
         frame.down&=~(KEY_A|KEY_R|KEY_Y|KEY_B);
         combatInput(rt).clear();
+    }
+    auto& menu=session(rt).bonfire_menu;    // the altar's list: event 11800200 takes the souls, then clears the flag again
+    if(menu.offering()) {
+        using Menu=gameplay::BonfireMenu;
+        if(menu.takeOffering())map_->setFlag(Menu::kOffering,true);
+        else if(!map_->flag(Menu::kOffering)) {
+            menu.offered(map_->flag(Menu::kAllGiven),playerCharacter(rt));
+            showBonfireMenu(dualScreen(rt),menu,persistentSession(rt).progression);
+        }
     }
     if(const uint32_t spawn=map_->takeRespawnPoint()) {
         setRespawnPoint(rt,spawn);
@@ -128,7 +144,7 @@ void TalkModule::updateScript(GameRuntime& rt,RuntimeFrame& frame,bool busy) {
         saveProgression(rt,false);
     }
     ScriptedMap::Travel travel;
-    if(map_->takeTravel(&travel))sendPlayer(rt,travel.map,travel.position,travel.yaw);
+    if(map_->takeTravel(&travel))sendPlayer(rt,travel.map,travel.position,travel.yaw,travel.scene);
     save_wait_-=frame.dt;
     if(save_wait_<=0 && map_->takeSaveRequest()){saveProgression(rt,false);save_wait_=kSavePause;}
 }

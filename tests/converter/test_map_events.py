@@ -228,6 +228,10 @@ def test_moving_floors_and_gates(game_dir):
     assert not L.standing(obj, "o7240", range(20)) & {b for g in cage for b in g.bodies}
     assert "turns the floor" in L.groups(obj, "o5611", range(20))[1]
     assert L.groups(obj, "o0110", range(20)) == ((), "")              # a chest lid is no lift
+    stairs, why = L.groups(obj, "o7231", (0, 1, 2, 3))                # the turning stairs of the Duke's Archives
+    assert not why and len(stairs) == 1 and stairs[0].spins and stairs[0].low == stairs[0].high == 0.0
+    assert L.standing(obj, "o7231", (0, 1, 2, 3)) == set()
+    assert L.groups(obj, "o7404", (0, 1, 2)) == ((), "")              # parts of it turn, the body they block with does not
 
 
 def test_cutscene_travel_lands_in_the_map_it_names(game_dir):

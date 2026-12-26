@@ -65,6 +65,21 @@ def extract(game):
         lifetime=b["life"],radius=b["hitRadius"],pitch=b["shootAngleXZ"],
         blast=0.0,blast_max=0.0,spread=0.0,life=c["life"],fire=0.0,stamina=0.0,poise=0.0,level=0,
         unblockable=False,style=1,lure=c["life"]))
+    # Dung Pie: a thrown (goodsUseAnim 2) bullet whose child blast has no attack row and only SpEffect 3120 (toxic build-up,
+    # Bullet 151 spEffectId0); the carrier's spEffectIDForShooter 3121 builds toxic up on the thrower (ailments.py SHOOTER_TOXIC).
+    g = tables["EquipParamGoods"].rows[293]
+    b = tables["Bullet"].rows[150]; c = tables["Bullet"].rows[151]
+    if (g["goodsUseAnim"] != 2 or g["refCategory"] != 1 or g["refId"] != 150 or not g["isConsume"] or
+        b["HitBulletID"] != 151 or b["atkId_Bullet"] or b["isPenetrate"] or b["isPenetrateMap"] or b["numShoot"] != 1 or
+        b["spEffectIDForShooter"] != 3121 or c["atkId_Bullet"] or c["HitBulletID"] != -1 or c["spEffectId0"] != 3120 or
+        any(c[f"spEffectId{k}"] for k in range(1, 5)) or c["isEndlessHit"] or c["isHitBothTeam"]):
+        raise ValueError("Unreviewed player Dung Pie dependency")
+    rows.append(dict(goods=293,bullet=150,child=151,attack=0,
+        speed=b["initVellocity"],minimum=b["minVellocity"],maximum=b["maxVellocity"],
+        acceleration=b["accelOutRange"],gravity=b["gravityOutRange"],range=b["dist"],
+        lifetime=b["life"],radius=b["hitRadius"],pitch=b["shootAngleXZ"],
+        blast=c["hitRadius"],blast_max=c["hitRadiusMax"],spread=c["spreadTime"],life=c["life"],fire=0.0,stamina=0.0,poise=0.0,level=0,
+        unblockable=False,style=1,lure=0.0))
     for goods in (290, 291):
         g = tables["EquipParamGoods"].rows[goods]
         b = tables["Bullet"].rows[g["refId"]]
@@ -108,7 +123,7 @@ def header(data):
         keys=('speed','minimum','maximum','acceleration','gravity','range','lifetime','radius','pitch','blast','blast_max','spread','life','fire','stamina','poise')
         lines.append("{"+','.join(str(r[k]) for k in ('goods','bullet','child','attack'))+','+','.join(f"{r[k]:.9f}f" for k in keys)+f",{r['level']},{'true' if r['unblockable'] else 'false'},{r['style']},{r['lure']:.9f}f"+
                      (f",{r['physical']:.9f}f,{r['attribute']},"+','.join(f"{r[k]:.9f}f" for k in ('near_acceleration','near_gravity','homing','homing_begin','homing_stop')) if 'physical' in r else '')+"},")
-    lines += ["};", "inline const Item* item(uint32_t id) { for(const auto& x:kItems)if(x.goods==id)return &x;return nullptr; }",
+    lines += ["};", "// Dung Pie: Bullet 150 spEffectIDForShooter builds toxic up on the thrower (SpEffectParam 3121).", "constexpr uint32_t kDungPie=293,kDungPieShooter=3121;", "inline const Item* item(uint32_t id) { for(const auto& x:kItems)if(x.goods==id)return &x;return nullptr; }",
               "struct Guard { uint32_t npc; float cut; };", "constexpr Guard kGuards[]={"]
     lines += [f"{{{x['npc']},{x['cut']:.9f}f}}," for x in data['guards']]
     lines += ["};", "inline float fireGuard(uint32_t npc) { for(const auto& x:kGuards)if(x.npc==npc)return x.cut;return -1; }", "}"]

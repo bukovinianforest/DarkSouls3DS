@@ -53,6 +53,13 @@ bool meetsSpellRequirement(const magic_source::Spell& spell, const CharacterStat
 // carrier whose child Bullet is the fire blast; Force: a static blast at the caster. Every channel goes
 // through source_physical and element, like the bullet of a weapon.
 ProjectileSpec playerSpellSpec(const magic_source::Spell& spell, float adjust);
+// Direction of pellet `index` of `count` in a fan of `fan` degrees between two, centred on `way`: turned about the vertical
+// axis (Dark Bead; the native axis of Bullet.shootAngle is not confirmed). One pellet keeps `way`.
+inline Vec3 pelletWay(Vec3 way, unsigned index, unsigned count, float fan) {
+    if(count<2)return way;
+    const float a=(float(index)-float(count-1)*.5f)*fan*float(M_PI)/180.f,c=std::cos(a),s=std::sin(a);
+    return Vec3(way.x*c+way.z*s,way.y,-way.x*s+way.z*c);
+}
 
 // One cast: the wind-up and the cast clip of the spell's Magic.refType for the catalyst hand (62xx and 64xx left, 63xx and
 // 65xx right). The wind-up ends with its clip, or earlier with the caster's skill; the spell is released at the TAE64 cue

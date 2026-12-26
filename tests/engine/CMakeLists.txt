@@ -308,11 +308,17 @@ add_executable(crow_transfer_tests test_crow_transfer.cpp
     ${SRC}/gameplay/cutscene/cutscene_camera_diagnostic.cpp
     ${SRC}/gameplay/cutscene/cutscene_sound_playback.cpp
     ${SRC}/gameplay/cutscene/remo_actor_playback.cpp
-    ${SRC}/gameplay/cutscene/crow_transfer.cpp)
+    ${SRC}/gameplay/cutscene/crow_transfer.cpp ${SRC}/gameplay/cutscene/story_scene.cpp)
 target_include_directories(crow_transfer_tests PRIVATE ${SRC})
 target_compile_options(crow_transfer_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
     -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(crow_transfer_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(story_scene_tests test_story_scene.cpp ${SRC}/gameplay/cutscene/story_scene.cpp ${SRC}/engine/anim/character.cpp ${SRC}/engine/anim/pose.cpp ${SRC}/engine/assets/scene_file.cpp)
+target_include_directories(story_scene_tests PRIVATE ${SRC})
+target_compile_options(story_scene_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(story_scene_tests PRIVATE -fsanitize=address,undefined)
 
 add_executable(logger_completeness_tests test_log_completeness.cpp ${SRC}/app/app_log.cpp
     ${SRC}/engine/platform/async_writer.cpp ${SRC}/engine/platform/async_writer_3ds.cpp)
@@ -372,6 +378,16 @@ target_compile_options(collision_remove_part_tests PRIVATE -O1 -g -Wall -Wextra 
     -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(collision_remove_part_tests PRIVATE -fsanitize=address,undefined
     -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
+
+# CollisionWorld on collision.bvh without the file's grid (dropCollisionGrid): collision_grid_drop_tests MAP_DIR...
+add_executable(collision_grid_drop_tests test_collision_grid_drop.cpp
+    ${SRC}/engine/assets/scene_file.cpp
+    ${SRC}/engine/collision/collision_world.cpp
+    ${SRC}/engine/collision/collision_query.cpp)
+target_include_directories(collision_grid_drop_tests PRIVATE ${SRC})
+target_compile_options(collision_grid_drop_tests PRIVATE -O1 -g -Wall -Wextra -fsanitize=address,undefined
+    -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(collision_grid_drop_tests PRIVATE -fsanitize=address,undefined)
 
 # Scene run mask for breakable props: setBreakableMask / hideBreakable, re-applied on every blob read.
 add_executable(breakable_mask_tests test_breakable_mask.cpp

@@ -185,6 +185,10 @@ bool rootMotionDelta(const CharacterData& c, uint32_t anim, float t0, float t1, 
 // The whole file as one block. Refuses (BadReference) a file with kAnimExternal clips: their keys are in another file.
 LoadError loadCharacter(const char* path, CharacterData* out);
 void freeCharacter(CharacterData* c);
+// The body alone, for a character that another file poses: bones, mesh, materials and tables, no clip (anim_count 0). The
+// KEYS bytes are never read, so meta_crc32, which covers them, is not checked; every other check of parseCharacter is.
+// The one block comes from `allocate`; freeCharacter gives it back with `release`. `out` is untouched on failure.
+LoadError loadCharacterBody(const char* path, CharacterData* out, void* (*allocate)(size_t), void (*release)(void*));
 // Clone a validated contiguous DSA into a small metadata/mesh block and exact
 // per-clip key blocks. Caller retains source ownership; failure leaves out empty.
 LoadError cloneSegmentedCharacter(const CharacterData& source,CharacterData* out);

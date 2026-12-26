@@ -29,4 +29,13 @@ inline MeleeContactResult meleeContact(const WorldCollision& world,Vec3 anchor,V
     if(obstruction)*obstruction=hit;
     return MeleeContactResult::Occluded;
 }
+// A body of `top` metres over its feet strikes over a wall lower than itself: the ray starts at the height of the blow
+// (c5250 stands in lava 26 m under those it fights). The limbs of a giant come from above too (c5230 stands in its roots).
+constexpr float kGiant=8;
+inline MeleeContactResult bossContact(const WorldCollision& world,Vec3 feet,float top,Vec3 point,SurfaceHit* obstruction=nullptr) {
+    const float low=feet.y+kBossContactAnchor,high=std::fmax(low,feet.y+top);
+    const auto level=meleeContact(world,{feet.x,std::fmin(std::fmax(point.y,low),high),feet.z},point,obstruction);
+    if(level!=MeleeContactResult::Occluded || !(top>kGiant))return level;
+    return meleeContact(world,{feet.x,feet.y+top*.5f,feet.z},point,obstruction);
+}
 } // namespace ds::gameplay

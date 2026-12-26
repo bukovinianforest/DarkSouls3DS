@@ -65,7 +65,7 @@ inline bool findMapSpawn(const SceneData& scene, uint32_t id, Vec3* position, fl
     // These are source EMEVD move_to_region destinations, not bonfire spawn
     // events. Keep the file format unchanged and bind only audited region IDs.
     for(const auto& region:ds::gameplay::crow_return_source::kDestinations)
-        if(scene.info && id==region.entity && ds::gameplay::world_maps::is(scene.info->map_id,region.map)) {
+        if(scene.info && id==region.entity && ds::gameplay::world_maps::place(ds::gameplay::world_maps::id(scene.info->map_id))==region.map) {
             *position=Vec3(region.x,region.y,region.z);*yaw=playerHeading(region.yaw);return true;
         }
     return false;

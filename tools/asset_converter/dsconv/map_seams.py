@@ -60,6 +60,8 @@ def connections(game: Path) -> dict[tuple[str, str], set[str]]:
             if area >= 0 and block >= 0 and part.collision:
                 out[name, f"m{area:02}_{block:02}_00_00"] |= {part.collision.name, part.collision.model.name}
     for name, zone in ZONES.items():
+        if zone.visit:
+            continue                                     # the same map at another time: one comes there by the story
         for (own, other), parts in list(out.items()):
             if own == zone.base:
                 out[name, other] |= parts

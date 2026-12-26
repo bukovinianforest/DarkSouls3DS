@@ -12,7 +12,7 @@ namespace ds::runtime {
 using namespace ds::app;
 bool GameRuntime::nearBonfire(uint32_t entity) const {
     if(world_maps::is(cfg.map,world_maps::Asylum))return nearAsylumBonfire(entity,player.position());
-    for(const auto& b:world_maps::bonfires)if(b.object==entity && b.map==world_maps::id(cfg.map)) {
+    for(const auto& b:world_maps::bonfires)if(b.object==entity && b.map==world_maps::place(world_maps::id(cfg.map))) {
         const Vec3 delta=player.position()-Vec3(b.x,b.y,b.z);
         return delta.x*delta.x+delta.z*delta.z<=2.25f && std::fabs(delta.y)<=1.75f;
     }
@@ -296,7 +296,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
         }
     }
     if(!busy && player.state()!=CharacterState::Dead) {
-        const uint32_t here=world_maps::id(cfg.map);
+        const uint32_t here=world_maps::place(world_maps::id(cfg.map));
         for(const auto& b:world_maps::bonfires)if(b.map==here && nearBonfire(b.object) && BonfireController::revealed(b.object,persistent_.progression)) {
             map_.actors.bonfire_hint=int(b.object);break;
         }

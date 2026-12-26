@@ -22,6 +22,12 @@ SWITCHES = {(2005, 1), (2005, 2), (2005, 3), (2005, 8), (2005, 11)}      # destr
 ANIMATES = {(2003, 1), (2003, 18), (2003, 44), (2003, 46), (2005, 7)}    # clips, end of a clip
 NEEDS_MESH = SWITCHES | ANIMATES
 
+# The altar's level stones. An object is lit like a person, by its zone and the lamps around its middle: 1.9 on what faces
+# up here, more than the display has, while the game's formula (source_look, LightBank 10 of the part) gives 1.14.
+LEVEL_SHARE = 0.6
+LEVEL_STONE = {"o8310": (b"Material #0", b"Material #163"), "o8311": (b"Material #174",),
+               "o8312": (b"Material #0", b"Material #163", b"Material #174")}
+
 
 @dataclass
 class Use:

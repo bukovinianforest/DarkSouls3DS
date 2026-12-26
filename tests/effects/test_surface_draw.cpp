@@ -198,20 +198,20 @@ static void checkEffects(const fs::path& dir,SurfaceEffects& fx) {
     // Drawn: one call per kind, colour multiplied already, no GPU fog (the cards are faded), nothing without the file.
     RenderSettings settings;settings.fog=true;settings.fog_near=5;settings.fog_far=40;settings.fog_depth=FogDepthMode::Linear;float color[]={.1f,.2f,.3f};C3D_Tex dummy;RenderStats stats;
     vis.draw_distance=100;vis.frustum.build(Vec3(0,0,0),0,0,1,1.6f,.1f,1000);
-    fx.drawEffects(Mat4::identity(),vis,settings,nullptr,color,&dummy,&stats);assert(fx.frameInfo().effects_shown==4);
+    fx.drawEffects(nullptr,Mat4::identity(),vis,settings,nullptr,color,&dummy,&stats);assert(fx.frameInfo().effects_shown==4);
     stats={};fx.effects().put(30,false);                                                // dark until its script lights it
     const auto view=Mat4::identity();const auto first=spy::array_draws.size();fx.advance(0);
-    fx.drawEffects(view,vis,settings,nullptr,color,&dummy,&stats);
+    fx.drawEffects(nullptr,view,vis,settings,nullptr,color,&dummy,&stats);
     assert(spy::array_draws.size()==first+2 && stats.draw_calls==2 && fx.frameInfo().effects_shown==5);   // 2, 4, 12, 22 and 32 m; fog is complete at 40
     const auto& s=spy::array_draws.back().state;depth(s);
     assert(s.blend[2]==GPU_ONE && s.blend[3]==GPU_ONE_MINUS_SRC_ALPHA && s.fog_mode==GPU_NO_FOG && s.env[0].func[0]==GPU_MODULATE);
     const auto drawn=spy::array_draws.size();const auto flushes=spy::range_flushes;
-    fx.setReplay(true);fx.drawEffects(view,{},settings,nullptr,color,&dummy,&stats);fx.setReplay(false);
+    fx.setReplay(true);fx.drawEffects(nullptr,view,{},settings,nullptr,color,&dummy,&stats);fx.setReplay(false);
     assert(spy::array_draws.size()==drawn+2 && spy::range_flushes==flushes);
-    fx.effects().put(30,true);fx.advance(0);fx.drawEffects(view,vis,settings,nullptr,color,&dummy,&stats);assert(spy::array_draws.size()==drawn+3);
+    fx.effects().put(30,true);fx.advance(0);fx.drawEffects(nullptr,view,vis,settings,nullptr,color,&dummy,&stats);assert(spy::array_draws.size()==drawn+3);
     fx.effects().put(30,false);
-    fx.effects().move(30,{1,0,4});fx.drawEffects(view,vis,settings,nullptr,color,&dummy,&stats);assert(fx.frameInfo().effects_shown==4);   // behind the eye
-    fx.effects().move(30,{1,0,-4});fx.drawEffects(view,vis,settings,nullptr,color,&dummy,&stats);assert(fx.frameInfo().effects_shown==5);
+    fx.effects().move(30,{1,0,4});fx.drawEffects(nullptr,view,vis,settings,nullptr,color,&dummy,&stats);assert(fx.frameInfo().effects_shown==4);   // behind the eye
+    fx.effects().move(30,{1,0,-4});fx.drawEffects(nullptr,view,vis,settings,nullptr,color,&dummy,&stats);assert(fx.frameInfo().effects_shown==5);
     // Two clouds beside the view: the flame in its middle keeps its light, which two whole views would have taken.
     fs::create_directories(dir/"spray");fs::copy_file(dir/"effect_0.t3x",dir/"spray"/"effect_0.t3x",fs::copy_options::overwrite_existing);
     fs::copy_file(dir/"effect_1.t3x",dir/"spray"/"effect_1.t3x",fs::copy_options::overwrite_existing);
@@ -223,6 +223,29 @@ static void checkEffects(const fs::path& dir,SurfaceEffects& fx) {
     MapEffects wide;assert(wide.init((dir/"spray").c_str()));settings.fog=false;settings.fovy_deg=55;
     const auto before=spy::array_draws.size();assert(wide.draw(view,vis,settings,nullptr,color,.1f,nullptr,false)==3 && spy::array_draws.size()==before+2);
     wide.shutdown();
+}
+// The effects of attacks: one call per kind of effect, brightest in the open, gone in full fog and behind the eye.
+static void strikes(const fs::path& dir) {
+    struct Payload {StrikeBook books[2];StrikeBullet bullet;} p{};
+    for(int i=0;i<2;++i)p.books[i]={uint32_t(100+i),2,2,-1,1,1,16,4,4,32,uint8_t(i?kStrikeLoop:0),{}};
+    p.bullet={500,1,0,1};
+    StrikesHeader h{{'D','F','A','1'},1,2,1,crc32(&p,sizeof(p))};FILE* f=fopen((dir/"strikes.dfa").c_str(),"wb");
+    assert(f && fwrite(&h,sizeof(h),1,f)==1 && fwrite(&p,sizeof(p),1,f)==1);fclose(f);
+    StrikeVisuals cards;assert(!cards.init(dir.c_str()));                                    // no pictures yet
+    texture(dir,"strike_0.t3x",128);texture(dir,"strike_1.t3x",128);assert(cards.init(dir.c_str()) && cards.data()->book_count==2);
+    StrikePool pool;pool.bind(cards.data()->books,2);
+    const float at[4][3]={{0,0,-8},{1,0,-6},{0,0,-9},{0,0,9}};
+    assert(pool.spawn(0,at[0],1,0) && pool.spawn(1,at[1],1,7) && pool.spawn(1,at[2],1,8) && pool.spawn(0,at[3],1,0));
+    pool.update(.1f);
+    VisParams vis{};vis.draw_distance=40;vis.frustum.build(Vec3(0,0,0),0,0,1,1.6f,.1f,1000);
+    RenderSettings settings;settings.fovy_deg=55;RenderStats stats;const auto view=Mat4::identity();
+    const auto first=spy::array_draws.size();
+    assert(cards.draw(pool,view,vis,settings,nullptr,&stats,false)==3 && spy::array_draws.size()==first+2 && stats.draw_calls==2);
+    const auto flushes=spy::range_flushes;
+    assert(cards.draw(pool,view,{},settings,nullptr,&stats,true)==3 && spy::range_flushes==flushes);   // the other eye
+    pool.update(2);assert(cards.draw(pool,view,vis,settings,nullptr,nullptr,false)==2);           // the blow is over, the two flames burn on
+    pool.clear();assert(cards.draw(pool,view,vis,settings,nullptr,nullptr,false)==0);
+    cards.shutdown();assert(!cards.ready() && !cards.gpuBytes());
 }
 static void depth(const spy::State& s){assert(s.depth&&s.depth_function==GPU_GREATER&&s.depth_write==GPU_WRITE_COLOR&&s.cull==GPU_CULL_NONE&&!s.alpha);}
 int main(int argc,char** argv) {
@@ -236,7 +259,7 @@ int main(int argc,char** argv) {
         WaterData source;assert(loadWater((bundle/"maps"/map/"water.dsw").c_str(),&source)==LoadError::None);
         printf("%s: %u patches of water, %u vertices\n",map,unsigned(source.header->patches),unsigned(source.header->vertices));freeWater(&source);
     }
-    water(dir);waterLimit(dir);effects(dir);
+    water(dir);waterLimit(dir);effects(dir);strikes(dir);
     texture(dir,"fog_20032.t3x",128);texture(dir,"fog_20035.t3x",256);
     texture(dir,"treasure_1036.t3x",128);texture(dir,"bonfire_flame.t3x",256);texture(dir,"water_normal.t3x",128);
     for(unsigned id:{991,801,1046,20016,20031,1055,20030,50153}){char name[32];snprintf(name,sizeof(name),"bomb_%u.t3x",id);texture(dir,name,128);}

@@ -55,7 +55,7 @@ OriginalAiInput OriginalBoss::observation(const AsylumDemonInput& in)const {
     for(unsigned i=0;i<5;++i)if(in.regions&bits[i])o.regions[o.region_count++]=ids[i];
     o.animation=in.clip_id;o.attack_finished=in.clip_finished;o.battle_state=2;
     o.can_combo=in.source_combo;o.hit_attack=in.attack_hit;
-    o.attacking=in.clip_id>=attack_first_&&in.clip_id<=attack_last_&&!in.clip_finished;
+    o.attacking=attackClip(in.clip_id)&&!in.clip_finished;
     o.path_failed=in.movement_blocked;o.last_goal_result=last_result_;
     o.subgoal_count=pending_.count-cursor_;o.world_context=world_context_;o.world_query=world_query_;return o;
 }
@@ -114,8 +114,8 @@ bool OriginalBoss::decodePlan(const AsylumDemonInput& in,AsylumAttackPlan& out) 
         // Independent Attack/ComboAttack children retain their own preparation.
         // Only Repeat/Final extend a currently decoded combo, as for Hollow.
         if(c.count && g.id!=2210 && g.id!=2211 && g.id!=2231 && g.id!=2252)break;
-        if(g.count<2||g.params[0]<attack_first_||g.params[0]>attack_last_)goto unsupported;
-        if(g.params[1]!=0) {
+        if(g.count<2||!attackClip(g.params[0]))goto unsupported;
+        if(g.params[1]!=0 && g.params[1]!=-2) {      // -2, TARGET_NONE: where it stands
             if(c.count || !vm_->point(actor_,int(g.params[1]),observation(in),c.destination,g.event_target))goto unsupported;
             c.point_target=true;
         }

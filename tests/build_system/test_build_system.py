@@ -543,7 +543,7 @@ def test_the_other_maps_follow_the_shared_player_and_a_smaller_set_leaves_after_
     from build_system import recipe_steps as RS
     from build_system.asset_recipe import Step
     every = [s.name for s in RS.production_steps() if s.name != "crow-videos"]
-    assert every[every.index("shared-player") + 1:] == [f"world-{m}" for m in RS.DATA_MAPS] + ["map-seams", "out-of-view", "compact-keys"]
+    assert every[every.index("shared-player") + 1:] == [f"world-{m}" for m in RS.DATA_MAPS] + ["map-seams", "story-scenes", "out-of-view", "compact-keys"]
     # Every map is still converted: a border needs both sides.
     some = [s.name for s in RS.production_steps(cli._maps("m10_00,m15_01")) if s.name != "crow-videos"]
     assert some == every[:-2] + ["unpublished-maps"] + every[-2:]
@@ -553,13 +553,6 @@ def test_the_other_maps_follow_the_shared_player_and_a_smaller_set_leaves_after_
             cli._maps(bad)
     with pytest.raises(BuildError):
         RS.production_steps(("m99_00_00_00",))
-    # The converter's own list of maps and the game's agree with this one.
-    sys.path.insert(0, str(ROOT / "tools" / "roadmap"))
-    import convert_all
-    assert set(convert_all.HAND_WRITTEN) == set(RS.MAPS)
-    header = (ROOT / "src/gameplay/progression/world_maps.h").read_text(encoding="utf-8")
-    table = header[header.index("kMaps[]"):header.index("};", header.index("kMaps[]"))]
-    assert set(re.findall(r"\"(m\d\d_\d\d_\d\d_\d\d)\",", table)) == set(RS.MAPS + RS.DATA_MAPS)
 
     def bundle(ctx) -> None:  # noqa: ANN001
         for map_id in RS.MAPS + RS.DATA_MAPS[:2]:
@@ -571,11 +564,22 @@ def test_the_other_maps_follow_the_shared_player_and_a_smaller_set_leaves_after_
     assert (dataset / "items" / "catalog.dsi").is_file()
 
 
+def test_the_converters_own_list_of_maps_agrees_with_the_recipe() -> None:
+    pytest.importorskip("numpy")  # converter environment only: the build tests of the CI run with pytest alone
+    from build_system import recipe_steps as RS
+    sys.path.insert(0, str(ROOT / "tools" / "roadmap"))
+    import convert_all
+    assert set(convert_all.HAND_WRITTEN) == set(RS.MAPS)
+    header = (ROOT / "src/gameplay/progression/world_maps.h").read_text(encoding="utf-8")
+    table = header[header.index("kMaps[]"):header.index("};", header.index("kMaps[]"))]
+    assert set(re.findall(r"\"(m\d\d_\d\d_\d\d_\d\d)\",", table)) == set(RS.MAPS + RS.DATA_MAPS)
+
+
 def test_seams_and_compact_keys_take_only_what_they_changed(tmp_path: Path) -> None:
     from build_system import recipe_steps as RS
     from build_system.asset_recipe import StepContext
     dataset, calls = tmp_path / "dataset", []
-    for map_id in ("m10_00_00_00", "m10_03_00_00"):
+    for map_id in ("m10_00_00_00", "m10_03_00_00", "m18_02_00_00"):
         for name in RS.SEAM_FILES[:3]:
             write(dataset / "maps" / map_id / name, b"old")
         write(dataset / "maps" / map_id / "chars" / "c2500" / "c2500.dsa", b"long keys")
@@ -609,7 +613,7 @@ def test_seams_and_compact_keys_take_only_what_they_changed(tmp_path: Path) -> N
         return sorted(p.relative_to(root / "overlay").as_posix() for p in (root / "overlay").rglob("*") if p.is_file())
     assert made(RS.map_seams) == ["maps/m10_00_00_00/collision.dsc", "maps/m10_00_00_00/seams.dsw"]
     assert calls == ["dsconv.map_zones", "dsconv.map_seams"]
-    assert made(RS.compact_keys) == [f"maps/{m}/chars/c2500/c2500.dsa" for m in ("m10_00_00_00", "m10_03_00_00")]
+    assert made(RS.compact_keys) == [f"maps/{m}/chars/c2500/c2500.dsa" for m in ("m10_00_00_00", "m10_03_00_00", "m18_02_00_00")]
     assert (dataset / "maps/m10_00_00_00/collision.dsc").read_bytes() == b"old"
 
 

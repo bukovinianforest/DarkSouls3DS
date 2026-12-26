@@ -196,3 +196,27 @@ def test_few_triangles_of_a_material_join_the_neighbouring_draw():
     assert {k: v for k, v in apart.items() if k not in ((0, 1), (1, 1))} == {k: v for k, v in together.items() if k != (0, 1)}
     chunk = next(ch for c in G.build_cells(meshes, 16.0, 0, 32) for ch in c.chunks if c.gx == 0)
     assert chunk.aabb_max[0] == 18
+
+
+def test_a_large_piece_keeps_what_lies_near_walkable_ground():
+    from dsconv import formats as F, geometry as G
+    side = np.arange(0, 701, 10, np.float32)
+    points = np.array([(x, 0.0, z) for x in side for z in side], np.float32)
+    n = len(side)
+    tris = np.array([t for i in range(n - 1) for j in range(n - 1) for a in [i * n + j]
+                     for t in ((a, a + 1, a + n), (a + 1, a + n + 1, a + n))], np.int64)
+
+    def piece(material):
+        return G.WorldMesh(points, np.zeros_like(points), np.zeros((len(points), 4), np.uint8), [], tris, material, 0, 5,
+                           F.CAT_MAP_PIECE, [1, 0, 0, 0])
+    nav = np.array([(0, 1, 0), (10, 1, 0), (0, 1, 10)], np.float32)
+    meshes = [piece(0), piece(1)]
+    G.classify_background(meshes, points.min(0), points.max(0))
+    assert all(m.category == F.CAT_BACKGROUND for m in meshes)
+    out = G.split_near_scenery(meshes, nav, [((0, 1, 2), (0, 0, 0), 0, 0)], ["A14_lava", "A10_cloud"].__getitem__)
+    assert [(m.material, m.category) for m in out] == [(0, F.CAT_MAP_PIECE), (0, F.CAT_BACKGROUND), (1, F.CAT_BACKGROUND)]
+    near, far, sky = out
+    assert len(sky.triangles) == len(tris)
+    assert sorted(map(tuple, np.concatenate([near.triangles, far.triangles]))) == sorted(map(tuple, tris))
+    assert points[near.triangles].min(1).max() <= G.NEAR_SCENERY_M + 10 and 0 < len(near.triangles) < 60
+    assert G.split_near_scenery(meshes, nav[:0], [], str) is meshes

@@ -34,6 +34,9 @@ class Zone:
     border: frozenset[str]     # the parts of the zone the way out leads over
     beyond: frozenset[str]     # the parts of the rest of the map it leads to
     start: tuple[float, float, float, float]    # where a saved game that was left here goes on: x, y, z and yaw of the MSB
+    visit: bool = False        # the whole map at another time of the story, not a part of it: no floors, no borders
+    left: frozenset[int] = frozenset()    # the characters of the map that are gone by then
+    without: frozenset[int] = frozenset()    # events the runtime has code for
 
 
 def _hits(*numbers) -> frozenset[str]:
@@ -46,6 +49,13 @@ ZONES = {
     "m10_03_00_00": Zone("m10_01_00_00", _hits(1083, 1084, 1085, 1086, 1087, 1088, 1089, 1090, 1091, 1092, 1093, 1104, 1122,
                                                1124, 1125, 1126, 1127, 1193),
                          _hits(1104), _hits(1067, 1079), (-14.0, -22.96, -94.0, 0.0)),
+    # The Undead Asylum when the crow brings the player back (flag 11810000 is on, a condition of event 11810350): the first
+    # visit is the hand-written module's. The game has one map; its own number 18_02 is free. The Hollows of the first visit
+    # are switched off by that event and the first demon is dead: their models would only take memory. The player comes to
+    # the crow's nest (region 1812110).
+    "m18_02_00_00": Zone("m18_01_00_00", frozenset(), frozenset(), frozenset(), (3.27, 209.84, -83.48, 180.0), visit=True,
+                         left=frozenset({*range(1810101, 1810105), *range(1810106, 1810109), *range(1810110, 1810114), 1810800}),
+                         without=frozenset({11810150})),    # the crow's nest (CrowNest)
 }
 PLAYER_FILTERS = (*range(9), 10, 22)  # hit filters solid for the player (player_collision_layers.h)
 ABOVE, BELOW = 1.0, 6.0        # a part belongs to the highest floor in this range of its origin
@@ -198,13 +208,19 @@ def layout(game: Path, map_id: str):
     zone = ZONES[map_id]
     folder = Path(game) / "map" / zone.base
     msb = MSB.from_path(Path(game) / map_file(zone.base))
+    if zone.visit:
+        for start in list(msb.player_starts)[:1]:
+            start.translate, start.rotate = type(start.translate)(zone.start[:3]), type(start.rotate)((0, zone.start[3], 0))
+        before = len(msb.characters)
+        _remove(msb.characters, [c for c in msb.characters if int(c.entity_id) in zone.left])
+        return msb, dict(characters=[len(msb.characters), before])
     return msb, carve(msb, zone, _Floors(load_collision(msb, folder / f"h{zone.base[1:]}.hkxbhd")),
                       lambda model: flver_bounds(folder / f"{model}A{zone.base[1:3]}.flver.dcx"))
 
 
 def own_events(game: Path, map_id: str, events: dict, instances: list) -> list:
     """The event starts of a zone: all but those that name parts of the map and none of the zone's."""
-    if map_id not in ZONES:
+    if map_id not in ZONES or ZONES[map_id].visit:
         return instances
     from soulstruct.darksouls1r.maps import MSB
     whole = entities(MSB.from_path(Path(game) / map_file(base_map(map_id))))
@@ -260,7 +276,7 @@ def overlay(game: Path, out: Path, zones=None) -> dict:
 def mark(data: bytes, name: str) -> bytes:
     """collision.dsc of the whole map or of a zone, with COLL_PART_OTHER_ZONE on the map parts of the other side and
     only there. Objects and borrowed parts (map_seams) are never marked."""
-    if name in ZONES:
+    if name in ZONES and not ZONES[name].visit:
         def other(part): return part not in ZONES[name].floors
     else:
         zones = frozenset().union(*(z.floors for z in ZONES.values() if z.base == name))

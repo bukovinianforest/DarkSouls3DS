@@ -20,6 +20,9 @@ protected:
     void restScript(GameRuntime&);                          // actorsReset
     void reloadScript(GameRuntime&);                        // playerRespawned
     void updateScript(GameRuntime&,RuntimeFrame&,bool busy); // interaction(), after updateTalk(); busy: no action button
+    // afterGameplayFrame(): the scene the script asks for, or one of the module's own (tell()). True: it begins now.
+    bool playScene(GameRuntime&);
+    void tell(uint32_t scene) { told_=scene; }
     static bool busy(GameRuntime&);                         // no action button of the script can be pressed now
     void dropScript(GameRuntime&);                          // shutdown
     bool attach(GameRuntime&);                              // the script can run now; false: there is none
@@ -39,6 +42,7 @@ private:
     void addSpeakers(GameRuntime&);
     static void finishTalk(GameRuntime&);
     float save_wait_=0;
+    uint32_t told_=0;
     void holdActionPack(GameRuntime&,bool);
     bool action_pack_=false,by_speaker_=false;              // the map has clips of the player's own; its speakers ask for them
     bool pinned_=false;                                     // they are requested

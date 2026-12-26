@@ -5,6 +5,7 @@
 #include "homeward_return.h"
 namespace ds::runtime {
 using namespace ds::app;
+namespace { constexpr float kBurnReach=60; } // m from the player: how far enemies burn on a hot floor
 void GameRuntime::refreshPlayerStats(bool equipment_change) {
     const auto& state=persistent_.progression;
     if(persistent_.player_.effects().synchronizeCoating(state.weapon(),state.activeHand(false)))
@@ -200,14 +201,56 @@ bool GameRuntime::bindPlayerLocomotion() {
     return bound;
 }
 
-const ailment_source::Floor* GameRuntime::playerFloor() {
-    if(!map_.floor_effects || !player.grounded())return nullptr;
+int GameRuntime::playerFloor() {
+    if(!map_.floor_effects || !player.grounded())return -1;
     const Vec3 feet=player.position();CollisionHit hit;
     // The floor of the map itself: on an object or a lift above it the feet are not in the swamp.
     // What the player walks on: the planes that carry only sounds or zones lie over most of Blighttown's swamp.
     CollisionFilter solid;solid.accept=PlayerCollisionLayers::accept;solid.user=&map_.player_collision_layers;
-    if(!map_.col_query.raycast(feet+Vec3(0,.5f,0),Vec3(0,-1,0),.8f,solid,&hit))return nullptr;
-    return ailment_source::floor(hit.surface.material);
+    if(!map_.col_query.raycast(feet+Vec3(0,.5f,0),Vec3(0,-1,0),.8f,solid,&hit))return -1;
+    return hit.surface.material;
+}
+
+// Lava. An effect of the floor strikes at once and then every interval; it stays its endurance after the last step on it,
+// so a short hop off the lava does not start the count again (native 0x4021A0, 0x4081F0).
+void GameRuntime::burnOnFloor(int material,float dt) {
+    for(unsigned k=0;k<std::size(ailment_source::kBurns);++k) {
+        const auto& b=ailment_source::kBurns[k];auto& t=floor_burn_[k];
+        if(material>=0 && material%100==b.material)t.left=b.endurance;else t.left-=dt;
+        if(t.left<=0){t={};continue;}
+        if((t.wait-=dt)>0)continue;
+        t.wait+=b.interval;
+        if(b.shielded && wearsRing(persistent_.progression,ailment_source::kBurnRing))continue;
+        const combat_source::NpcAttack blow{b.attack,0,0,true,0,b.fire,0,b.attribute,0,0,b.undodged};
+        const float before=player.health();
+        const auto result=player.hit(sourceNpcHit(blow,player.position(),kNpcPhysicalScale,&player.combatSettings()));
+        logf("burning floor source=%lu player result=%s HP=%.5f->%.5f frame=%lu",(unsigned long)b.attack,hitResultName(result),before,
+             player.health(),(unsigned long)frame);
+    }
+}
+
+// The same for the enemies near the player: a part of them each step, everybody once in an interval.
+void GameRuntime::burnEnemiesOnFloor() {
+    if(!map_.floor_burns)return;
+    auto& A=map_.actors;
+    for(const auto& b:ailment_source::kBurns) {
+        if(!b.shielded)continue;              // the other blow is for the player alone
+        const int turns=int(b.interval/FixedStep::kStep+.5f);
+        burn_turn_=(burn_turn_+1)%turns;
+        for(int i=burn_turn_;i<A.actor_count;i+=turns) {
+            const auto& a=A.actors[i];
+            const auto* source=a.touchable()?sourceNpcVariant(a.progression_key):nullptr;
+            if(!source || ailment_source::burnProof(source->npc))continue;
+            const Vec3 feet=actorFeet(&A,i),gap=feet-player.position();CollisionHit hit;
+            CollisionFilter solid;solid.accept=PlayerCollisionLayers::accept;solid.user=&map_.player_collision_layers;
+            if(!(dot(gap,gap)<kBurnReach*kBurnReach) || !map_.col_query.raycast(feet+Vec3(0,.5f,0),Vec3(0,-1,0),.8f,solid,&hit) ||
+               hit.surface.material%100!=b.material)continue;
+            const float before=a.health;
+            receiveNpcBlow(&A,i,damageAfterDefense(b.fire,source->defense[5]),NpcFlinch::None,persistent_.progression,gameplayCollision());
+            logf("burning floor source=%lu NPC=%lu HP=%.5f->%.5f frame=%lu",(unsigned long)b.attack,(unsigned long)a.progression_key,
+                 before,a.health,(unsigned long)frame);
+        }
+    }
 }
 
 void GameRuntime::applyPlayerHandMode() {
@@ -476,7 +519,7 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
             persistent_.crow_return_arrival_ || persistent_.homeward_arrival_ ||
             !persistent_.player_.canTravel() || !player.grounded() || player.guarding() ||
             (player.state()!=CharacterState::Idle && !player.moving() && !player.canTransition(CharacterController::ActionClip::Item)) ||
-            !maps_->returnAvailable(world_maps::name(world_maps::checkpointMap(weapon)),weapon)))return false;
+            !maps_->returnAvailable(persistent_.mapName(world_maps::checkpointMap(weapon)),weapon)))return false;
         if(resin && (!persistent_.player_.effects().canCoat(goods,weapon,slot) ||
                      persistent_.player_.hands().running()))return false;
         if(effect && !persistent_.player_.effects().canApply(goods))return false;
@@ -534,7 +577,7 @@ bool GameRuntime::commitHomeward(uint32_t destination,uint32_t goods) {
     // Homeward Bone is consumed; the Darksign is kept (isConsume 0) and clears souls and Humanity.
     if(darksign){if(!next.has(goods))return false;next.clearSoulsAndHumanity();}
     if((miracle?next.selectedSpell()!=goods || !next.selectedSpellUses() || !next.consumeSpellUse():!darksign && !next.consume(homeward_source::kGoods)) ||
-       !maps_->requestReturn(world_maps::name(world_maps::checkpointMap(destination)),destination,
+       !maps_->requestReturn(persistent_.mapName(world_maps::checkpointMap(destination)),destination,
                              player.position(),player.yaw()))return false;
     persistent_.progression=next;
     player.cancelAction(miracle?player.actionClipId():homeward_source::kClip);effect_item_use.cancel();spell_use.cancel();combat_input.clear();
@@ -551,7 +594,7 @@ bool GameRuntime::commitHomeward(uint32_t destination,uint32_t goods) {
 bool GameRuntime::commitWarp(uint32_t bonfire) {
     const uint32_t destination=BonfireController::spawnFor(bonfire);
     if(!maps_ || persistent_.crow_return_arrival_ || persistent_.homeward_arrival_ || !destination || player.health()<=0 ||
-       !maps_->requestReturn(world_maps::name(world_maps::checkpointMap(destination)),destination,player.position(),player.yaw())) {
+       !maps_->requestReturn(persistent_.mapName(world_maps::checkpointMap(destination)),destination,player.position(),player.yaw())) {
         logf("warp to bonfire %lu refused",(unsigned long)bonfire);return false;
     }
     player.cancelAction(warp_source::kClip); // whoever still plays a clip cannot be placed on the other map

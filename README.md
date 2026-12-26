@@ -80,19 +80,20 @@ Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSou
 
 ## What's new (2026-12-26, most of the journey)
 
-- **Areas:** the way from the Undead Asylum now goes through 14 areas: Firelink Shrine, the Undead Burg and
+- **Areas:** the way from the Undead Asylum now goes through 16 areas: Firelink Shrine, the Undead Burg and
   Parish, the lower Burg, the Depths, Blighttown, the Great Hollow and Ash Lake, Darkroot, Sen's Fortress,
-  Anor Londo, the Painted World, New Londo with the Abyss, the Catacombs and the Tomb of the Giants, plus
-  the Firelink Altar. The new maps run from the game's own event scripts, placements and tables.
-- **Bosses:** 15 fights, from the Asylum Demon to the Four Kings, Pinwheel and Nito.
+  Anor Londo, the Painted World, New Londo with the Abyss, the Catacombs, the Tomb of the Giants, the
+  Duke's Archives, the Demon Ruins with Lost Izalith, the Kiln with both endings, the second visit to the Asylum and the
+  Artorias of the Abyss areas. The new maps run from the game's own event scripts, placements and tables.
+- **Bosses:** 26 fights, from the Asylum Demon to Gwyn, Artorias, Kalameet and Manus among them.
 - **Systems:** nearly all weapons and armour with upgrades, wear and repair; 52 spells; bows, crossbows and
   whips; people with talks, shops and covenants; chests, mimics, traps, lifts, warping; reactions to blows
   by strength and side.
-- **Closed for now:** the Duke's Archives, the Demon Ruins and Lost Izalith, the Kiln, the Artorias of the
-  Abyss areas and the endings. The game says so at the way there. Most cutscenes are not shown, and five
-  rings and five consumables have no effect yet.
+- **Cutscenes:** the scenes a single player sees run in the engine, from the game's own files. The second bell's
+  scene leaves out the cuts that show another area.
+- **Not there yet:** the credits film; two rings and three consumables have no effect.
 - **Convert your game again:** older SD data does not work with this version. `build.sh` with your game
-  folder makes the whole bundle; expect a few hours, about 28 GB of free space on the PC and 2 GB on the
+  folder makes the whole bundle; expect a few hours, about 28 GB of free space on the PC and 3 GB on the
   SD card. Saves of older versions open, but not the other way round: back up `3ds/af02/saves`.
 
 Checked with host tests and in an emulator. The new areas have not been played on a console yet, and nobody

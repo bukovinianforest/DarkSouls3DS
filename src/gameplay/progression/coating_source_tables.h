@@ -4,12 +4,14 @@
 namespace ds::gameplay::coating_source {
 inline constexpr uint32_t kClip=7530;
 inline constexpr float kCommit=0.699999988f;
+// poison: a SpEffect of ailment_source that every blow of the coated weapon builds up on the enemy (Rotten Pine Resin).
 // goods: the resin, or the Magic id of a weapon-buff spell (spell: its attack grows with the catalyst).
 // sound 0: the effect has no loop sound. hidden: SpEffectVfxParam.isInvisibleWeapon, the weapon is not drawn.
-struct Item {uint32_t goods,effect,state;float duration,magic,fire,lightning;uint32_t fxr,sound,dummy;bool spell,hidden;};
+struct Item {uint32_t goods,effect,state;float duration,magic,fire,lightning;uint32_t fxr,sound,dummy;bool spell,hidden; uint32_t poison=0;};
 inline constexpr Item kItems[]={
     {310,3160,62,60.0f,0.0f,80.0f,0.0f,22723,193,206,false,false},
     {311,3170,151,60.0f,0.0f,0.0f,150.0f,22724,195,206,false,false},
+    {313,3190,152,60.0f,0.0f,0.0f,0.0f,22726,0,206,false,false,3191},
     {3100,1000,28,60.0f,80.0f,0.0f,0.0f,20278,0,206,true,false},
     {3110,1010,60,60.0f,110.0f,0.0f,0.0f,20279,0,206,true,false},
     {3120,1020,61,60.0f,140.0f,0.0f,0.0f,20284,0,206,true,false},

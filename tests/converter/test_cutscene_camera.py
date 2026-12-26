@@ -4,7 +4,7 @@ import zlib
 
 import pytest
 
-from dsconv.cutscene_camera import (FOV, HEADER, TRACK, TRANSFORM, CameraTrack, encode_tracks,
+from dsconv.cutscene_camera import (_drop_inactive_invalid_fov, FOV, HEADER, TRACK, TRANSFORM, CameraTrack, encode_tracks,
                                     export_camera_binder, validate_camera_tracks)
 
 
@@ -37,7 +37,7 @@ def test_header_and_integrity_rejection(mutate, message):
 
 def test_rejects_bad_track_ids_ranges_order_and_non_finite_values():
     with pytest.raises(ValueError, match="invalid camera track ID"):
-        encode_tracks([sample_track(0)])
+        encode_tracks([sample_track(9999)])
     with pytest.raises(ValueError, match="ordered by ID"):
         encode_tracks([sample_track(20), sample_track(10)])
     with pytest.raises(ValueError, match="time range"):
@@ -82,3 +82,20 @@ def test_exports_original_cut_ids_without_world_transform(game_dir):
     assert all(cut["duration_match"] for cut in report["source_timeline"])
     assert abs(report["sequence_duration_seconds"] - 88.66667) < 0.01
     assert "c2500_0004" in next(cut for cut in report["source_timeline"] if cut["cut_id"] == 30)["hkx_root_names"]
+
+
+def test_cut_zero_is_a_legal_track_id():
+    data = encode_tracks([sample_track(0), sample_track(10)])
+    assert validate_camera_tracks(data)["track_ids"] == [0, 10]
+
+
+def test_inactive_invalid_fov_keys_before_the_clip_are_dropped_only_when_invalid():
+    ok = ((0, 1.0, 0.0, 0.0), (10, 1.2, 0.0, 0.0))
+    assert _drop_inactive_invalid_fov(ok, 5) == ok
+    keys = ((-25, -0.05, 0.0, 0.0), (335, -0.4, 0.0, 0.0), (530, 0.35, 0.0, 0.0), (531, 0.4, 0.0, 0.0))
+    assert _drop_inactive_invalid_fov(keys, 530) == keys[2:]
+    # a negative key at or after the governing key stays and is still refused by the track validation
+    bad = ((530, -0.1, 0.0, 0.0),)
+    assert _drop_inactive_invalid_fov(bad, 530) == bad
+    with pytest.raises(ValueError, match="invalid FOV"):
+        encode_tracks([CameraTrack(10, 530, 600, sample_track().transforms, bad)])

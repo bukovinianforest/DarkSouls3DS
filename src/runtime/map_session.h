@@ -1,4 +1,5 @@
 #pragma once
+#include "strike_feed.h"
 #include "actor_state.h"
 #include "gameplay/progression/burg_alley_event.h"
 #include "gameplay/progression/world_object_action.h"
@@ -148,6 +149,14 @@ private:
     CrowTransfer crow_transfer{ds::app::allocateRemoBytes, ds::app::releaseRemoBytes};
     CharacterData crow_data{};
     CharacterGpu crow_gpu{};
+    // What a scene from data needs beside the loaded actors: models read for it alone, and the map's objects it moves, with the
+    // places they go back to.
+    struct StoryStage {
+        static constexpr uint32_t kModels=6;
+        struct Model { char name[8]{};CharacterData data{};CharacterGpu gpu{}; } models[kModels];
+        struct Moved { CharHandle ch;CharTransform home;bool visible=false; } moved[gameplay::StoryScene::kMaxProps];
+        uint32_t model_count=0,moved_count=0;
+    } story_stage{};
     CrowNest crow_nest{};
     CharacterData crow_nest_data{};
     CharacterGpu crow_nest_gpu{};
@@ -169,7 +178,8 @@ private:
     SightMask sight;               // sight.dss, optional: the walls nobody sees through
     CollisionQuery col_query{};
     CollisionWindow player_window{},camera_window{}; // over coll_bvh: around the player's body, and from the head to the eye
-    bool floor_effects=false;               // some floor slows or poisons (ailment_source::floor)
+    bool floor_effects=false;               // some floor slows, poisons or burns (ailment_source::floor, burns)
+    bool floor_burns=false;
     NavMesh navmesh{};
     NavQuery nav_query{};
     LadderSet ladders{};
@@ -262,6 +272,7 @@ private:
     float talk_distance=1e9f;                             // m to the nearest speaker of the map
     LightingData light_data{};
     ds::visuals::SurfaceEffects surfaces{};
+    StrikeFeed strikes{};                              // the attack effects that are up; their pictures are `surfaces`'
     bool surfaces_ready{};
     LightingSystem lighting{};
     bool lighting_on{};

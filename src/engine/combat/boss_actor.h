@@ -45,6 +45,7 @@ struct BossMoveInput {
     bool clip_space_root = false;         // source absolute translation track; remove accumulated root yaw
     bool follow_ground = true;            // false: keep the root motion's height change (a scripted drop)
     float ground_radius = 0.5f;           // source support footprint; legacy bosses retain their default
+    bool walls = true;                    // false: LargeBodyDesc's walls
     bool ground_reference_known = false;
     float ground_reference_y = 0;
     LargeBodyDiagnostics* diagnostics = nullptr; // borrowed read-only observation, no ownership

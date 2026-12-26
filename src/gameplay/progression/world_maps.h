@@ -9,7 +9,8 @@
 
 namespace ds::gameplay::world_maps {
 // Stable map identities in saves. Source map numbers, not asset bundle versions.
-constexpr uint32_t Asylum = 1801, Firelink = 1002, Burg = 1001, LowerBurg = 1003, Altar = 1800;
+constexpr uint32_t Asylum = 1801, Firelink = 1002, Burg = 1001, LowerBurg = 1003, Altar = 1800,
+                   AsylumReturn = 1802;
 // The one table of loadable maps: stable identity (area * 100 + block) <-> asset/MSB map name.
 // Runtime code compares identities; map name literals live only here.
 // `module` marks the maps with a hand-written MapModule. The others load through the generic path
@@ -37,7 +38,11 @@ inline constexpr MapInfo kMaps[] = {
     {1700, "m17_00_00_00", false, nullptr},  // Duke's Archives
     {1800, "m18_00_00_00", false, nullptr},  // Kiln of the First Flame
     {LowerBurg, "m10_03_00_00", false, "m10_01_00_00"},
+    // The Asylum when the crow brings the player back: the same map, run by the game's own scripts.
+    {AsylumReturn, "m18_02_00_00", false, "m18_01_00_00"},
 };
+// The game's number of a map: a map and its later visit are one place, with the same bonfires and checkpoints.
+inline constexpr uint32_t place(uint32_t id) { return id == AsylumReturn ? Asylum : id; }
 inline const char* name(uint32_t id) {
     for (const auto& map : kMaps) if (map.id == id) return map.name;
     return nullptr;
@@ -63,7 +68,7 @@ inline const char* sceneName(uint32_t id) {
 // The map that holds the other floors of this one's scene (kCollPartOtherZone): a zone for its whole map, and back.
 inline uint32_t otherSide(uint32_t id) {
     for (const auto& map : kMaps) {
-        if (!map.scene) continue;
+        if (!map.scene || place(map.id) != map.id) continue;
         const uint32_t whole = world_maps::id(map.scene);
         if (map.id == id) return whole;
         if (whole == id) return map.id;

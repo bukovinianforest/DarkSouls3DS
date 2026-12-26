@@ -97,7 +97,7 @@ private:
     void updateZoneSide();                   // standing on a floor of the map's other zone away from its border
     bool otherZoneFloor(const Vec3& feet);
     // The event script's own ways: to a place of this map or of another one, and where a death returns to.
-    bool sendPlayer(uint32_t map,const Vec3& position,float yaw);
+    bool sendPlayer(uint32_t map,const Vec3& position,float yaw,uint32_t scene=0);   // `scene`: shown where they arrive
     void setRespawnPoint(uint32_t entity);
     bool updateTour(float dt);
     void decodeEvadeInput(u32 down,u32 held,u32 up,float dt);
@@ -153,6 +153,15 @@ private:
     void initializeCinematic();
     bool beginCrowTransfer(bool arrival);
     bool beginCrowScene(uint32_t scene);
+    // A scene of a converted map (cutscene_<id>.dst). False: the map has none by that name, and the game goes on.
+    bool beginStoryScene(uint32_t scene);
+    const CharacterData* storyModel(const char* name);
+    const CharacterGpu* storyGpu(const CharacterData* model) const;
+    static void storyPropModel(const char* part,char (&name)[8]);
+    void poseStoryProps();
+    void strikeStory();
+    void drawStoryScene(Frame& frame_state);
+    void drawStoryLine();
     void updateCrowNest(Frame& frame_state);
     void finishCrowTransfer();
     void drawCrowTransfer(Frame& frame_state);
@@ -331,7 +340,12 @@ private:
     void advancePlayerHands(float dt,uint32_t previous_clip,float previous_time,bool source_cancel);
     void applyPlayerHandMode();
     bool bindPlayerLocomotion();        // movement clips of the load, the hands and deep water
-    const gameplay::ailment_source::Floor* playerFloor(); // of the map's floor under the feet, nullptr: a plain one or none
+    int playerFloor();                      // the material of the map's floor under the feet, -1: none, or the map has only plain ones
+    void burnOnFloor(int material,float dt);
+    void burnEnemiesOnFloor();
+    struct FloorBurn { float left=0,wait=0; };
+    FloorBurn floor_burn_[std::size(gameplay::ailment_source::kBurns)]; // of the player: how long the effect stays, until its next blow
+    int burn_turn_=0;
     bool avatar_ready{};
     bool player_appearance_logged{};
     bool rendered_player_human{};
@@ -463,8 +477,9 @@ inline Renderer& MapModule::renderer(GameRuntime& rt) { return rt.renderer; }
 inline uint32_t MapModule::respawnEntity(const GameRuntime& rt) { return rt.active_respawn_entity; }
 inline void MapModule::saveProgression(GameRuntime& rt, bool force) { rt.saveProgression(force); }
 inline void MapModule::improvedEquipment(GameRuntime& rt) { rt.equipmentImproved(); }
-inline bool MapModule::sendPlayer(GameRuntime& rt, uint32_t map, const Vec3& position, float yaw) { return rt.sendPlayer(map, position, yaw); }
+inline bool MapModule::sendPlayer(GameRuntime& rt, uint32_t map, const Vec3& position, float yaw, uint32_t scene) { return rt.sendPlayer(map, position, yaw, scene); }
 inline void MapModule::setRespawnPoint(GameRuntime& rt, uint32_t entity) { rt.setRespawnPoint(entity); }
 inline bool MapModule::beginCrowTransfer(GameRuntime& rt, bool arrival) { return rt.beginCrowTransfer(arrival); }
 inline bool MapModule::beginCrowScene(GameRuntime& rt, uint32_t scene) { return rt.beginCrowScene(scene); }
+inline bool MapModule::beginStoryScene(GameRuntime& rt, uint32_t scene) { return rt.beginStoryScene(scene); }
 }

@@ -92,8 +92,9 @@ inline bool compiledLot(uint32_t entity,uint32_t lot) {
 // tells them apart.
 inline uint32_t sourceDropMap(uint32_t entity,uint32_t lot) {
     const uint32_t here=map_encounter::byKey(entity)?map_encounter::loaded()->map:0;
-    if(here && entity>=10000)return here;
     const uint32_t own=compiledEnemyMap(entity);
+    // The Asylum's second visit has the hand-written map's Oscar on its own roster: one place, one drop.
+    if(here && (entity>=10000 || world_maps::place(here)==own))return here;
     return own && (entity>=10000 || compiledLot(entity,lot))?own:here;
 }
 }

@@ -199,6 +199,11 @@ inline float equippedSight(const ProgressionState& state) {
 inline bool wearsRing(const ProgressionState& state,uint32_t ring) {
     return state.equipped(EquipmentSlot::Ring1)==ring || state.equipped(EquipmentSlot::Ring2)==ring;
 }
+// Range factor of a shot: the launcher's (weapon bowDistRate + 100) / 100 plus the Hawk Ring's bowDistRate / 100
+// (native 0x402D80, 0x4296C0, 0x2E05E0: Bullet.dist x that sum).
+inline float equippedBowRange(const ProgressionState& state,float launcher_range) {
+    return launcher_range+(wearsRing(state,loadout_source::kBowRangeRing)?loadout_source::kBowRangeRate:0.f);
+}
 // Every blow of a backstab or a riposte with the Hornet Ring (loadout_source::kCriticalRate).
 inline float equippedCriticalRate(const ProgressionState& state) {
     return wearsRing(state,loadout_source::kCriticalRing)?loadout_source::kCriticalRate:1.f;

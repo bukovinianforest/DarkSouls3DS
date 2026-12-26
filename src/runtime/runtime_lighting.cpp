@@ -46,6 +46,8 @@ bool GameRuntime::initializeLighting() {
     if(surface_requested && !map_.surfaces_ready) {
         logf("source presentation unavailable: bombs/gates required; reject map activation");return false;
     }
+    map_.strikes.bind(map_.surfaces_ready ? map_.surfaces.strikes() : nullptr);
+    map_.actors.strikes=map_.strikes.ready() ? &map_.strikes : nullptr;
     logf("visual surfaces: renderer=%u water=%u source_patches=%lu water_asset=%s contact_shadows=%u GPU_bytes=%lu",
          unsigned(map_.surfaces_ready),unsigned(map_.surfaces.waterReady()),(unsigned long)map_.surfaces.waterPatches(),
          cfg.water ? loadErrorString(map_.surfaces.waterError()) : "disabled",unsigned(map_.surfaces_ready && cfg.contact_shadows),

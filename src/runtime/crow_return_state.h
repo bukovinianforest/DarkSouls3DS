@@ -15,7 +15,7 @@ inline uint32_t crowReturnResumeSpawn(const ds::gameplay::ProgressionState& stat
                                      const ds::gameplay::AsylumSaveData& save) {
     using namespace ds::gameplay;
     const auto checkpoint=world_maps::checkpointMap(save.checkpoint_entity);
-    if(state.currentMap()!=world_maps::Asylum || !save.checkpoint_valid || !checkpoint ||
+    if(world_maps::place(state.currentMap())!=world_maps::Asylum || !save.checkpoint_valid || !checkpoint ||
        checkpoint==world_maps::Asylum || !firstAsylumJourneyCompleted(state))return 0;
     for(const auto& destination:crow_return_source::kDestinations)
         if(destination.map==world_maps::Asylum)return destination.entity;
@@ -30,12 +30,12 @@ inline bool stageCrowReturnMap(ds::gameplay::ProgressionState& state,
                                uint32_t arrival_scene,uint32_t loading_map) {
     const uint32_t destination=crowArrivalMap(arrival_scene);
     if(!destination)return false;
-    if(loading_map!=destination) {
+    if(ds::gameplay::world_maps::place(loading_map)!=destination) {
         if(loading_map!=departure.currentMap())return false;
         state=departure;return true;
     }
     auto next=departure;
-    if(!next.enterMap(destination))return false;
+    if(!next.enterMap(loading_map))return false;
     state=next;return true;
 }
 }

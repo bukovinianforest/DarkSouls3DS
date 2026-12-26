@@ -17,7 +17,9 @@ from ..gameparam import scan_gameparam
 from ..character import parse_tae_ds1
 
 # goods, SpEffect, SpEffectVfx state, magic, fire, lightning, FXR, sound
-RESINS = ((310, 3160, 62, 0, 80, 0, 22723, 193), (311, 3170, 151, 0, 0, 150, 22724, 195))
+RESINS = ((310, 3160, 62, 0, 80, 0, 22723, 193), (311, 3170, 151, 0, 0, 150, 22724, 195), (313, 3190, 152, 0, 0, 0, 22726, 0))
+# A resin whose blows build poison up instead of adding damage: goods -> the SpEffect the coated weapon's hit carries (ailments.COATING_POISON).
+POISON = {313: 3191}
 # Magic, SpEffect, SpEffectVfx state, magic, fire, lightning, FXR (no loop sound)
 SPELLS = ((3100, 1000, 28, 80, 0, 0, 20278), (3110, 1010, 60, 110, 0, 0, 20279), (3120, 1020, 61, 140, 0, 0, 20284),
           (3400, 1060, 184, 0, 0, 0, 20209), (5900, 1070, 153, 0, 0, 180, 20255), (5910, 1080, 64, 180, 0, 0, 20257))
@@ -54,9 +56,9 @@ def extract(game):
                                physicsAttackPower=0, magicAttackPower=magic,
                                bAdjustMagicAblity=int(spell and goods != 3400), bAdjustFaithAblity=int(spell and goods != 3400),
                                replaceSpEffectId=-1, cycleOccurrenceSpEffectId=-1,
-                               atkOccurrenceSpEffectId=-1, isExtendSpEffectLife=int(3000 <= goods < 4000),  # a ring extends a sorcery's life (not carried over)
+                               atkOccurrenceSpEffectId=POISON.get(goods, -1), isExtendSpEffectLife=int(3000 <= goods < 4000),  # a ring extends a sorcery's life (not carried over)
                                useSpEffectEffect=1)
-        expected_vfx = dict(midstSfxId=fxr, midstSeId=sound, midstDmyId=206,
+        expected_vfx = dict(midstSfxId=fxr, midstSeId=sound if goods not in POISON else -1, midstDmyId=206,
                             initSfxId=-1, finishSfxId=fxr if goods == 3400 else -1, effectType=1, isInvisibleWeapon=int(goods == 3400))
         for actual, expected in ((g, expected_goods), (e, expected_effect), (v, expected_vfx)):
             wrong = {k: actual[k] for k, x in expected.items() if actual[k] != x}
@@ -67,7 +69,7 @@ def extract(game):
                 raise ValueError('resin needs an additional damage multiplier')
         rows.append(dict(goods=goods, effect=effect, state=state, duration=e['effectEndurance'], magic=magic,
                          fire=fire, lightning=lightning, fxr=fxr, sound=max(sound, 0), dummy=206, spell=spell,
-                         hidden=bool(v['isInvisibleWeapon'])))
+                         hidden=bool(v['isInvisibleWeapon']), poison=POISON.get(goods, 0)))
     root = Path(__file__).resolve().parents[4]
     melee = json.loads((root/'data/gameplay/asylum/melee_equipment.json').read_text())
     weapons = coated_weapons(tables, melee['equipment'])
@@ -132,14 +134,15 @@ def header(data):
              '#pragma once', '#include <cstdint>', 'namespace ds::gameplay::coating_source {',
              f'inline constexpr uint32_t kClip={data["clip"]};',
              f'inline constexpr float kCommit={f(data["commit"])};',
+             '// poison: a SpEffect of ailment_source that every blow of the coated weapon builds up on the enemy (Rotten Pine Resin).',
              '// goods: the resin, or the Magic id of a weapon-buff spell (spell: its attack grows with the catalyst).',
              '// sound 0: the effect has no loop sound. hidden: SpEffectVfxParam.isInvisibleWeapon, the weapon is not drawn.',
-             'struct Item {uint32_t goods,effect,state;float duration,magic,fire,lightning;uint32_t fxr,sound,dummy;bool spell,hidden;};',
+             'struct Item {uint32_t goods,effect,state;float duration,magic,fire,lightning;uint32_t fxr,sound,dummy;bool spell,hidden; uint32_t poison=0;};',
              'inline constexpr Item kItems[]={']
     for r in data['items']:
         lines.append('    {'+','.join(str(r[k]) for k in ('goods', 'effect', 'state'))+','+
                      ','.join(f(r[k]) for k in ('duration', 'magic', 'fire', 'lightning'))+','+
-                     ','.join(str(r[k]) for k in ('fxr', 'sound', 'dummy'))+''.join(',true' if r[k] else ',false' for k in ('spell', 'hidden'))+'},')
+                     ','.join(str(r[k]) for k in ('fxr', 'sound', 'dummy'))+''.join(',true' if r[k] else ',false' for k in ('spell', 'hidden'))+(',%d' % r['poison'] if r['poison'] else '')+'},')
     lines += ['};', 'inline const Item* item(uint32_t goods){for(const auto& x:kItems)if(x.goods==goods)return &x;return nullptr;}',
               '// The coating a consumable of the inventory puts on: a resin, never a spell.',
               'inline const Item* resin(uint32_t goods){const auto* x=item(goods);return x && !x->spell?x:nullptr;}',

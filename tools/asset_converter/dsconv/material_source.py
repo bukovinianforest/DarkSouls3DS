@@ -15,7 +15,7 @@ import struct
 import numpy as np
 from soulstruct.base.models.mtd import MTDBND
 
-from . import foliage_sway
+from . import foliage_sway, texture_flow
 from . import formats as F
 
 
@@ -169,6 +169,10 @@ def apply_definition(mesh, params: dict) -> dict:
         mesh.sway = None
         if 'g_WindStrength' in params:
             result['sway_status'] = 'unsupported wind speed, strength or verticality; the plant stands still'
+    flow, status = texture_flow.bits(params)
+    if status:
+        mesh.material.key = replace(mesh.material.key, sway=flow)
+        result['flow_status'] = status
     try:
         tint = np.asarray(params['g_DiffuseMapColor'], dtype=np.float64) * float(params['g_DiffuseMapColorPower'])
         if tint.shape != (3,) or not np.isfinite(tint).all() or (tint < 0).any():
@@ -220,7 +224,7 @@ def apply_material_sources(models, game_root: Path) -> dict:
                 continue
             if name not in cache:
                 mtd = definitions[name].to_binary_file(MTD)
-                cache[name] = {p.name: p.value for p in mtd.params}
+                cache[name] = {p.name: p.value for p in mtd.params} | {'shader': str(mtd.shader_path)}
             record = {'model': model.name, 'mesh': mesh.mesh_index,
                       **apply_definition(mesh, cache[name])}
             for tint in record.get('texture_tints', []):

@@ -549,11 +549,9 @@ bool reserveResidentModelKeys(Actors* A,int u) {
     owner.core_bytes=unit.core_bytes;owner.scratch_bytes=unit.scratch_bytes;
     owner.core=normal(unit.core_bytes);owner.scratch=owner.core?normal(unit.scratch_bytes):nullptr;
     const char* failed=!owner.core?"core":!owner.scratch?"scratch":nullptr;uint32_t failed_bytes=!owner.core?unit.core_bytes:unit.scratch_bytes;
-    uint64_t taken=0; // blocks already taken, a bit each
-    for(int n=0;n<keys.count && !failed;++n) {
+        for(int n=0;n<keys.count && !failed;++n) {
         int pick=-1;
-        for(int i=0;i<keys.count;++i)if(!(taken>>i&1u) && (pick<0 || (keys.block[i]&~ResidencyKeyBlocks::kLinear)>(keys.block[pick]&~ResidencyKeyBlocks::kLinear)))pick=i;
-        taken|=uint64_t(1)<<pick;
+        for(int i=0;i<keys.count;++i)if(!owner.reserved[i] && (pick<0 || (keys.block[i]&~ResidencyKeyBlocks::kLinear)>(keys.block[pick]&~ResidencyKeyBlocks::kLinear)))pick=i;
         const bool linear=keys.block[pick]&ResidencyKeyBlocks::kLinear;const uint32_t bytes=keys.block[pick]&~ResidencyKeyBlocks::kLinear;
         auto* block=static_cast<AmbushKeyBlock*>(linear?linearAlloc(bytes):std::malloc(bytes));
         if(!block){failed=linear?"linear-keys":"normal-keys";failed_bytes=bytes;break;}
@@ -799,6 +797,8 @@ void loadDoors(Actors* A, Renderer* r, DIR* d, const char* dir, const Config& cf
          opened ? ", all opened (doors=open)" : "");
 }
 
+// Lower than kSettleGap is the usual play of a placement; no enemy of the maps falls farther than kSettleReach.
+constexpr float kSettleGap=.35f,kSettleReach=8;
 void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, CollisionWorld* collision,
                 const ProgressionState* progression) {
     A->hellkite_model=A->hellkite_tail_model=-1;A->hellkite_ai_attached=false;
@@ -922,7 +922,7 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
         const bool person_model=people && entry && !player_entry && map_encounter::usesModel(name);
         if(people && entry && !player_entry && (person_model!=people_turn || (person_model && !personComes(name))))continue;
         if(A->model_count>=A->model_capacity){logf("character registry capacity: model=%s capacity=%d; source activation must reject missing required actors",name,A->model_capacity);continue;}
-        if(!strcmp(name,"n6024") && !oscar_revisit)continue;
+        if(!strcmp(name,"n6024") && !oscar_revisit && !roster)continue;
         // A generic map loads the player and its roster's models only.
         if(generic_map && strcmp(name,cfg.player) && strcmp(name,"c0000") && !map_encounter::usesModel(name) && !sourceBossModel(A,name))continue;
         if(world_maps::is(cfg.map,world_maps::Asylum) && !strcmp(name,"c2232") && progression && progression->flag(16)) {
@@ -1087,6 +1087,10 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
             CharTransform t;
             t.position = vec3(in.pos);
             quatFromYaw(in.yaw, t.rotation);
+            // Some places in the game's files lie metres above the floor: its gravity puts them down before anyone comes.
+            if(RayHit floor;collision && roster_source && (map_encounter::flags(roster_source->key)&dsf::kEncounterSettles) &&
+               collision->raycastDown(t.position+Vec3(0,.5f,0),.5f+kSettleReach,&floor) && t.position.y-floor.point.y>kSettleGap)
+                t.position.y=floor.point.y;
             a.ch = A->world.create(m.world_model, t);
             if (!a.ch) break;
             A->world.setDrawGroups(a.ch, in.draw_groups);

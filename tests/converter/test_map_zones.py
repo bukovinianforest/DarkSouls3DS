@@ -82,3 +82,38 @@ def test_connections_of_a_zone(game_dir):
     links = S.connections(game_dir)
     assert links[LOWER, "m10_00_00_00"] == links["m10_01_00_00", "m10_00_00_00"]
     assert links[LOWER, "m10_01_00_00"] == {"h1104B1"} and "h1067B1" in links["m10_01_00_00", LOWER]
+
+
+VISIT = "m18_02_00_00"
+
+
+def test_a_visit_keeps_the_whole_layout_but_the_characters_that_are_gone(game_dir):
+    zone = Z.ZONES[VISIT]
+    assert zone.visit and Z.base_map(VISIT) == "m18_01_00_00" and not zone.floors and not zone.border and not zone.beyond
+    msb, kept = Z.layout(game_dir, VISIT)
+    from soulstruct.darksouls1r.maps import MSB
+    whole = MSB.from_path(game_dir / Z.map_file("m18_01_00_00"))
+    before = {int(c.entity_id) for c in whole.characters}
+    after = {int(c.entity_id) for c in msb.characters}
+    assert zone.left <= before and before - after == zone.left and not after & zone.left
+    assert kept == dict(characters=[len(msb.characters), len(whole.characters)])
+    for name in ("objects", "collisions", "map_pieces", "regions", "navmeshes"):
+        assert [p.name for p in getattr(msb, name)] == [p.name for p in getattr(whole, name)]
+    start, = list(msb.player_starts)[:1]
+    assert tuple(start.translate) == zone.start[:3]
+
+
+def test_a_visit_runs_without_the_events_the_runtime_has_code_for(game_dir, tmp_path):
+    from dsconv.gameplay import map_events as M
+    game = tmp_path / "game"
+    Z.overlay(game_dir, game, [VISIT])
+    events, instances, _, _ = M.script(game, VISIT)
+    for event in Z.ZONES[VISIT].without:
+        assert event in events and not events[event].instructions
+    assert any(i.event not in Z.ZONES[VISIT].without for i in instances)
+
+
+def test_the_flags_of_the_second_visit_are_in_the_world(game_dir):
+    from dsconv.gameplay import world_flags
+    flags = set(world_flags.extract(game_dir))
+    assert {11810900, 61810104} <= flags

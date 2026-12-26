@@ -133,6 +133,7 @@ void BurgSeamModule::afterGameplayFrame(GameRuntime& rt, const Vec3& previous) {
     const auto& cfg=config(rt);auto& persistent=persistentSession(rt);auto& player=playerCharacter(rt);
     const uint32_t map=world_maps::id(cfg.map);
     if(map!=world_maps::Firelink && map!=world_maps::Burg)return;
+    playScene(rt);
     namespace lift=gameplay::firelink_lift_source;
     // Near the lift doorway line (x within 2 m, inside the doorway z and y band).
     auto nearLift=[](const Vec3& p){

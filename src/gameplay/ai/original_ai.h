@@ -75,6 +75,7 @@ struct OriginalAiInput {
     bool positions_valid=false,equipment_valid=false,nav_valid[2]{};
     bool escort=false;        // a helper: target 21 (TARGET_LOCALPLAYER) is the host, not the target it fights
     Vec3 host;
+    float host_health_ratio=1;
     float host_distance=0;    // between the bodies, as GetDist measures
     // Target 10 (TARGET_FRI_0): the nearest of its own side (native 0x5C6770 -> 0x61AF60, the friends' list). Without one
     // the game finds no target, and what asks about it answers no.
@@ -106,7 +107,7 @@ public:
     ~OriginalAi();
     OriginalAi(const OriginalAi&)=delete;
     OriginalAi& operator=(const OriginalAi&)=delete;
-    static constexpr uint32_t kMaxActorCapacity=192;
+    static constexpr uint32_t kMaxActorCapacity=224;
     bool load(const char* path);
     bool load(const char* path,uint32_t actor_capacity); // bounded map roster; old API keeps 24 slots
     bool prepareMap(const char* map); // precompile source modules before gameplay; no lazy SD IO
@@ -115,6 +116,7 @@ public:
     void shutdown();
     int attach(const char* map,uint32_t entity,uint32_t goal,uint32_t think,const char* part=nullptr);
     void reset(int actor);
+    void setEventPoint(int actor,uint32_t region);
     // Residency: drop the actor's script environment (its globals and its copy of the module
     // functions become garbage for collect()); slot, binding and seed stay. The next reset()
     // rebuilds it.

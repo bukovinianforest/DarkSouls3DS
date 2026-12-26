@@ -449,6 +449,39 @@ LoadError loadCollision(const char* path, CollisionData* out) {
     return loadWholeFile(path, [&](uint8_t* buf, uint32_t size) { return parseCollision(buf, size, out); });
 }
 
+uint32_t dropCollisionGrid(CollisionData* c) {
+    if (!c->data || !c->grid_offsets || !c->grid_indices) return 0;
+    const auto at = [&](const void* p) { return uint32_t(static_cast<const uint8_t*>(p) - c->data); };
+    const uint32_t cells = c->info->grid_nx * c->info->grid_nz;
+    const uint32_t first = at(c->grid_offsets), indices = at(c->grid_indices), end = indices + c->grid_index_count * 4;
+    // The converter writes offsets, indices, then the walk mesh; anything else in between stays.
+    if (indices < first || indices - first > (cells + 1) * 4 + 16) return 0;
+    const auto behind = [&](const void* p) { return p && at(p) >= end; };
+    const auto inside = [&](const void* p) { return p && at(p) >= first && at(p) < end; };
+    if (inside(c->vertices) || inside(c->triangles) || inside(c->parts) || inside(c->info) || inside(c->nav_vertices) ||
+        inside(c->nav_triangles))
+        return 0;
+    const uint32_t drop = (end - first) & ~15u;  // what follows keeps its alignment
+    if (!drop) return 0;
+    const uint32_t info = at(c->info), vertices = at(c->vertices), triangles = at(c->triangles), parts = at(c->parts);
+    const uint32_t nav_v = c->nav_vertices ? at(c->nav_vertices) : 0, nav_t = c->nav_triangles ? at(c->nav_triangles) : 0;
+    const bool move[6] = {behind(c->info), behind(c->vertices), behind(c->triangles), behind(c->parts), behind(c->nav_vertices),
+                          behind(c->nav_triangles)};
+    memmove(c->data + end - drop, c->data + end, c->size - end);
+    c->size -= drop;
+    if (void* less = realloc(c->data, c->size)) c->data = static_cast<uint8_t*>(less);
+    const auto to = [&](uint32_t offset, bool moved) { return c->data + offset - (moved ? drop : 0); };
+    c->info = reinterpret_cast<decltype(c->info)>(to(info, move[0]));
+    c->vertices = reinterpret_cast<decltype(c->vertices)>(to(vertices, move[1]));
+    c->triangles = reinterpret_cast<decltype(c->triangles)>(to(triangles, move[2]));
+    c->parts = reinterpret_cast<decltype(c->parts)>(to(parts, move[3]));
+    if (c->nav_vertices) c->nav_vertices = reinterpret_cast<decltype(c->nav_vertices)>(to(nav_v, move[4]));
+    if (c->nav_triangles) c->nav_triangles = reinterpret_cast<decltype(c->nav_triangles)>(to(nav_t, move[5]));
+    c->grid_offsets = c->grid_indices = nullptr;
+    c->grid_index_count = 0;
+    return drop;
+}
+
 void freeCollision(CollisionData* c) {
     free(c->data);
     *c = CollisionData();

@@ -13,8 +13,8 @@ dexterity lies between Magic.analogDexiterityMin and Max) from 1 at the start of
 that fully imports another one in a00.tae is named by its source. 6299/6399: failed cast.
 Not settled by data (native code): the attunement slot table, the catalyst magic-adjust formula, the
 radius other players get of an area heal. The runtime documents its choices for those.
-Spells left out, each found beyond Anor Londo: Homing Crystal Soulmass, White Dragon Breath, the Oolacile
-sorceries and dark ones, Tranquil Walk of Peace, Escape Death. What a miracle does to allies is not carried over.
+Dark Bead (3720) fires numShoot pellets in a fan (Bullet.shootAngle .. step shootAngleInterval, horizontal: the axis is not confirmed
+in native code) and changes gravity at Bullet.dist (gravityInRange before it, gravityOutRange after). Spells left out: the dark ones of the Great Hollow, Tranquil Walk of Peace, Escape Death. What a miracle does to allies is not carried over.
 """
 import math
 import struct
@@ -24,20 +24,21 @@ from ..character import parse_tae_ds1, tae_full_imports_ds1
 from .enemy_bullets import ON_EXPIRY, effects, shares, sphere
 from .sources import Sources
 
-SHOTS = (3000, 3010, 3020, 3030, 3060, 3070, 3710, 4000, 4010, 4020, 4100, 4110, 4530, 5320, 5500, 5510, 5520)
+SHOTS = (3000, 3010, 3020, 3030, 3060, 3070, 3710, 3720, 4000, 4010, 4020, 4100, 4110, 4530, 5320, 5500, 5510, 5520)
 BURSTS = (5300, 5310)
-SELF_SPELLS = (3300, 3410, 3500, 3510, 3530, 3540, 3550, 3600, 3610, 4300, 4310, 4400, 5000, 5010, 5020, 5030, 5040, 5050, 5400, 5600,
+SELF_SPELLS = (3300, 3310, 3410, 3500, 3510, 3530, 3540, 3550, 3600, 3610, 4300, 4310, 4400, 5000, 5010, 5020, 5030, 5040, 5050, 5400, 5600,
                5610, 5700, 5810)
 WEAPON_BUFFS = (3100, 3110, 3120, 3400, 5900, 5910)
-ORBS = (3040,)
-FLOWS = (3520, 4030, 4040, 4050, 4060, 4200, 4210, 4220, 4360, 4500, 4510, 4520, 5100, 5110)
+ORBS = (3040, 3050, 3740)
+FANS = (3720,)       # shots of numShoot pellets: Spell.pellets, fan (degrees between two), far_gravity
+FLOWS = (3520, 3730, 4030, 4040, 4050, 4060, 4200, 4210, 4220, 4360, 4500, 4510, 4520, 5100, 5110)
 RETURNS = (5210,)
 SPELLS = tuple(sorted(SHOTS + BURSTS + SELF_SPELLS + WEAPON_BUFFS + ORBS + FLOWS + RETURNS))
 KINDS = {**dict.fromkeys(SHOTS, 0), **dict.fromkeys(BURSTS, 1), **dict.fromkeys(SELF_SPELLS, 2),
          **dict.fromkeys(WEAPON_BUFFS, 3), **dict.fromkeys(ORBS, 4), **dict.fromkeys(FLOWS, 5), **dict.fromkeys(RETURNS, 6)}
 DECOY = 520         # SpEffect 520: whoever hears its bullet goes there (native 0x626520)
 RETORT = 5710       # the Magic row Karmic Justice casts by itself (native 0x3BEBB0)
-TOUCHES = (1200, 1210, 1220, 630)     # SpEffects of a mist or a touch: poison, toxin, corrosion, Undead Rapport
+TOUCHES = (1200, 1210, 1220, 1230, 630)   # SpEffects of a mist or a touch: poison, toxin, corrosion, Dark Fog's poison, Undead Rapport
 # The base ids of every obtainable catalyst, the Pyromancy Flame's 15 + 5 levels (each its own row with a higher
 # correctMagic) and the talismans. The Skull Lantern 1396000 casts nothing.
 CATALYSTS = (*range(1300000, 1309000, 1000), *range(1330000, 1331501, 100), *range(1332000, 1332501, 100),
@@ -126,10 +127,16 @@ def _shot(tables, sid, magic, row):
     c = tables["Bullet"].rows[child] if child >= 0 else None
     attack = (c or b)["atkId_Bullet"]
     burst = KINDS[sid] == 1
-    if (b["numShoot"] != 1 or not attack or (c is not None and (b["atkId_Bullet"] or b["launchConditionType"])) or
-            burst != (b["initVellocity"] == 0) or (burst and c is not None) or
-            b["accelInRange"] != b["accelOutRange"] or b["gravityInRange"] != b["gravityOutRange"]):
+    fan = sid in FANS
+    if (b["numShoot"] != 1 and not fan) or not attack or (c is not None and (b["atkId_Bullet"] or b["launchConditionType"])) or \
+            burst != (b["initVellocity"] == 0) or (burst and c is not None) or b["accelInRange"] != b["accelOutRange"] or \
+            (b["gravityInRange"] != b["gravityOutRange"] and not fan):
         raise ValueError(f"Unreviewed spell bullet {sid}")
+    if fan:
+        n, step = b["numShoot"], b["shootAngleInterval"]
+        if not 1 < n <= 9 or step <= 0 or b["shootAngle"] != -(n - 1) * step / 2 or child >= 0 or b["accelInRange"] != b["accelOutRange"]:
+            raise ValueError(f"Unreviewed fan {sid}")
+        row.update(pellets=n, fan=float(step), far_gravity=float(b["gravityOutRange"]))
     a = tables["AtkParam_Pc"].rows[attack]
     if a["atkAttribute"] != 4:
         raise ValueError(f"Unreviewed spell attack {sid}")
@@ -297,7 +304,8 @@ def extract(game):
                    bullet=0, child=0, attack=0, physical=0.0, magic=0.0, fire=0.0, lightning=0.0, stamina=0.0, poise=0.0,
                    level=0, initial=0.0, maximum=0.0, minimum=0.0, accel_time=0.0, acceleration=0.0,
                    lifetime=0.0, range=0.0, radius=0.0, homing=0.0, homing_begin=0.0, homing_stop=0.0, gravity=0.0,
-                   blast=0.0, blast_max=0.0, spread=0.0, life=0.0, pierce=False, expiry=False, effect=0)
+                   blast=0.0, blast_max=0.0, spread=0.0, life=0.0, pierce=False, expiry=False, effect=0,
+                   pellets=1, fan=0.0, far_gravity=-1.0)
         if sid == RETORT:
             _retort(tables, row)
         elif KINDS[sid] in (0, 1):
@@ -375,6 +383,9 @@ def header(data):
             "    uint32_t bullet,child,attack; float physical,magic,fire,lightning,stamina,poise; uint8_t level;",
             "    float initial,maximum,minimum,accel_time,acceleration,lifetime,range,radius,homing,homing_begin,homing_stop,gravity;",
             "    float blast,blast_max,spread,life; bool pierce,expiry; uint32_t effect;",
+            "    // pellets, fan, far_gravity (rows without them: one pellet, no fan, gravity all the way): a shot of `pellets` bullets, `fan` degrees",
+            "    // apart, centred on the aim; far_gravity (>= 0) is the gravity beyond `range`, gravity the one before it.",
+            "    uint8_t pellets=1; float fan=0,far_gravity=-1;",
             "};", "inline constexpr Spell kSpells[]={"]
     strikes = ("physical", "magic", "fire", "lightning", "stamina", "poise")
 
@@ -385,7 +396,8 @@ def header(data):
             [_f(s[k]) for k in strikes] + [str(s["level"])] +
             [_f(s[k]) for k in ("initial", "maximum", "minimum", "accel_time", "acceleration", "lifetime", "range", "radius",
                                 "homing", "homing_begin", "homing_stop", "gravity", "blast", "blast_max", "spread", "life")] +
-            ["true" if s["pierce"] else "false", "true" if s["expiry"] else "false", str(s["effect"])]) + "}"
+            ["true" if s["pierce"] else "false", "true" if s["expiry"] else "false", str(s["effect"])] +
+            ([str(s["pellets"]), _f(s["fan"]), _f(s["far_gravity"])] if s["pellets"] > 1 else [])) + "}"
     out += [f"    {spell(s)}," for s in data["spells"]]
     out += ["};", "// What Karmic Justice answers with; nobody can attune it.", f"inline constexpr Spell kRetort={spell(data['retort'])};",
             "// The rest of a kFlow: count bullets leave every `interval` seconds while the cast goes on. placed: anywhere on the",

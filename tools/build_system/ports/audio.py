@@ -114,9 +114,9 @@ def map_sounds(game: Path, bundle: Path, out: Path) -> dict:
     streamed, because its samples are too large for linear memory. A bank with samples of more than MAX_SECONDS (the
     Asylum's: the opening film, cues of up to 10 s on their frame) stays resident and gets the player's sounds only: its
     linear memory has no room for more."""
-    from dsconv import formats as F, map_sounds as MS
+    from dsconv import formats as F, map_sounds as MS, story_scene
     from dsconv.pipeline import main_bank_cues
-    from dsconv.sound import (MAX_SECONDS, TYPE_FLOOR, add_missing_bank_events, build_sound_bank, floor_material,
+    from dsconv.sound import (LONG_SECONDS, MAX_SECONDS, TYPE_FLOOR, add_missing_bank_events, build_sound_bank, floor_material,
                               stream_bank)
 
     armor = _player_armor(game)
@@ -132,10 +132,14 @@ def map_sounds(game: Path, bundle: Path, out: Path) -> dict:
             left = cues - MS.player_cues(player)[1]
             cues, models = cues - left, set()
         cues, fevs = main_bank_cues(map_id, cues, MS.projects(map_id, models))
+        if streamed:                       # and what the scenes of the map play (dsconv.story_scene)
+            cues = cues | story_scene.scene_sounds(game, map_id)
+            fevs = [*fevs, *(p for p in story_scene.sound_projects(game, map_id) if p not in fevs)]
         triangles = F.read_collision((source / "collision.dsc").read_bytes()).section("CTRI", F.COLL_TRIANGLE)
         floors = {floor_material(t[4]) for t in triangles}
         path = out / "all" / f"{map_id}.dsb"
-        built = build_sound_bank(game / "sound", fevs, cues, floors, armor, path, out / "cache")
+        built = build_sound_bank(game / "sound", fevs, cues, floors, armor, path, out / "cache",
+                                 LONG_SECONDS if streamed else MAX_SECONDS)
         data, added = add_missing_bank_events(base, path.read_bytes())
         if streamed:
             data = stream_bank(data, {c for c in own if c[0] != TYPE_FLOOR}, MS.KEEP_BYTES)

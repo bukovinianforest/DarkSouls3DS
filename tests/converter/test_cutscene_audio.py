@@ -25,6 +25,13 @@ def test_invalid_order_and_crc_rejected():
         validate_cues(bytes(data))
 
 
+def test_cut_zero_cue_is_legal():
+    cues = [SoundCue(0, 3, 110000154, 1.8333, 3.3333), SoundCue(20, 3, 110000155, 0.5, 0.6)]
+    assert validate_cues(encode_cues(cues))["cuts"] == [0, 20]
+    with pytest.raises(ValueError, match="invalid or unordered"):
+        encode_cues([])        # a scene without a PlaySound event has no .dcs
+
+
 def test_cutscene_player_sound_type_resolves_to_p_event_name():
     assert _event_names(4, 180101100, set(), 0) == [(0xFFFF, "p180101100")]
 

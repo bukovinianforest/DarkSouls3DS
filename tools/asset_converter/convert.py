@@ -80,6 +80,8 @@ def main(argv=None) -> int:
                     help="draw fewer than N triangles of a material with a neighbouring chunk's (0: keep them apart)")
     ap.add_argument("--far-surface", action="store_true",
                     help="the far level keeps the surface of trunks and branches where that costs little")
+    ap.add_argument("--near-scenery", action="store_true",
+                    help="large pieces taken for background keep what lies near walkable ground in the world")
     ap.add_argument("--sharper-textures", action="store_true",
                     help="spend free video memory on the textures that cover the most surface")
     ap.add_argument("--collision-bank", choices=("h", "l"), default="h",
@@ -150,7 +152,7 @@ def main(argv=None) -> int:
                        posed_objects=args.posed_objects, player=parse_player(args.player), sound=args.sound,
                        texture_areas=tuple(args.texture_area), max_chunk_bytes=args.max_chunk_bytes, gather_triangles=args.gather_triangles,
                        collision_bank=args.collision_bank, collision_body_transforms=args.collision_body_transforms,
-                       far_surface=args.far_surface, sharper_textures=args.sharper_textures, look_strength=args.look_strength)
+                       far_surface=args.far_surface, near_scenery=args.near_scenery, sharper_textures=args.sharper_textures, look_strength=args.look_strength)
         if args.look_strength is not None and not 0 <= args.look_strength <= 1:
             raise ValueError("--look-strength takes 0 to 1")
         report = convert_map(opts)

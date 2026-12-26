@@ -31,6 +31,7 @@ set(DS_RUNTIME_SOURCES
     src/app/input_devices_3ds.cpp
     src/app/game_app.cpp
     src/runtime/actor_animation.cpp
+    src/runtime/strike_feed.cpp
     src/runtime/actor_combat.cpp
     src/runtime/helpers.cpp
     src/runtime/player_critical.cpp
@@ -127,6 +128,7 @@ add_executable(DarkSouls3DS
     src/gameplay/cutscene/cutscene_sound_playback.cpp
     src/gameplay/cutscene/remo_actor_playback.cpp
     src/gameplay/cutscene/crow_transfer.cpp
+    src/gameplay/cutscene/story_scene.cpp
     src/gameplay/cutscene/cinematic_video.cpp
     src/gameplay/props/breakable_system.cpp
     src/gameplay/props/debris_pool.cpp
@@ -187,6 +189,8 @@ add_executable(DarkSouls3DS
     src/visuals/water_file.cpp
     src/visuals/map_effects_file.cpp
     src/visuals/map_effects.cpp
+    src/visuals/strike_effects_file.cpp
+    src/visuals/strike_visuals.cpp
     src/visuals/surface_effects.cpp
     src/visuals/bomb_visuals.cpp
     src/visuals/bomb_fx_file.cpp
@@ -340,6 +344,8 @@ if(DS_LIGHTING_PREVIEW)
         src/visuals/water_file.cpp
         src/visuals/map_effects_file.cpp
         src/visuals/map_effects.cpp
+        src/visuals/strike_effects_file.cpp
+        src/visuals/strike_visuals.cpp
         src/engine/collision/collision_world.cpp
         src/engine/renderer/renderer.cpp
         src/engine/renderer/citro3d_fast_draw_3ds.cpp
@@ -373,6 +379,7 @@ set_source_files_properties(src/main.cpp src/gameplay/core/world_collision.cpp
     src/gameplay/camera/third_person_camera.cpp src/gameplay/camera/target_lock.cpp
     src/gameplay/cutscene/cutscene_controller.cpp
     src/gameplay/cutscene/crow_transfer.cpp
+    src/gameplay/cutscene/story_scene.cpp
     src/gameplay/progression/progression_state.cpp
     src/gameplay/progression/asylum_events.cpp
     src/gameplay/progression/oscar_controller.cpp

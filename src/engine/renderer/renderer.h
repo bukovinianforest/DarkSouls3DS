@@ -13,6 +13,7 @@
 #include "../scene/scene.h"
 #include "fog_curve.h"
 #include "foliage_sway.h"
+#include "texture_flow.h"
 #include "frame_pacing.h"
 #include "render_debug.h"
 #include "texture_cache.h"
@@ -270,7 +271,7 @@ public:
     const RenderSettings& settings() const { return settings_; }
     const FogOverride* worldFogOverride()const{return fog_world_;}
     // Moves the wind in the plants on by `dt` seconds: once a frame, before the eyes are drawn; 0 while paused.
-    void advanceSway(float dt) { sway_.advance(dt); }
+    void advanceSway(float dt) { sway_.advance(dt); flow_.advance(dt); }
     void setFog(bool on) { settings_.fog = on; }
     // Source cinematics film beyond the gameplay fog wall (owner 2026-12-09): far plane, wall and the
     // start of its ramp for the shot; the gameplay values put the bound settings back. Rebuilds the fog
@@ -317,11 +318,12 @@ private:
     DVLB_s* dvlb_ = nullptr;
     shaderProgram_s program_{};
     int loc_mvp_ = -1, loc_uv_ = -1, loc_sh_[3] = {-1, -1, -1};
-    int loc_world_key_dir_=-1,loc_world_key_color_=-1,loc_sway_=-1;
+    int loc_world_key_dir_=-1,loc_world_key_color_=-1,loc_sway_=-1,loc_flow_=-1;
     int loc_lamp_at_=-1,loc_lamp_scale_=-1,loc_lamp_color_=-1;
     MapLamp lamp_{};
     bool lamp_lit_=false;
     FoliageSway sway_;
+    TextureFlow flow_;
     const LightingSystem* world_lighting_=nullptr;
     bool world_lighting_enabled_=true;
     const dsl::LightZone** world_zones_=nullptr;

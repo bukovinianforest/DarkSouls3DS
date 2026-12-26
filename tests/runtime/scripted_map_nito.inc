@@ -52,6 +52,7 @@
         for(int f=0;f<30*90;++f) {
             const float full=r.player.maxHealth();
             r.player.heal(full);frame(r);since+=1.f/30;
+            REQUIRE(r.player.position().y>nito.actor.feet().y-3);
             const uint32_t c=nito.plainClip(nito.actor.clipState().anim_id);
             bool known=false;for(int i=0;i<nclips;++i)known|=clips[i]==c;
             if(!known && nclips<64)clips[nclips++]=c;
@@ -61,7 +62,15 @@
             if(since>2.8f && since<3.2f && std::hypot(at.x-me.x,at.z-me.z)<1.f){++swords;since=10;}
             if(since>=10 && since<10.7f && r.player.health()<full-.5f){++cuts;taken=full-r.player.health();since=99;}
             const Vec3 to=nito.actor.feet();
-            if(std::hypot(to.x-me.x,to.z-me.z)<9)tryPlace(r,to+Vec3(me.x-to.x,0,me.z-to.z)*(12.f/std::fmax(.1f,std::hypot(to.x-me.x,to.z-me.z))),Vec3(1,0,0));
+            if(std::hypot(to.x-me.x,to.z-me.z)<9) {   // away from him, on the floor, not over the shaft the player came down
+                const float turn=std::atan2(me.x-to.x,me.z-to.z);
+                for(int n=0;n<16;++n) {
+                    const float a=turn+(n&1?-1.f:1.f)*float((n+1)/2)*.3927f;const Vec3 at=to+Vec3(std::sin(a),0,std::cos(a))*12.f;
+                    SurfaceHit under;
+                    if(std::hypot(at.x-start.x,at.z-start.z)<6 || !r.gameplayCollision().ground(at+Vec3(0,1.f,0),2.f,&under))continue;
+                    if(tryPlace(r,under.point,Vec3(1,0,0)))break;
+                }
+            }
         }
         std::printf("nito 3: %d different clips:",nclips);for(int i=0;i<nclips;++i)std::printf(" %u",clips[i]);
         std::printf("; the sword came %u times under the player and cut %u times (%.0f), skeletons=%d\n",swords,cuts,taken,inside());

@@ -217,6 +217,17 @@ enum RenderPass : uint8_t { kPassBackground = 0, kPassOpaque = 1, kPassTranspare
 // Material.reserved of a scene: the wind of a plant (renderer/foliage_sway.h), 0 = it stands still. The low bits are the
 // level axis, in eighths of half a turn from +x towards +z; the amount is the fourth byte of each vertex normal.
 constexpr uint16_t kSwayMoves = 0x10, kSwayVertical = 0x20;
+// Its high byte: 1 + the row of kTextureFlows a moving first texture has (renderer/texture_flow.h), 0 = it stands still. Turns
+// a second along the runtime's u and v; the rows of tools/asset_converter/dsconv/texture_flow.py.
+constexpr int kFlowShift = 8;
+constexpr float kTextureFlows[][2] = {
+    {-0.5f, -1.15f}, {-0.02f, 0.015f}, {-0.01f, 0.04f}, {-0.01f, 0.007f}, {-0.01f, 0.005f}, {0, 1.7f}, {0, 1},
+    {0, 0.8f}, {0, 0.65f}, {0, 0.5f}, {0, 0.4f}, {0, 0.16f}, {0, 0.1f}, {0, 0.09f}, {0, 0.05f}, {0, 0.03f},
+    {0, 0.02f}, {0, 0.009f}, {0, -0.004f}, {0, -0.005f}, {0, -0.02f}, {0, -0.03f}, {0, -0.06f}, {0, -0.15f},
+    {0, -0.4f}, {0, -2.02f}, {0.002f, 0}, {0.003f, 0.3f}, {0.003f, -0.001f}, {0.004f, 0}, {0.004f, -0.001f},
+    {0.01f, 0.01f}, {0.01f, -0.01f}, {0.02f, 0.009f}, {0.03f, 0}, {0.03f, -0.02f}, {0.04f, 0.01f}, {0.04f, 0},
+    {0.05f, 0.03f}, {0.05f, 0.02f}, {0.05f, -0.15f}, {0.07f, 0.05f}, {0.07f, 0}, {0.1f, 0.05f}, {0.1f, 0},
+    {0.18f, -0.11f}, {0.3f, -0.3f}};
 
 struct Material {
     uint16_t tex[3];               // diffuse, lightmap, diffuse2 (kNoTexture if unused)
@@ -224,7 +235,7 @@ struct Material {
     uint8_t blend;                 // BlendMode
     uint8_t cull;                  // 0 = cull back faces, 1 = two-sided
     uint8_t pass;                  // RenderPass
-    uint16_t reserved;             // DSM: kSway*; DSA: display-mask bit + 1
+    uint16_t reserved;             // DSM: kSway*, flow; DSA: display-mask bit + 1
     float lightmap_scale;         // DSM unlit: source RGB gain [0,16], legacy 1; DSA: MTD diffuse (or specular, FORMAT.md) irradiance gain
     char name[32];
 };
@@ -433,6 +444,8 @@ constexpr uint32_t kEncounterNavEdge = 1u<<15, kEncounterNavLargeSpace = 1u<<16,
 constexpr uint32_t kEncounterSoftFall = 1u<<19;  // NpcParam.fallDamageDump 75: a quarter of the damage of a fall
 constexpr uint32_t kEncounterNoFall = 1u<<20;    // ... 100: none below 20 m
 constexpr uint32_t kEncounterWays = 1u<<21;      // the five above are filled in (files made before them lack this one)
+constexpr uint32_t kEncounterBodiless = 1u<<23;  // its model has no mesh: the body is an effect, gone with its death
+constexpr uint32_t kEncounterSettles = 1u<<22;   // a place above the floor is where it falls from (it neither flies nor clings to a wall)
 struct EncounterNpc {
     char part[16];
     char model[8];

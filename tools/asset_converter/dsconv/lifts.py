@@ -9,9 +9,9 @@ play, `groups` sorts the bodies by where their bone goes:
   a part of its own too, that blocks only while the bone is in its closed place (`gate`);
 - everything else keeps standing where it is (`scripted_objects`' own part, switched by the clip's end pose).
 
-A walkway that turns about an upright axis and rises as one piece (the bridge of Anor Londo o5611) is one part with
-everything on it (`spins`, CollisionWorld::setPartTurn); any other object that turns a walkway is refused. Heights and
-places are offsets from the bone's bind pose, the pose the parts are exported in.
+A walkway that turns about an upright axis as one piece, rising (the bridge of Anor Londo o5611) or not (the stairs of
+the Duke's Archives, o7231), is one part with everything on it (`spins`, CollisionWorld::setPartTurn); any other object that
+lifts and turns a walkway is refused. Heights and places are offsets from the bone's bind pose, the pose the parts are exported in.
 
 A belt (Blighttown's water wheel o4000) carries its floors round and round: up one straight side, over the top and down
 the other. Every floor becomes one part per side, level as it is there, that stands only while its bone passes that side
@@ -206,11 +206,16 @@ def _groups(obj_dir: Path, model: str, clips: frozenset[int]) -> tuple[tuple[Gro
     clips_of = Binder.from_bytes(anibnd.data)
     offsets, turns = _tracks(clips_of, bind, clips)
     riding = {n for n, o in offsets.items() if float(np.ptp(np.append(o[:, 1], 0.0))) > RIDES_M}
-    if not riding:
+    if not riding and max(turns.values(), default=0.0) <= STRAIGHT_DEG:
         return (), ""
     try:
         shapes = HKX.from_bytes(physics.data).root.namedVariants[0].variant
         bodies = _bodies(shapes)
+        if not riding:                                   # it only turns: a floor people ride, or a door like any other
+            wide = any(min(size[0], size[2]) > WALKWAY_M and turns.get(name, 0.0) > STRAIGHT_DEG
+                       for name, (size, _) in bodies.items())
+            lead = _spin(clips_of, clips, set(bodies)) if wide and set(bodies) <= set(offsets) else ""
+            return ((Group(lead, tuple(sorted(bodies)), 0.0, 0.0, False, spins=True),) if lead else ()), ""
         belt = _belt(clips_of, bind, clips, shapes) if max(turns.values()) > 90.0 else ()
     except OC.UnsupportedShape as ex:
         return (), f"unsupported shape {ex}"

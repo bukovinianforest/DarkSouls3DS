@@ -3,7 +3,8 @@
 
 namespace ds::visuals {
 // Effects a map places (torches, candles, drips): dsconv/map_effects.py bakes each kind into a looping flip book.
-constexpr uint32_t kMaxEffectBooks=12,kMaxPlacedEffects=256,kMaxMistCards=256,kMaxLightFields=64,kMaxFieldLights=128;
+// 48 books: m12_01 holds 42; dsconv's MAX_BOOK_BYTES (1280 KB of linear memory a map) bounds what they take, not their number.
+constexpr uint32_t kMaxEffectBooks=48,kMaxPlacedEffects=256,kMaxMistCards=256,kMaxLightFields=64,kMaxFieldLights=128;
 struct EffectsHeader { char magic[4];uint16_t version,books;uint32_t placed,crc;uint16_t mist,lights; };   // version 1: no mist, no lights
 // The card stands on `bottom` metres from the effect's point; `brightness` undoes the flip book's normalisation.
 struct EffectBook { uint32_t source;float width,height,bottom,seconds,brightness;uint16_t frames,columns,rows,pixels; };
@@ -21,6 +22,7 @@ struct LightField {
     uint8_t color[4];uint16_t count,reserved;uint32_t groups[4];
 };
 static_assert(sizeof(EffectsHeader)==20 && sizeof(EffectBook)==32 && sizeof(PlacedEffect)==36,"DFX1 layout");
+static_assert(kMaxEffectBooks<=65535 && kMaxPlacedEffects%32==0,"PlacedEffect::book is 16 bits; MapEffects::off_ holds 32 places a word");
 static_assert(sizeof(MistCard)==48 && sizeof(LightField)==112,"DFX1 fields");
 struct EffectsData {
     uint8_t* bytes=nullptr;

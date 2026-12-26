@@ -14,13 +14,13 @@
 // BellGargoyleEncounter owns the EMEVD chain; the fire breath (Bullet 53500/53501) runs in
 // updateGargoylesAfter; the tail cut (EMEVD 11015397: clip 8000, c5352, lot 53520000) in
 // cutGargoyleTail/updateGargoyleTail/settleGargoyleTailLot; the death lots (EMEVD 11010750) and lot 9020
-// (common event 970 slot 3) in rollGargoyleDeathLot/settleGargoyleLots. Not ported: cutscene 100110 (the
-// statue is swapped for 1010800 instead) and the bell (11010700). The BGM 1013800 (EMEVD 11015394/11015395) is
+// (common event 970 slot 3) in rollGargoyleDeathLot/settleGargoyleLots; cutscene 100110 at the swap. The BGM 1013800 (EMEVD 11015394/11015395) is
 // the Burg music's second track and the roof wind 1013801 is gated at flag 3 (GameRuntime, end of this file).
 namespace ds::runtime {
 using namespace ds::app;
 namespace gs = gameplay::bell_gargoyle_source;
 namespace {
+constexpr uint32_t kSwapScene=100110;   // the statues wake
 constexpr uint32_t kEntities[2] = {gs::kFirst, gs::kSecond};
 constexpr uint32_t kThinks[2] = {535000, 535001}; // NpcThinkParam of each MSB part
 constexpr uint32_t kIdleClip = 0, kDeathClip = 2200, kDeadPose = 2250;
@@ -277,8 +277,8 @@ void BurgModule::updateGargoylesBefore(GameRuntime& rt, float dt) {
     if (out.swap) {
         if (a.gargoyle_statue.active()) a.world.setVisible(a.gargoyle_statue.handle(), false);
         a.world.setVisible(first.boss.handle(), true);
-        logf("Bell Gargoyle swap event=11010000 region=%lu: statue 1010802 off, 1010800 on (cutscene 100110 not played)",
-             (unsigned long)gs::kSwapRegion);
+        logf("Bell Gargoyle swap event=11010000 region=%lu: statue 1010802 off, 1010800 on",(unsigned long)gs::kSwapRegion);
+        tell(kSwapScene);
     }
     if (out.first_ai) {
         first.controller.resumeSourceEncounter();
