@@ -293,6 +293,7 @@ private:
     // New Game's opening film runs on the camera diagnostic; a player sees neither its console text nor the MSB markers.
     bool playersFilm() const { return diagnostic_mode && cfg.dev_opening && cfg.title_screen; }
     bool is_new3ds{};
+    bool remastered_layout_=false; // the world reads the Remastered buttons (cfg.controls, System > Controls)
     bool ui_ready{};
     char csv_path[192]{};
     char bench_path[192]{};
@@ -337,7 +338,11 @@ private:
     LeftHandChord left_chord{};  // L's left attack waiting for Y (parry) with a parry-capable left weapon
     bool configurePlayerHands();
     bool startPlayerHandSwitch();
+    void cyclePlayerSpell();
+    void swapPlayerHand(bool left);
     void advancePlayerHands(float dt,uint32_t previous_clip,float previous_time,bool source_cancel);
+    void bindFallClips();
+    void landPlayer(float height);          // the landing of a fall by height and load (fall_landing.h)
     void applyPlayerHandMode();
     bool bindPlayerLocomotion();        // movement clips of the load, the hands and deep water
     int playerFloor();                      // the material of the map's floor under the feet, -1: none, or the map has only plain ones

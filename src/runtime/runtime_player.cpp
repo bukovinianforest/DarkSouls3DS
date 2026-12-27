@@ -253,6 +253,24 @@ void GameRuntime::burnEnemiesOnFloor() {
     }
 }
 
+// The clips off an edge are in the reaction pack, which arrives a little after the map.
+void GameRuntime::bindFallClips() {
+    const auto& c=playerView(&map_.actors);const int start=animationIndex(c,kFallStart);
+    const bool ready=start>=0 && animationIndex(c,kFallLoop)>=0;
+    player_animation.setFall(ready?kFallStart:0,ready?kFallLoop:0,ready?c.anims[start].duration:0);
+}
+
+void GameRuntime::landPlayer(float height) {
+    if(map_.actors.player_model<0 || player.health()<=0)return;
+    const auto& state=persistent_.progression;const float most=equippedMaxLoad(state);
+    const uint32_t id=most>0?landingClip(height,equippedWeight(state)/most*100):0;
+    if(!id)return;
+    const auto& c=playerView(&map_.actors);const int index=animationIndex(c,id);
+    CharacterController::ActionClip clip;
+    if(index<0 || !actionClip(c,id,&clip) || !sourceActionWindows(c,unsigned(index),&clip,equippedActionInputs(state)) || !player.land(clip))return;
+    logf("player landing height=%.2f clip=%lu frame=%lu",height,(unsigned long)id,(unsigned long)frame);
+}
+
 void GameRuntime::applyPlayerHandMode() {
     const bool two=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
     const auto& state=persistent_.progression;auto settings=player.combatSettings();
@@ -277,6 +295,27 @@ void GameRuntime::applyPlayerHandMode() {
     logf("player hand mode=%u effective_STR=%u weapon=%lu shield_owned=%lu guard_motion=%u equip_weight_unchanged=1",
         unsigned(two),unsigned(two?state.stats().get(Attribute::Strength)*moveset_source::kTwoHandStrength:state.stats().get(Attribute::Strength)),
         (unsigned long)state.weapon(),(unsigned long)state.shield(),motion);
+}
+
+// D-pad up of the original; the bottom-screen spell row does it too.
+void GameRuntime::cyclePlayerSpell() {
+    if(!persistent_.progression.cycleSpell())return;
+    if(ui_ready)ui.postItemNotice(ds::ui::goods(persistent_.progression.selectedSpell()),persistent_.progression.selectedSpellUses(),1.5f);
+    logf("spell selected id=%lu uses=%u",(unsigned long)persistent_.progression.selectedSpell(),
+         unsigned(persistent_.progression.selectedSpellUses()));
+}
+
+// D-pad left / right of the original: the hand's other slot. As on the bottom screen, an empty one is not taken.
+void GameRuntime::swapPlayerHand(bool left) {
+    const auto& p=persistent_.progression;
+    ds::ui::UIAction action;action.type=ds::ui::UIActionType::ActivateHandSlot;
+    action.slot=uint8_t((left?2:0)+(p.activeHand(left)?0:1));
+    const uint32_t item=p.equipped(EquipmentSlot(action.slot));
+    if(!item)return;
+    const bool swapped=changePlayerEquipment(action);
+    if(!ui_ready)return;
+    if(swapped)ui.postItemMessage({ds::ui::ItemSpace::Weapon,item}," in hand",1.5f);
+    else ui.postMessage("Cannot switch weapons now",1.5f,true);
 }
 
 bool GameRuntime::startPlayerHandSwitch() {

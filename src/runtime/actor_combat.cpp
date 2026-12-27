@@ -565,7 +565,7 @@ bool startPlayerLeftAttack(Actors* A,CharacterController* player,uint32_t left,u
     return true;
 }
 
-bool updatePlayerAttack(Actors* A, const CharacterController& player) {
+bool updatePlayerAttack(Actors* A, const CharacterController& player,const CollisionQuery* map,const CollisionFilter& walls) {
     PlayerAttack& at = A->attack;
     if(at.critical || at.parry)return false; // source TAE304 is owned by the paired transaction
     if (at.swing < 0) return false;
@@ -609,12 +609,23 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
         }
     }
     const auto* kick=at.kick?moveset_source::kick(at.clip):nullptr;
+    const auto* held=supportedEquipment(at.weapon);
+    WallProbe* wall=map && held && !kick && !at.whip && !at.falling && blade_valid?&at.wall:nullptr;
+    const auto aim=[&](uint32_t attack) {
+        Mat34 bind;const auto& volume=c.hit_volumes[at.blade];
+        if(wall->attack==attack || !bindWorld(c.bones[volume.bone],&bind))return;
+        aimWallProbe(wall,attack,held->model,volume,bind);
+        wall->map=map;wall->filter=walls;
+    };
+    if(wall)aim(at.hits.hit?at.second.attack:equippedKnightAttack(at.weapon,at.clip,at.stats,at.two_hand).attack);
     PlayerMeleeSamples first_hit;
     if(!kick && at.hits.secondDue(t)) {
         // Task 10b: hit 0's events up to now on its own swing, then hit 1 on a fresh channel-0 swing
         // (beginSwing ends hit 0's); each hit strikes a target once, hit 1 may strike hit 0's targets.
         first_hit=sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,now,A->scratch_model,A->player_skin,
-                                        A->breakables,at.atk_obj,nullptr,-1,at.hits.judge);
+                                        A->breakables,at.atk_obj,nullptr,-1,at.hits.judge,wall);
+        const bool met=wall && wall->touched;
+        if(wall && !met)aim(at.second.attack);
         at.hits.first_swing=at.swing;at.hits.hit=1;at.hits.judge=at.hits.second_judge;
         at.swing=A->combat.beginSwing(A->player_combat);
         if(A->combat_log)logf("player attack second hit clip=%lu judge=%ld behavior=%lu AtkParam_Pc=%lu swing=%d first_swing=%d time=%.4f",
@@ -627,7 +638,7 @@ bool updatePlayerAttack(Actors* A, const CharacterController& player) {
                         at.left_hand,at.previous,now,A->scratch_model,A->player_skin,A->breakables,at.atk_obj):
                         sweepPlayerMeleeFrame(A->combat,at.swing,c,A->player_anim,at.blade,at.previous,now,A->scratch_model,A->player_skin,
                                               A->breakables,at.hits.hit?at.second_atk_obj:at.atk_obj,
-                                              at.left_hand?&A->left_hand_frame:nullptr,A->left_hand_bone,at.hits.judge);
+                                              at.left_hand?&A->left_hand_frame:nullptr,A->left_hand_bone,at.hits.judge,wall);
     if(first_hit.poses) {
         if(!sampled.poses){sampled.last_time=first_hit.last_time;sampled.last_a=first_hit.last_a;sampled.last_b=first_hit.last_b;sampled.radius=first_hit.radius;}
         sampled.hits+=first_hit.hits;sampled.poses+=first_hit.poses;
@@ -902,6 +913,18 @@ static bool bouncePlayer(Actors* A,CharacterController* player,ProgressionState&
     const uint32_t clip=bounceClip(A->attack.weapon,A->attack.two_hand,A->attack.left_hand);
     if(!clip || animationIndex(playerView(A),clip)<0 || !player->rebound(clip,kBounceStamina))return false;
     A->wear_changed|=uint8_t(progression.wearWeapon(A->attack.weapon,false));
+    return true;
+}
+bool bouncePlayerOffWall(Actors* A,CharacterController* player,ProgressionState& progression) {
+    PlayerAttack& at=A->attack;
+    if(at.swing<0 || !at.wall.touched)return false;
+    at.wall.touched=false;
+    const uint32_t clip=bounceClip(at.weapon,at.two_hand,at.left_hand);
+    // The stamina a guard takes (kBounceStamina) is not known for a wall: none.
+    if(!clip || animationIndex(playerView(A),clip)<0 || !player->rebound(clip,0))return false;
+    A->wear_changed|=uint8_t(progression.wearWeapon(at.weapon,true));
+    logf("player bounce off a wall weapon=%lu attack=%lu point=(%.2f %.2f %.2f) normal=(%.2f %.2f %.2f)",(unsigned long)at.weapon,
+         (unsigned long)at.wall.attack,at.wall.point.x,at.wall.point.y,at.wall.point.z,at.wall.normal.x,at.wall.normal.y,at.wall.normal.z);
     return true;
 }
 // An enemy's blow bounces off the player's guard: a00_3500, or 3501 of a model that has only that.

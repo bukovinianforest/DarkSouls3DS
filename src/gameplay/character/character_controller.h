@@ -263,7 +263,8 @@ public:
         // the action clock. Ordinary attacks, doors and item actions keep their facing.
         bool track_lock_target = false;
         bool loop_in_place = false; // bonfire seated loop; no root motion, cost or attack/cancel windows
-        enum Gate : uint16_t { Attack=1, Move=2, Guard=4, Evade=8, Item=16, Invulnerable=32, PoiseResetHold=64, GuardActive=128, WeaponSwitch=256 };
+        enum Gate : uint16_t { Attack=1, Move=2, Guard=4, Evade=8, Item=16, Invulnerable=32, PoiseResetHold=64, GuardActive=128, WeaponSwitch=256,
+                              RightInput=512, LeftInput=1024 };  // an attack key pressed now waits for the cancel
         using Window = ActionWindow;
         static constexpr unsigned kMaxWindows=32;
         // Opt-in TAE0/verified TAE300 flags. A missing flag denies that transition;
@@ -281,6 +282,9 @@ public:
     // Admission requires airborne descent; no target snapping or special boss damage.
     bool startFallingAction(const ActionClip& startup,const ActionClip& air,const ActionClip& landing,float yaw);
     bool fallingAction()const{return falling_phase_!=0;}
+    // Down from a height: the landing's clip (fall_landing.h) holds the character until its own flags let go. Only on the
+    // floor, and only out of a plain fall or a jump.
+    bool land(const ActionClip& clip);
     float verticalVelocity()const{return velocity_y_;} // read-only admission diagnostics
     bool canChain() const;  // acting, and past the current action's chain time
     bool canTransition(ActionClip::Gate gate) const;

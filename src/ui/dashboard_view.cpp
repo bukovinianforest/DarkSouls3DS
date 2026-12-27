@@ -113,7 +113,13 @@ void buildDashboard(const UiModel& m, UiDrawList& out) {
     for(unsigned i=0;i<m.hud.enemy_count;++i)if(m.hud.enemies[i].locked) {
         status.add(" HP ").num(m.hud.enemies[i].hp.value).add('/').num(m.hud.enemies[i].hp.max);break;
     }
-    out.text(8, 182, status.c_str(), kTextDim, kBottomWidth - 16);
+    out.text(8, 182, status.c_str(), kTextDim, kBottomWidth - 16 - (e.can_two_hand ? 84 : 0));
+    if (e.can_two_hand) {
+        out.rect(232, 176, 80, 22, kPanel);
+        out.frame(232, 176, 80, 22, kBorder);
+        out.text(238, 183, e.two_hands ? "One hand" : "Two hands", kText);
+        out.hit(232, 176, 80, 22, HitKind::SwapHand, 3);
+    }
 
     // Menu buttons.
     static const char* const kTabs[kMenuTabCount] = {"ITEMS", "EQUIP", "STATUS", "SYSTEM"};

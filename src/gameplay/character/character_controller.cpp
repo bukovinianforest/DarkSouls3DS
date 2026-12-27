@@ -13,7 +13,7 @@ bool validWindows(const ActionWindow* windows,unsigned count,float duration) {
     for(unsigned i=0;i<count;++i) {
         const auto& w=windows[i];
         if(!std::isfinite(w.start)||!std::isfinite(w.end)||w.start<0||w.end<=w.start||
-           w.end>duration+0.0001f||!w.gate||(w.gate&~uint16_t(511)))return false;
+           w.end>duration+0.0001f||!w.gate||(w.gate&~uint16_t(2047)))return false;
     }
     return true;
 }
@@ -275,6 +275,10 @@ bool CharacterController::startFallingAction(const ActionClip& startup,const Act
     if(!startActionImpl(startup,feet_,yaw,ActionClip::Attack,true))return false;
     falling_air_=air;falling_land_=landing;falling_phase_=1;return true;
 }
+bool CharacterController::land(const ActionClip& clip) {
+    if(!grounded_ || health_<=0 || (state_!=CharacterState::Idle && !moving() && state_!=CharacterState::Jumping))return false;
+    return startActionImpl(clip,feet_,yaw_,ActionClip::Attack,true);
+}
 bool CharacterController::startActionImpl(const ActionClip& clip,const Vec3& stand,float yaw,ActionClip::Gate transition,bool airborne) {
     if ((!grounded_ && !airborne) || health_ <= 0 || !(clip.duration > 0) || !std::isfinite(clip.duration) || !std::isfinite(yaw) ||
         !std::isfinite(stand.x) || !std::isfinite(stand.y) || !std::isfinite(stand.z) || clip.count < 0 ||
@@ -338,6 +342,7 @@ bool CharacterController::canTransition(ActionClip::Gate gate) const {
     if(action_.source_windows) {
         return windowOpen(action_.windows,action_.window_count,gate,state_time_);
     }
+    if(gate==ActionClip::RightInput || gate==ActionClip::LeftInput)return false; // only the source flags say so
     const float time=gate==ActionClip::Attack ? action_.chain_time : action_.cancel_time;
     return time>=0 && state_time_>=time;
 }

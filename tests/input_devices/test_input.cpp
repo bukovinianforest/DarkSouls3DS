@@ -25,6 +25,18 @@ int main(){
  {auto d=moveStick(100,100);assert(std::fabs(d.x*d.x+d.y*d.y-1)<1e-5f&&std::fabs(d.x-d.y)<1e-6f);}
  {auto d=moveStick(70,0);assert(std::fabs(d.x-.5f)<1e-6f&&d.y==0);}
  {auto d=moveStick(-98,98);assert(std::sqrt(d.x*d.x+d.y*d.y)>.98f);} // radius 138.6: dash threshold reached
+ // Remastered layout: X locks on, Y uses the item, the D-pad changes what the hands hold, ZR is the heavy attack.
+ {
+  constexpr uint32_t A=1,B=2,DR=16,DL=32,DU=64,DD=128,R=256,L=512,X=1024,Y=2048,ZL=1<<14,ZR=1<<15;
+  assert(remasteredButtons(X)==DU&&remasteredButtons(Y)==DD&&remasteredButtons(DD)==X);
+  assert(remasteredButtons(DU)==kActSpell&&remasteredButtons(DL)==kActLeftHand&&remasteredButtons(DR)==kActRightHand);
+  assert(remasteredButtons(A)==B&&remasteredButtons(B)==A);
+  for(uint32_t same:{R,L,ZL,ZR,4u,8u,1u<<20})assert(remasteredButtons(same)==same);
+  assert(remasteredButtons(X|ZR|DL)==(DU|ZR|kActLeftHand));
+  using C=ControlLayout;
+  assert(remasteredControls(C::Auto,true)&&!remasteredControls(C::Auto,false));
+  assert(remasteredControls(C::Remastered,false)&&!remasteredControls(C::Classic,true));
+ }
  auto axes=orbitAxes({.5f,-.25f},1,false);assert(axes.x==-.5f&&axes.y==-.25f);
  assert(orbitAxes({},1,false).x==1);assert(orbitAxes({1,1},1,true).x==0);
  // Same calibrated input is integrated once per frame, never per IR packet.

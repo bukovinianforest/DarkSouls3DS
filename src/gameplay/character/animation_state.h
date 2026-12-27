@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "character_controller.h"
+#include "fall_landing.h"
 
 namespace ds::gameplay {
 
@@ -11,6 +12,8 @@ struct AnimationRequest {
     uint32_t id = 0;
     float time = 0;
     bool normalized = false;  // for single actions: time is [0,1], scale by clip duration
+    uint32_t serial = 0;      // changes when another clip, or the same one again, starts
+    float age = 1e3f;         // seconds since then, for the blend from the pose before (blend.h); large: nothing to blend from
 };
 
 // A clip layered over part of the skeleton (the app's bone mask), blended over the base by `weight`.
@@ -51,8 +54,25 @@ public:
         clips_ = clips;
     }
     void setClips(const AnimationClips& clips) { clips_ = clips; }
+    // The clips off an edge, once they are loaded; 0: the pose of the ground stays.
+    void setFall(uint32_t start, uint32_t loop, float start_seconds) {
+        fall_start_ = start;fall_loop_ = loop;fall_seconds_ = start_seconds;
+    }
     const AnimationClips& clips() const { return clips_; }
     void update(const CharacterController& player, float dt) {
+        const AnimationRequest before = request_;
+        choose(player, dt);
+        const bool same = started_ && request_.id == before.id &&
+                          !(request_.normalized && before.normalized && request_.time < before.time);
+        request_.serial = before.serial + (same ? 0 : 1);
+        request_.age = same ? before.age + dt : started_ ? 0.0f : 1e3f;
+        started_ = true;
+    }
+    AnimationRequest request() const { return request_; }
+    LayerRequest layer() const { return layer_; }
+
+private:
+    void choose(const CharacterController& player, float dt) {
         updateGuard(player, dt);
         CharacterState next = player.state();
         if (next != state_) {
@@ -71,6 +91,15 @@ public:
         }
         landing_ = -1.0f;
         request_ = {};
+        const bool upright = state_ == CharacterState::Idle || state_ == CharacterState::Moving || state_ == CharacterState::Running;
+        air_time_ = upright && !player.grounded() ? air_time_ + dt : 0.0f;
+        if (fall_start_ && air_time_ > kFallDelay) {
+            const float t = air_time_ - kFallDelay;
+            request_ = t < fall_seconds_ ? AnimationRequest{fall_start_, t / fall_seconds_, true}
+                                         : AnimationRequest{fall_loop_, t - fall_seconds_, false};
+            layer_ = {};
+            return;
+        }
         if(player.guardHitClipId() && player.guardHitDuration()>0 &&
            state_!=CharacterState::Dead && state_!=CharacterState::Staggered) {
             request_={player.guardHitClipId(),player.guardHitTime()/player.guardHitDuration(),true};
@@ -111,10 +140,6 @@ public:
             case CharacterState::Climbing: request_ = {player.climbClipId(), player.climbClipTime(), true}; break;
         }
     }
-    AnimationRequest request() const { return request_; }
-    LayerRequest layer() const { return layer_; }
-
-private:
     void updateGuard(const CharacterController& player, float dt) {
         layer_ = {};
         if (!clips_.guard) return;
@@ -161,6 +186,10 @@ private:
     AnimationClips clips_;
     CharacterState state_ = CharacterState::Idle;
     float loop_time_ = 0;
+    uint32_t fall_start_ = 0, fall_loop_ = 0;
+    float fall_seconds_ = 0;
+    float air_time_ = 0;     // seconds without a floor outside a jump, a roll or an action
+    bool started_ = false;   // a clip was asked for since reset()
     float landing_ = -1.0f;  // seconds since touch-down while the landing clip plays, else -1
     float guard_weight_ = 0;
     LayerRequest guard_pose_;  // the guard's clip and time while it is up, held while it fades out

@@ -1,6 +1,7 @@
 #include "actor_integration.h"
 #include "strike_feed.h"
 #include "source_boss.h"
+#include "gameplay/character/blend.h"
 #include "gameplay/character/locomotion_source_tables.h"
 #include "app/app_platform.h"
 namespace ds::runtime {
@@ -105,8 +106,17 @@ void updatePlayerPose(Actors* A, const AnimationRequest& request, const LayerReq
     const float lt = li < 0 ? 0.0f : layer.normalized ? std::fmin(layer.time * ld, std::fmax(0.0f, ld - 0.0001f)) : layer.time;
     A->player_guard_anim=guard_layer ? li : -1;
     A->player_guard_time=lt;
+    PoseFade fade{A->player_pose + c.bone_count, A->player_pose, 1};
+    if (A->player_pose) {
+        if (A->player_pose_shown && request.serial != A->player_pose_serial)
+            std::memcpy(A->player_pose + c.bone_count, A->player_pose, c.bone_count * sizeof(LocalTq));
+        const float seconds = blendSeconds(request.id);
+        if (A->player_pose_shown && request.age < seconds) fade.weight = request.age / seconds;
+        A->player_pose_serial = request.serial;
+        A->player_pose_shown = true;
+    }
     evaluatePoseLayered(c, A->player_anim, A->player_time, li, lt, layer.weight, A->guard_mask, A->scratch_model,
-                        A->player_skin);
+                        A->player_skin, A->player_pose ? &fade : nullptr);
     posePlayerWeaponRigs(A, request.id, A->player_time);
 }
 

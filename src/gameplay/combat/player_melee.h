@@ -5,6 +5,7 @@
 #include "../../engine/core/finite.h"
 #include "../props/breakable_system.h"
 #include "equipment_source_tables.h"
+#include "wall_contact.h"
 #include <cmath>
 #include <algorithm>
 #include <cstring>
@@ -155,8 +156,8 @@ struct PlayerHitSequence {
 inline PlayerMeleeSamples sweepPlayerMeleeFrame(CombatWorld& combat,int swing,const CharacterData& c,
         int animation,int blade,const PlayerMeleeFrame& from,const PlayerMeleeFrame& to,Mat34* model,Mat34* skin,
         BreakableSystem* breakables=nullptr,uint8_t atk_obj=0,const Mat34* left_frame=nullptr,int left_bone=-1,
-        int32_t judge=-1) {
-    // left_frame: the blade held in the left hand (leftHandFrame); skin[left_bone]*left_frame
+        int32_t judge=-1,WallProbe* wall=nullptr) {
+    // wall: the weapon's root against the map at the same samples. left_frame: the blade held in the left hand (leftHandFrame); skin[left_bone]*left_frame
     // replaces skin[v.bone] and the TAE307 type-2 intervals replace TAE1. Without it the right-hand
     // path and its arithmetic are untouched. judge >= 0: only the strike events of that BehaviorJudgeID
     // (one hit of a two-behaviour clip, PlayerHitSequence); -1 keeps every strike event.
@@ -181,7 +182,7 @@ inline PlayerMeleeSamples sweepPlayerMeleeFrame(CombatWorld& combat,int swing,co
         if(!(e.start<=to.time && e.end>from.time && e.end>e.start))continue;
         const float begin=std::fmax(from.time,e.start),end=std::fmin(to.time,e.end);
         const int steps=std::min(6,std::max(1,int(std::ceil((end-begin)*60))));
-        Vec3 previous_a,previous_b;
+        Vec3 previous_a,previous_b,root[3][2];
         for(int step=0;step<=steps;++step) {
             float time=begin+(end-begin)*float(step)/steps;
             // TAE end is exclusive; don't sample a looping clip's next cycle.
@@ -205,6 +206,12 @@ inline PlayerMeleeSamples sweepPlayerMeleeFrame(CombatWorld& combat,int swing,co
             if(breakables && atk_obj)
                 breakables->sweepCapsule(step?previous_a:low,step?previous_b:high,low,high,v.radius,atk_obj,
                                          BreakSource::PlayerMelee);
+            for(unsigned w=0;wall && w<wall->count;++w) {
+                const Vec3 a=place(wall->volumes[w].a),b=place(wall->volumes[w].b);
+                if(step)wall->sweep(root[w][0],root[w][1],a,b,wall->volumes[w].radius);
+                else wall->begin(feet+Vec3(0,1.1f,0),a,Vec3(sy,0,cy));
+                root[w][0]=a;root[w][1]=b;
+            }
             previous_a=low;previous_b=high;++result.poses;result.last_time=time;
             result.last_a=low;result.last_b=high;result.radius=v.radius;
         }

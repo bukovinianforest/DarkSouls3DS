@@ -781,6 +781,26 @@ void test_pose_layer(const CharacterData& c) {
     evaluatePoseLayered(c, 0, tb, 1, tl, 0.5f, mask.data(), hm.data(), hs.data());
     const float full = maxDiff(xm[2], bm[2]), half = maxDiff(hm[2], bm[2]);
     ACHECK(half > 0.2f * full && half < 0.8f * full);
+    // A fade: from the pose shown last (kept by every call) to the clip's own.
+    std::vector<LocalTq> from(c.anim_count ? n : 0), shown(from.size());
+    PoseFade fade{from.data(), shown.data(), 1.0f};
+    evaluatePoseLayered(c, 0, tb, -1, 0.0f, 0.0f, nullptr, xm.data(), xs.data(), &fade);
+    ACHECK(!memcmp(xm.data(), bm.data(), n * sizeof(Mat34)));  // done: the clip alone
+    from = shown;
+    fade.weight = 0.0f;
+    evaluatePoseLayered(c, 1, tl, -1, 0.0f, 0.0f, nullptr, xm.data(), xs.data(), &fade);
+    worst = 0;
+    for (uint32_t b = 0; b < n; b++) worst = std::fmax(worst, maxDiff(xm[b], bm[b]));
+    ACHECK(worst < 1e-5f);  // just begun: still the old pose
+    fade.weight = 0.5f;
+    evaluatePoseLayered(c, 1, tl, -1, 0.0f, 0.0f, nullptr, hm.data(), hs.data(), &fade);
+    ACHECK(maxDiff(hm[2], bm[2]) < maxDiff(lm[2], bm[2]) && maxDiff(hm[2], lm[2]) < maxDiff(lm[2], bm[2]));
+    from = shown;  // a clip that changes during a fade goes on from the pose between the two
+    fade.weight = 0.0f;
+    evaluatePoseLayered(c, 0, tb, 1, tl, 1.0f, all.data(), xm.data(), xs.data(), &fade);
+    worst = 0;
+    for (uint32_t b = 0; b < n; b++) worst = std::fmax(worst, maxDiff(xm[b], hm[b]));
+    ACHECK(worst < 1e-5f);
 }
 
 static void test_gameplay_loop_admission() {

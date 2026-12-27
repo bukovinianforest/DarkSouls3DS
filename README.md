@@ -99,6 +99,22 @@ Optional CIA (contains no game data): `./scripts/build_cia.sh` → `dist/DarkSou
 Checked with host tests and in an emulator. The new areas have not been played on a console yet, and nobody
 has walked the whole way in one go.
 
+## What's new (2026-12-27, player feedback)
+
+- **Death on another map:** "You died" no longer stays on the screen, and the lower screen answers again, when the last
+  bonfire is on another map.
+- **Buttons of the Remastered version** on a New 3DS (`controls=auto`); an Old 3DS keeps its layout. System > Controls
+  switches it for the session. A button at the top right of the lower screen changes between one and two hands.
+- **Attacks are not lost:** an attack pressed during a roll, a hit or another swing waits for the moment the original lets
+  it begin, so a roll goes into its own attack.
+- **Falls and landings:** the character falls and lands with the original's clips, by height and equipment load.
+- **Smooth changes** from one clip to the next, over the time the original's data give each clip.
+- **Walls:** a weapon that meets a wall near its hilt bounces off and wears.
+- **Camera speed** goes up to 500 %. **Bars:** HP and stamina have the original's lengths to each other.
+
+The falls need the new `chars/c0000/wp_a242.dsa`: convert again, or keep the old pose in the air. None of this has been
+tested on a console yet.
+
 ## What's new (2026-12-16, player feedback)
 
 - **Movement:** the Circle Pad speed now follows the tilt in every direction, so diagonals and worn
@@ -135,7 +151,7 @@ Game mode (the default once `scripts/convert_gameplay_assets.sh` has run):
 | ZR (New 3DS, Circle Pad Pro) | heavy attack |
 | ZL (New 3DS, Circle Pad Pro) | parry (L + Y also parries) |
 | L (hold) | guard with the shield (blocks hits from in front for stamina) |
-| C-Stick (New 3DS, Circle Pad Pro) | turn the camera; speed in the pause menu: System > Camera speed (50–200 %) |
+| C-Stick (New 3DS, Circle Pad Pro) | turn the camera; speed in the pause menu: System > Camera speed (50–500 %) |
 | D-Pad up | lock onto the best target in view, again to release; none in view: camera behind the character |
 | D-Pad left / right | turn the camera |
 | D-Pad down | use the selected consumable (the Darksign returns to the last bonfire and costs all souls and Humanity) |
@@ -143,6 +159,20 @@ Game mode (the default once `scripts/convert_gameplay_assets.sh` has run):
 | SELECT | toggle the debug camera only when `dev_free_camera=1` is explicitly enabled |
 
 Menus keep the usual layout: A confirms, B goes back.
+
+The Remastered layout (`controls=remastered`, and `auto` on a New 3DS) differs in these:
+
+| Input | Action |
+|---|---|
+| R / ZR | light / heavy attack; R + ZR: change grip |
+| L / ZL | guard / parry |
+| X | lock on |
+| Y | use the selected item |
+| D-Pad up / down | next spell / next item |
+| D-Pad left / right | change the weapon of the left / right hand |
+| B + R / B + ZR | kick / jump attack |
+
+On either layout the button at the top right of the lower screen changes the grip.
 
 Character creation offers name, class and gift. Walking and running
 keep their flat speed along slopes and stairs. A fall deeper than 30 m, or 8 s without ground under
@@ -200,7 +230,8 @@ demo_char=0          # 1: integration example, an API-driven c2500 walking a cir
 demo_nav=0           # 1: integration example, a c2500 walking navmesh paths (collision + navigation API)
 demo_api=0           # 1: integration example using every public API, rendered from an API camera
 bench_spatial=0      # 1: spatial query benchmark at startup -> spatial_<map>.csv + ds3ds.log
-camera_sensitivity=1 # C-Stick camera speed, 0.5 .. 2 in 0.25 steps (also System > Camera speed, this session)
+controls=auto        # auto (Remastered buttons on a New 3DS), classic or remastered (also System > Controls)
+camera_sensitivity=1 # C-Stick camera speed, 0.5 .. 2 in 0.25 steps, then to 5 in 0.5 steps (also System > Camera speed, this session)
 camera_debug=1       # camera lines on the bottom screen (mode, target, distances, rays, time)
 start=x,y,z,yaw      # tests: the player's feet and facing instead of the MSB start
 data_root=sdmc:/3ds/DarkSouls3DS

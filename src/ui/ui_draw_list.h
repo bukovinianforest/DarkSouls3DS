@@ -36,7 +36,7 @@ struct DrawCmd {
 enum class HitKind : uint8_t {
     None, Tab, Category, ListRow, ScrollUp, ScrollDown, Command, EquipRow, QuickSlot, OpenMenu, CloseMenu,
     PopupBackground, DialogueAction, QuitGame, QuitChoice,
-    SwapHand,  // dashboard hand button: index 0 right hand, 1 left hand
+    SwapHand,  // dashboard hand button: index 0 right hand, 1 left hand, 2 the spell row, 3 the grip
     SystemRow, OptionPrev, OptionNext,  // index: SystemRow
     ServiceRow, ServiceBack,            // index: visible row
 };

@@ -1135,18 +1135,18 @@ void launcherControls() {
         CHECK(shown);
         if (!shown) std::printf("  right=%u left=%u two hands=%d: no \"%s\"\n", unsigned(right), unsigned(left), int(two_hands), line);
     };
-    controls(kSword, kShield, "R/Y attack   L guard   B evade");
+    controls(kSword, kShield, "R/Y attack   L guard   A evade");
     controls(kBow, kShield, "R draw/release - L aim - Y arrows");
     controls(kCrossbow, kShield, "R shoot   L guard   Y bolts");
-    controls(kSword, kCrossbow, "R/Y attack   L shoot   B evade");
-    controls(kCrossbow, kCrossbow, "R/L shoot   Y bolts   B evade");
+    controls(kSword, kCrossbow, "R/Y attack   L shoot   A evade");
+    controls(kCrossbow, kCrossbow, "R/L shoot   Y bolts   A evade");
     // Both hands on the right weapon: a sword guards on L whatever the left slot holds, a crossbow fires on either button.
     // The hand mode alone changes the line.
-    controls(kSword, kCrossbow, "R/Y attack   L guard   B evade", true);
-    controls(kSword, kCrossbow, "R/Y attack   L shoot   B evade");
+    controls(kSword, kCrossbow, "R/Y attack   L guard   A evade", true);
+    controls(kSword, kCrossbow, "R/Y attack   L shoot   A evade");
     controls(kCrossbow, kShield, "R shoot   L guard   Y bolts");
-    controls(kCrossbow, kShield, "R/L shoot   Y bolts   B evade", true);
-    controls(kCrossbow, kCrossbow, "R/L shoot   Y bolts   B evade", true);
+    controls(kCrossbow, kShield, "R/L shoot   Y bolts   A evade", true);
+    controls(kCrossbow, kCrossbow, "R/L shoot   Y bolts   A evade", true);
 }
 
 // Task 10: both original layouts have a hit area per hand. Adapted: the lower-screen hand frames
@@ -1194,6 +1194,17 @@ void handSwapBothLayouts() {
             CHECK(l->x == 12 && l->y == 34 && l->w == 54 && l->h == 66);
             CHECK(r->x == 78 && r->y == 34 && r->w == 54 && r->h == 66);
         }
+        e.can_two_hand = true;
+        ui.setEquipment(e);
+        const HitRegion* g = findHit(ui.lowerScreen(), HitKind::SwapHand, 3);
+        CHECK(g && g->x + g->w <= kBottomWidth && g->w >= 48 && g->h >= 24 && hasSkinText(ui.lowerScreen(), "Two hands"));
+        for (uint32_t i = 0; g && i < ui.lowerScreen().hitCount(); ++i) {
+            const HitRegion& h = ui.lowerScreen().hitAt(i);
+            CHECK(&h == g || h.x >= g->x + g->w || h.x + h.w <= g->x || h.y >= g->y + g->h || h.y + h.h <= g->y);
+        }
+        ui.setControls(0, true);
+        CHECK(hasSkinText(ui.lowerScreen(), "X lock-on  Y use  D-pad: item, spell, hands"));
+        ui.setControls(0, false);
         const uint32_t ignored = ui.stats().touches_ignored;
         CHECK(d.tapHit(HitKind::SwapHand, 0));
         UIAction a = ui.consumeAction();

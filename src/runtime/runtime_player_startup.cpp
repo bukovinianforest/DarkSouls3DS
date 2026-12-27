@@ -307,6 +307,7 @@ bool GameRuntime::initializePlayer() {
         for (uint32_t b = 0; b < c.bone_count && guard_bone < 0; b++)
             if (!strncmp(c.bones[b].name, kGuardLayerBone, sizeof(c.bones[b].name))) guard_bone = int(b);
         map_.actors.guard_mask = static_cast<uint8_t*>(malloc(c.bone_count));
+        map_.actors.player_pose = static_cast<LocalTq*>(malloc(2 * c.bone_count * sizeof(LocalTq)));
         if (clipSeconds(1) > 0 && map_.actors.guard_mask && boneSubtreeMask(c, guard_bone, map_.actors.guard_mask)) {
             clips.guard = 1;
             // Legacy pose fallback; source-bound blocks use the native guard-action

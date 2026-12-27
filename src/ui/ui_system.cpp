@@ -69,7 +69,7 @@ bool sameEquipment(const EquipmentSnapshot& a, const EquipmentSnapshot& b) {
     for(unsigned i=0;i<3;++i)if(!sameText(a.details[i],b.details[i],sizeof(a.details[i])))return false;
     return a.quick_supported == b.quick_supported && a.quick_capacity == b.quick_capacity && a.active_quick == b.active_quick &&
            a.ranged==b.ranged && a.under_stats==b.under_stats && a.ranged_two_hands==b.ranged_two_hands &&
-           a.crossbow_right==b.crossbow_right && a.crossbow_left==b.crossbow_left && a.two_hands==b.two_hands &&
+           a.crossbow_right==b.crossbow_right && a.crossbow_left==b.crossbow_left && a.two_hands==b.two_hands && a.can_two_hand==b.can_two_hand &&
            a.ammo==b.ammo && a.ammo_quantity==b.ammo_quantity &&
            a.ranged_attack==b.ranged_attack && a.spell==b.spell && a.spell_uses==b.spell_uses &&
            a.spell_max==b.spell_max && a.spell_count==b.spell_count;
@@ -290,7 +290,7 @@ void DualScreenUI::setEquipment(const EquipmentSnapshot& in) {
     s.ranged=in.ranged;
     s.under_stats=in.ranged && in.under_stats;s.ranged_two_hands=in.ranged && in.ranged_two_hands;
     s.crossbow_right=in.ranged && in.crossbow_right;s.crossbow_left=in.ranged && in.crossbow_left;
-    s.two_hands=in.two_hands;
+    s.two_hands=in.two_hands;s.can_two_hand=in.can_two_hand;
     s.ammo=in.ranged && in.ammo.space==ItemSpace::Weapon?in.ammo:ItemRef();
     s.ammo_quantity=s.ammo.valid()?in.ammo_quantity:0;
     s.ranged_attack=s.ranged && in.ranged_attack>0?in.ranged_attack:0;
@@ -419,7 +419,18 @@ void DualScreenUI::changeOption(int delta) {
     } else if (model_.system_cursor == kSystemCamera) {
         emit(UIActionType::SetCameraSpeed, ItemRef(),
              uint8_t((model_.camera_speed + (delta > 0 ? 1 : kCameraSpeedCount - 1)) % kCameraSpeedCount));
+    } else if (model_.system_cursor == kSystemControls) {
+        emit(UIActionType::SetControls, ItemRef(),
+             uint8_t((model_.control_layout + delta + kControlLayoutCount) % kControlLayoutCount));
     }
+}
+
+void DualScreenUI::setControls(uint8_t layout, bool remastered) {
+    if (!initialized() || layout >= kControlLayoutCount) return;
+    if (layout == model_.control_layout && remastered == model_.remastered_controls) return;
+    model_.control_layout = layout;
+    model_.remastered_controls = remastered;
+    lowerChanged();
 }
 
 void DualScreenUI::setCameraSpeed(uint8_t step) {
@@ -883,6 +894,13 @@ void DualScreenUI::touchLower(int x, int y) {
                 if (m.screen != UiScreen::Dashboard || m.death_active || m.status.cutscene || m.equipment.spell_count < 2)
                     ++stats_.touches_ignored;
                 else emit(UIActionType::CycleSpell, ItemRef(), 0);
+                break;
+            }
+            if (index == 3) {  // the grip; the gameplay waits for the end of the current action, as for the buttons
+                if (m.screen != UiScreen::Dashboard || m.death_active || m.status.cutscene ||
+                    (m.status.hp.supported && m.status.hp.value <= 0) || !m.equipment.can_two_hand)
+                    ++stats_.touches_ignored;
+                else emit(UIActionType::SwitchGrip, ItemRef(), 0);
                 break;
             }
             const bool left = index == 1;

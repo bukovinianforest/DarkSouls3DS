@@ -34,6 +34,20 @@ constexpr uint32_t kHidA=1u<<0,kHidB=1u<<1;
 inline uint32_t worldButtons(uint32_t keys){
     return (keys&~(kHidA|kHidB))|((keys&kHidA)?kHidB:0u)|((keys&kHidB)?kHidA:0u);
 }
+// The Remastered layout, for a console with a second stick and ZL/ZR: X locks on (the pad's stick click), Y uses the
+// item, D-pad down / up change the item / the spell, left / right the weapon of that hand; ZR is the heavy attack.
+// The keys come out as those of the classic layout; the three acts it has no key for take bits libctru leaves free.
+enum class ControlLayout : uint8_t { Auto, Classic, Remastered };
+constexpr uint32_t kActSpell=1u<<16,kActLeftHand=1u<<17,kActRightHand=1u<<18;
+inline bool remasteredControls(ControlLayout layout,bool new_model){
+    return layout==ControlLayout::Remastered || (layout==ControlLayout::Auto && new_model);
+}
+inline uint32_t remasteredButtons(uint32_t keys){
+    constexpr uint32_t kRight=1u<<4,kLeft=1u<<5,kUp=1u<<6,kDown=1u<<7,kX=1u<<10,kY=1u<<11;
+    const auto to=[&](uint32_t from,uint32_t act){return (keys&from)?act:0u;};
+    return worldButtons(keys&~(kRight|kLeft|kUp|kDown|kX|kY))|to(kX,kUp)|to(kY,kDown)|to(kDown,kX)|
+           to(kUp,kActSpell)|to(kLeft,kActLeftHand)|to(kRight,kActRightHand);
+}
 Stick calibratedCpp(const CppSample&,const CppCalibration&);
 Stick orbitAxes(Stick camera,float dpad_turn,bool precision);
 

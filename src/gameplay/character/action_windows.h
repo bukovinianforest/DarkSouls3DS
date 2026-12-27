@@ -1,5 +1,6 @@
 #pragma once
 #include "character_controller.h"
+#include "combat_input.h"
 #include "../../engine/anim/character.h"
 #include <cmath>
 #include <cstring>
@@ -19,11 +20,13 @@ struct SourceActionInputs {
 inline uint16_t sourceActionGate(int32_t flag) {
     using A=CharacterController::ActionClip;
     switch(flag) {
+        case 1:return A::RightInput;
         case 4:return A::Attack;
         // Original roll TAE0 flag8 span. Mapping it to all supported CombatWorld HP
         // rejection is the port policy: native SpEffect/attack-mask qualifications
         // have not been fully recovered. Do not infer equipment-load variants here.
         case 8:return A::Invulnerable;
+        case 9:return A::LeftInput;
         case 11:return A::Move;
         case 22:return A::Guard;
         case 26:return A::Evade;
@@ -98,6 +101,15 @@ inline bool sourceActionWindows(const CharacterData& data,unsigned animation,
     // Opt in explicitly; ordinary attack setup still requires supported gates.
     if((!result.window_count && !allow_empty) || !result.stamina.valid(clip->duration))return false;
     *clip=result;return true;
+}
+// The action the player is in accepts this attack key now (TAE0 flag 1 right hand, 9 left hand).
+inline bool keepsPress(const CharacterController& player,CombatInputBuffer::Command command) {
+    using C=CombatInputBuffer::Command;using A=CharacterController::ActionClip;
+    switch(command) {
+        case C::Light:case C::Heavy:case C::Kick:case C::JumpAttack:return player.canTransition(A::RightInput);
+        case C::LeftLight:case C::Parry:return player.canTransition(A::LeftInput);
+        default:return false;
+    }
 }
 inline bool sourceActionFlag(const CharacterData& data,unsigned animation,float time,int32_t flag) {
     if(!data.anims||!characterHasEvents(data)||animation>=data.anim_count||!std::isfinite(time)||time<0)return false;

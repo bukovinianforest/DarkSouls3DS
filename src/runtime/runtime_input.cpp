@@ -95,9 +95,10 @@ bool GameRuntime::pollInput(Frame& frame_state) {
     if(world_layout!=world_button_layout_){app.inputDevices().barrier();world_button_layout_=world_layout;}
     const auto device_input=app.inputDevices().scan();
     frame_state.down=device_input.down;frame_state.held=device_input.held;frame_state.up=device_input.up;
+    remastered_layout_=remasteredControls(ControlLayout(cfg.controls),is_new3ds);
     if(world_layout){
-        frame_state.down=worldButtons(frame_state.down);frame_state.held=worldButtons(frame_state.held);
-        frame_state.up=worldButtons(frame_state.up);
+        const auto keys=remastered_layout_?remasteredButtons:worldButtons;
+        frame_state.down=keys(frame_state.down);frame_state.held=keys(frame_state.held);frame_state.up=keys(frame_state.up);
     }
     frame_state.camera_stick=device_input.camera;
     if(device_input.resumed){
@@ -796,6 +797,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
         uint64_t ui_t0 = ticks();
         ui.setGraphics(graphicsOptions(renderer));
         ui.setCameraSpeed(ds::ui::cameraSpeedStep(cfg.camera_sensitivity));
+        ui.setControls(cfg.controls,remastered_layout_);
         ui.update(ui_input.map(frame_state.down, frame_state.held, touch.px, touch.py, frame_state.dt), frame_state.dt);
         for (ds::ui::UIAction action; (action = ui.consumeAction()).type != ds::ui::UIActionType::None;) {
             if(action.type==ds::ui::UIActionType::QuitGame){logf("exit requested: System / Quit Game");return false;}
@@ -806,6 +808,12 @@ bool GameRuntime::pollInput(Frame& frame_state) {
             if(action.type==ds::ui::UIActionType::SetCameraSpeed) {
                 cfg.camera_sensitivity=ds::ui::cameraSpeedScale(action.slot);ui.setCameraSpeed(action.slot);
                 logf("camera speed: %.2f (System menu)",cfg.camera_sensitivity);
+                continue;
+            }
+            if(action.type==ds::ui::UIActionType::SetControls) {
+                cfg.controls=action.slot;remastered_layout_=remasteredControls(ControlLayout(cfg.controls),is_new3ds);
+                ui.setControls(cfg.controls,remastered_layout_);
+                logf("controls: %u, Remastered layout %s (System menu)",unsigned(cfg.controls),remastered_layout_?"on":"off");
                 continue;
             }
             if(homeward_confirmation_) {
@@ -972,12 +980,9 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                 logf("player ammo selected id=%lu quantity=%lu",(unsigned long)action.item.id,
                      (unsigned long)persistent_.progression.quantity(ItemKind::Weapon,action.item.id));
             } else if(action.type==ds::ui::UIActionType::CycleSpell && !spell_use.active()) {
-                // The original switches spells with D-pad up; here the bottom-screen spell row does it.
-                if(persistent_.progression.cycleSpell()) {
-                    ui.postItemNotice(ds::ui::goods(persistent_.progression.selectedSpell()),persistent_.progression.selectedSpellUses(),1.5f);
-                    logf("spell selected id=%lu uses=%u",(unsigned long)persistent_.progression.selectedSpell(),
-                         unsigned(persistent_.progression.selectedSpellUses()));
-                }
+                cyclePlayerSpell();
+            } else if(action.type==ds::ui::UIActionType::SwitchGrip) {
+                combat_input.submit(CombatInputBuffer::Command::WeaponSwitch);
             } else if ((action.type==ds::ui::UIActionType::EquipItem || action.type==ds::ui::UIActionType::UnequipItem ||
                         action.type==ds::ui::UIActionType::ActivateHandSlot) && changePlayerEquipment(action)) {
                 ui.postMessage("Equipment updated",1.5f);
