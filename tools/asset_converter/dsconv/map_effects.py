@@ -38,6 +38,7 @@ MAX_EFFECTS, MAX_PLACED = 48, 256                        # visuals/map_effects_f
 KEPT_BIG = 12                                            # books ranked above this are baked at 32 px (16 KB, not 64 KB)
 MAX_BOOK_BYTES = 1280 * 1024                             # linear memory of one map's flip books (m12_01 needs about 1.2 MB of its 42)
 MAX_MIST, MAX_FIELDS, MAX_LIGHTS = 256, 64, 128
+LARGEST_CARD = 200.0                                     # metres; the game refuses the whole file for one larger card (loadEffects)
 FRAMES, COLUMNS = 16, 4
 OVER, ADD = (2, 6), (0, 4, 7)                            # blend modes; the others need what is behind them
 LODS = (2116, 2117)
@@ -690,7 +691,9 @@ def choose(bank, points, cues, floors={}):
         book = baked[i][0]
         if n >= KEPT_BIG and book['record'][-1] > 32:
             book = bake(bank, i, floors.get(i), True)[0] or book
-        if len(kept) == MAX_EFFECTS:
+        if max(map(abs, book['record'][1:4])) > LARGEST_CARD:
+            left[i] = (None, 'too large for one card')
+        elif len(kept) == MAX_EFFECTS:
             left[i] = (None, 'over the limit')
         elif used + book_bytes(book) > MAX_BOOK_BYTES:
             left[i] = (None, 'over the memory limit')

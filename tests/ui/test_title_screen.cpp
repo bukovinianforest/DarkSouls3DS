@@ -99,6 +99,8 @@ int main(int argc,char** argv){
     for(uint64_t title:{0x000400000D53D100ULL,0x000400000D53D200ULL,0x000400000D53D300ULL,0x000400000D53D400ULL,0ULL})
         CHECK(!std::strcmp(titleConfigurationPaths(title,true).first,"sdmc:/3ds/DarkSouls3DS/config.ini"));
     CHECK(!std::strcmp(titleConfigurationPaths(0,false).first,"romfs:/config.ini"));
+    CHECK(bundledDataRoot("romfs:/DarkSouls3ds"));
+    for(const char* outside:{"sdmc:/3ds/DarkSouls3DS","romfs","","xromfs:/DarkSouls3ds"})CHECK(!bundledDataRoot(outside));
     CHECK(argc>=2);UiSkin skin;CHECK(skin.loadFile(argv[1])==SkinError::None);
     CHECK(skin.pageCount()==2);for(uint32_t i=0;i<skin.pageCount();++i)CHECK(skin.page(i).width<=512&&skin.page(i).height<=512);
     TitleScreen m;CHECK(m.initialize(skin,false,false,{}));CHECK(!m.canContinue());CHECK(m.selection()==0);
