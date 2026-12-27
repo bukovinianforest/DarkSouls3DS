@@ -108,6 +108,7 @@ struct EquipmentSnapshot {
     bool ranged=false,under_stats=false,ranged_two_hands=false; // ranged_two_hands: a bow
     bool crossbow_right=false,crossbow_left=false; // which hand fires one: the controls differ
     bool two_hands=false; // both hands hold the right weapon: the left item rests
+    bool can_two_hand=false; // the right weapon has a two-hand stance: the dashboard shows the grip button
     ItemRef ammo; // one supported source ammo type; ownership remains in InventorySnapshot
     uint32_t ammo_quantity=0;
     ItemRef spell;            // the selected attuned spell (goods id), invalid when none is attuned
@@ -161,19 +162,27 @@ enum class UIActionType : uint8_t {
     SetUpscaler,    // slot = GraphicsUpscaler value
     SetResolution,  // slot = GraphicsResolution value
     SetCameraSpeed, // slot = camera speed step (cameraSpeedScale)
+    SetControls,    // slot = control layout: 0 auto, 1 classic, 2 Remastered (app::ControlLayout)
+    SwitchGrip,     // one hand <-> two hands
     CycleSpell,     // the bottom-screen spell row: select the next attuned spell
     ServiceMove,    // slot = ServiceStep: the gameplay layer owns the cursor of a service list
     ServicePick,    // slot = visible row
     ServiceBack,
 };
 
-// Camera speed of the System page: right stick (C-Stick / Circle Pad Pro) orbit rate, 50 % .. 200 %.
-constexpr uint8_t kCameraSpeedCount = 7, kCameraSpeedDefault = 2;
-inline float cameraSpeedScale(uint8_t step) { return 0.5f + 0.25f * float(step < kCameraSpeedCount ? step : kCameraSpeedDefault); }
-inline uint8_t cameraSpeedStep(float scale) {  // nearest step; out of range or non-finite: 100 %
-    if (!(scale >= 0.5f && scale <= 2.0f)) return kCameraSpeedDefault;
-    return uint8_t((scale - 0.5f) / 0.25f + 0.5f);
+// Camera speed of the System page: right stick (C-Stick / Circle Pad Pro) orbit rate, 50 % .. 200 % in
+// 25 % steps, then 50 % steps to 500 %.
+constexpr uint8_t kCameraSpeedCount = 13, kCameraSpeedDefault = 2;
+inline float cameraSpeedScale(uint8_t step) {
+    if (step >= kCameraSpeedCount) step = kCameraSpeedDefault;
+    return step <= 6 ? 0.5f + 0.25f * float(step) : 2.0f + 0.5f * float(step - 6);
 }
+inline uint8_t cameraSpeedStep(float scale) {  // nearest step; out of range or non-finite: 100 %
+    if (!(scale >= 0.5f && scale <= 5.0f)) return kCameraSpeedDefault;
+    return scale <= 2.0f ? uint8_t((scale - 0.5f) / 0.25f + 0.5f) : uint8_t(6.5f + (scale - 2.0f) / 0.5f);
+}
+
+constexpr uint8_t kControlLayoutCount = 3;
 
 // Graphics options of the System page (the runtime maps them onto the renderer's upscaler).
 enum GraphicsUpscaler : uint8_t { kUpscalerOff, kUpscalerNearest, kUpscalerBilinear, kUpscalerSharpen, kUpscalerCount };

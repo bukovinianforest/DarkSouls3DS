@@ -445,6 +445,7 @@ struct PlayerAttack {
     int swing = -1;
     int blade = -1;         // source attachment hit volume of the selected weapon
     const combat_source::WhipStrike* whip = nullptr;  // a whip instead strikes with its own bent volumes
+    WallProbe wall;         // the root of the weapon against the map; no volumes for falls, jump attacks and kicks
     uint8_t atk_obj = 0;    // AtkParam_Pc atkObj of the attack against breakable props (0: breaks none)
     AttackWindowFeedback feedback;
     PlayerMeleeFrame previous;
@@ -786,6 +787,11 @@ struct Actors {
     int last_hit_shown = -1;         // the last one since the respawn (overlay)
     uint32_t hits_taken = 0, blocked = 0, dodged = 0, deaths = 0;
     uint8_t* guard_mask = nullptr;   // player bones under kGuardLayerBone (the guard layer)
+    // The player's pose shown last and the one the current clip blends from, bone_count entries each in one block
+    // (updatePlayerPose; null: clips follow each other without a blend).
+    LocalTq* player_pose = nullptr;
+    uint32_t player_pose_serial = 0;       // AnimationRequest::serial of the clip shown
+    bool player_pose_shown = false;        // player_pose holds a pose
     Mat34* scratch_model = nullptr;  // per-bone model matrices (largest skeleton)
     Mat34* player_skin = nullptr;
     // A right-hand weapon held in the left hand (task 9): player_skin with R_Weapon replaced by

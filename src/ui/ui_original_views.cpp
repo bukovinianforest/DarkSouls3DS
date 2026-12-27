@@ -703,6 +703,15 @@ void spellRow(const Ctx& c, int x, int y, int w) {
     if (e.spell_count > 1) c.out.hit(x - 2, y - 3, w + 4, 18, HitKind::SwapHand, 2);
 }
 
+// One hand <-> two hands, at the top right of the touch screen: the thumb of A/B/X/Y reaches it. The label says what a tap does.
+void gripButton(const Ctx& c) {
+    if (!c.m.equipment.can_two_hand) return;
+    constexpr int kX = 236, kY = 2, kW = 80, kH = 27;
+    c.sprite(SkinSprite::MenuCursorRow, kX, kY, kW, kH);
+    c.out.skinTextCentered(c.skin, SkinFont::Small, kX, kW, kY + 7, c.m.equipment.two_hands ? "One hand" : "Two hands", c.text);
+    c.out.hit(kX, kY, kW, kH, HitKind::SwapHand, 3);
+}
+
 void dashboard(const Ctx& c) {
     const UiModel& m = c.m;
     const PlayerStatusSnapshot& s = m.status;
@@ -734,7 +743,7 @@ void dashboard(const Ctx& c) {
         quickSlots(c, 12, 116, 60);
         // Touch selects only the explicitly displayed quick slot; use remains Down.
     } else {
-        c.out.skinText(c.skin, SkinFont::Body, 14, 12, state.c_str(), c.text, kBottomWidth - 28);
+        c.out.skinText(c.skin, SkinFont::Body, 14, 12, state.c_str(), c.text, kBottomWidth - (m.equipment.can_two_hand ? 104 : 28));
         c.sprite(SkinSprite::MenuListLine, kListX, 30, kListW, 6);
         const EquipmentSnapshot& e = m.equipment;
         if (e.quick_supported) {
@@ -769,14 +778,16 @@ void dashboard(const Ctx& c) {
             .add(m.equipment.under_stats?"  Stats too low":"").add(m.equipment.ranged_two_hands?"  Two hands - shield inactive":"");
         c.out.skinTextCentered(c.skin,SkinFont::Small,8,304,158,rating.c_str(),c.dim);
     }
+    gripButton(c);
     if(!s.context_hint[0]) {
-        const auto& e=m.equipment;
+        const auto& e=m.equipment;const bool r=m.remastered_controls;
         const bool left_shoots=e.two_hands?e.crossbow_right:e.crossbow_left;  // both hands on one crossbow: either button
         c.out.skinTextCentered(c.skin,SkinFont::Small,8,304,174,
-            e.ranged_two_hands?"R draw/release - L aim - Y arrows":
-            e.crossbow_right?(left_shoots?"R/L shoot   Y bolts   B evade":"R shoot   L guard   Y bolts"):
-            left_shoots?"R/Y attack   L shoot   B evade":"R/Y attack   L guard   B evade",c.dim);
-        c.out.skinTextCentered(c.skin,SkinFont::Small,8,304,188,"Up lock-on  Down use  X next item",c.dim);
+            e.ranged_two_hands?(r?"R draw/release - L aim - ZR arrows":"R draw/release - L aim - Y arrows"):
+            e.crossbow_right?(left_shoots?(r?"R/L shoot   ZR bolts   A evade":"R/L shoot   Y bolts   A evade"):r?"R shoot   L guard   ZR bolts":"R shoot   L guard   Y bolts"):
+            left_shoots?(r?"R/ZR attack   L shoot   A evade":"R/Y attack   L shoot   A evade"):
+            r?"R/ZR attack   L guard   A evade":"R/Y attack   L guard   A evade",c.dim);
+        c.out.skinTextCentered(c.skin,SkinFont::Small,8,304,188,r?"X lock-on  Y use  D-pad: item, spell, hands":"Up lock-on  Down use  X next item",c.dim);
     }
     hint(c, 164);
     menuButtons(c, 206);

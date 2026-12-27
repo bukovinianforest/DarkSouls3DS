@@ -50,13 +50,6 @@ struct ClipSample {
 // Clip time -> keys. Looping clips wrap, others clamp to [0, duration]. False for an invalid clip.
 bool sampleClip(const CharacterData& c, int clip, float time, bool loop, ClipSample* out);
 
-// Local transform of one animation track: rotation as a unit-scale (not exactly normalised)
-// quaternion x, y, z, w and translation in metres.
-struct LocalTq {
-    float q[4];
-    float t[3];
-};
-
 void sampleLocals(const ClipSample& s, uint32_t track_count, LocalTq* out);
 // Reference (bind) local transforms of the animated tracks.
 void bindLocals(const CharacterData& c, LocalTq* out);

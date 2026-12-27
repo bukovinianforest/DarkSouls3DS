@@ -13,7 +13,7 @@ namespace ds::runtime {
 class RuntimeInputHarness {
     struct Host final:MapHost {
         ds::app::GameApp& app;PersistentSession& persistent;std::unique_ptr<GameRuntime> runtime;
-        bool missing=false;unsigned fail_load=0,fail_spawn=0;unsigned generations=0;
+        bool missing=false,ui=false;unsigned fail_load=0,fail_spawn=0;unsigned generations=0;
         Host(ds::app::GameApp& a,PersistentSession& p):app(a),persistent(p){}
         bool available(const MapRequest& request)override {
             if(missing)return false;
@@ -37,6 +37,7 @@ class RuntimeInputHarness {
             if(fail_load){--fail_load;return false;}
             runtime=std::make_unique<GameRuntime>(app,persistent);auto& r=*runtime;
             r.setEntryAnchor(request);r.map_.lifecycle_.begin();std::strcpy(r.map_.map_id_,request.id);
+            r.ui_ready=r.ui_active=ui; // prepareSession: the screens belong to the app and outlive the map
             if(!r.loadScene())return false;
             r.initializeActors();if(!r.initializePlayer())return false;
             r.initialized_=true;return true;
@@ -264,11 +265,34 @@ public:
         maps.shutdown(host);
         std::puts("PASS MIRACLE");
     }
+    // Death on a map without a lit bonfire returns to the bonfire of another map: the player lives there, so the
+    // death screen, which stops the lower screen, must be gone.
+    static void runDeathAcrossMaps(const char* assets) {
+        ds::app::GameApp app;PersistentSession persistent;auto& p=persistent.progression;auto& cfg=app.config();
+        std::strcpy(cfg.data_root,assets);
+        cfg.async=cfg.sound=cfg.ui=cfg.title_screen=cfg.anim_lod=false;cfg.game=cfg.original_ai=true;
+        p.newGame(73);assert(p.initializeKnightEquipment() && p.setFlag(11810002) && p.add(201,5));
+        assert(BonfireController().interact(1021960,p)==BonfireController::Result::Rested && p.enterMap(world_maps::Burg));
+        assert(app.interface().initialize());
+        Host host(app,persistent);host.ui=true;MapManager maps;
+        assert(maps.request(world_maps::name(world_maps::Burg)) && maps.process(host)==MapChange::Ready);
+        auto& r=*host.runtime;r.maps_=&maps;
+        r.active_respawn_entity=1022960;       // the last rest was in Firelink
+        assert(r.player.kill());
+        r.ui.setDeathPresentation(true,255,false);
+        r.respawn("death");
+        assert(maps.pending() && maps.process(host)==MapChange::Ready);
+        assert(p.currentMap()==world_maps::Firelink && host.runtime->player.health()>0);
+        assert(!app.interface().model().death_active);
+        maps.shutdown(host);app.interface().shutdown();
+        std::puts("PASS DEATH ACROSS MAPS");
+    }
 };
 }
 int main(int argc,char** argv) {
     if(argc!=3)return 2;
     setvbuf(stdout,nullptr,_IOLBF,0);std::filesystem::create_directories(argv[2]);
+    ds::runtime::RuntimeInputHarness::runDeathAcrossMaps(argv[1]);
     for(unsigned mode=0;mode<10;++mode)ds::runtime::RuntimeInputHarness::runCase(argv[1],argv[2],mode);
     for(bool lost:{false,true})ds::runtime::RuntimeInputHarness::runWarp(argv[1],argv[2],lost);
     ds::runtime::RuntimeInputHarness::runMiracle(argv[1],argv[2]);

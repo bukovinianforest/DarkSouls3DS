@@ -59,6 +59,8 @@ bool GameRuntime::activate(uint32_t spawn_entity) {
         } else logf("Homeward rollback: departure restored; committed item remains spent");
         persistent_.homeward_arrival_=0;persistent_.warp_arrival_=false;
     }
+    // A death that returns to another map's bonfire leaves its screen up while that map loads.
+    if(ui_ready)ui.setDeathPresentation(false,0,false);
     activated_=true;
     logf("map activated: %s spawn=%lu checkpoint=%lu",cfg.map,(unsigned long)spawn_entity,(unsigned long)active_respawn_entity);
     saveProgression(true);
@@ -73,7 +75,6 @@ bool GameRuntime::activate(uint32_t spawn_entity) {
 bool GameRuntime::initialize() {
     if (shutting_down_) return false;
     if (initialized_) return true;
-    if(ui_ready)ui.setDeathPresentation(false,0,false);
     if(persistent_.crow_return_arrival_ &&
        !stageCrowReturnMap(persistent_.progression,persistent_.map_transfer_before_,
                            persistent_.crow_return_arrival_,world_maps::id(cfg.map)))return false;

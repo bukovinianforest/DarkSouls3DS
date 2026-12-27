@@ -294,7 +294,11 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         updateNpcAttackMotion(&map_.actors,player,map_.navmesh,map_.col_query,frame_state.combat_dt);
         // Restore the display/attachment pose only when contact sampling
         // borrowed the existing scratch; no extra work outside active windows.
-        if(updatePlayerAttack(&map_.actors, player))
+        // A swing meets the ordinary parts of the map, as the player's body does (layer 23 of the matrix at RVA 0x29D990:
+        // 27 and 28, no water and no planes that bound a zone). A prop that breaks gives way to the weapon instead.
+        CollisionFilter walls;walls.non_walkable_only=true;walls.skip_part_flags=dsf::kCollPartBreakable;
+        if(map_.player_collision_layers.count()){walls.accept=PlayerCollisionLayers::accept;walls.user=&map_.player_collision_layers;}
+        if(updatePlayerAttack(&map_.actors, player, &map_.col_query, walls))
             updatePlayerPose(&map_.actors, player_animation.request(), player_animation.layer());
         updateNpcSwings(&map_.actors);
         const Vec3 precision_eye=bow_aim.eye();
@@ -311,6 +315,7 @@ void GameRuntime::updateCombat(Frame& frame_state) {
         if(updatePlayerParry(&map_.actors,player,gameplayCollision()))
             updatePlayerPose(&map_.actors,player_animation.request(),player_animation.layer());
         applyHits(&map_.actors, &player, persistent_.progression, gameplayCollision(), frame, &combat_log,&persistent_.player_.effects());
+        if(bouncePlayerOffWall(&map_.actors,&player,persistent_.progression))combat_input.clear();
         applyWear();
         bindPlayerReaction(&map_.actors,player,equippedActionInputs(persistent_.progression),persistent_.player_.effects().petrified());
         if(const float power=persistent_.player_.effects().retort(map_.actors.hits_taken-hits_before,frame_state.combat_dt);power>0)

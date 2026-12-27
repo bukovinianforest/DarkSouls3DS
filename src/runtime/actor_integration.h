@@ -263,7 +263,9 @@ bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, 
 // The left weapon's attack (Command::LeftLight). Refusals in A->player_admission: a weapon pack
 // reason (weaponPackRefusal), "left-hand-unsupported" (no source row; logged once per equip), others.
 bool startPlayerLeftAttack(Actors* A,CharacterController* player,uint32_t left,uint32_t right,float yaw,const CharacterStats& stats={});
-bool updatePlayerAttack(Actors* A, const CharacterController& player);
+bool updatePlayerAttack(Actors* A, const CharacterController& player,const CollisionQuery* map=nullptr,const CollisionFilter& walls={});
+// The swing whose root met a wall since: the weapon bounces and wears. False without one.
+bool bouncePlayerOffWall(Actors* A,CharacterController* player,ProgressionState& progression);
 // Launches the TAE2 bullet that updatePlayerAttack captured this frame (Drake Sword R2).
 void emitPlayerBullet(Actors* A,const CharacterController& player,const CollisionQuery& collision);
 bool startPlayerBackstab(Actors*,CharacterController&,uint32_t,uint32_t,const CharacterStats&,

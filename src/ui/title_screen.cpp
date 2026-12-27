@@ -127,14 +127,16 @@ namespace ds::ui {
 void TitleScreen::controls(){
     constexpr uint32_t gold=rgba(204,171,111),dim=rgba(94,84,68);
     const bool analog=viewed_!=app::DeviceMode::Old,cpp=viewed_==app::DeviceMode::Cpp;
+    const bool remastered=viewed_==app::DeviceMode::New; // what Controls: Auto gives there
     const char* rows[3][6]={
-        {"Circle Pad: move",analog?"Right stick: look / aim / target":"D-pad L/R: camera / target", "Up: lock / release / recenter",
+        {"Circle Pad: move",analog?"Right stick: look / aim / target":"D-pad L/R: camera / target", remastered?"X: lock / release / recenter":"Up: lock / release / recenter",
          "A tap: roll / backstep","A hold: sprint; tap again: jump","A on ladder: slide"},
-        {"R: light attack / bow draw",analog?"ZR or Y: heavy; Y: bow ammo":"Y: heavy / select bow ammo",
+        {"R: light attack / bow draw",remastered?"ZR: heavy / select bow ammo":analog?"ZR or Y: heavy; Y: bow ammo":"Y: heavy / select bow ammo",
          analog?"L: guard / bow aim; ZL: parry":"L: guard / bow aim; L+Y: parry",
-         "R+Y: change grip","B+R: kick; B+Y: jump attack","X: next item; Down: use item"},
+         remastered?"R+ZR or touch: change grip":"R+Y or touch: change grip",remastered?"B+R: kick; B+ZR: jump attack":"B+R: kick; B+Y: jump attack",
+         remastered?"Y: use; D-pad: item, spell, hands":"X: next item; Down: use item"},
         {"B: interact","Menus: A confirm, B back", "Touch: Inventory / Equipment",
-         "Menu: D-pad; L/R: tabs","START: pause; SELECT+START: exit",analog?"L+Y also parries":"Old 3DS: no second stick"}
+         "Menu: D-pad; L/R: tabs","START: pause; SELECT+START: exit",remastered?"System > Controls: other layout":analog?"L+Y also parries":"Old 3DS: no second stick"}
     };
     upper_.skinTextCentered(*skin_,SkinFont::Body,0,400,8,"CONTROLS",gold);
     upper_.skinTextCentered(*skin_,SkinFont::Small,0,400,29,app::deviceModeName(viewed_),white);
@@ -162,11 +164,11 @@ void TitleScreen::controls(){
     auto text=[&](int x,int y,int w,const char* s,uint32_t color){upper_.skinTextCentered(*skin_,SkinFont::Small,x,w,y,s,color);};
     const bool movement=controls_page_==0,combat=controls_page_==1,menus=controls_page_==2;
     const bool left=movement&&selection_==0,look=movement&&selection_==1;
-    const bool dpad=(movement&&(selection_==2||(!analog&&selection_==1)))||(combat&&selection_==5)||(menus&&selection_==3);
+    const bool dpad=(movement&&((!remastered&&selection_==2)||(!analog&&selection_==1)))||(combat&&selection_==5)||(menus&&selection_==3);
     const bool rkey=combat&&(selection_==0||selection_==3||selection_==4);
     const bool lkey=combat&&selection_==2;
     // Rows 3-5 of movement are the roll/run button (A); B interacts in the world; menus keep A/B.
-    const bool zl=analog&&combat&&selection_==2,zr=analog&&combat&&selection_==1;
+    const bool zl=analog&&combat&&selection_==2,zr=analog&&combat&&(selection_==1||(remastered&&(selection_==3||selection_==4)));
     if(cpp){
         // CPP cradle extends to the right of the original console; only it gets
         // the large right Circle Pad. ZL/ZR sit on the rear shoulder line.
@@ -194,8 +196,8 @@ void TitleScreen::controls(){
         disk(x+dx,y,8,active?gold:edge);disk(x+dx,y,7,active?rgba(110,86,45):lid);
         text(x+dx-8,y-6,17,s,active?gold:white);
     };
-    button(280,160,"X",combat&&selection_==5);
-    button(266,175,"Y",combat&&selection_>=1&&selection_<=4);
+    button(280,160,"X",remastered?movement&&selection_==2:combat&&selection_==5);
+    button(266,175,"Y",remastered?combat&&selection_==5:combat&&selection_>=1&&selection_<=4);
     button(294,175,"A",(movement&&selection_>=3)||(menus&&selection_==1));
     button(280,190,"B",(menus&&selection_<=1)||(combat&&selection_==4));
     if(analog){
@@ -238,7 +240,7 @@ void TitleScreen::controls(){
         lower_.hit(7,91+int(i)*17,306,17,HitKind::ListRow,uint16_t(i));
     }
     const char* foot[]={"ACTIVE","A: PAGE","B: BACK"};
-    if(movement)line(189,analog?"Locked: D-pad L/R; tilt then center":"Locked: press D-pad Left / Right",muted,true);
+    if(movement)line(189,remastered?"Locked: tilt then center the C-Stick":analog?"Locked: D-pad L/R; tilt then center":"Locked: press D-pad Left / Right",muted,true);
     for(int i=0;i<3;++i){lower_.frame(5+i*104,202,102,24,dim);lower_.skinTextCentered(*skin_,SkinFont::Small,5+i*104,102,208,foot[i],white);lower_.hit(5+i*104,202,102,24,HitKind::Command,uint16_t(i));}
     line(229,"Left/Right: device   L/R: page",muted,true);
 }

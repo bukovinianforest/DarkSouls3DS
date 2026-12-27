@@ -72,6 +72,7 @@ public:
     void setService(const ServiceSnapshot& snapshot);  // clearDialogue() ends it too
     // System page graphics options; call every frame (only a change rebuilds the lower screen).
     void setGraphics(const GraphicsSnapshot& graphics);
+    void setControls(uint8_t layout, bool remastered);  // the chosen layout and what it means on this console
     void setCameraSpeed(uint8_t step);  // what the runtime applies (cameraSpeedScale)
     bool dialogueActive() const { return model_.dialogue.active || model_.leveling.active || model_.service.active; }
     void postMessage(const char* text, float seconds = 3.0f, bool warning = false);  // upper screen

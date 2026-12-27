@@ -53,6 +53,7 @@ void GameRuntime::updateUi(Frame& frame_state) {
         ui.setInventory(inventory);
         auto equipment=ds::ui::equipmentFromProgression(persistent_.progression);
         equipment.two_hands=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
+        equipment.can_two_hand=twoHandStance(supportedEquipment(persistent_.progression.weapon()));
         const auto& um=ui.model();
         ProgressionState preview=persistent_.progression;const ProgressionState* proposed=nullptr;
         if(um.screen==ds::ui::UiScreen::Equipment && um.popup==ds::ui::PopupKind::EquipPicker && um.popup_cursor<um.popup_count) {

@@ -119,14 +119,17 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         if (tour_.count() && !updateTour(frame_state.dt)) return false;
         decodeEvadeInput(frame_state.down,frame_state.held,frame_state.up,frame_state.dt);
         if(!ui.menuOpen() && !ui.dialogueActive() && !heldBow(persistent_.progression.weapon())){
-            const auto decoded=combat_chords.decode(frame_state.down,frame_state.held,frame_state.up,{KEY_A,KEY_R,KEY_Y,KEY_L,KEY_ZL});
+            // The Remastered layout has a button for each: ZR takes the heavy attack's part in the chords, L none.
+            const auto decoded=combat_chords.decode(frame_state.down,frame_state.held,frame_state.up,remastered_layout_?
+                CombatChords::Keys{KEY_A,KEY_R,KEY_ZR,0,KEY_ZL}:CombatChords::Keys{KEY_A,KEY_R,KEY_Y,KEY_L,KEY_ZL});
             // Left-hand weapon bindings (task 9): L press and the L+Y parry chord follow the left
             // item's enableGuard/enableParry (leftHandCommand); a shield keeps the old bindings.
             // With a parry-capable left weapon, L's attack waits for Y (LeftHandChord::kWindow).
             auto chord=decoded;
-            chord.command=left_chord.update(decoded.command,(frame_state.down&KEY_L)!=0,((frame_state.held|frame_state.down)&KEY_L)!=0,
-                                            frame_state.dt,leftHandRules(persistent_.progression.shield()),
-                                            persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand);
+            const bool l_down=(frame_state.down&KEY_L)!=0,both=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;
+            const auto left_rules=leftHandRules(persistent_.progression.shield());
+            chord.command=remastered_layout_?leftHandCommand(decoded.command,l_down,left_rules,both):
+                left_chord.update(decoded.command,l_down,((frame_state.held|frame_state.down)&KEY_L)!=0,frame_state.dt,left_rules,both);
             if(chord.command!=CombatInputBuffer::Command::None){combat_input.submit(chord.command);
                 logf("player combat chord command=%u consumed=%lx raw=%lx/%lx/%lx",unsigned(chord.command),(unsigned long)chord.consumed,
                     (unsigned long)frame_state.down,(unsigned long)frame_state.held,(unsigned long)frame_state.up);}
@@ -138,6 +141,10 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         if((frame_state.down&KEY_X) && !ui.menuOpen() && !ui.dialogueActive() && player.health()>0 && !opening_handoff) {
             if(persistent_.progression.cycleQuickSlot())logf("quick item cycled slot=%u goods=%lu",
                 unsigned(persistent_.progression.activeQuickSlot()),(unsigned long)persistent_.progression.consumable());
+        }
+        if((frame_state.down&(kActSpell|kActLeftHand|kActRightHand)) && !ui.menuOpen() && !ui.dialogueActive() && player.health()>0 && !opening_handoff) {
+            if((frame_state.down&kActSpell) && !spell_use.active())cyclePlayerSpell();
+            if(frame_state.down&(kActLeftHand|kActRightHand))swapPlayerHand((frame_state.down&kActLeftHand)!=0);
         }
         if (frame_state.down & KEY_DDOWN) combat_input.submit(CombatInputBuffer::Command::Item,persistent_.progression.consumable());
         const bool bow_equipped=heldBow(persistent_.progression.weapon());
@@ -167,7 +174,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             const auto queued=combat_input.command();
             if(queued==Command::Light || queued==Command::Heavy || queued==Command::Kick || queued==Command::JumpAttack)combat_input.clear();
             // L aims a bow, and the arrows change while it does; with a crossbow L is the left hand's and L+Y its parry.
-            if((frame_state.down&KEY_Y) && (right_launcher->bow || !(frame_state.held&KEY_L)) && !bow_use.active() && (player.state()==CharacterState::Idle || player.moving())) {
+            if((frame_state.down&(remastered_layout_?KEY_ZR:KEY_Y)) && (right_launcher->bow || !(frame_state.held&KEY_L)) && !bow_use.active() && (player.state()==CharacterState::Idle || player.moving())) {
                 if(persistent_.progression.cycleAmmo(right_launcher->ammo)) {
                     if(ui_ready)ui.postItemMessage({ds::ui::ItemSpace::Weapon,persistent_.progression.ammo()}," selected",1.5f);
                     logf("player ammo cycled id=%lu",(unsigned long)persistent_.progression.ammo());
@@ -821,6 +828,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 logf("source fall landing height=%.9f weight=%.9f source_max_HP=%u loss=%u TAE8=%u HP=%.9f/%.9f frame=%lu",
                     landed_height,weight,source_maximum,loss,unsigned(protected_action),before,player.health(),(unsigned long)frame);
             }
+            landPlayer(landed_height);
             if((pi.roll && player.state()==CharacterState::Rolling &&
                 (previous_state!=CharacterState::Rolling || player.stateTime()<previous_time)) ||
                (pi.jump && player.state()==CharacterState::Jumping && previous_state!=CharacterState::Jumping)) {
@@ -829,7 +837,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                     pi.roll?"roll":"jump",(unsigned long)player.evadeClipId(),stamina_before-player.stamina(),
                     player.stamina(),unsigned(player.invulnerable()));
             }
-            combat_input.advance(FixedStep::kStep);
+            combat_input.advance(FixedStep::kStep,keepsPress(player,combat_input.command()));
             if(persistent_.player_.effects().synchronizeCoating(persistent_.progression.weapon(),persistent_.progression.activeHand(false)))
                 logf("weapon coating cleared by identity synchronization frame=%lu",(unsigned long)frame);
             if(persistent_.player_.effects().synchronizeWard(persistent_.progression.shield()))
@@ -960,6 +968,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                      unsigned(map_.bonfire_menu.stage()),unsigned(map_.bonfire_menu.result()),unsigned(persistent_.progression.human()),
                      (unsigned long)persistent_.progression.humanity(),(unsigned long)player.actionClipId());
             }
+            if(!player.grounded())bindFallClips();
             player_animation.update(player, FixedStep::kStep);
             if(cfg.dev_crow_input==6)persistent_.crow_return_input_.simulated(FixedStep::kStep);
             if(map_.actors.combat_log) {

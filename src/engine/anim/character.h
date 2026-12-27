@@ -308,6 +308,18 @@ inline Mat34 mul34(const Mat34& a, const Mat34& b) {
 
 Mat34 mat34FromTq(const float t[3], const float q[4]);
 
+// Local transform of one animation track: rotation as a unit-scale (not exactly normalised)
+// quaternion x, y, z, w and translation in metres.
+struct LocalTq {
+    float q[4];
+    float t[3];
+};
+struct PoseFade {
+    const LocalTq* from;  // the earlier pose, one entry per bone (a former `shown`); read while weight < 1
+    LocalTq* shown;       // receives the pose of this call, to fade from later
+    float weight;         // of the new pose, 0..1
+};
+
 // Evaluates animation `anim` at `time` (seconds, wrapped for looping animations) and writes
 // model-space bone matrices and skin matrices (model * inverse bind) for every bone.
 // anim < 0 evaluates the static (bind/reference) pose. `model` and `skin` hold bone_count entries.
@@ -316,8 +328,9 @@ void evaluatePose(const CharacterData& c, int anim, float time, Mat34* model, Ma
 // legs' walk): bones with mask[bone] != 0 blend `layer_anim` at `layer_time` over the base clip by
 // `weight` (0..1, per bone nlerp of the local transforms); the others play the base clip alone.
 // layer_anim < 0, weight <= 0 or no mask: exactly evaluatePose.
+// `fade`: the blend from an earlier pose to this one (layer included); a weight of 1 shows this one alone.
 void evaluatePoseLayered(const CharacterData& c, int anim, float time, int layer_anim, float layer_time, float weight,
-                         const uint8_t* mask, Mat34* model, Mat34* skin);
+                         const uint8_t* mask, Mat34* model, Mat34* skin, const PoseFade* fade = nullptr);
 // mask[i] = 1 for bone `root` and every bone below it, else 0 (bone_count entries); false if `root`
 // is not a bone (the mask is then all 0).
 bool boneSubtreeMask(const CharacterData& c, int root, uint8_t* mask);

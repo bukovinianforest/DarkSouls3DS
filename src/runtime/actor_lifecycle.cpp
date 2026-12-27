@@ -1517,6 +1517,9 @@ void freeActors(Actors* A, Renderer* r) {
     A->player_left_skin = nullptr;
     free(A->guard_mask);
     A->guard_mask = nullptr;
+    free(A->player_pose);
+    A->player_pose = nullptr;
+    A->player_pose_shown = false;
     A->demo.stop();
     A->nav_demo.stop();
     A->api_demo.stop();

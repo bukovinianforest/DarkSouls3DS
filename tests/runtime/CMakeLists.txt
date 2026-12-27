@@ -734,15 +734,16 @@ add_executable(scripted_map_runtime_tests test_scripted_map.cpp ../../src/runtim
 add_executable(fortress_runtime_tests test_fortress.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(anor_londo_runtime_tests test_anor_londo.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(spell_runtime_tests test_spells.cpp $<TARGET_OBJECTS:scripted_map_objects>)
+add_executable(player_feel_runtime_tests test_player_feel.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 target_include_directories(scripted_map_objects PRIVATE $<TARGET_PROPERTY:ds_lua50,INTERFACE_INCLUDE_DIRECTORIES>)
-foreach(program scripted_map_objects scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests)
+foreach(program scripted_map_objects scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests player_feel_runtime_tests)
     target_include_directories(${program} PRIVATE fake_3ds ../../src)
     target_compile_definitions(${program} PRIVATE DS_RUNTIME_INPUT_HOST=1)
     target_compile_options(${program} PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
         -ffunction-sections -fdata-sections -fsanitize=address,undefined
         -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 endforeach()
-foreach(program scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests)
+foreach(program scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests player_feel_runtime_tests)
     target_link_options(${program} PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
     target_link_libraries(${program} PRIVATE Threads::Threads ds_lua50)
 endforeach()

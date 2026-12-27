@@ -1281,6 +1281,26 @@ static void handSwapButtons() {
     a = ui.consumeAction();
     CHECK(a.type == UIActionType::ActivateHandSlot && a.slot == uint8_t(EquipSlot::RightHand2));
 
+    // The grip button at the right edge, next to A/B/X/Y: only for a weapon both hands can hold.
+    const auto grip = [&] { const HitRegion* h = ui.lowerScreen().hitTest(290, 187); return h && h->kind == HitKind::SwapHand && h->index == 3; };
+    CHECK(!grip());
+    EquipmentSnapshot held = equipmentFromProgression(p);
+    held.can_two_hand = true;
+    ui.setEquipment(held);
+    CHECK(grip() && hasText(ui.lowerScreen(), "Two hands"));
+    d.tap(290, 187);
+    a = ui.consumeAction();
+    CHECK(a.type == UIActionType::SwitchGrip && ui.consumeAction().type == UIActionType::None);
+    held.two_hands = true;
+    ui.setEquipment(held);
+    CHECK(grip() && hasText(ui.lowerScreen(), "One hand"));
+    status.hp.value = 0;
+    ui.setPlayerStatus(status);
+    d.tap(290, 187);
+    CHECK(ui.consumeAction().type == UIActionType::None);
+    status.hp.value = 100;
+    publish();
+
     // tapIgnoredWhileMenuOpen: the dashboard's buttons are gone; nothing swaps.
     ui.openMenu(UiScreen::Status);
     CHECK(ui.lowerScreen().hitTest(160, 58) == nullptr || ui.lowerScreen().hitTest(160, 58)->kind != HitKind::SwapHand);
@@ -1344,8 +1364,10 @@ static void gaugeLengths() {
     CHECK(gaugeLength(228, 1900, original::kHpGaugeFullAt) == 228);
     CHECK(gaugeLength(228, 2500, original::kHpGaugeFullAt) == 228);
     CHECK(gaugeLength(228, 950, original::kHpGaugeFullAt) == 114);
-    CHECK(gaugeLength(228, 80, original::kStaminaGaugeFullAt) == 114);
-    CHECK(gaugeLength(228, 160, original::kStaminaGaugeFullAt) == 228);
+    CHECK(gaugeLength(228, 400, original::kStaminaGaugeFullAt) == 228);
+    CHECK(gaugeLength(228, 160, original::kStaminaGaugeFullAt) == 91);
+    // A new character: the stamina gauge is the shorter one, as in the original.
+    CHECK(gaugeLength(228, 91, original::kStaminaGaugeFullAt) < gaugeLength(228, 594, original::kHpGaugeFullAt));
     CHECK(gaugeLength(228, 10, original::kHpGaugeFullAt) == 28);
     CHECK(gaugeLength(228, 0, original::kHpGaugeFullAt) == 28);
     CHECK(gaugeLength(0, 500, original::kHpGaugeFullAt) == 0);

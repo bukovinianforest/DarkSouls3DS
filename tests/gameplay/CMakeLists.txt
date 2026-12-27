@@ -259,3 +259,10 @@ target_include_directories(hit_reaction_tests PRIVATE ${SRC})
 target_compile_options(hit_reaction_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(hit_reaction_tests PRIVATE -fsanitize=address,undefined)
+
+# Falls and landings by height, and the blend from clip to clip.
+add_executable(player_feel_tests test_player_feel.cpp ${SRC}/gameplay/character/character_controller.cpp)
+target_include_directories(player_feel_tests PRIVATE ${SRC})
+target_compile_options(player_feel_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(player_feel_tests PRIVATE -fsanitize=address,undefined)

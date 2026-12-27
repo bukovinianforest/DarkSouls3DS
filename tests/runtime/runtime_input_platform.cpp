@@ -112,6 +112,10 @@ void GameRuntime::streamWeaponPacks(){if(map_.actors.weapon_packs_active)unexpec
 int findEnemyAi(const Actors*,int){unexpected("NPC query outside input-only fixture");}
 bool GameRuntime::startPlayerHandSwitch(){unexpected("stance switch outside input-only fixture");}
 void GameRuntime::applyPlayerHandMode(){unexpected("hand mode outside input-only fixture");}
+void GameRuntime::swapPlayerHand(bool){unexpected("weapon swap outside input-only fixture");}
+void GameRuntime::cyclePlayerSpell(){unexpected("spell swap outside input-only fixture");}
+void GameRuntime::bindFallClips(){}                       // no player model here: the pose of the ground stays
+void GameRuntime::landPlayer(float){}
 void GameRuntime::advancePlayerHands(float,uint32_t,float,bool){
     // The real polling loop visits this lifecycle even without an equipped
     // animation owner. Exercise that inactive boundary; fail if a test attempts

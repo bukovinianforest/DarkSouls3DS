@@ -46,8 +46,10 @@ SPARE_PACK, WARP_CLIP, POWDER_CLIP = 241, 7725, 7560
 # bounces, and one pack of one clip per way to die, loaded at the death. 2000 is in c0000.dsa. A blow from the side that
 # throws the player plays the clip of a blow from the front, turned a quarter (the game's own side clips move the same way).
 REACTION_PACK = 242
-REACTION_CLIPS = (*range(2001, 2008), *range(2010, 2014), 2016, 2017, *range(2020, 2023), 2026, 2027, 2040, 2045, 2052,
-                  2053, 2087, 2088, 160, 162, 164, 233200, 234200, 235200, 253200, 254200, 255200, 363200, 364200, 365200)
+# Falling off an edge and the landings by height (src/gameplay/character/fall_landing.h): in the same pack, at hand always.
+FALL_CLIPS = (1500, 1550, 1750, 1755, 1760)
+REACTION_CLIPS = (*FALL_CLIPS, *range(2001, 2008), *range(2010, 2014), 2016, 2017, *range(2020, 2023), 2026, 2027, 2040,
+                  2045, 2052, 2053, 2087, 2088, 160, 162, 164, 233200, 234200, 235200, 253200, 254200, 255200, 363200, 364200, 365200)
 DEATH_PACK = 140        # DEATH_PACK + the place in DEATH_CLIPS
 DEATH_CLIPS = (6000, 6001, 6010, 6011, 6020, 6021, 6030, 6031, 6040, 6041, 6052, 6053, 6055, 6060, 6083)
 REACTION_KEYS_PER_SECOND, REACTION_STILL_METRES = 15.0, 0.012

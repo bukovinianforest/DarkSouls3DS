@@ -117,6 +117,7 @@ namespace {
 const char* systemHelp(const GraphicsSnapshot& g, uint8_t row) {
     if (row == kSystemQuit) return "Save progress and close the game.";
     if (row == kSystemCamera) return "Right stick camera turn speed (this session).";
+    if (row == kSystemControls) return "Remastered needs ZR and a second stick.";
     if (g.unavailable) return "Not enough video memory. Rendering stays native.";
     if (row == kSystemUpscaler) {
         switch (g.upscaler) {
@@ -178,7 +179,7 @@ void buildSystem(const UiModel& m,UiDrawList& out) {
         label(20,214,280,"A: Select     B: Back");
         return;
     }
-    constexpr int kRowX=14,kRowW=292,kRowH=26,kValueX=170,kValueW=124;
+    constexpr int kRowX=14,kRowW=292,kRowH=24,kValueX=170,kValueW=124;
     auto row=[&](int y,uint8_t index,const char* name,const char* value,bool enabled) {
         const bool selected=m.system_cursor==index;
         if(skin){
@@ -207,21 +208,23 @@ void buildSystem(const UiModel& m,UiDrawList& out) {
     };
     text(SkinFont::Small,kRowX+10,32,200,"Graphics",dim,false);
     const bool on=g.upscaler!=kUpscalerOff && !g.unavailable;
-    row(44,kSystemUpscaler,"Upscaler",upscalerLabel(g.upscaler),true);
-    row(70,kSystemResolution,"Resolution",on?resolutionLabel(g.resolution):"Native",on);
-    text(SkinFont::Small,kRowX+10,100,200,"Game",dim,false);
+    row(42,kSystemUpscaler,"Upscaler",upscalerLabel(g.upscaler),true);
+    row(66,kSystemResolution,"Resolution",on?resolutionLabel(g.resolution):"Native",on);
+    text(SkinFont::Small,kRowX+10,92,200,"Game",dim,false);
     Line speed;speed.num(unsigned(cameraSpeedScale(m.camera_speed)*100+.5f)).add('%');
-    row(112,kSystemCamera,"Camera speed",speed.c_str(),true);
-    row(138,kSystemQuit,"Quit Game",nullptr,true);
+    row(104,kSystemCamera,"Camera speed",speed.c_str(),true);
+    static const char* const kLayouts[kControlLayoutCount]={"Auto","Classic","Remastered"};
+    row(128,kSystemControls,"Controls",kLayouts[m.control_layout],true);
+    row(152,kSystemQuit,"Quit Game",nullptr,true);
     // Help line between the original's title rules, plus what the world renders at now (Dynamic
     // changes it as the controller steps).
-    if(skin)sprite(SkinSprite::MenuTitleLine,kRowX,168,kRowW,3);
-    else out.rect(kRowX,168,kRowW,1,kBorder);
-    text(SkinFont::Small,kRowX+10,175,kRowW-20,systemHelp(g,m.system_cursor),ink,false);
-    if(m.system_cursor!=kSystemQuit && m.system_cursor!=kSystemCamera) {
+    if(skin)sprite(SkinSprite::MenuTitleLine,kRowX,177,kRowW,3);
+    else out.rect(kRowX,177,kRowW,1,kBorder);
+    text(SkinFont::Small,kRowX+10,181,kRowW-20,systemHelp(g,m.system_cursor),ink,false);
+    if(m.system_cursor<=kSystemResolution) {
         Line now;now.add("World ").num(g.world_width).add('x').num(g.world_height);
         now.add(g.world_width>=400?"  (native)":"  HUD native");
-        text(SkinFont::Small,kRowX+10,189,kRowW-20,now.c_str(),dim,false);
+        text(SkinFont::Small,kRowX+10,193,kRowW-20,now.c_str(),dim,false);
     }
     if(skin)sprite(SkinSprite::MenuTitleLine2,kRowX,206,kRowW,2);
     else out.rect(kRowX,206,kRowW,1,kBorder);

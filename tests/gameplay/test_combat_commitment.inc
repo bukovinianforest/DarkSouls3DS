@@ -107,6 +107,39 @@ static void bufferedCommitment() {
     CHECK(starts[0]==starts[1] && starts[1]==starts[2]);
 }
 
+// TAE0 flag 1 (right hand attack key input) of the roll opens at 0.2 s, its cancel (flag 4) at 0.7 s or later: a press
+// between them waits for the cancel, one before the window keeps only the port's 0.4 s.
+static void rollKeepsAttackPress(const CharacterData& c) {
+    using Command=CombatInputBuffer::Command;using Clip=CharacterController::ActionClip;
+    for(uint32_t id:{700u,710u,720u}) {
+        const int i=clipIndex(c,id);if(i<0)continue;
+        Clip gates;gates.duration=c.anims[i].duration;CHECK(sourceActionWindows(c,i,&gates));
+        for(const float pressed:{.05f,.25f,.35f}) {
+            World w;CharacterController p;p.setStart({},0,&w.collision);
+            CharacterController::EvadeClip evade;evade.clip_id=id;evade.duration=gates.duration;evade.count=2;evade.distance[1]=1;
+            evade.source_windows=true;evade.window_count=gates.window_count;
+            for(unsigned k=0;k<evade.window_count;++k)evade.windows[k]=gates.windows[k];
+            CHECK(p.setEvadeClips(&evade,1)==1);
+            Clip attack;attack.clip_id=233500;attack.duration=1;attack.source_windows=true;
+            CombatInputBuffer input;float started=-1;PlayerInput roll;roll.roll=true;
+            const float opens=id==720?1/3.f:.2f;
+            for(int tick=0;tick<150 && started<0;++tick) {
+                if(tick==int(pressed*60))input.submit(Command::Light);
+                const float t=p.stateTime();
+                if(input.command()==Command::Light && p.state()==CharacterState::Rolling && p.startAction(attack,p.position(),0)){started=t;input.clear();}
+                else {p.update(tick?PlayerInput():roll,0,1.f/60,&w.collision);input.advance(1.f/60,keepsPress(p,input.command()));}
+            }
+            CHECK(pressed>opens ? started>=.7f-1e-3f && started<1.8f : started<0);
+        }
+    }
+    // An action that ends without the cancel lets the press go; the attack never waits for longer than its action.
+    CombatInputBuffer input;input.submit(Command::Light);
+    for(int i=0;i<90;++i)input.advance(1.f/60,true);
+    CHECK(input.command()==Command::Light);
+    for(int i=0;i<24;++i)input.advance(1.f/60,false);
+    CHECK(input.command()==Command::None);
+}
+
 static void estusCommitment(const CharacterData& c) {
     using Clip=CharacterController::ActionClip;
     Clip phases[3];float consume=-1;

@@ -997,7 +997,7 @@ void evaluatePose(const CharacterData& c, int anim, float time, Mat34* model, Ma
 }
 
 void evaluatePoseLayered(const CharacterData& c, int anim, float time, int layer_anim, float layer_time, float weight,
-                         const uint8_t* mask, Mat34* model, Mat34* skin) {
+                         const uint8_t* mask, Mat34* model, Mat34* skin, const PoseFade* fade) {
     // Every bone, no precomputed skeleton (AnimationSystem uses buildPose with a Skeleton instead).
     // Self-contained (inline kernels only): gameplay tests link this file without pose.cpp.
     KeyRows base, layer;
@@ -1023,6 +1023,18 @@ void evaluatePoseLayered(const CharacterData& c, int anim, float time, int layer
                 const float wa = 1.0f - w, wb = d < 0.0f ? -w : w;  // shortest arc
                 for (int k = 0; k < 4; k++) q[k] = q[k] * wa + lq[k] * wb;
                 for (int k = 0; k < 3; k++) t[k] = t[k] * wa + lt[k] * w;
+            }
+            if (fade) {
+                if (fade->weight < 1.0f) {
+                    const LocalTq& from = fade->from[i];
+                    const float d = q[0] * from.q[0] + q[1] * from.q[1] + q[2] * from.q[2] + q[3] * from.q[3];
+                    const float wf = d < 0.0f ? fade->weight - 1.0f : 1.0f - fade->weight;  // shortest arc
+                    for (int k = 0; k < 4; k++) q[k] = q[k] * fade->weight + from.q[k] * wf;
+                    for (int k = 0; k < 3; k++) t[k] = t[k] * fade->weight + from.t[k] * (1.0f - fade->weight);
+                }
+                LocalTq& shown = fade->shown[i];
+                for (int k = 0; k < 4; k++) shown.q[k] = q[k];
+                for (int k = 0; k < 3; k++) shown.t[k] = t[k];
             }
             kernels::tqToMat(q[0], q[1], q[2], q[3], t[0], t[1], t[2], local);
         } else {
