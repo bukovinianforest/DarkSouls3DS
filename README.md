@@ -12,7 +12,7 @@ Gameplay JSON, source tables, converter code and tests remain included.
 
 ## Demo
 
-[<img src="[https://preview.redd.it/dark-souls-demake-for-nintendo-3ds-completely-cooked-v0-e26p31psl5ai1.png?width=1080&crop=smart&auto=webp&s=db948fa68280f920561d9cdd00cf1c157f3fc980)](https://preview.redd.it/dark-souls-demake-for-nintendo-3ds-completely-cooked-v0-e26p31psl5ai1.png?width=1080&crop=smart&auto=webp&s=db948fa68280f920561d9cdd00cf1c157f3fc980)" alt="Demo video: Bell Gargoyles fight on the Undead Parish rooftop" width="640">]
+[<img src="[docs/https://github.com/bukovinianforest/DarkSouls3DS/blob/main/docs/Screenshot%20from%202026-12-27%2021-37-27.png]" alt="" width="640">]
 
 ## Support development
 
