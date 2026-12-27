@@ -12,7 +12,7 @@ Gameplay JSON, source tables, converter code and tests remain included.
 
 ## Demo
 
-[<img src="[docs/https://github.com/bukovinianforest/DarkSouls3DS/blob/main/docs/Screenshot%20from%202026-12-27%2021-37-27.png]" alt="" width="640">
+<img src="[docs/https://github.com/bukovinianforest/DarkSouls3DS/blob/main/docs/Screenshot%20from%202026-12-27%2021-37-27.png]" alt="" width="640">
 
 ## Support development
 
