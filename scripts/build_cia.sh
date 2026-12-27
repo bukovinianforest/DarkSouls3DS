@@ -4,7 +4,7 @@
 #                          [--unique-id 0xD53D2 --product-code CTR-P-53D2]
 #                          [--banner FILE.bnr] [--expect-icon ICON.png] [--romfs-data DIR]
 # --romfs-data puts the contents of DIR, a converted data folder, into romfs:/DarkSouls3ds; the bundled config
-# needs data_root=romfs:/DarkSouls3ds to read it. Such a CIA holds the game's data: never share it.
+# needs data_root=romfs:/DarkSouls3ds to read it. That title ignores the shared SD config.ini. Such a CIA holds the game's data: never share it.
 # --config bundles FILE as romfs:/config.ini. Full D500 accepts only its title-specific SD override;
 # other titles retain the shared SD config precedence (see ui/title_startup.h).
 # --unique-id and --product-code build a separate test title; they are set

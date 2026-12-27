@@ -154,7 +154,10 @@ bool loadConfigFile(const char* path, Config* cfg) {
 
 // Standalone titles use their own override and bundled configuration. The hardware
 // runner's shared SD override remains unchanged for luna/opus/production and ordinary 3DSX use.
+// A title that carries the game's data keeps to its bundled configuration (bundledDataRoot).
 void loadConfig(Config* cfg) {
+    Config own=*cfg;
+    if(loadConfigFile("romfs:/config.ini",&own) && ds::ui::bundledDataRoot(own.data_root)) {*cfg=own;return;}
     u64 title=0;
     const bool identified=R_SUCCEEDED(APT_GetProgramID(&title));
     const auto paths=ds::ui::titleConfigurationPaths(title,identified);

@@ -501,3 +501,12 @@ def test_endless_particles_are_born_once():
     """Effect 100001 of the Depths: 12 particles that live for nine hours, "every" sixtieth of a second. Not 24 million of them."""
     row = dict(action=dict(kind=71, fields=dict(Duration=33333.33, DurationMult=1.0)), many=12, interval=1 / 60, limit=-1)
     assert M.alive(row) == 12 and M.alive(dict(row, births=3)) == 36
+
+
+def test_an_effect_too_large_for_one_card_leaves_the_others_their_file(monkeypatch):
+    # The scene effect 41820 of m18_00 is 225 m high: with it the game refused every fire of the map.
+    size = {1: (1.0, 2.0, -0.5), 2: (6.2, 225.0, -109.4), 3: (1.0, 2.0, -200.5), 4: (200.0, 200.0, -200.0)}
+    monkeypatch.setattr(M, 'bake', lambda bank, i, floor=None, small=False: (dict(record=(i, *size[i], 1.6, 1.0, 16, 4, 4, 32)), None))
+    chosen = M.choose(None, {i: [0] for i in size}, set())
+    assert {i for i in size if chosen[i][0]} == {1, 4}
+    assert {chosen[i][1] for i in (2, 3)} == {'too large for one card'}
