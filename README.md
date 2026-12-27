@@ -12,13 +12,13 @@ Gameplay JSON, source tables, converter code and tests remain included.
 
 ## Demo
 
-[<img src="docs/demo-bell-gargoyles.jpg" alt="Demo video: Bell Gargoyles fight on the Undead Parish rooftop" width="640">](docs/demo-bell-gargoyles.mp4)
+[<img src="[[docs/demo-bell-gargoyles.jpg](https://preview.redd.it/dark-souls-demake-for-nintendo-3ds-completely-cooked-v0-e26p31psl5ai1.png?width=1080&crop=smart&auto=webp&s=db948fa68280f920561d9cdd00cf1c157f3fc980)](https://preview.redd.it/dark-souls-demake-for-nintendo-3ds-completely-cooked-v0-e26p31psl5ai1.png?width=1080&crop=smart&auto=webp&s=db948fa68280f920561d9cdd00cf1c157f3fc980)" alt="Demo video: Bell Gargoyles fight on the Undead Parish rooftop" width="640">]
 
 Bell Gargoyles, the bell tower and the first bell cutscene ([video, 2:22](docs/demo-bell-gargoyles.mp4)).
 
 ## Support development
 
-If you enjoy the project and would like to support its development, you can [donate to my monobank jar](https://send.monobank.ua/jar/7Wd3jmduo7). Thank you!
+If you enjoy the project and would like to support its development, you can [donate to my itch,io account](https://bukovinianforest.itch.io/dark-souls-demake). Thank you!
 
 ## One-command build (Windows and Linux)
 
