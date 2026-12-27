@@ -12,7 +12,7 @@ int main(int argc,char**argv) {
     CollisionData data;CHECK(loadCollision((root+"collision.dsc").c_str(),&data)==LoadError::None);
     if(!data.data)return 1;
     CollisionWorld world;CHECK(world.init(&data));MapFallTriggers falls;CHECK(falls.bind(world,firelink_source::kFallParts));
-    CollisionQuery query;CHECK(query.init(&world));PlayerCollisionLayers layers;CHECK(layers.bind(&data,1002));
+    CollisionQuery query;CHECK(query.init(&world));PlayerCollisionLayers layers;CHECK(layers.bindSourceFilters(&data));
     EngineWorldCollision movement;CHECK(movement.bind(&query));CHECK(movement.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
     int owner=-1,foreign=-1;
     for(uint32_t i=0;i<data.part_count;++i) {

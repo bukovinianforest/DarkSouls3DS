@@ -23,7 +23,7 @@ public:
         std::snprintf(persistent.progression_save_path,sizeof(persistent.progression_save_path),"%s.sav",output);
         persistent.progression_save_enabled=true;
         m.lifecycle_.begin();std::strcpy(m.map_id_,c.map);check(r.loadScene(),"real source map/collision/navigation");
-        check(m.player_collision_layers.bind(&m.coll,world_maps::id(c.map)),"source collision filter before initial fixture probe");
+        check(m.player_collision_layers.bindSourceFilters(&m.coll),"source collision filter before initial fixture probe");
         r.initializeActors();int target=-1;
         for(int i=0;i<m.actors.actor_count;++i)if(m.actors.actors[i].progression_key==entity)target=i;
         check(target>=0,"source actor identity");auto& victim=m.actors.actors[target];

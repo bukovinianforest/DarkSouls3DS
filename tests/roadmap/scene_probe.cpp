@@ -169,7 +169,7 @@ const char* probe(char** args, Pass& pass) {
         const CollisionQueryConfig cfg{CollisionBroadPhase::Bvh, &map.bvh};
         if (!map.world.init(&map.collision) || !map.query.init(&map.world, cfg) ||
             !surface.bind(&map.query)) return "collision initialization failed";
-        if (!layers.bind(&map.collision, pass.map_id) ||
+        if (!layers.bindSourceFilters(&map.collision) ||
             (layers.count() && !surface.setTriangleFilter(gameplay::PlayerCollisionLayers::accept, &layers)))
             return "incomplete player collision layers";
         pass.excluded_parts = layers.count();

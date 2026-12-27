@@ -74,7 +74,7 @@ public:
         assert(a.original_ai.load((std::string(root)+"/ai/original.dai").c_str(),1));
         assert(a.original_ai.loadData((std::string(root)+"/ai/original.aip").c_str(),cfg.map));
         r.api_collision.bind(&m.col_query);r.use_api_collision=true;
-        assert(m.player_collision_layers.bind(&m.coll,world_maps::Burg));
+        assert(m.player_collision_layers.bindSourceFilters(&m.coll));
         assert(mod.prepareCollision(r));assert(m.parish_gate.present);
         mod.actorsLoaded(r);
         auto tick=[&](float dt) {

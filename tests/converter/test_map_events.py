@@ -203,6 +203,13 @@ def test_depths_file(game_dir):
     assert set(M.SIGN_TEXTS) <= set(d["texts"]) and {1002000, 1002002} <= {r[0] for r in c.section("REGN", F.EVENT_REGION)}
 
 
+def test_boxes_a_script_moves_what_lies_between(game_dir):
+    """2003[35] takes the bloodstain out of Gwyndolin's endless hall (event 11510140): both boxes are only named there."""
+    d = M.extract(game_dir, "m15_01_00_00")
+    kinds = {r[0]: r[1] for r in d["regions"]}
+    assert kinds[1512420] == kinds[1512421] == F.EVENT_REGION_BOX
+
+
 def test_objects_a_script_lights_bring_the_dummy(game_dir):
     """2006[04] is (object, dummy, effect), whatever soulstruct calls them (KB 271)."""
     d = M.extract(game_dir, "m12_00_00_00")

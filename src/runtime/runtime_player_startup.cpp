@@ -47,9 +47,8 @@ bool GameRuntime::initializePlayer() {
     }
     legacy_collision.setClock(ticks);
     const uint32_t map_id=world_maps::id(cfg.map);
-    if(!(world_maps::hasModule(map_id) ? map_.player_collision_layers.bind(&map_.coll,map_id)
-                                       : map_.player_collision_layers.bindSourceFilters(&map_.coll))) {
-        logf("player collision: source NPC-only layers incomplete; refusing unsafe map load");return false;
+    if(!map_.player_collision_layers.bindSourceFilters(&map_.coll)) {
+        logf("player collision: source hit filters unavailable; refusing unsafe map load");return false;
     }
     CollisionFilter bullets;
     if(!world_maps::hasModule(map_id)){bullets.accept=PlayerCollisionLayers::acceptBullet;bullets.user=&map_.player_collision_layers;}

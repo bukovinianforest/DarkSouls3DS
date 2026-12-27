@@ -210,7 +210,7 @@ struct Host final : MapHost {
             return false;
         if (world_maps::is(r.id, world_maps::Burg) && !falls.bind(world, burg_source::kFallParts))
             return false; // as map_loading.cpp: Burg refuses to load without its fall surfaces
-        return layers.bind(&data, world_maps::id(r.id)) && collision.setTriangleFilter(PlayerCollisionLayers::accept, &layers);
+        return layers.bindSourceFilters(&data) && collision.setTriangleFilter(PlayerCollisionLayers::accept, &layers);
     }
     bool activate(const MapRequest& r) override {
         Vec3 p = r.position;

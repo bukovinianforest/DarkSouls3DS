@@ -220,3 +220,151 @@ def test_a_large_piece_keeps_what_lies_near_walkable_ground():
     assert sorted(map(tuple, np.concatenate([near.triangles, far.triangles]))) == sorted(map(tuple, tris))
     assert points[near.triangles].min(1).max() <= G.NEAR_SCENERY_M + 10 and 0 < len(near.triangles) < 60
     assert G.split_near_scenery(meshes, nav[:0], [], str) is meshes
+
+
+def test_near_scenery_whose_far_triangles_are_too_wide_keeps_its_own():
+    """The far level of a flat lava field is a few huge triangles. They stay background, which shows its near level around
+    the player: the part near walkable ground would have no far level at all."""
+    from dataclasses import replace
+    from dsconv import formats as F, geometry as G
+    side = np.arange(0, 701, 10, np.float32)
+    points = np.array([(x, 0.0, z) for x in side for z in side], np.float32)
+    n = len(side)
+    tris = np.array([t for i in range(n - 1) for j in range(n - 1) for a in [i * n + j]
+                     for t in ((a, a + 1, a + n), (a + 1, a + n + 1, a + n))], np.int64)
+    huge = np.array([(0, n - 1, n * (n - 1)), (n - 1, n * n - 1, n * (n - 1))], np.int64)
+    field = G.WorldMesh(points, np.zeros_like(points), np.zeros((len(points), 4), np.uint8), [], tris, 0, 0, 5,
+                        F.CAT_BACKGROUND, [1, 0, 0, 0], triangles_lod1=huge)
+    nav = np.array([(0, 1, 0), (10, 1, 0), (0, 1, 10)], np.float32)
+    split = lambda m: G.split_near_scenery([m], nav, [((0, 1, 2), (0, 0, 0), 0, 0)], lambda material: "A14_lava")
+    near, far = split(field)
+    assert sorted(map(tuple, near.triangles_lod1)) == sorted(map(tuple, near.triangles))
+    assert len(far.triangles_lod1) == 2
+    # Also where the near level has a wide triangle too.
+    near, far = split(replace(field, triangles=np.concatenate([tris, [(0, 40, 40 * n)]])))
+    assert len(near.triangles_lod1) == len(near.triangles) > 0
+    # A far level of its own that fits stays as it is.
+    coarse = np.array([t for i in range(0, n - 1, 2) for j in range(0, n - 1, 2) for a in [i * n + j]
+                       for t in ((a, a + 2, a + 2 * n), (a + 2, a + 2 * n + 2, a + 2 * n))], np.int64)
+    near, far = split(replace(field, triangles_lod1=coarse))
+    assert len(near.triangles_lod1) < len(near.triangles)
+
+
+def _far_floor():
+    """A floor of 32 x 16 m over two cells. Near level: metre squares. Far level: two triangles, one per cell."""
+    m = _grid_mesh(33)
+    m.triangles = m.triangles[(m.positions[m.triangles][:, :, 2] <= 16).all(1)]
+    corner = {tuple(p): i for i, p in enumerate(m.positions[:, [0, 2]].round().astype(int).tolist())}
+    a, b, c, d = (corner[q] for q in ((0, 0), (32, 0), (32, 16), (0, 16)))
+    one = m.triangles[0]
+    e = m.positions[one]
+    up = np.cross(e[1] - e[0], e[2] - e[0])[1] > 0
+    m.triangles_lod1 = np.array([(a, c, b), (a, d, c)] if up else [(a, b, c), (a, c, d)], m.triangles.dtype)
+    return m
+
+
+def _covered(cells, far_cells, x, z):
+    for c in cells:
+        for ch in c.chunks:
+            for b in ch.lod1_batches if c.gx in far_cells else ch.batches:
+                pos, idx, _ = _decode(b, ch)
+                t = pos[idx][:, :, [0, 2]]
+                side = np.stack([(u * (np.array([x, z]) - a)[:, ::-1] * (1, -1)).sum(1)
+                                 for a, u in ((t[:, k], t[:, (k + 1) % 3] - t[:, k]) for k in range(3))], 1)
+                if ((side >= -1e-6).all(1) | (side <= 1e-6).all(1)).any():
+                    return True
+    return False
+
+
+def test_a_floor_has_no_gap_between_a_near_and_a_far_cell():
+    cells = G.build_cells([_far_floor()], 16.0)
+    assert {c.gx for c in cells} == {0, 1}
+    points = [(x + .3, z + .6) for x in range(32) for z in range(16)]
+    for far in ((), (0,), (1,), (0, 1)):
+        assert [p for p in points if not _covered(cells, far, *p)] == []
+
+
+def test_blended_far_triangles_are_not_doubled():
+    cells = G.build_cells([_far_floor()], 16.0, movable=lambda material: False)
+    assert sum(ch.lod1_triangles for c in cells for ch in c.chunks) == 2
+
+
+def test_a_narrow_wedge_between_two_cells_is_covered_too():
+    """The far level's cut leaves the near one by 4 cm at one end: a wedge no coarse sample hits."""
+    m = _far_floor()
+    corner = {tuple(p): i for i, p in enumerate(m.positions[:, [0, 2]].round().astype(int).tolist())}
+    extra = len(m.positions)
+    m.positions = np.vstack([m.positions, np.array([[16.04, 0, 16]], np.float32)])
+    m.normals, m.colors = (np.vstack([a, a[:1]]) for a in (m.normals, m.colors))
+    m.uv = [np.vstack([a, a[:1]]) for a in m.uv]
+    a, b, c, d, low = (corner[q] for q in ((0, 0), (32, 0), (32, 16), (0, 16), (16, 0)))
+    m.triangles_lod1 = np.array([(a, d, extra), (a, extra, low), (low, extra, c), (low, c, b)], m.triangles.dtype)
+    cells = G.build_cells([m], 16.0)
+    points = [(16 + dx, 15.99) for dx in (-.05, .01, .02, .03)] + [(16.015, z + .5) for z in range(8, 16)]
+    for far in ((0,), (1,)):
+        assert [p for p in points if not _covered(cells, far, *p)] == []
+
+
+def test_a_gap_is_covered_by_a_far_triangle_that_lies_higher():
+    """The neighbour's far floor passes 15 cm above the gap, farther than the chunk's own far edge beside it."""
+    m = _far_floor()
+    corner = {tuple(p): i for i, p in enumerate(m.positions[:, [0, 2]].round().astype(int).tolist())}
+    n = len(m.positions)
+    m.positions = np.vstack([m.positions, np.array([[16.1, .15, 0], [16.1, .15, 16], [0, .15, 0], [0, .15, 16],
+                                                    [16.1, 0, 0], [16.1, 0, 16]], np.float32)])
+    m.normals, m.colors = (np.vstack([a, np.repeat(a[:1], 6, 0)]) for a in (m.normals, m.colors))
+    m.uv = [np.vstack([a, np.repeat(a[:1], 6, 0)]) for a in m.uv]
+    b, c = corner[32, 0], corner[32, 16]
+    m.triangles_lod1 = np.array([(n + 2, n + 3, n + 1), (n + 2, n + 1, n), (n + 4, n + 5, c), (n + 4, c, b)], m.triangles.dtype)
+    cells = G.build_cells([m], 16.0)
+    points = [(16.05, z + .5) for z in range(16)]
+    assert [p for p in points if not _covered(cells, (1,), *p)] == []
+
+
+def test_a_far_floor_that_lies_higher_still_meets_the_near_one():
+    """The far floor covers the near one 15 cm above it: without a skirt one sees through under its edge at x = 16."""
+    m = _far_floor()
+    n = len(m.positions)
+    m.positions = np.vstack([m.positions, m.positions[m.triangles_lod1].reshape(-1, 3) + np.array([0, .15, 0], np.float32)])
+    m.normals, m.colors = (np.vstack([a, np.repeat(a[:1], 6, 0)]) for a in (m.normals, m.colors))
+    m.uv = [np.vstack([a, np.repeat(a[:1], 6, 0)]) for a in m.uv]
+    m.triangles_lod1 = np.arange(n, n + 6).reshape(2, 3).astype(m.triangles.dtype)
+    cells = G.build_cells([m], 16.0)
+    for c in cells:
+        t = np.concatenate([pos[idx] for ch in c.chunks for b in ch.lod1_batches for pos, idx, _ in [_decode(b, ch)]])
+        edge = (np.abs(t[:, :, 0] - 16) < 1e-2) & (np.abs(t[:, :, 1]) < 1e-2)
+        along = t[edge.sum(1) == 2][:, :, 2][edge[edge.sum(1) == 2]].reshape(-1, 2)
+        assert sorted(along.min(1).round().astype(int).tolist()) == list(range(16))
+        assert len(t) < 40  # the skirt alone, not the whole near floor
+
+
+def test_a_far_triangle_near_a_border_but_out_of_reach_covers_nothing():
+    """Two grids tell what is around, and one may find a neighbour some metres away that the other does not."""
+    size = np.array([[0, 0, 0], [.2, 0, 0], [0, 0, .2]])
+    near, far_home, rim = np.array([size, size + [3, 0, 3]]), np.array([1]), np.ones((2, 3), bool)
+    for away in np.arange(1.0, 4.0, .1):
+        for way in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]):
+            assert G._neighbours_covers(near, np.array([0, 0]), rim, size[None] + away * np.array(way), far_home) == {}
+
+
+def test_a_long_far_triangle_is_cut_to_the_part_its_neighbour_needs():
+    """The runtime picks the level by the distance to a chunk's box: a borrowed triangle must not carry it away."""
+    m = _far_floor()
+    corner = {tuple(p): i for i, p in enumerate(m.positions[:, [0, 2]].round().astype(int).tolist())}
+    a, b, c, d, e, f = (corner[q] for q in ((0, 0), (15, 0), (15, 16), (0, 16), (32, 0), (32, 16)))
+    m.triangles_lod1 = np.array([(a, d, c), (a, c, b), (b, c, f), (b, f, e)], m.triangles.dtype)
+    m.uv = [m.positions[:, [0, 2]] / 8 for _ in m.uv]
+    m.colors = np.column_stack([m.positions[:, 0] / 32, m.positions[:, 2] / 32, m.colors[:, 2:]]).astype(np.float32)
+    cells = G.build_cells([m], 16.0)
+    left, right = (next(c for c in cells if c.gx == gx) for gx in (0, 1))
+    assert max(ch.aabb_max[0] for ch in left.chunks) < 18
+    points = [(x + .3, z + .6) for x in range(32) for z in range(16)]
+    for far in ((), (0,), (1,), (0, 1)):
+        assert [p for p in points if not _covered(cells, far, *p)] == []
+    # The cut part looks as it did: its texture coordinates and colours follow the place.
+    for ch in left.chunks:
+        for batch in ch.lod1_batches:
+            pos, idx, raw = _decode(batch, ch)
+            assert np.abs(raw[:, 8:10] * batch.uv_scale[0] - pos[:, [0, 2]] / 8).max() < 2e-2
+            colour = raw[:, 6].view(np.uint16)
+            assert np.abs(np.column_stack([colour & 255, colour >> 8]) / 255 - pos[:, [0, 2]] / 32).max() < 2e-2

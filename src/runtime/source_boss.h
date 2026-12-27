@@ -42,6 +42,8 @@ struct SourceBoss : AnimationSets {
     uint32_t plainClip(uint32_t anim_id) const { return anim_id==played?asked:anim_id; }
     bool placed() const { return actor.active() && present; }
     bool startled=false;                 // struck while unseen: it shows itself
+    bool noticed=false;                  // while it waits: it saw, heard or felt its foe (notices in source_boss.cpp)
+    uint32_t sight_wall=UINT32_MAX;      // the wall that hid the foe last
     bool unseen() const;                 // its clip forbids the lock-on (TAE0 flag 49): Priscilla once she has vanished
     bool fighting() const { return placed() && !dead && ai_on && controller.hp()>0; }
 

@@ -17,7 +17,7 @@ int main(int argc,char**argv) {
     CHECK(loadCollisionBvh((dir+"collision.bvh").c_str(),data,&bvh)==LoadError::None);
     config.bvh=&bvh;CHECK(world.init(&data));MapFallTriggers falls;CHECK(falls.bind(world,firelink_source::kFallParts));
     CHECK(query.init(&world,config));EngineWorldCollision collision;CHECK(collision.bind(&query));
-    PlayerCollisionLayers layers;CHECK(layers.bind(&data,1002));CHECK(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
+    PlayerCollisionLayers layers;CHECK(layers.bindSourceFilters(&data));CHECK(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
     // Real source controller, collision, BVH and layer policy. The driver emits
     // input only; endpoint acceptance never grants the full crow-world route.
     for(float dt:{1.f/60,1.f/30,1.f/20}) {

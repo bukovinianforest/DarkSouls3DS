@@ -42,7 +42,7 @@ void restart(Actors* A,SourceBoss& b) {
     b.controller.reset(false);b.controller.enterEncounter();
     b.command={};b.health.reset();b.ailments.reset();
     b.reset(b.npc->key,b.own_offset);b.mending=nullptr;
-    b.present=true;b.faded=b.startled=false;b.ai_on=!b.prop;b.dead=b.invincible=b.forced=b.looping=b.drops=b.hit=b.blocked=b.parked=b.walled=false;b.look=b.blind=0;b.route_count=b.route_at=0;b.route_asked=false;b.held_up=0;
+    b.present=true;b.faded=b.startled=b.noticed=false;b.ai_on=!b.prop;b.dead=b.invincible=b.forced=b.looping=b.drops=b.hit=b.blocked=b.parked=b.walled=false;b.look=b.blind=0;b.route_count=b.route_at=0;b.route_asked=false;b.held_up=0;
     b.event_request={};b.bar=-1;b.part_count=b.effect_count=0;b.paid=b.nest_set=false;b.actor.muteAttacks(0);b.wall_normal=Vec3();b.dt=0;b.shot_clip=-1;b.shot_time=0;
     b.dying=0;b.message=0;
     b.standby=b.npc->profile.idle_clip && b.actor.hasClip(b.npc->profile.idle_clip)?b.npc->profile.idle_clip:kIdleClip;
@@ -101,6 +101,26 @@ bool parked(const Actors* A,const SourceBoss& b,const Vec3& player) {
        b.actor.falling() || !b.actor.clipState().looping)return false;
     const float in=std::fmax(A->ai_backread_m,b.thinks?b.npc->profile.eye:0.f),out=in+15;
     return length(player-b.actor.feet())>(b.parked?in:out);
+}
+// Whether one that waits finds its foe. Native 0x615D80: closer than nose_dist it always does; else within eye_dist, inside the
+// cone of its eyes (eye_angX up and down, eye_angY to the sides) and with no wall between them. One that hears a sound turns
+// round to it first; here it needs only the free line.
+bool notices(const Actors* A,SourceBoss& b,const CharacterController& player,const CollisionQuery& collision) {
+    const auto* think=A->original_ai.data()?A->original_ai.data()->think(b.npc->profile.think):nullptr;
+    const Foe foe=foeOf(A,b.quarrel.foe,player,false);
+    const bool home=foe.id==kPlayerHome;
+    if(!think || !foe.alive || (home && A->player_unseen>0))return false;
+    const Vec3 from=b.actor.feet(),way=foe.feet-from;
+    const float far=length(way),radii=b.npc->radius+foe.radius,flat=std::sqrt(way.x*way.x+way.z*way.z);
+    const float eye=think->sense[0],nose=think->sense[4];
+    if(far<nose+radii)return true;
+    const auto* ear=home?listener(b.npc->profile.think):nullptr;
+    const bool heard=ear && hears(*ear,from,b.npc->radius,A->noise,foe.radius);
+    const bool seen=far<=sightRange(eye,nose,home?player.combatSettings().sight:1.f,radii) &&
+        std::atan2(std::fabs(way.y),flat)<=think->sense[1]*.5f*kDegree &&
+        std::fabs(std::remainder(std::atan2(way.x,way.z)-b.actor.yaw(),360*kDegree))<=think->sense[2]*.5f*kDegree;
+    if(!heard && !seen)return false;
+    return !collision.valid() || !collision.blocked(from+Vec3(0,b.npc->height*.8f,0),foe.feet+Vec3(0,1.2f,0),CollisionFilter(),&b.sight_wall);
 }
 // Outside its fight a boss behind walls nobody sees through is not drawn, as an enemy that waits (updateWalled). It can
 // be far larger than the wall, so it is hidden only once none of its volumes was seen twice in a row.
@@ -169,6 +189,7 @@ bool SourceBoss::hurt(float damage,int volume,bool wearing) {
     const bool killed=controller.takeDamage(body,immortal?1.f:0.f);
     health.hit(before,controller.hp());
     startled|=!killed && unseen();
+    noticed|=controller.hp()<before;
     return killed;
 }
 // An effect the script gives stays until the boss is whole again. The port knows what its attacks lose by it.
@@ -428,8 +449,8 @@ void updateSourceBossesBefore(Actors* A,const CharacterController& player,const 
             }
         }
         const bool waiting=b.controller.state()==AsylumDemonState::Standby;
-        if(waiting && b.ai_on && b.thinks && length(foeOf(A,b.quarrel.foe,player,false).feet-b.actor.feet())<=b.npc->profile.eye)
-            b.controller.resumeSourceEncounter();   // it saw them; the script's order does not wait for that
+        if(waiting && b.ai_on && b.thinks && b.noticed)
+            b.controller.resumeSourceEncounter();   // the script's order (enableSourceBoss) does not wait for that
         else if(waiting) {
             // Its AI is off or missing: it stands there and can be hurt.
             if(clip.anim_id!=b.standby)b.play(b.standby,true,.15f);
@@ -513,6 +534,7 @@ void updateSourceBossesAfter(Actors* A,const CharacterController& player,const C
             // Where the script put it; the update still places its body volumes.
             move.root_motion=b.prop && b.forced;move.follow_ground=false;
             b.actor.update(nullptr,CollisionFilter(),move);
+            if(b.thinks && b.ai_on && !b.noticed && (A->boss_frame+unsigned(i))%5==0)b.noticed=notices(A,b,player,collision);
             continue;
         }
         // Native 0x32DA80: a flying character has no weight unless its clip gives it some, and a clip can take any other's.

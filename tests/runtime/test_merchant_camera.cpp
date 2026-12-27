@@ -27,7 +27,7 @@ struct Map {
     static bool normal(uint32_t t,void* user){auto& m=*static_cast<Map*>(user);return !std::strcmp(m.data.parts[m.data.triangles[t].part].name,m.normal_part);}
     void load(const char* file,uint32_t id){CHECK(loadCollision(file,&data)==LoadError::None);CHECK(world.init(&data));CHECK(query.init(&world));
         if(id==1002)CHECK(falls.bind(world,firelink_source::kFallParts));else CHECK(falls.bind(world,burg_source::kFallParts));
-        CHECK(layers.bind(&data,id));CHECK(active.bind(&query));CHECK(active.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
+        CHECK(layers.bindSourceFilters(&data));CHECK(active.bind(&query));CHECK(active.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
         normal_part=id==1002?"h0031B2_0000":"h1127B1";CHECK(reference.bind(&query));CHECK(reference.setTriangleFilter(normal,this));}
     ~Map(){query.shutdown();world.shutdown();freeCollision(&data);}
 };

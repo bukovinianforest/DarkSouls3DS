@@ -196,7 +196,7 @@ bool GameRuntime::loadScene() {
         if (world_maps::is(cfg.map,world_maps::Burg) && !map_.fall_triggers.bind(map_.world,burg_source::kFallParts)) {
             logf("Burg source fall surfaces could not be bound");return false;
         }
-        if (!world_maps::hasModule(world_maps::id(cfg.map))) {
+        if (!world_maps::hasModule(world_maps::id(cfg.map)) || world_maps::is(cfg.map,world_maps::Asylum)) {
             if(!map_.fall_triggers.bindSourceFilters(map_.world)) {
                 logf("source fall surfaces could not be bound; refusing unsafe map load");return false;
             }

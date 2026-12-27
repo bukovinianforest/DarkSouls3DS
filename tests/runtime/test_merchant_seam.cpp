@@ -9,7 +9,7 @@
 using namespace ds;using namespace ds::gameplay;using namespace ds::runtime;
 struct Map {
     CollisionData data;CollisionWorld world;CollisionQuery query;EngineWorldCollision collision;PlayerCollisionLayers layers;MapFallTriggers falls;
-    void load(const char* file,uint32_t id){assert(loadCollision(file,&data)==LoadError::None);assert(world.init(&data));assert(query.init(&world));if(id==1002)assert(falls.bind(world,firelink_source::kFallParts));assert(layers.bind(&data,id));assert(collision.bind(&query));assert(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));}
+    void load(const char* file,uint32_t id){assert(loadCollision(file,&data)==LoadError::None);assert(world.init(&data));assert(query.init(&world));if(id==1002)assert(falls.bind(world,firelink_source::kFallParts));assert(layers.bindSourceFilters(&data));assert(collision.bind(&query));assert(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));}
     ~Map(){query.shutdown();world.shutdown();freeCollision(&data);}
 };
 int main(int argc,char**argv) {

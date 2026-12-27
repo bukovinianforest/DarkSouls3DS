@@ -41,7 +41,7 @@ public:
         persistent.progression_save_enabled=true;
 #endif
         m.lifecycle_.begin();std::strcpy(m.map_id_,c.map);check(r.loadScene(),"real source map/collision/navigation");
-        check(m.player_collision_layers.bind(&m.coll,world_maps::id(c.map)),"source collision filter before initial fixture probe");
+        check(m.player_collision_layers.bindSourceFilters(&m.coll),"source collision filter before initial fixture probe");
         r.initializeActors();
         if(!std::strcmp(scenario,"map-memory-only")) {
             check(m.actors.player_model>=0 && m.actors.models[m.actors.player_model].data.clip_keys,"actual segmented player context owner");

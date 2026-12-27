@@ -513,6 +513,7 @@ def classify_background(meshes: list[WorldMesh], play_min: np.ndarray, play_max:
 # console's draw distance hides everything from 32 m on), and the widest one that may (skies and cloud sheets are wider).
 NEAR_SCENERY_M = 40.0
 WIDEST_NEAR_M = 128.0
+FAR_AREA_KEPT = 0.95   # a kept part whose far level has less than this share of its near one has lost some
 _FAR_LAYERS = ("sky", "cloud", "shaft", "_fog", "mist")
 
 
@@ -540,6 +541,10 @@ def split_near_scenery(meshes: list[WorldMesh], nav_vertices: np.ndarray, nav_tr
         reach = tree.query(_samples(corners).reshape(-1, 3), distance_upper_bound=NEAR_SCENERY_M)[0]
         return np.isfinite(reach).reshape(len(tris), -1).any(1) & (np.ptp(corners, axis=1).max(1) <= WIDEST_NEAR_M)
 
+    def area(m: WorldMesh, tris: np.ndarray) -> float:
+        a, b, c = (m.positions[tris[:, k]].astype(np.float64) for k in range(3))
+        return float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum()) / 2
+
     out = []
     for m in meshes:
         name = material_name(m.material).lower() if m.category == F.CAT_BACKGROUND else ""
@@ -549,7 +554,11 @@ def split_near_scenery(meshes: list[WorldMesh], nav_vertices: np.ndarray, nav_tr
         lod1 = m.triangles if m.triangles_lod1 is None else m.triangles_lod1
         keep, keep1 = near(m, m.triangles), near(m, lod1)
         if keep.any():
-            out.append(replace(m, category=F.CAT_MAP_PIECE, triangles=m.triangles[keep], triangles_lod1=lod1[keep1]))
+            # Flat ground can have far triangles too wide to be kept: they stay background, which shows its near level
+            # around the player, and the kept part's far level is open there. Such a part keeps its near triangles.
+            own, own1 = m.triangles[keep], lod1[keep1]
+            out.append(replace(m, category=F.CAT_MAP_PIECE, triangles=own,
+                               triangles_lod1=own if area(m, own1) < FAR_AREA_KEPT * area(m, own) else own1))
         if not keep.all():
             out.append(replace(m, triangles=m.triangles[~keep], triangles_lod1=lod1[~keep1]))
     return out
@@ -733,6 +742,314 @@ def gather_small_batches(groups: dict[tuple, list[dict[int, list]]], few: int, m
     return saved
 
 
+FAR_COVER_STEP_M = 0.15     # samples of a triangle on a chunk's edge ...
+FAR_COVER_RIM_M = 0.04      # ... and along the edge itself, where a gap can be a narrow wedge
+FAR_COVER_INSET_M = 0.002   # how far inside its triangle such a sample lies
+FAR_COVER_SLACK_M = 0.005   # a point this close to a far triangle is covered by it
+FAR_COVER_LIFT_M = 0.03     # a far surface further off the near one it meets shows a slit under its edge
+FAR_COVER_REACH_M = 0.6     # more than the far level moves a surface (Profile.lod1_error_m)
+FAR_COVER_OVER_M = 2.0      # a borrowed triangle that reaches further out of a chunk's box is cut to what covers the box
+FAR_COVER_ROUGH_M = 0.6     # samples that only tell whether another chunk is around
+FAR_COVER_FACING = 0.25     # cosine between a near triangle and the far one that stands for it
+
+
+def _spread(corners: np.ndarray, step: float, most: int = 64) -> tuple[np.ndarray, np.ndarray]:
+    """Points inside (n, 3, 3) triangles, about `step` apart and off the edges -> (points, their triangles)."""
+    sides = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(1)
+    parts = np.clip(np.ceil(sides / step), 1, most).astype(np.int64)
+    points, owner = [], []
+    for n in np.unique(parts):
+        rows = np.nonzero(parts == n)[0]
+        i, j = np.nonzero(np.add.outer(np.arange(n), np.arange(n)) < n)
+        b, c = (i + 1 / 3) / n, (j + 1 / 3) / n
+        points.append(np.einsum("wk,tkc->twc", np.stack([1 - b - c, b, c], 1), corners[rows]).reshape(-1, 3))
+        owner.append(np.repeat(rows, len(b)))
+    return np.concatenate(points), np.concatenate(owner)
+
+
+def _spread_rim(corners: np.ndarray, rim: np.ndarray, most: int = 512) -> tuple[np.ndarray, np.ndarray]:
+    """Points just inside the marked sides ((n, 3), side k from corner k) -> (points, their triangles)."""
+    row, k = np.nonzero(rim)
+    a, b, centre = corners[row, k], corners[row, (k + 1) % 3], corners[row].mean(1)
+    side = np.linalg.norm(b - a, axis=1)
+    parts = np.clip(np.ceil(side / FAR_COVER_RIM_M), 1, most).astype(np.int64)
+    of = np.repeat(np.arange(len(row)), parts)
+    along = (np.arange(len(of)) - np.repeat(np.cumsum(parts) - parts, parts) + 0.5) / parts[of]
+    points = a[of] + along[:, None] * (b - a)[of]
+    inward = centre[of] - points
+    reach = np.linalg.norm(inward, axis=1, keepdims=True)
+    return points + inward * np.minimum(FAR_COVER_INSET_M / np.maximum(reach, 1e-9), 0.5), row[of]
+
+
+def _distance_to_triangles(p: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Distance of each point (n, 3) to the sides of its triangle (n, 3, 3)."""
+    best = np.full(len(p), np.inf)
+    for k in range(3):
+        a, side = t[:, k], t[:, (k + 1) % 3] - t[:, k]
+        along = np.clip(((p - a) * side).sum(1) / np.maximum((side * side).sum(1), 1e-18), 0.0, 1.0)
+        best = np.minimum(best, np.linalg.norm(p - a - along[:, None] * side, axis=1))
+    return best
+
+
+def _distance_along(p: np.ndarray, way: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """How far each point (n, 3) is from its triangle (n, 3, 3) along `way` (unit vectors) or against it; inf: it misses."""
+    a, b, c = t[:, 0] - p, t[:, 1] - p, t[:, 2] - p
+    # Volumes of the way with each side: one sign where it goes through the triangle.
+    u, v, w = ((way * np.cross(s, e)).sum(1) for s, e in ((b, c), (c, a), (a, b)))
+    size = u + v + w
+    slack = 1e-6 * np.abs(size)
+    through = (np.abs(size) > 1e-12) & (np.minimum(np.minimum(u, v), w) * np.sign(size) >= -slack)
+    size = np.where(through, size, 1.0)
+    at = (u[:, None] * a + v[:, None] * b + w[:, None] * c) / size[:, None]
+    return np.where(through, np.abs((at * way).sum(1)), np.inf)
+
+
+def _facing(corners: np.ndarray) -> np.ndarray:
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-18)
+
+
+class _Borders:
+    """Where the triangles of more than one chunk are around: a grid of FAR_COVER_ROUGH_M * 2.5 and its neighbours."""
+
+    def __init__(self, points: np.ndarray, homes: np.ndarray):
+        self.origin = points.min(0)
+        cells = self._cells(points)
+        _, at = np.unique(self._codes(cells) * (int(homes.max()) + 1) + homes, return_index=True)
+        cells, homes = cells[at], homes[at]
+        step = np.stack(np.meshgrid(*[(-1, 0, 1)] * 3, indexing="ij"), -1).reshape(-1, 3)
+        codes = self._codes((cells[:, None] + step).reshape(-1, 3))
+        homes = np.repeat(homes, len(step))
+        self.codes, first = np.unique(codes, return_inverse=True)
+        first = first.reshape(-1)
+        self.low, self.high = np.full(len(self.codes), np.iinfo(np.int64).max), np.full(len(self.codes), -1)
+        np.minimum.at(self.low, first, homes)
+        np.maximum.at(self.high, first, homes)
+
+    def _cells(self, points: np.ndarray) -> np.ndarray:
+        return np.floor((points - self.origin) / (FAR_COVER_ROUGH_M * 2.5)).astype(np.int64)
+
+    @staticmethod
+    def _codes(cells: np.ndarray) -> np.ndarray:
+        x, y, z = (np.clip(cells + 4, 0, (1 << 16) - 1)).T
+        return x << 32 | y << 16 | z
+
+    def __call__(self, points: np.ndarray, homes: np.ndarray) -> np.ndarray:
+        """Which points have a triangle of a chunk other than their own (`homes`) around."""
+        codes = self._codes(self._cells(points))
+        at = np.minimum(np.searchsorted(self.codes, codes), len(self.codes) - 1)
+        return (self.codes[at] == codes) & ((self.low[at] != homes) | (self.high[at] != homes))
+
+
+class _Covers:
+    """Which triangle covers a point of a surface: it lies above or below it along the surface's normal, faces the same
+    way and is within reach. Looks at the triangles that have the nearest samples."""
+
+    def __init__(self, corners: np.ndarray):
+        from scipy.spatial import cKDTree
+        self.corners, self.facing = corners, _facing(corners)
+        samples, self.owner = _spread(corners, FAR_COVER_STEP_M)
+        self.tree = cKDTree(samples)
+
+    def around(self, points: np.ndarray, neighbours: int = 12) -> np.ndarray:
+        """(points, neighbours): the triangles of the samples nearest to each point."""
+        k = min(neighbours, len(self.owner))
+        return self.owner[self.tree.query(points, k)[1].reshape(len(points), k)]
+
+    def _over(self, points: np.ndarray, facing: np.ndarray, candidate: np.ndarray) -> np.ndarray:
+        """How far above or below each point its candidate is, inf where that does not cover it."""
+        away = _distance_along(points, facing, self.corners[candidate])
+        return np.where((away <= FAR_COVER_REACH_M) & ((facing * self.facing[candidate]).sum(1) > FAR_COVER_FACING), away, np.inf)
+
+    def open(self, points: np.ndarray, facing: np.ndarray, found: np.ndarray) -> np.ndarray:
+        """Rows of the points no triangle of `found` (around() of them; -1: none) covers. A triangle at most
+        FAR_COVER_SLACK_M beside a point covers it too: two triangles meet there."""
+        left = np.arange(len(points))
+        for beside in (False, True):
+            for candidate in found.T:
+                rows = left[candidate[left] >= 0]
+                if beside:
+                    closed = _distance_to_triangles(points[rows], self.corners[candidate[rows]]) <= FAR_COVER_SLACK_M
+                else:
+                    closed = np.isfinite(self._over(points[rows], facing[rows], candidate[rows]))
+                left = np.setdiff1d(left, rows[closed], assume_unique=True)
+        return left
+
+    def off(self, points: np.ndarray, facing: np.ndarray, found: np.ndarray) -> np.ndarray:
+        """How far above or below each point the nearest triangle of `found` that covers it is, inf for none."""
+        return np.min([self._over(points, facing, candidate) for candidate in found.T], axis=0)
+
+    def nearest(self, points: np.ndarray, facing: np.ndarray, found: np.ndarray) -> np.ndarray:
+        """The nearest triangle of `found` that covers each point, -1 for none."""
+        best, distance = np.full(len(points), -1), np.full(len(points), np.inf)
+        for candidate in found.T:
+            away = self._over(points, facing, candidate)
+            better = away < distance
+            best[better], distance[better] = candidate[better], away[better]
+        return best
+
+
+def _cut_to_box(corners: np.ndarray, low: np.ndarray, high: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The parts of (n, 3, 3) triangles inside a box -> ((k, 3, 3) weights of a triangle's corners, their triangles)."""
+    parts, owner = [], []
+    for i, t in enumerate(corners):
+        ring = np.eye(3)
+        for axis in range(3):
+            for side, sign in ((low[axis], 1.0), (high[axis], -1.0)):
+                inside = sign * (ring @ t[:, axis] - side)
+                kept = []
+                for p, q, u, v in zip(ring, np.roll(ring, -1, axis=0), inside, np.roll(inside, -1)):
+                    if u >= 0:
+                        kept.append(p)
+                    if (u >= 0) != (v >= 0):
+                        kept.append(p + (q - p) * (u / (u - v)))
+                ring = np.array(kept).reshape(-1, 3)
+        parts += [ring[[0, k, k + 1]] for k in range(1, len(ring) - 1)]
+        owner += [i] * max(len(ring) - 2, 0)
+    return np.array(parts).reshape(-1, 3, 3), np.array(owner, np.int64)
+
+
+def _borrow(m: WorldMesh, triangles: np.ndarray, low: np.ndarray, high: np.ndarray) -> list[tuple[WorldMesh, np.ndarray]]:
+    """What a chunk with the box low..high takes of a neighbour's far triangles. The runtime picks the level by the distance
+    to the box, so a long triangle that would carry it away is cut; the cut part lies in the same plane and looks the same."""
+    corners = m.positions[triangles].astype(np.float64)
+    long = np.maximum(low - corners.min(1), corners.max(1) - high).max(1) > FAR_COVER_OVER_M
+    out = [(m, triangles[~long])] if not long.all() else []
+    if not long.any():
+        return out
+    weights, owner = _cut_to_box(corners[long], low - FAR_COVER_REACH_M, high + FAR_COVER_REACH_M)
+    if len(owner):
+        at, weights = np.repeat(triangles[long][owner], 3, axis=0), weights.reshape(-1, 3)
+
+        def mix(values: np.ndarray) -> np.ndarray:
+            return np.einsum("vk,vk...->v...", weights, values[at]).astype(values.dtype)
+        out.append((replace(m, positions=mix(m.positions), normals=mix(m.normals), colors=mix(m.colors),
+                            uv=[mix(uv) for uv in m.uv], sway=None if m.sway is None else mix(m.sway),
+                            triangles=np.arange(len(at)).reshape(-1, 3), triangles_lod1=None), np.arange(len(at)).reshape(-1, 3)))
+    return out
+
+
+def cover_far_borders(pieces: list[list[dict[int, list]]], movable) -> int:
+    """`pieces`: [near, far] {material: [(mesh, triangles)]} of every chunk -> far triangles added.
+    The runtime picks the level per chunk, and the levels cut a surface along different lines: beside a near chunk, a
+    far one left open what the near level gives to it and the far level to its neighbour. A chunk's far level therefore
+    also gets the neighbours' far triangles that stand for its own near ones. Where its far surface passes above or
+    below the near one of the neighbour, one would see through under the edge: it keeps its own near triangles there.
+    `movable(material)`: False leaves out blended ones, which would show twice."""
+    homes: dict[tuple[int, int], tuple[WorldMesh, list]] = {}
+    for n, lods in enumerate(pieces):
+        for level, by_material in enumerate(lods):
+            for material, entries in by_material.items():
+                for m, t in entries:
+                    if m.triangles_lod1 is not None and movable(material):
+                        homes.setdefault((id(m), material), (m, [[], []]))[1][level].append((n, t))
+    boxes = []
+    for lods in pieces:
+        corners = [m.positions[np.unique(t)] for level in lods for entries in level.values() for m, t in entries if len(t)]
+        boxes.append((np.min([c.min(0) for c in corners], axis=0).astype(np.float64),
+                      np.max([c.max(0) for c in corners], axis=0).astype(np.float64)))
+    added = 0
+    for (_, material), (m, levels) in homes.items():
+        if len({n for level in levels for n, _ in level}) < 2 or not levels[0] or not levels[1]:
+            continue
+        near, far = (np.concatenate([t for _, t in level]) for level in levels)
+        near_home, far_home = (np.concatenate([np.full(len(t), n) for n, t in level]) for level in levels)
+        # A triangle both levels of its chunk have leaves nothing open.
+        _, same = np.unique(np.concatenate([np.column_stack([home, np.sort(t, axis=1)]) for home, t in
+                                            ((near_home, near), (far_home, far))]), axis=0, return_inverse=True)
+        cut = ~np.isin(same.reshape(-1)[:len(near)], same.reshape(-1)[len(near):])
+        if not cut.any():
+            continue
+        # Sides (by place: a texture seam doubles vertices) no other near triangle of the chunk has are its border;
+        # `meets`: those of them a near triangle of another chunk has.
+        used, corner = np.unique(near, return_inverse=True)
+        place = np.unique(m.positions[used], axis=0, return_inverse=True)[1].reshape(-1)[corner.reshape(-1)].reshape(-1, 3)
+        sides = np.sort(np.stack([place, np.roll(place, -1, axis=1)], 2).reshape(-1, 2), axis=1)
+        _, which, count = np.unique(np.column_stack([np.repeat(near_home, 3), sides]), axis=0,
+                                    return_inverse=True, return_counts=True)
+        rim = (count[which.reshape(-1)] == 1).reshape(-1, 3)
+        _, which, count = np.unique(sides, axis=0, return_inverse=True, return_counts=True)
+        meets = rim & (count[which.reshape(-1)] > 1).reshape(-1, 3)
+        near, near_home, rim, meets = near[cut], near_home[cut], rim[cut], meets[cut]
+        near_p, far_p = (m.positions[t].astype(np.float64) for t in (near, far))
+        borrowed = _neighbours_covers(near_p, near_home, rim, far_p, far_home)
+        for n, rows in borrowed.items():
+            taken = _borrow(m, far[rows], *boxes[n])
+            pieces[n][1].setdefault(material, []).extend(taken)
+            added += sum(len(t) for _, t in taken)
+        for n, rows in _lifted_borders(near_p, near_home, meets, far_p, far_home, borrowed).items():
+            pieces[n][1].setdefault(material, []).append((m, near[rows]))
+            added += len(rows)
+    return added
+
+
+def _neighbours_covers(near_p, near_home, rim, far_p, far_home) -> dict[int, np.ndarray]:
+    """{chunk: rows of the other chunks' far triangles that cover what its own leave open of its near ones}"""
+    # Only where another chunk's far triangles are around: the rest is inside.
+    far_rough, far_of = _spread(far_p, FAR_COVER_ROUGH_M, 512)
+    rough, of = _spread(near_p, FAR_COVER_ROUGH_M, 512)
+    beside = _Borders(rough, np.zeros(len(rough), np.int64))(far_rough, np.full(len(far_rough), -1))
+    if not beside.any():
+        return {}
+    far_rough, far_of = far_rough[beside], far_of[beside]
+    borders = _Borders(far_rough, far_home[far_of])
+    edge = np.unique(of[borders(rough, near_home[of])])
+    if not len(edge):
+        return {}
+    near_p, near_home, rim = near_p[edge], near_home[edge], rim[edge]
+    points, of = (np.concatenate(a) for a in zip(_spread(near_p, FAR_COVER_STEP_M), _spread_rim(near_p, rim)))
+    look = borders(points, near_home[of])
+    if not look.any():
+        return {}
+    points, of = points[look], of[look]
+    around = np.unique(far_of[_Borders(points, np.zeros(len(points), np.int64))(far_rough, np.full(len(far_rough), -1))])
+    if not len(around):  # the grid of `borders` lies otherwise: what it found is out of reach
+        return {}
+    far_p, far_home = far_p[around], far_home[around]
+    covers = _Covers(far_p)
+    found = covers.around(points)
+    facing = _facing(near_p)
+    out = {}
+    for n in np.unique(near_home[of]):
+        here = near_home[of] == n
+        at, towards, candidates = points[here], facing[of[here]], found[here]
+        mine = far_home == n
+        if mine.any():
+            left = covers.open(at, towards, np.where(mine[candidates], candidates, -1))
+            at, towards, candidates = at[left], towards[left], candidates[left]
+        rows = covers.nearest(at, towards, candidates)
+        other = (rows >= 0) & ~mine[rows]
+        at, towards, rows = at[other], towards[other], rows[other]
+        if len(at) and mine.any():  # few are left: look at the chunk's own triangles alone, small ones may crowd round
+            own = _Covers(far_p[mine])
+            rows = rows[own.open(at, towards, own.around(at))]
+        if len(rows):
+            out[int(n)] = around[np.unique(rows)]
+    return out
+
+
+def _lifted_borders(near_p, near_home, meets, far_p, far_home, borrowed) -> dict[int, np.ndarray]:
+    """{chunk: rows of its near triangles that meet another chunk's (side `meets`) where its far level, with the
+    `borrowed` triangles, covers them from above or below without touching them}"""
+    points, of = _spread_rim(near_p, meets) if meets.any() else (np.zeros((0, 3)), np.zeros(0, np.int64))
+    facing = _facing(near_p)
+    low, high = far_p.min(1) - FAR_COVER_REACH_M, far_p.max(1) + FAR_COVER_REACH_M
+    out = {}
+    for n in np.unique(near_home[of]):
+        here = near_home[of] == n
+        at, rows = points[here], of[here]
+        own = far_home == n
+        own[borrowed.get(int(n), np.zeros(0, np.int64))] = True
+        own &= (low <= at.max(0)).all(1) & (high >= at.min(0)).all(1)
+        if own.any():
+            covers = _Covers(far_p[own])
+            off = covers.off(at, facing[rows], covers.around(at))
+            rows = np.unique(rows[(off > FAR_COVER_LIFT_M) & np.isfinite(off)])
+            if len(rows):
+                out[int(n)] = rows
+    return out
+
+
 def build_cells(meshes: list[WorldMesh], cell_size: float, max_chunk_bytes: int = 0, few_triangles: int = 0,
                 movable=lambda material: True) -> list[CellOut]:
     """Chunk = (cell, category, draw groups, visibility owner): only co-visible parts share a chunk,
@@ -757,6 +1074,7 @@ def build_cells(meshes: list[WorldMesh], cell_size: float, max_chunk_bytes: int 
         gather_small_batches(groups, few_triangles, movable)
 
     cells: dict[tuple, CellOut] = {}
+    chunks: list[tuple[CellOut, list, tuple]] = []
     for (ck, cat, dg, owner), lods in sorted(groups.items(), key=lambda kv: (str(kv[0][0]), kv[0][1], kv[0][2], kv[0][3])):
         if ck not in cells:
             cells[ck] = CellOut(0, 0, F.CELL_ALWAYS_LOADED) if ck == ("bg",) else CellOut(ck[0], ck[1], 0)
@@ -764,14 +1082,17 @@ def build_cells(meshes: list[WorldMesh], cell_size: float, max_chunk_bytes: int 
         pending = [lods]
         while pending:
             piece = pending.pop(0)
-            chunk = _build_chunk(piece, cat, dg, owner)
+            chunk = _build_chunk(piece, cat, dg, owner) if max_chunk_bytes else None
             if max_chunk_bytes and ck != ("bg",) and \
                     max(_blob_bytes(chunk.batches), _blob_bytes(chunk.lod1_batches)) > max_chunk_bytes:
                 halves = _halve(piece)
                 if halves is not None:
                     pending = halves + pending
                     continue
-            cell.chunks.append(chunk)
+            chunks.append((cell, piece, (cat, dg, owner)))
+    cover_far_borders([piece for cell, piece, _ in chunks if cell.flags != F.CELL_ALWAYS_LOADED], movable)
+    for cell, piece, about in chunks:
+        cell.chunks.append(_build_chunk(piece, *about))
     ordered = list(cells.values())
     for ci, c in enumerate(ordered):
         for ch in c.chunks:

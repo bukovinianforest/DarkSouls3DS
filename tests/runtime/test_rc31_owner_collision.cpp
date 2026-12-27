@@ -30,7 +30,7 @@ int main(int argc,char** argv){
         CHECK(loadCollision((root+"collision.dsc").c_str(),&data)==LoadError::None);
         CHECK(loadCollisionBvh((root+"collision.bvh").c_str(),data,&bvh)==LoadError::None);
         CHECK(cw.init(&data));CollisionQueryConfig config;config.bvh=&bvh;CHECK(query.init(&cw,config));
-        PlayerCollisionLayers layers;CHECK(layers.bind(&data,1001));
+        PlayerCollisionLayers layers;CHECK(layers.bindSourceFilters(&data));
         EngineWorldCollision world;CHECK(world.bind(&query));CHECK(world.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
         CollisionFilter filter;filter.accept=PlayerCollisionLayers::accept;filter.user=&layers;
         const Vec3 seam(-39.5168f,-19.85432f,72.3249f);

@@ -19,7 +19,7 @@ public:
         require(loadCollisionBvh((root+"collision.bvh").c_str(),m.coll,&m.coll_bvh)==LoadError::None,"BVH");
         require(m.world.init(&m.coll),"collision world");CollisionQueryConfig qc;qc.bvh=&m.coll_bvh;
         require(m.col_query.init(&m.world,qc),"collision queries");require(m.navmesh.init(&m.coll),"NVM");
-        require(m.player_collision_layers.bind(&m.coll,1001),"player layers");require(r.api_collision.bind(&m.col_query),"API collision");
+        require(m.player_collision_layers.bindSourceFilters(&m.coll),"player layers");require(r.api_collision.bind(&m.col_query),"API collision");
         require(r.api_collision.setTriangleFilter(PlayerCollisionLayers::accept,&m.player_collision_layers),"player filter");r.use_api_collision=true;
         persistent.progression.newGame();require(persistent.progression.initializeKnightEquipment(),"Knight equipment");
         CombatSettings combat;applyKnightResources(persistent.progression.weapon(),persistent.progression.shield(),&combat,persistent.progression.stats());

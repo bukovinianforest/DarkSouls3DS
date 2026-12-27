@@ -44,7 +44,7 @@ int main(int argc,char** argv) {
     // The densest place of the map by swaying vertices, or where the player starts.
     Vec3 eye(s.info->start_pos[0],s.info->start_pos[1],s.info->start_pos[2]);uint32_t most=0;
     for(uint32_t ci=0;ci<s.chunk_count;++ci){const auto& ch=s.chunks[ci];uint32_t n=0;
-        for(uint32_t bi=ch.first_batch;bi<ch.first_batch+ch.batch_count;++bi)if(s.materials[s.batches[bi].material].reserved)n+=s.batches[bi].index_count;
+        for(uint32_t bi=ch.first_batch;bi<ch.first_batch+ch.batch_count;++bi)if(s.materials[s.batches[bi].material].reserved&dsf::kSwayMoves)n+=s.batches[bi].index_count;
         if(n>most){most=n;eye=Vec3((ch.aabb_min[0]+ch.aabb_max[0])*.5f,(ch.aabb_min[1]+ch.aabb_max[1])*.5f,(ch.aabb_min[2]+ch.aabb_max[2])*.5f);}}
     v.scene.preload(eye,sc,&st);
     v.list.items=v.items;v.list.capacity=2048;
@@ -98,8 +98,8 @@ int main(int argc,char** argv) {
     }
     // The file's own plants, if it has any: what they cost.
     unsigned plants=0;
-    for(uint32_t i=0;i<s.material_count;++i){materials[i].reserved=own[i];CHECK(!own[i] || (own[i]&0x10));}
-    for(uint32_t i=0;i<batches;++i)plants+=materials[s.batches[v.items[i].batch].material].reserved!=0;
+    for(uint32_t i=0;i<s.material_count;++i){materials[i].reserved=own[i];CHECK(!(own[i]&0xff) || (own[i]&dsf::kSwayMoves));}   // the high byte: its texture's flow
+    for(uint32_t i=0;i<batches;++i)plants+=(materials[s.batches[v.items[i].batch].material].reserved&dsf::kSwayMoves)!=0;
     frame(r,v,&draws,writes);
     std::printf("sway: %u draws, %u of plants, %u uploads\n",batches,plants,writes[kSway]);
     v.scene.close();r.shutdown();CHECK(spy::linear.empty() && texture_mock::live.empty());

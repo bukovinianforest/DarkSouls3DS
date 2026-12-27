@@ -30,7 +30,7 @@ public:
         persistent.progression.newGame(7);check(persistent.progression.enterMap(world_maps::Firelink),"enter source map");
         check(persistent.progression.initializeKnightEquipment(),"source player equipment");
         m.lifecycle_.begin();std::strcpy(m.map_id_,c.map);check(r.loadScene(),"matching source map");
-        check(m.player_collision_layers.bind(&m.coll,world_maps::Firelink),"source player filters");
+        check(m.player_collision_layers.bindSourceFilters(&m.coll),"source player filters");
         r.initializeActors();auto& a=m.actors;int index=-1;
         check(r.initializePlayer(),"production player registration");
         if(!std::strcmp(mode,"--audio")) {

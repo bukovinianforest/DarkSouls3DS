@@ -6,6 +6,25 @@
 using namespace ds;using namespace ds::gameplay;
 namespace ds::runtime {
 class RuntimeInputHarness {
+    // Water (hit filters 9 and 16) carries nobody: the player stands on the bottom under it. The planes below the cliffs
+    // (14, 15) are no floor either, so they have to kill.
+    static void waterIsNoFloor(GameRuntime& r) {
+        const auto& c=r.map_.coll;unsigned wet=0,held=0;
+        for(uint32_t t=0;t<c.triangle_count;++t) {
+            const unsigned filter=dsf::collPartSourceFilter(c.parts[c.triangles[t].part].flags);
+            if(filter!=9 && filter!=16)continue;
+            Vec3 middle{};for(const uint32_t v:c.triangles[t].v)middle=middle+vec3(c.vertices+3*v)*(1/3.f);
+            SurfaceHit floor;if(!r.gameplayCollision().ground(middle+Vec3(0,.5f,0),1.5f,&floor))continue;
+            ++wet;held+=floor.part==int(c.triangles[t].part);
+        }
+        std::printf("WATER surfaces with something to stand on=%u, the water itself=%u, lethal triangles=%u\n",wet,held,r.map_.fall_triggers.triangleCount());std::fflush(stdout);
+        assert(wet && !held);assert(r.map_.fall_triggers.triangleCount());
+        // The flooded room behind the wall the boulder breaks: water at 201.69, its floor 0.27 m lower.
+        r.player.setStart({-8.4f,202.f,-19.6f},0,&r.gameplayCollision());
+        for(unsigned i=0;i<120;++i)r.player.update({},0,1.f/60,&r.gameplayCollision());
+        std::printf("WATER player feet y=%.3f\n",r.player.position().y);
+        assert(r.player.grounded() && r.player.position().y<201.55f);
+    }
 public:
     static int run(const char* assets) {
         ds::app::GameApp app;PersistentSession persistent;
@@ -15,7 +34,8 @@ public:
         auto& p=persistent.progression;p.newGame(7);assert(p.initializeKnightEquipment());assert(p.enterMap(world_maps::Asylum));
         p.setFlag(11810002);p.setFlag(11810312);p.setFlag(11810090);
         m.lifecycle_.begin();std::strcpy(m.map_id_,c.map);assert(r.loadScene());
-        assert(m.player_collision_layers.bind(&m.coll,world_maps::Asylum));r.initializeActors();assert(r.initializePlayer());
+        assert(m.player_collision_layers.bindSourceFilters(&m.coll));r.initializeActors();assert(r.initializePlayer());
+        waterIsNoFloor(r);
         m.asylum_events.onMapLoad(p,true);r.applyAsylumEffects();
         const Vec3 anchor(3.2f,209.f,35.2f);
         const auto place=[&](Vec3 feet,float yaw){r.player.setStart(feet,yaw,&r.gameplayCollision());for(unsigned i=0;i<120;++i)r.player.update({},0,1.f/60,&r.gameplayCollision());assert(r.player.grounded());};

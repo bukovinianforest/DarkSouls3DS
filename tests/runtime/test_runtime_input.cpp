@@ -31,7 +31,7 @@ public:
         CHECK(loadCollisionBvh((root+"collision.bvh").c_str(),m.coll,&m.coll_bvh)==LoadError::None);
         CHECK(m.world.init(&m.coll));CHECK(m.fall_triggers.bind(m.world,firelink_source::kFallParts));
         CollisionQueryConfig config;config.bvh=&m.coll_bvh;CHECK(m.col_query.init(&m.world,config));
-        CHECK(m.player_collision_layers.bind(&m.coll,1002));CHECK(r.api_collision.bind(&m.col_query));
+        CHECK(m.player_collision_layers.bindSourceFilters(&m.coll));CHECK(r.api_collision.bind(&m.col_query));
         CHECK(r.api_collision.setTriangleFilter(PlayerCollisionLayers::accept,&m.player_collision_layers));r.use_api_collision=true;
         persistent_.progression.newGame();CHECK(persistent_.progression.initializeKnightEquipment());
         if(const char* fixture=std::getenv("DS_RUNTIME_INPUT_SAVE")) {

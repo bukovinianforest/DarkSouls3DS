@@ -20,7 +20,7 @@ int main(int argc,char**argv) {
     CHECK(loadCollision((root+"collision.dsc").c_str(),&data)==LoadError::None);
     CHECK(loadCollisionBvh((root+"collision.bvh").c_str(),data,&bvh)==LoadError::None);config.bvh=&bvh;
     CHECK(world.init(&data));MapFallTriggers falls;CHECK(falls.bind(world,firelink_source::kFallParts));CHECK(query.init(&world,config));
-    EngineWorldCollision collision;CHECK(collision.bind(&query));PlayerCollisionLayers layers;CHECK(layers.bind(&data,1002));
+    EngineWorldCollision collision;CHECK(collision.bind(&query));PlayerCollisionLayers layers;CHECK(layers.bindSourceFilters(&data));
     CHECK(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
     CharacterData character{};
     CHECK(loadCharacter((root+"chars/c0000/c0000.dsa").c_str(),&character)==LoadError::None);

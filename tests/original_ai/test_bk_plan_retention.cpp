@@ -31,7 +31,7 @@ struct World {
         CHECK(loadCollisionBvh((dir+"collision.bvh").c_str(),data,&bvh)==LoadError::None);
         CollisionQueryConfig cfg;cfg.bvh=&bvh;
         CHECK(world.init(&data));CHECK(query.init(&world,cfg));CHECK(collision.bind(&query));
-        CHECK(layers.bind(&data,1001));CHECK(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
+        CHECK(layers.bindSourceFilters(&data));CHECK(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
         CHECK(nav.init(&data));CHECK(paths.init(&nav,8192));
     }
     ~World(){paths.shutdown();nav.shutdown();query.shutdown();world.shutdown();freeCollisionBvh(&bvh);freeCollision(&data);}

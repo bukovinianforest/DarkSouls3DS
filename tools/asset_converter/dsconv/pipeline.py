@@ -26,7 +26,7 @@ from .profiles import Profile
 from .player import DEFAULT_PLAYER
 
 _LOG = logging.getLogger("dsconv")
-CONVERTER_VERSION = "1.0.18"
+CONVERTER_VERSION = "1.0.19"
 AMBIENT_TARGET = 0.85        # brightest environment's mean irradiance maps to this ambient level
 LIGHTMAP_GAIN = 1.0          # lightmaps are stored at 0.5 * gain: the combiner computes (lm + ambient) * diffuse * 2
 FOG_COLOR = (0.06, 0.065, 0.08)
@@ -135,7 +135,7 @@ def _signature(src: MapSources, opts: Options) -> str:
     if opts.far_surface:
         h.update(b"|far_surface")
     if opts.near_scenery:
-        h.update(b"|near_scenery1")
+        h.update(b"|near_scenery2")
     if opts.sharper_textures:
         h.update(b"|sharper_textures")
     if opts.collision_bank != "h":

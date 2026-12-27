@@ -22,7 +22,7 @@ struct Map {
     bool load(const char* root,const char* name,uint32_t id) {
         char path[1024];std::snprintf(path,sizeof(path),"%s/%s/collision.dsc",root,name);
         if(loadCollision(path,&data)!=LoadError::None || !world.init(&data) || !query.init(&world) ||
-           !api.bind(&query) || !legacy.bind(&world,&query) || !layers.bind(&data,id))return false;
+           !api.bind(&query) || !legacy.bind(&world,&query) || !layers.bindSourceFilters(&data))return false;
         if(id==1002){if(!falls.bind(world,firelink_source::kFallParts))return false;}
         else if(!falls.bind(world,burg_source::kFallParts))return false;
         return api.setTriangleFilter(PlayerCollisionLayers::accept,&layers) &&
@@ -34,7 +34,16 @@ int main(int argc,char**argv) {
     if(argc!=2)return 2;
     Map firelink,burg;CHECK(firelink.load(argv[1],"m10_02_00_00",1002));CHECK(burg.load(argv[1],"m10_01_00_00",1001));
     if(!firelink.api.valid() || !burg.api.valid())return 1;
-    CHECK(firelink.layers.count()==1 && burg.layers.count()==1);
+    // What characters pass on each map: the NPC-only barrier, water, and the zone, fall and exit planes.
+    for(const Map* map:{&firelink,&burg}) {
+        unsigned npc_only=0,passable=0;
+        for(uint32_t p=0;p<map->data.part_count;++p) {
+            const unsigned filter=dsf::collPartSourceFilter(map->data.parts[p].flags);
+            npc_only+=filter==11 || filter==19;passable+=!PlayerCollisionLayers::solidForPlayer(filter);
+        }
+        std::printf("%s passable parts=%u npc_only=%u\n",map==&burg?"burg":"firelink",passable,npc_only);
+        CHECK(npc_only==1 && map->layers.count()==passable);
+    }
     // Exact first blocking contact: this blue source barrier is for NPCs only.
     const Vec3 blocked(-26.42802f,-33.69989f,-7.81813f);
     const Vec3 delta=normalize(Vec3(.75843f,0,1.21087f))*.5f;

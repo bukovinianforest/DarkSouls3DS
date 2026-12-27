@@ -117,7 +117,8 @@ public:
         auto b=visit(root,kAnorLondo);auto& r=*b->r;noEnemies(r);auto& p=b->persistent.progression;auto& A=r.map_.actors;
         SourceBoss* d=sourceBossOfEntity(&A,1510650);REQUIRE(d);
         enter(*b,1512896);
-        const bool on=until(*b,8,[&]{return d->fighting() && d->bar>=0;});where(*b,"gwyndolin");say("GWYNDOLIN",*d);REQUIRE(on);
+        // The fight starts at once; the player is moved when the scene has been shown, a few frames later.
+        const bool on=until(*b,8,[&]{return d->fighting() && d->bar>=0 && !b->script().leaving();});where(*b,"gwyndolin");say("GWYNDOLIN",*d);REQUIRE(on);
         REQUIRE(-std::sin(r.player.yaw())*(d->actor.feet().x-r.player.position().x)>1);   // the scene leaves the player looking down the hall
         {   // His first act is to vanish 100 m down the hall, and past 75 m he only waits (goal 532000).
             const uint32_t before=A.hits_taken+A.blocked;std::set<uint32_t> seen;int live=0;
@@ -250,12 +251,21 @@ public:
             return Vec3(floor.cosine*p.x-floor.sine*p.z,p.y-floor.height,floor.sine*p.x+floor.cosine*p.z);
         };
         REQUIRE(rests(3) && world.turnedCount()==0);
+        // Two lightning gargoyles stand on either side of the bridge and look along it to the west.
+        SourceBoss* gargoyles[2]={sourceBossOfEntity(&r.map_.actors,1510450),sourceBossOfEntity(&r.map_.actors,1510452)};
+        for(const auto* g:gargoyles)REQUIRE(g && g->fighting() && !g->noticed);
         pull(102);
         const Vec3 from=r.player.position();
         REQUIRE(until(*b,20,[&]{return rests(2);}));
         const Vec3 p=r.player.position();
         std::printf("BRIDGE first (%.2f %.2f %.2f) -> (%.2f %.2f %.2f)\n",from.x,from.y,from.z,p.x,p.y,p.z);
         frames(r,1);REQUIRE(r.player.grounded() && std::fabs(r.player.position().y-(from.y-12))<.1f);
+        // At its middle floor the one ahead sees the player along a free line; the one behind them, 36 m off, does not (0x615D80).
+        REQUIRE(until(*b,2,[&]{return gargoyles[1]->noticed;}));
+        std::printf("GARGOYLES noticed: behind=%d ahead=%d, the one behind went %.2f m\n",int(gargoyles[0]->noticed),int(gargoyles[1]->noticed),
+                    length(gargoyles[0]->actor.feet()-gargoyles[0]->home));
+        REQUIRE(!gargoyles[0]->noticed && length(gargoyles[0]->actor.feet()-gargoyles[0]->home)<.1f);
+        for(auto* g:gargoyles)enableSourceBoss(*g,false);       // their blows would throw the player off the rides measured below
         const Vec3 cut=r.player.position();bool there=true;     // it leaves the player at the lever, ready to push on
         struct Ride { int lever,floor; float down; };
         for(const Ride ride:std::initializer_list<Ride>{{102,1,-23.4f},{104,2,23.4f},{104,3,12},{102,2,-12}}) {
@@ -353,11 +363,22 @@ public:
         }
         std::printf("GUARDIANS %u stand still\n",still);REQUIRE(still==14);
         frames(r,3);for(int k=0;k<14;++k)REQUIRE(length(feet(*b,1100200+k)-at[k])<.01f);
-        enter(*b,1102300);
+        // They stand in a ring and look out of it; the box is 23 m wide. The player comes in from its edge: in the middle none of
+        // them sees anybody, with a solid thing between them and the player 1.6 m behind their backs.
+        bool in=false;const Vec3 middle=region(*b,1102300);
+        for(int k=0;k<16 && !in;++k) {
+            const Vec3 way(std::sin(k*.3926991f),0,std::cos(k*.3926991f)),spot=middle+way*10.f;const float y=floorUnder(*b,spot+Vec3(0,1.5f,0),4);
+            if(!(in=y>-1e8f && tryPlace(r,Vec3(spot.x,y,spot.z),way*-1.f)))continue;
+            std::printf("GUARDIANS the player comes in at (%.1f %.1f %.1f), the middle is (%.1f %.1f %.1f)\n",spot.x,y,spot.z,middle.x,middle.y,middle.z);
+        }
+        REQUIRE(in);
         REQUIRE(until(*b,10,[&]{unsigned free=0;for(int k=0;k<14;++k)free+=!actor(*b,1100200+k).event_controlled;return free==14;}));
         unsigned moved=0;
         REQUIRE(until(*b,20,[&]{moved=0;for(int k=0;k<14;++k)moved+=length(feet(*b,1100200+k)-at[k])>1;return moved>=2;}));
         std::printf("GUARDIANS all awake, %u walk\n",moved);
+        const uint32_t before=A.hits_taken+A.blocked;
+        for(int i=0;i<30*30;++i){whole(r);frame(r);}
+        std::printf("GUARDIANS fought: %u blows\n",unsigned(A.hits_taken+A.blocked-before));REQUIRE(A.hits_taken+A.blocked>before);
     }
     // The undead dragon on the painting's bridge, no boss to the script: it wakes, tears itself in two and crawls up; each
     // place before it has its own blow. Dead it pays as an ordinary enemy, once and for good.

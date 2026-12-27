@@ -18,7 +18,7 @@ int main(int argc,char**argv){if(argc!=2 && argc!=3)return 2;setbuf(stdout,nullp
  loadCollisionBvh((std::string(argv[1])+"/maps/m10_01_00_00/collision.bvh").c_str(),d,&bvh.data);
  CollisionQueryConfig config;config.bvh=&bvh.data;
  CollisionWorld w;CollisionQuery q;EngineWorldCollision col;PlayerCollisionLayers layers;NavMesh nav;NavQuery query;
- if(!w.init(&d)||!q.init(&w,config)||!nav.init(&d)||!query.init(&nav,8192))return 4;col.bind(&q);layers.bind(&d,1001);col.setTriangleFilter(PlayerCollisionLayers::accept,&layers);
+ if(!w.init(&d)||!q.init(&w,config)||!nav.init(&d)||!query.init(&nav,8192))return 4;col.bind(&q);layers.bindSourceFilters(&d);col.setTriangleFilter(PlayerCollisionLayers::accept,&layers);
  NavFilter f;f.allow_drop=true;f.allow_ladder=f.allow_unknown=false;
  if(argc==3 && std::string(argv[2])=="drop-probe") {
   for(unsigned trial=0;trial<10;++trial) {

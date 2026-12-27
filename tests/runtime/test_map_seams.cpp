@@ -106,8 +106,7 @@ struct Map {
         if(loadCollision((dir+"/collision.dsc").c_str(),&data)!=LoadError::None ||
            loadCollisionBvh((dir+"/collision.bvh").c_str(),data,&tree)!=LoadError::None)return;
         ok=world.init(&data) && query.init(&world,qc) && collision.bind(&query);
-        const uint32_t number=world_maps::id(id);
-        if(ok)ok=(world_maps::hasModule(number)?layers.bind(&data,number):layers.bindSourceFilters(&data)) &&
+        if(ok)ok=layers.bindSourceFilters(&data) &&
                  collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers);
         // Doors open: the border itself is under test, not the lock of the event step.
         for(uint32_t p=0;p<data.part_count;++p)if(data.parts[p].flags&(dsf::kCollPartDoor|dsf::kCollPartObject))world.setPartEnabled(p,false);

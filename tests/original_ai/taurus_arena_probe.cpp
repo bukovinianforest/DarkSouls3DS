@@ -12,7 +12,7 @@
 #include <cstdlib>
 using namespace ds;using namespace ds::gameplay;
 int main(int argc,char**argv){if(argc!=2&&argc!=3&&argc!=6)return 2;CollisionData data;if(loadCollision((std::string(argv[1])+"/maps/m10_01_00_00/collision.dsc").c_str(),&data)!=LoadError::None)return 3;
- CollisionWorld world;world.init(&data);CollisionQuery q;q.init(&world);EngineWorldCollision col;col.bind(&q);PlayerCollisionLayers layers;layers.bind(&data,1001);col.setTriangleFilter(PlayerCollisionLayers::accept,&layers);NavMesh nav;nav.init(&data);NavQuery query;query.init(&nav,8192);NavFilter filter;filter.allow_ladder=filter.allow_drop=false;filter.allow_unknown=true;
+ CollisionWorld world;world.init(&data);CollisionQuery q;q.init(&world);EngineWorldCollision col;col.bind(&q);PlayerCollisionLayers layers;layers.bindSourceFilters(&data);col.setTriangleFilter(PlayerCollisionLayers::accept,&layers);NavMesh nav;nav.init(&data);NavQuery query;query.init(&nav,8192);NavFilter filter;filter.allow_ladder=filter.allow_drop=false;filter.allow_unknown=true;
  if(argc==6 && std::string(argv[2])=="--fall-probe") {
   const Vec3 p(float(std::atof(argv[3])),float(std::atof(argv[4])),float(std::atof(argv[5])));
   MapFallTriggers triggers;if(!triggers.bind(world,burg_source::kFallParts))return 5;

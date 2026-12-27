@@ -18,7 +18,7 @@ int main(int argc,char**argv){
         CHECK(loadCollision((root+"collision.dsc").c_str(),&data)==LoadError::None);
         CHECK(loadCollisionBvh((root+"collision.bvh").c_str(),data,&bvh)==LoadError::None);
         CHECK(world.init(&data));CollisionQueryConfig config;config.bvh=&bvh;CHECK(query.init(&world,config));
-        PlayerCollisionLayers layers;CHECK(layers.bind(&data,1001));EngineWorldCollision collision;
+        PlayerCollisionLayers layers;CHECK(layers.bindSourceFilters(&data));EngineWorldCollision collision;
         CHECK(collision.bind(&query));CHECK(collision.setTriangleFilter(PlayerCollisionLayers::accept,&layers));
         CollisionFilter filter;filter.accept=PlayerCollisionLayers::accept;filter.user=&layers;
         const Vec3 expected[]={{18.4096f,-15.7348f,104.6891f},{17.7952f,-15.7355f,104.2441f},{15.5f,-15.7377f,103.3f}};
