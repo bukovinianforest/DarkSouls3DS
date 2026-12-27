@@ -12,7 +12,13 @@ Gameplay JSON, source tables, converter code and tests remain included.
 
 ## Demo
 
-<img src="[docs/https://github.com/bukovinianforest/DarkSouls3DS/blob/main/docs/Screenshot%20from%202026-12-27%2021-37-27.png]" alt="" width="640">
+[![Відео: геймплей Dark Souls 3DS](docs/demo-bell-gargoyles.jpg)](docs/demo-bell-gargoyles.mp4)
+
+**itch.io:** https://bukovinianforest.itch.io/dark-souls-demake
+
+**github:** https://github.com/bukovinianforest/DarkSouls3DS
+
+<img src="docs/Screenshot%20from%202026-12-27%2021-37-27.png" alt="Скріншот гри" width="640">
 
 ## Support development
 
