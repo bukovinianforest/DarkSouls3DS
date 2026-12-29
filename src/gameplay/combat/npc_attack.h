@@ -66,7 +66,7 @@ struct NpcCommand {         // what the rule wants this frame
 // attack_count, its cooldowns come from a fixed sequence seeded by its index; reset() restarts both.
 class NpcAttackGroup {
 public:
-    static constexpr int kMaxNpcs = 180;  // every map actor (runtime kMaxActors)
+    static constexpr int kMaxNpcs = 212;  // every map actor (runtime kMaxActors)
     bool init(int count, const NpcAttackSettings& settings);  // false: bad count or no attacks
     void reset();
     const NpcAttackSettings& settings() const { return settings_; }

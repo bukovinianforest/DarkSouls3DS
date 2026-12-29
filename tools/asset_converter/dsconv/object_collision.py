@@ -32,6 +32,9 @@ EVENT_BARRIERS = (
     # Bell Gargoyles: entry wall (ActionButton 11015390) and tower-door wall, both removed by 11010001.
     (1011990, "o1403_0000", "o1403", 11010001),
     (1011992, "o1404_0000", "o1404", 11010001),
+    # The two walls of light on the way through the Burg, gone after the first crossing (event script, 11010090).
+    (1011700, "o1419_0000", "o1419", 11010090),
+    (1011702, "o1416_0000", "o1416", 11010090),
 )
 
 

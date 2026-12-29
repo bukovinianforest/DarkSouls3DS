@@ -61,6 +61,8 @@ public:
     virtual void interaction(GameRuntime&, RuntimeFrame&) {}      // map interactions (A button)
     // The ladder at `foot` can be climbed; `registered`: the core runtime's own tables say so.
     virtual bool ladderOpen(GameRuntime&, const Vec3& /*foot*/, bool registered) { return registered; }
+    // The map's script says the player stands on the side a one-way door opens from.
+    virtual bool atOpenSide(GameRuntime&) { return false; }
     virtual void beforeNpcUpdate(GameRuntime&, RuntimeFrame&) {}  // unpaused, before NPC AI
     // unpaused, once per frame after the step count is known and before the player's fixed steps and
     // before anything reads the player position: move moving platforms and carry the rider (dt = steps * 1/60)

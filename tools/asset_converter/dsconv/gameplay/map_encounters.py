@@ -66,6 +66,7 @@ BOSSES: dict[int, tuple[int, ...]] = {
     1320700: (), 1320800: (), 1320801: (),
     1200010: (), 1200800: (), 1200801: (), 1500800: (3, 4, 30, 40),
     1510800: (), 1510801: (), 1510810: (), 1510811: (), 1510650: (), 1100160: (),
+    1600500: (),                            # the undead dragon in the valley of the drakes; no health bar
     1100170: (), 1100171: (), 1100172: (),  # the undead dragon of the Painted World, in halves; no health bar
     1510450: (), 1510452: (), 1510451: (), 1510453: (),  # the gargoyles of Anor Londo and their tails; no health bar
     **{e: () for e in range(1300800, 1300815)},  # Pinwheel and the images of it
@@ -84,6 +85,7 @@ BOSSES: dict[int, tuple[int, ...]] = {
 # On a side of their own without a talk, led by the script alone: the wolf Sif at Manus (its sign is a wolf that howls, no
 # summon sign), that wolf, Sif among the phantoms of the Chasm, and the cat that shows the way there. With their flags.
 STAGED = {1210500: HIDDEN | HELPER, 1210501: 0, 1210502: 0, 6760: 0}
+ORDINARY_NPCS = {332002}                 # npcType 1 as well: the five Pinwheels on the way to Nito
 ORDINARY = {"c3421"}                     # npcType 1, but no fight of its own: 29 pairs of dragon legs stand in the lava of m14_01
 NO_GOAL = 11000                          # NpcThinkParam.battleGoalID of the characters without an AI script
 BOSS_BONES, BOSS_TRIANGLES = 160, 10000  # a larger model goes through model_reduction
@@ -93,6 +95,8 @@ LOCOMOTION = (0, 200, 201, 202, 203, 500)
 REACTIONS = (2000, 2004, 2050, 2200, 2250)
 STEPS = (701, 702, 703)
 GUARD = 9910
+ROLL = 700   # GOAL_COMMON_ApproachStep of the skeletons' scripts (290000…, 340000): a roll forward that strikes
+ROLLERS = ("c2900", "c3400")
 FIRST_ATTACK, LAST_ATTACK = 3000, 3014   # the native attack family a Lua attack goal can name
 LAST_BOSS_ATTACK = 3029
 # Turns in place and the other lengths of a step, on top of the common clips: a goal names any of them (c3320, c4100).
@@ -106,6 +110,8 @@ KNEEL_REQUEST, KNEEL_CLIPS = 1500, {7000, 7001, 7002, 7003}  # an ordinary enemy
 HEALTH_BAR, KILL_BOSS, KILL, SET_FLAG = (2003, 11), (2003, 12), (2004, 4), (2003, 2)
 DEATH_STATE, CHARACTER_STATE, ADD_EFFECT = (4, 0), (2004, 5), (2004, 8)
 MAX_ATTACKS = 15
+# Clips a hand-written map's own file of the model leaves out. An enemy that lists one is refused as a whole.
+MODULE_LACKS = {"c2500": frozenset({3009})}   # strikes nobody
 SPAWN_LIMITS = (1403000, 1403001, 1403002)
 STANCE_CATEGORY = 100  # SpEffectParam.spCategory of the effects that switch a character's animation set
 WET_STATE = 122        # SpEffectParam.stateInfo: asleep unless its character stands on the floors of a water or a swamp
@@ -279,7 +285,7 @@ def gate_flags(state: dict) -> int:
     return WAITS if state.get("ai_off") else 0
 
 
-def exclusion(model: str, npc: dict | None, think: dict | None, talk_id: int, speaks: bool = False) -> str | None:
+def exclusion(model: str, npc: dict | None, think: dict | None, talk_id: int, speaks: bool = False, ordinary: bool = False) -> str | None:
     """Why a placement has no row in this file, or None. `speaks`: its talk script is one the runtime can run."""
     if model == ANCHOR:
         return "bonfire or talk anchor"
@@ -287,8 +293,8 @@ def exclusion(model: str, npc: dict | None, think: dict | None, talk_id: int, sp
         return "no NpcParam or NpcThinkParam row"
     if model in VAGRANTS:
         return "vagrant (online item drop)"
-    ordinary = int(npc["npcType"]) == 0 or model in ORDINARY
-    if int(npc["npcType"]) == 1 and not ordinary:
+    ordinary = ordinary or int(npc["npcType"]) == 0 or model in ORDINARY
+    if int(npc["npcType"]) == 1 and not ordinary and not speaks:        # Nito in his tomb speaks: the covenant's one
         return "boss"
     if not speaks and (not ordinary or int(npc["teamType"]) not in (0, 1) or talk_id > 0):
         return "talking or allied NPC"
@@ -486,11 +492,11 @@ def stance_attacks(source: dict, sets: list[dict], switches: list[int], first: l
 
 
 def attack_clips(source: dict, offset: int, behaviors: dict, tables: dict,
-                 last: int = LAST_ATTACK) -> tuple[list[int], list[dict], list[str], list[int]]:
+                 last: int = LAST_ATTACK, rolls: bool = False) -> tuple[list[int], list[dict], list[str], list[int]]:
     """Attack clips a goal may name: those whose TAE opens an AtkParam window or fires a supported bullet, their shots, why the
     others are none, and these others: a step back, a cry, the lizard that digs itself in (c3300, 3000)."""
     found, shots, rejected, quiet = [], [], [], []
-    for logical in range(FIRST_ATTACK, last + 1):
+    for logical in (*((ROLL,) if rolls else ()), *range(FIRST_ATTACK, last + 1)):
         clip = resolved(logical, offset, source["clips"])
         if clip is None:
             continue
@@ -647,7 +653,7 @@ def extract(game: Path, map_id: str, every_boss: bool = False) -> dict:
         boss, talk = entity in BOSSES or every_boss and entity in fights, int(f["talk_id"] or 0)
         why = "invader (not part of the port)" if entity in H.INVADERS else \
             None if boss or entity in rule.also or entity in STAGED else "boss" if entity in fights else H.exclusion(f, npc, talks, signs) if p.model.name == HUMAN and npc and think \
-            else exclusion(p.model.name, npc, think, talk, talk in talks)
+            else exclusion(p.model.name, npc, think, talk, talk in talks, int(p.character_id) in ORDINARY_NPCS)
         if why:
             excluded[why].append(p.name)
             continue
@@ -674,7 +680,7 @@ def extract(game: Path, map_id: str, every_boss: bool = False) -> dict:
             continue
         variation = int(npc["behaviorVariationId"])
         clips, shots, bad, quiet = attack_clips(source, offset, behaviors[variation], tables,
-                                                 LAST_BOSS_ATTACK if boss else LAST_ATTACK)
+                                                 LAST_BOSS_ATTACK if boss else LAST_ATTACK, model in ROLLERS)
         sets, switches = stances(source, npc, tables["SpEffectParam"].rows, scripted.get(entity, ()))
         for o in {s["offset"] for s in sets} - {offset}:
             more, other_shots, other_bad, _ = attack_clips(source, o, behaviors[variation], tables)
@@ -685,6 +691,8 @@ def extract(game: Path, map_id: str, every_boss: bool = False) -> dict:
         if clips and not shots and not strikes(behaviors[variation], tables):
             bad, clips = bad + ["none of its AtkParam_Npc rows exists"], []
         elif not sets and not boss:
+            if people is not None:
+                quiet = [c for c in quiet if c not in MODULE_LACKS.get(model, ())]
             clips = sorted((clips + quiet)[:MAX_ATTACKS])  # its script plays them like any other: without them it waits for nothing
         if bad:
             rejected[f"{model}+{offset}"] = bad
@@ -720,7 +728,8 @@ def extract(game: Path, map_id: str, every_boss: bool = False) -> dict:
             part=p.name, model=model, entity=entity or -1, key=key, mask=npc_display_mask(npc), souls=int(npc["getSoul"]),
             npc=int(p.character_id), think=int(p.ai_id), goal=int(think["battleGoalID"]), offset=offset, flags=flags,
             undying=any(e["stateInfo"] == UNDYING_STATE for k in range(8) if (e := tables["SpEffectParam"].rows.get(npc[f"spEffectID{k}"]))),
-            idle_clip=f["default_animation"] or 0, hp=float(whole(npc["hp"], own["health"][0], 1)),
+            idle_clip=resolved(f["default_animation"], offset, source["clips"]) or f["default_animation"] if f["default_animation"] else 0,
+            hp=float(whole(npc["hp"], own["health"][0], 1)),
             defense=[f32(x * own["defense"][max(0, i - 3)]) for i, x in enumerate(armour)],
             eye=float(think["eye_dist"]), fov=float(think["eye_angY"]),
             stamina=float(whole(npc["stamina"], own["stamina"][0])), stamina_regen=float(npc["staminaRecoverBaseVel"]),

@@ -26,9 +26,17 @@ void GameRuntime::initializeActors() {
         logf("boss integration disabled: converted c2232 is missing source clip 9000");
     map_module_.get().actorsLoaded(*this);
     map_.source_object_action.load(persistent_.progression.flag(11010100));
+    // What neither an ObjAct nor an action button of the source names answers nobody: the shutters of the lower Burg
+    // (EMEVD 11010130 breaks them, on m10_03), o1290.
+    if (!world_maps::is(cfg.map,world_maps::Asylum))
+        for (uint32_t i=0;i<map_.actors.doors.count();++i)
+            if (!WorldObjectPolicy::object(world_maps::id(cfg.map),map_.actors.world.name(map_.actors.doors.handle(int(i)))))
+                map_.actors.doors.claimForEvent(int(i));
     for (uint32_t i=0;i<map_.actors.doors.count();++i) {
         const char* name=map_.actors.world.name(map_.actors.doors.handle(int(i)));
         const auto* binding=WorldObjectPolicy::object(world_maps::id(cfg.map),name);
+        if (const auto* pull=binding && binding->kind==world_source::ObjectKind::Door?WorldObjectPolicy::pullSide(*binding):nullptr)
+            map_.actors.doors.setPullSide(int(i),Vec3(pull->stand[0],pull->stand[1],pull->stand[2]),binding->player_clip+2);
         if (!binding || (binding->kind!=world_source::ObjectKind::Door &&
                          !ChestLifecycle::source(binding->map,binding->entity)) ||
             !WorldObjectPolicy::opened(*binding,persistent_.progression)) continue;

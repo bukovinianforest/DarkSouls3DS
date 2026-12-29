@@ -10,7 +10,9 @@ namespace ds::gameplay {
 // Eligibility and persistent transactions only. DoorSystem, AnimationSystem and
 // CharacterController retain ownership of the actual object/player actions.
 struct WorldObjectPolicy {
-    enum class Result : uint8_t { Ready, Locked, AlreadyOpen, EventOwned, Unsupported, Capacity };
+    // The effect a map's script keeps on a player who stands where a one-way door opens from (ObjActParam type 2).
+    static constexpr uint32_t kOpenSideEffect = 4150;
+    enum class Result : uint8_t { Ready, Locked, OtherSide, AlreadyOpen, EventOwned, Unsupported, Capacity };
 
     static const world_source::Object* object(uint32_t map, const char* part) {
         if (!part) return nullptr;
@@ -19,17 +21,26 @@ struct WorldObjectPolicy {
         return nullptr;
     }
 
+    // Where the one who pulls the door stands, in the space of its model; nullptr: it opens from one side only.
+    static const world_source::PullSide* pullSide(const world_source::Object& o) {
+        for (const auto& s : world_source::kPullSides)
+            if (s.map == o.map && s.entity == o.entity) return &s;
+        return nullptr;
+    }
+
     static bool opened(const world_source::Object& o, const ProgressionState& p) {
         return (o.opened_flag && p.flag(o.opened_flag)) || (o.msb_flag && p.flag(o.msb_flag));
     }
 
-    static Result eligible(const world_source::Object& o, const ProgressionState& p) {
+    static Result eligible(const world_source::Object& o, const ProgressionState& p, bool open_side = false) {
         if (p.currentMap() != o.map || o.kind == world_source::ObjectKind::Asylum) return Result::Unsupported;
         if (opened(o, p)) return Result::AlreadyOpen;
         if (o.kind != world_source::ObjectKind::Door || o.constructor_disabled) return Result::EventOwned;
         if (!o.opened_flag) return Result::Unsupported;
         if (o.pass_flag && p.flag(o.pass_flag)) return Result::Ready;
         if (o.requirement_type == 0) return Result::Ready;
+        if (o.requirement_type == 2 && o.requirement == kOpenSideEffect && !o.alternate_type)
+            return open_side ? Result::Ready : Result::OtherSide;
         if (o.requirement_type != 1 || (o.alternate_type != 0 && o.alternate_type != 1))
             return Result::Unsupported; // no invented SpEffect qualification
         return p.has(o.requirement) || (o.alternate_type == 1 && p.has(o.alternate))
@@ -38,8 +49,8 @@ struct WorldObjectPolicy {
 
     // Prepare before action admission so capacity failure cannot open an
     // unpersistable door. The caller commits only after both animations admit.
-    static Result prepare(const world_source::Object& o, const ProgressionState& p, ProgressionState* next) {
-        const auto admission = eligible(o, p);
+    static Result prepare(const world_source::Object& o, const ProgressionState& p, ProgressionState* next, bool open_side = false) {
+        const auto admission = eligible(o, p, open_side);
         if (admission != Result::Ready || !next) return admission == Result::Ready ? Result::Capacity : admission;
         ProgressionState candidate = p;
         if (!candidate.setFlag(o.opened_flag) || (o.msb_flag && !candidate.setFlag(o.msb_flag)))
@@ -71,6 +82,7 @@ struct WorldObjectPolicy {
         switch (r) {
         case Result::Ready: return "ready";
         case Result::Locked: return "source-key-missing";
+        case Result::OtherSide: return "opens-from-the-other-side";
         case Result::AlreadyOpen: return "already-open";
         case Result::EventOwned: return "source-event-owned";
         case Result::Capacity: return "persistent-capacity";

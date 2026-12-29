@@ -8,7 +8,7 @@ from dsconv.animated_objects import load_object_binders, dummy_frame, find_open_
 
 def test_original_map_qualified_objects(game_dir):
     data = extract(game_dir)
-    assert len(data['doors']) == 32 and len(data['ladders']) == 15
+    assert len(data['doors']) == 34 and len(data['ladders']) == 15
     by = {(x['map_id'], x['part']): x for x in data['doors']}
     door = by[1001, 'o1305_01']
     assert (door['entity'],door['param'],door['requirement_type'],door['requirement'],door['alternate_type'],door['alternate']) == (1011315,1305,1,2019,1,2100)

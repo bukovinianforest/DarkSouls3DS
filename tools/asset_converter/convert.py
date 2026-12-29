@@ -95,6 +95,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-markers", action="store_true", help="skip debug markers for characters/player starts")
     ap.add_argument("--object-collision", action="store_true",
                     help="add MSB objects' physics (doors, gates, static props) as switchable collision parts")
+    ap.add_argument("--only-objects", default="", metavar="NAMES", help="a scene of these MSB objects alone (dsconv.posed_bodies)")
     ap.add_argument("--posed-objects", action="store_true",
                     help="skinned objects that never move (corpses with an item) become geometry in their default pose")
     ap.add_argument("--scripted-objects", action="store_true",
@@ -149,7 +150,8 @@ def main(argv=None) -> int:
                        char_combat=tuple(c.strip() for c in args.char_combat.split(",") if c.strip()),
                        char_combat_variations=tuple(parse_combat_variation(x) for x in args.char_combat_variation),
                        object_collision=args.object_collision, scripted_objects=args.scripted_objects,
-                       posed_objects=args.posed_objects, player=parse_player(args.player), sound=args.sound,
+                       posed_objects=args.posed_objects,
+                       only_objects=tuple(n for n in args.only_objects.split(",") if n), player=parse_player(args.player), sound=args.sound,
                        texture_areas=tuple(args.texture_area), max_chunk_bytes=args.max_chunk_bytes, gather_triangles=args.gather_triangles,
                        collision_bank=args.collision_bank, collision_body_transforms=args.collision_body_transforms,
                        far_surface=args.far_surface, near_scenery=args.near_scenery, sharper_textures=args.sharper_textures, look_strength=args.look_strength)

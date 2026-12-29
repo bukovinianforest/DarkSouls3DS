@@ -1,4 +1,5 @@
 #pragma once
+#include "gameplay/character/guide_items.h"
 #include "gameplay/progression/burg_treasure_tables.h"
 #include "gameplay/progression/item_catalog.h"
 #include "gameplay/progression/map_encounters.h"
@@ -10,6 +11,7 @@ struct TreasurePoint {
     Vec3 position;
     uint32_t entity=0,lot=0;
     bool recovery=false;
+    bool stone=false;       // a Prism Stone: small, its colour runs through seven
 };
 // Upper bound from the existing 32 saved drops, the largest supported static
 // treasure set (Firelink), and one recovery. This does not increase gameplay caps.
@@ -19,7 +21,7 @@ struct TreasureFrame {
     static constexpr unsigned kMaxSigns=3,kSignStrokes=21;
     SignPoint signs[kMaxSigns]{};
     unsigned sign_count=0;
-    static constexpr unsigned kCapacity=gameplay::ProgressionState::kMaxSavedEnemyLoot+treasure_source::kMaxStatic+1;
+    static constexpr unsigned kCapacity=gameplay::ProgressionState::kMaxSavedEnemyLoot+treasure_source::kMaxStatic+1+gameplay::guide_items::PathStones::kMost;
     TreasurePoint points[kCapacity]{};
     unsigned count=0,unsupported=0,overflow=0;
 };

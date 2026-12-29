@@ -286,7 +286,7 @@
       "part": "o1465_0000",
       "entity": 1021465,
       "model": "o1465",
-      "family": "Event",
+      "family": "Door",
       "param": 1465,
       "msb_flag": 61020120,
       "opened_flag": 11020120,
@@ -894,6 +894,209 @@
           }
         }
       ]
+    },
+    {
+      "part": "o1308",
+      "entity": 1011320,
+      "model": "o1308",
+      "family": "Door",
+      "param": 0,
+      "msb_flag": 0,
+      "opened_flag": 11010101,
+      "requirement_type": 2,
+      "requirement": 4150,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7110,
+      "object_animation": 1,
+      "failed_message": 10010161,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010101,
+          "slot": 0,
+          "args": {
+            "obj": 1011320,
+            "animation_id": 1,
+            "dummy_id": 101,
+            "dummy_id_1": 121,
+            "animation_id_1": 7110
+          }
+        },
+        {
+          "event": 11010102,
+          "slot": 0,
+          "args": {
+            "flag": 11010142,
+            "anchor_entity": 1011320,
+            "dummy_id": 100
+          }
+        }
+      ],
+      "map": "m10_01_00_00",
+      "map_id": 1002
+    },
+    {
+      "part": "o1308",
+      "entity": 1011320,
+      "model": "o1308",
+      "family": "Door",
+      "param": 0,
+      "msb_flag": 0,
+      "opened_flag": 11010101,
+      "requirement_type": 2,
+      "requirement": 4150,
+      "alternate_type": 0,
+      "alternate": 0,
+      "pass_flag": 0,
+      "player_animation": 7110,
+      "object_animation": 1,
+      "failed_message": 10010161,
+      "constructor_disabled": false,
+      "event_bindings": [
+        {
+          "event": 11010101,
+          "slot": 0,
+          "args": {
+            "obj": 1011320,
+            "animation_id": 1,
+            "dummy_id": 101,
+            "dummy_id_1": 121,
+            "animation_id_1": 7110
+          }
+        },
+        {
+          "event": 11010102,
+          "slot": 0,
+          "args": {
+            "flag": 11010142,
+            "anchor_entity": 1011320,
+            "dummy_id": 100
+          }
+        }
+      ],
+      "map": "m10_01_00_00",
+      "map_id": 1001
+    }
+  ],
+  "pull_sides": [
+    {
+      "map_id": 1002,
+      "entity": 1021465,
+      "stand": [
+        0.5915499925613403,
+        0.0,
+        -0.7501280307769775
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011315,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011316,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011306,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011308,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011310,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011312,
+      "stand": [
+        0.5915499925613403,
+        0.0,
+        -0.7501280307769775
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011311,
+      "stand": [
+        0.5915499925613403,
+        0.0,
+        -0.7501280307769775
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011313,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011314,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011317,
+      "stand": [
+        0.5861431360244751,
+        0.0,
+        -0.7639090418815613
+      ]
+    },
+    {
+      "map_id": 1002,
+      "entity": 1011320,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
+    },
+    {
+      "map_id": 1001,
+      "entity": 1011320,
+      "stand": [
+        0.6009867191314697,
+        0.0,
+        -1.18776535987854
+      ]
     }
   ],
   "ladders": [
@@ -1369,6 +1572,42 @@
     {
       "file": "obj/o1208.objbnd.dcx",
       "sha256": "f72393710f60d6b76e37b46bd08e60e4a80a5405bf7a4f2c22167e5b2bfa9525"
+    },
+    {
+      "file": "obj/o1305.objbnd.dcx",
+      "sha256": "e8db7760a5277e35007193cd02ccd6895b9065785bf52d73e53aa3f9cb266479"
+    },
+    {
+      "file": "obj/o1306.objbnd.dcx",
+      "sha256": "f75f6e2d5c1298d19b84f3fd46f321b6eca97d3710e1bf0950f4abfa22fca444"
+    },
+    {
+      "file": "obj/o1308.objbnd.dcx",
+      "sha256": "624b8c4c3351d188c13b899a767ec60fd90e1ae3a79b5b527656726a84022341"
+    },
+    {
+      "file": "obj/o1310.objbnd.dcx",
+      "sha256": "6eb834a770c856a29674f1cb23fa34ea65494ae03dae379b2bd7ee37abc82fc7"
+    },
+    {
+      "file": "obj/o1312.objbnd.dcx",
+      "sha256": "b4cb76e2897d393a0f9feeb60a50ec087a2470a96e159840322c4fd9dc5c3500"
+    },
+    {
+      "file": "obj/o1313.objbnd.dcx",
+      "sha256": "9bb9d2f10b58296c82b9838f4a4ab95efdaf7a034261209404426fecd63b457a"
+    },
+    {
+      "file": "obj/o1314.objbnd.dcx",
+      "sha256": "b351ee8367bb81b2970e7818670ca168e9b9ec1ca03e691cf86cab8f6e09e4f5"
+    },
+    {
+      "file": "obj/o1317.objbnd.dcx",
+      "sha256": "4ef9112da461113b68a27b0d9aa0cb85b43efc3d59e542b548d917d9a66c368e"
+    },
+    {
+      "file": "obj/o1465.objbnd.dcx",
+      "sha256": "36656a0be5e11dec1d76490b87580439168607fbafed64050ea6ac0e78c2a595"
     },
     {
       "file": "param/GameParam/GameParam.parambnd.dcx",

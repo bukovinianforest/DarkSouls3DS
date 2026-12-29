@@ -26,6 +26,7 @@
 //   scripted_map_runtime_tests <DarkSouls3DS dir> sounds <map>...   hears every place with a short loop of each map
 //   scripted_map_runtime_tests <DarkSouls3DS dir> list <map>...     loads each map, lists the events that do not run
 // Placements, items and breaks are fixtures; nothing here is console or original-game evidence.
+#include "gameplay/progression/spare_items.h"
 #include "runtime/maps/platform_pose.h"
 #include "scripted_map_harness.inc"
 namespace ds::runtime {
@@ -665,7 +666,7 @@ public:
         auto b=boot(root,"m16_00_00_00",nullptr,[](ProgressionState& p) {
             REQUIRE(p.initializeKnightEquipment() && p.add(inventoryKey(ItemKind::Accessory,138),1) && p.equip(EquipmentSlot::Ring1,138));});
         auto& r=*b->r;auto& p=b->persistent.progression;auto& A=r.map_.actors;
-        REQUIRE(A.boss_count==5);
+        REQUIRE(A.boss_count==6);                                 // the crowd's health, its four, and the dead dragon of the valley
         const auto live=[&](float seconds,auto done) {
             float t=0;
             for(;t<seconds && !done();t+=1.f/30){r.player.heal(r.player.maxHealth());frame(r);}
@@ -3218,6 +3219,14 @@ public:
         r.map_.npc_talk.talkTo(who);frame(r);listen(*b,who);
         std::printf("altar: window=%d entries=%u\n",int(r.map_.npc_talk.machine(unsigned(who)).window()),r.map_.npc_talk.machine(unsigned(who)).entryCount());
         REQUIRE(r.map_.npc_talk.machine(unsigned(who)).window()==events::TalkMachine::Window::List);
+        // The walls of light (event 11010090) stand until somebody walks through them for the first time.
+        {
+            const auto* solid=b->r->map_.world.data();int walls=0;
+            for(uint32_t k=0;k<solid->part_count;++k)if(!std::strcmp(solid->parts[k].name,"o1416_0000") || !std::strcmp(solid->parts[k].name,"o1419_0000")) {
+                ++walls;REQUIRE(b->r->map_.world.partEnabled(k));
+            }
+            std::printf("burg walls of light: %d, both stand\n",walls);REQUIRE(walls==2);
+        }
         // The knight of the tower is an enemy with his own weapon and goal.
         const Actor& havel=actor(*b,kHavel);
         REQUIRE(!havel.friendly && havel.can_attack && havel.ai_slot>=0);
@@ -3226,6 +3235,38 @@ public:
         for(int k=0;k<20 && andre.friendly;++k){visit(*b,kAndre,1.1f);frame(r,KEY_R);frame(r,0,KEY_R);frames(r,1.4f);}
         REQUIRE(!andre.friendly && b->persistent.progression.flag(1321));
         stillAngry(root,kMap,kAndre,b->persistent.progression.snapshot(),11010513);
+        {
+            // The crystal lizard (event 11015130) hides until its barrel is broken; dead, it leaves its lot and is gone for good.
+            constexpr int32_t kLizard=1010400,kBarrel=1011000;constexpr uint32_t kGone=11010710;
+            auto c=boot(root,kMap,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+            auto& s=*c->r;auto& p=c->persistent.progression;frames(s,1);REQUIRE(!here(*c,kLizard));
+            auto& props=s.map_.breakables;int barrel=-1;
+            for(uint32_t i=0;i<props.table.record_count;++i)if(props.table.records[i].entity_id==kBarrel)barrel=int(i);
+            REQUIRE(props.on && barrel>=0);
+            props.system.destroy(uint32_t(barrel));
+            frames(s,2);const auto* cask=c->script().object(kBarrel);
+            std::printf("lizard: here=%d barrel=%d broken=%d object=%d destroyed=%d breakable=%d\n",here(*c,kLizard),barrel,props.system.broken(uint32_t(barrel)),cask!=nullptr,cask?cask->destroyed:-1,cask?cask->breakable:-9);
+            { const auto& mm=c->script().machine(); for(uint32_t i=0;i<mm.count();++i){const uint32_t id=c->script().data().events[c->script().data().starts[i].row].id;if(id==11015130 || id==kGone)std::printf("lizard: event %lu verdict=%d line=%u flag=%d\n",(unsigned long)id,int(mm.verdict(i)),unsigned(mm.line(i)),p.flag(id));} }
+            for(int i=0,n=0;i<s.map_.actors.actor_count;++i)if(const Actor& q=s.map_.actors.actors[i];q.entity_id==kLizard || q.progression_key==kLizard)
+                std::printf("lizard: actor %d/%d (match %d) entity=%d key=%d enabled=%d dead=%d hp=%.0f dormant=%d ch=%d\n",i,s.map_.actors.actor_count,n++,int(q.entity_id),int(q.progression_key),q.visit_enabled,q.dead,q.health,q.dormant,bool(q.ch));
+            REQUIRE(until(*c,3,[&]{return here(*c,kLizard);}));
+            actor(*c,kLizard).health=0;actor(*c,kLizard).dead=true;
+            REQUIRE(until(*c,8,[&]{return p.flag(kGone);}));
+            std::puts("lizard: out of the barrel, killed, gone for good");
+        }
+        // The Titanite Demon under the smith and the Channeler of the church see the player and fight.
+        for(const int32_t entity:{1010340,1010370}) {
+            auto c=boot(root,kMap,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+            auto& s=*c->r;frames(s,1);visit(*c,entity,8.f);
+            const Actor& foe=actor(*c,entity);const Vec3 home=[&]{CharTransform t;REQUIRE(s.map_.actors.world.getTransform(foe.ch,&t));return t.position;}();
+            const float before=s.player.health();float hurt=-1,far=0;
+            for(int i=0;i<30*40 && hurt<0;++i) {
+                frame(s);CharTransform t;if(s.map_.actors.world.getTransform(foe.ch,&t))far=std::max(far,length(t.position-home));
+                if(s.player.health()<before)hurt=i/30.f;
+            }
+            std::printf("burg foe %d: moved %.1f m, first blow after %.1f s\n",int(entity),far,hurt);
+            REQUIRE(hurt>=0);
+        }
         std::puts("burg: PASS");
     }
     // --- Darkroot ---
@@ -3235,11 +3276,107 @@ public:
     // cannot give a person the player's clips.
     // The crystal lizard (c3300) runs away and digs in when it lives long enough: its clip's flag 46 takes it away without loot.
     static unsigned goods(const ProgressionState& p) { unsigned n=0;for(unsigned i=0;i<p.stackCount();++i)n+=p.quantity(p.stackKey(i));return n; }
+    // Stands on a floor, not wedged in a rock, and nothing is between it and `at`.
+    // Items used from the list with nothing in the quick slots: their clips come from packs that are not in memory then.
+    static void listed(const char* root,const char* map) {
+        auto b=boot(root,map,nullptr,[](ProgressionState& p) {
+            for(uint32_t goods:{guide_items::kPrismStone,guide_items::kBinoculars,durability::kPowder})REQUIRE(p.add(goods,3));
+            for(unsigned q=0;q<ProgressionState::kQuickSlots;++q)if(p.quickItem(q))REQUIRE(p.assignQuickSlot(q,0));
+        });
+        auto& r=*b->r;auto& p=b->persistent.progression;
+        if(!r.map_.bow_camera)r.map_.bow_camera=r.map_.cameras.create();  // the renderer's part of the loading makes it
+        frames(r,2);
+        const auto held=[&]{return r.map_.actors.spare_pack || r.map_.actors.stone_pack || r.map_.actors.lens_pack;};
+        const auto over=[&](float most){float t=0;for(;t<most && (r.asked_goods_ || held());t+=1.f/30)frame(r);return t<most;};
+        REQUIRE(!held());
+        const uint32_t stones=p.quantity(guide_items::kPrismStone),powders=p.quantity(durability::kPowder);
+        REQUIRE(r.useListedItem(guide_items::kPrismStone));REQUIRE(over(8));
+        REQUIRE(r.map_.path_stones.count()==1 && p.quantity(guide_items::kPrismStone)==stones-1);
+        REQUIRE(r.useListedItem(durability::kPowder));REQUIRE(over(8));
+        REQUIRE(p.quantity(durability::kPowder)==powders-1);
+        REQUIRE(r.useListedItem(guide_items::kBinoculars));
+        for(int i=0;i<240 && !r.looking_;++i)frame(r);
+        REQUIRE(r.looking_);frames(r,2);REQUIRE(r.looking_ && r.map_.actors.lens_pack);
+        frame(r,KEY_B);REQUIRE(!r.looking_);REQUIRE(over(8));
+        REQUIRE(r.player.state()==CharacterState::Idle && p.has(guide_items::kBinoculars));
+        REQUIRE(!r.useListedItem(999));
+        std::printf("listed items %s: stone, powder and binoculars used without a quick slot\n",map);
+    }
+    // The slimes of the Depths (events 11005100-7): each lets go of the ceiling when the player walks under it, and fights.
+    static void slimes(const char* root) {
+        constexpr int32_t kRegions[]={1002100,1002101,1002102,1002102,1002103,1002103,1002103,1002107};
+        unsigned fell=0,struck=0;
+        for(unsigned k=0;k<8;++k) {
+            auto b=boot(root,"m10_00_00_00",nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+            auto& r=*b->r;auto& A=r.map_.actors;const auto* place=b->script().data().region(kRegions[k]);REQUIRE(place);
+            int n=0;while(n<A.actor_count && A.actors[n].progression_key!=1000100+k)++n;
+            REQUIRE(n<A.actor_count);
+            const Vec3 at(place->position[0],place->position[1],place->position[2]);bool in=false;
+            for(float dx:{0.f,1.f,-1.f,2.f,-2.f})for(float dz:{0.f,1.f,-1.f,2.f,-2.f})for(float up:{1.f,3.f}) {
+                SurfaceHit floor;if(in || !r.gameplayCollision().ground(at+Vec3(dx,up,dz),up+6,&floor) || !tryPlace(r,floor.point,Vec3(0,0,-1)))continue;
+                r.player.heal(1e6f);frames(r,.3f);in=events::inside(*place,r.player.position());
+            }
+            const float hung=A.actors[n].home.y;float low=hung;bool blow=false;
+            for(int i=0;i<30*15 && !blow;++i) {
+                r.player.heal(1e6f);frame(r);low=std::fmin(low,actorFeet(&A,n).y);
+                blow=A.npc_attacks.phase(n)==NpcAttackPhase::Attacking;
+            }
+            const Vec3 now=actorFeet(&A,n)-r.player.position();
+            fell+=low<hung-.5f;struck+=blow;
+            std::printf("SLIME %u in=%d held=%d fell %.1f m struck=%d, %.1f m off %.1f up, state %d\n",1000100+k,in,A.actors[n].held,hung-low,blow,
+                        std::hypot(now.x,now.z),now.y,int(A.enemy_ai[enemyAiForActor(&A,n)].controller.state()));
+        }
+        std::printf("SLIMES fell=%u struck=%u of 8\n",fell,struck);
+    }
+    // The Pisacas of the Archives' prison wait until the alarm sounds (event 11705110, flag 61700105); then they fight.
+    static void alarm(const char* root) {
+        unsigned roused=0,struck=0,living=0;
+        for(uint32_t key=1700110;key<1700120;++key) {
+            auto b=boot(root,"m17_00_00_00",nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());REQUIRE(p.setFlag(61700105));});
+            auto& r=*b->r;auto& A=r.map_.actors;int n=0;while(n<A.actor_count && A.actors[n].progression_key!=key)++n;
+            if(n==A.actor_count || A.actors[n].dead)continue;
+            ++living;const Vec3 rest=A.actors[n].rest();
+            if(!lizardPlace(r,rest,2.5f) && !inItsView(r,A.actors[n])){std::printf("PISACA %u: no place\n",key);continue;}
+            bool blow=false,asked=false;
+            for(int i=0;i<30*20 && !blow;++i) {
+                r.player.heal(1e6f);frame(r);blow=A.npc_attacks.phase(n)==NpcAttackPhase::Attacking;
+                asked|=A.enemy_ai[enemyAiForActor(&A,n)].event_request[0]==1;
+            }
+            roused+=asked;struck+=blow;
+            std::printf("PISACA %u alarm=%d struck=%d state %d\n",key,asked,blow,int(A.enemy_ai[enemyAiForActor(&A,n)].controller.state()));
+        }
+        std::printf("ALARM living=%u roused=%u struck=%u\n",living,roused,struck);REQUIRE(living && struck);
+    }
+    // The giant cats of the Darkroot woods fight only who stands in their clearing (regions 1202730, 1202731 of their script).
+    static void clearing(const char* root) {
+        auto b=boot(root,"m12_00_00_00",nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+        auto& r=*b->r;auto& A=r.map_.actors;int n=0;while(n<A.actor_count && A.actors[n].progression_key!=1200350)++n;REQUIRE(n<A.actor_count);
+        const Vec3 nest=region(*b,1202732);bool stands=false;
+        // They sleep on the ledge above it: the first has to notice somebody before its face, then follows down.
+        frames(r,60);const Vec3 home=actorGround(&A,n);const float yaw=A.actors[n].home_yaw;const Vec3 face(std::sin(yaw),0,std::cos(yaw));
+        for(float off:{2.5f,3.5f,1.8f})if(!stands)stands=tryPlace(r,home+face*off+Vec3(0,.3f,0),face*-1.f);
+        const auto& ai=A.enemy_ai[enemyAiForActor(&A,n)];int seen=0;
+        for(;seen<150 && ai.controller.state()!=HollowAiState::Tactic;++seen){r.player.heal(1e6f);frame(r);}
+        std::printf("CLEARING placed %d, state %d after %d frames\n",stands,int(ai.controller.state()),seen);
+        REQUIRE(stands);stands=false;
+        for(float off:{4.f,6.f,8.f,10.f})if(!stands)stands=lizardPlace(r,nest,off);
+        REQUIRE(stands);bool blow=false;int i=0;
+        for(;i<30*40 && !blow;++i){r.player.heal(1e6f);frame(r);blow=A.npc_attacks.phase(n)==NpcAttackPhase::Attacking;}
+        const Vec3 at=actorGround(&A,n),p=r.player.position();
+        std::printf("CLEARING cat struck=%d after %.1f s, cat (%.1f %.1f %.1f) player (%.1f %.1f %.1f)\n",blow,double(i)/30,at.x,at.y,at.z,p.x,p.y,p.z);
+        REQUIRE(blow);
+    }
+    static bool inTheOpen(GameRuntime& r,Vec3 at) {
+        const Vec3 feet=r.player.position(),gap=at+Vec3(0,.5f,0)-(feet+Vec3(0,1.4f,0));SurfaceHit wall;
+        for(int i=0;i<10;++i)r.player.update({},0,1.f/30,&r.gameplayCollision());
+        return length(r.player.position()-feet)<.03f && !r.gameplayCollision().raycast(feet+Vec3(0,1.4f,0),normalize(gap),length(gap)-.4f,&wall);
+    }
     static bool lizardPlace(GameRuntime& r,Vec3 at,float off) {  // about `off` metres (x0.5..1.4) from `at`, on the first of 8 bearings with ground
         for(float f:{1.f,.8f,1.2f,.65f,1.4f,.5f})for(int k=0;k<8;++k) {
             const Vec3 d(std::sin(k*.785398f),0,std::cos(k*.785398f));
             for(float up:{.3f,1.5f,4.f})
-                if(tryPlace(r,at+d*off*f+Vec3(0,up,0),d*-1.f) && std::fabs(r.player.position().y-at.y)<3 && length(r.player.position()-(at+d*off*f))<1.5f)return true;
+                if(tryPlace(r,at+d*off*f+Vec3(0,up,0),d*-1.f) && std::fabs(r.player.position().y-at.y)<3 && length(r.player.position()-(at+d*off*f))<1.5f &&
+                   (off>20 || inTheOpen(r,at)))return true;  // from afar nobody needs to see it
         }
         return false;
     }
@@ -3270,6 +3407,11 @@ public:
                 frame(r);
                 CharTransform t;if(a.ch && A.world.getTransform(a.ch,&t))far=std::max(far,length(Vec3(t.position.x-rest.x,0,t.position.z-rest.z)));
                 if(!a.visit_enabled)gone=i;
+                CharTransform look;
+                if(i==60 && a.ch && far<1 && A.world.getTransform(a.ch,&look)) {  // it may look the other way
+                    const float yaw=2*std::atan2(look.rotation[1],look.rotation[3]);const Vec3 d(std::sin(yaw),0,std::cos(yaw));
+                    for(float off:{6.f,5.f,4.2f,3.2f,2.5f})if(tryPlace(r,look.position+d*off+Vec3(0,.3f,0),d*-1.f))break;
+                }
             }
             std::printf("lizard %d: ran %.1f m from its rest point, gone after %.1f s, souls +%u items +%d\n",n,far,gone<0?-1.f:gone/30.f,unsigned(p.souls()-souls),int(goods(p))-int(held));
             REQUIRE(gone>=0);
@@ -3946,6 +4088,116 @@ public:
         for(uint32_t i=0;i<d.treasures.count;++i)if(d.treasures[i].object==o)return i;
         REQUIRE(false);
     }
+    // Every kind of enemy of a map (one per model and set of thoughts) starts an attack of its own at a player who stands in
+    // front of it. A table that is too small, a clip that is not there or a script that refuses shows here.
+    // Who has a walking route walks it while nobody is there: from its place it reaches the second point of the route.
+    static void walks(const char* root,const char* map) {
+        std::vector<int> who;
+        {auto b=boot(root,map,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});const auto& A=b->r->map_.actors;
+         for(int i=0;i<A.actor_count;++i)if(A.actors[i].ai_slot>=0 && A.enemy_ai[A.actors[i].ai_slot].route && A.actors[i].visit_enabled)who.push_back(i);}
+        int walked=0;
+        for(int n:who) {
+            auto b=boot(root,map,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});auto& r=*b->r;auto& A=r.map_.actors;Actor& a=A.actors[n];const Vec3 rest=a.rest();
+            auto& ai=A.enemy_ai[a.ai_slot];int changes=0,last=ai.route_at;float far=0,seen=0;
+            const bool placed=lizardPlace(r,rest,14) || lizardPlace(r,rest,9);
+            for(int i=0;placed && i<30*40 && changes<2;++i) {
+                whole(r);frame(r);CharTransform t;
+                if(ai.route_at!=last){++changes;last=ai.route_at;}
+                if(ai.output.target_visible)seen+=1.f/30;
+                if(a.ch && A.world.getTransform(a.ch,&t))far=std::fmax(far,length(t.position-rest));
+            }
+            std::printf("WALK %s %s entity=%ld order %d points %d: placed %d, waits %d, points reached %d, went %.1f m, saw the player %.1f s, state %d\n",map,partName(A,a),
+                        long(a.progression_key),int(ai.route->order),int(ai.route->count),int(placed),int(a.awaiting)+2*int(a.dormant),changes,far,seen,int(ai.controller.state()));
+            walked+=changes>0;
+        }
+        std::printf("WALKS %s: %zu with a route, %d walked\n",map,who.size(),walked);REQUIRE(walked>0);
+    }
+    static bool inItsView(GameRuntime& r,const Actor& a) {   // the nearest floor from 3 to 30 m that lies in its sight
+        const auto& c=r.gameplayCollision();const Vec3 at=a.rest(),eye=at+Vec3(0,1.2f+a.sunk,0);SurfaceHit h;
+        for(float off=3;off<=30;off+=1.5f)for(float turn:{0.f,.26f,-.26f,.52f,-.52f,.8f,-.8f}) {
+            const Vec3 d(std::sin(a.home_yaw+turn),0,std::cos(a.home_yaw+turn)),over=at+d*off;
+            for(float y=at.y+6;y>at.y-10 && c.raycast(Vec3(over.x,y,over.z),Vec3(0,-1,0),y-(at.y-10),&h);y=h.point.y-.05f) {
+                const Vec3 floor=h.point,chest=floor+Vec3(0,1.2f,0),gap=chest-eye;
+                if(h.normal.y<.7f || std::fabs(gap.y)>.7f*off || c.raycast(eye,normalize(gap),length(gap),&h)){h.point=floor;continue;}
+                if(tryPlace(r,floor,d*-1.f) && length(r.player.position()-floor)<.5f)return true;
+                h.point=floor;
+            }
+        }
+        return false;
+    }
+    static void fights(const char* root,const char* map,int part,int parts) {
+        struct Kind { int model;uint32_t think;std::vector<int> actors;std::string name; };std::vector<Kind> kinds;
+        {
+            auto b=boot(root,map,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+            const auto& A=b->r->map_.actors;
+            for(int i=0;i<A.actor_count;++i) {
+                const Actor& a=A.actors[i];const auto* npc=map_encounter::byKey(a.progression_key);
+                if(!npc || !a.can_attack || a.friendly || a.ai_slot<0 || a.dead || !a.visit_enabled || a.interaction_only)continue;
+                auto k=std::find_if(kinds.begin(),kinds.end(),[&](const Kind& q){return q.model==a.model && q.think==npc->profile.think;});
+                if(k==kinds.end())k=kinds.insert(kinds.end(),Kind{int(a.model),npc->profile.think,{},A.models[a.model].name});
+                k->actors.push_back(i);
+            }
+        }
+        int struck=0;
+        for(size_t k=size_t(part);k<kinds.size();k+=size_t(parts)) {
+            const Kind& kind=kinds[k];bool attacked=false;const size_t many=kind.actors.size();std::string why;
+            for(size_t pick=0;pick<std::min<size_t>(many,3) && !attacked;++pick) {
+                const int n=kind.actors[pick*(many>3?many/3:1)];char line[200];
+                for(float off:{2.5f,5.f,1.6f,0.f}) {   // 0: farther off, where it looks
+                    if(attacked)break;
+                    auto b=boot(root,map,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+                    auto& r=*b->r;auto& A=r.map_.actors;Actor& a=A.actors[n];const Vec3 rest=a.rest();const unsigned long key=a.progression_key;
+                    bool placed=off>0 && lizardPlace(r,rest,off);
+                    if(off==0)placed=inItsView(r,a);
+                    // Over a hollow, on a slope or behind a pillar: any ground within reach will do.
+                    for(int k=0;off>0 && !placed && k<48;++k) {
+                        const float turn=k%16*.392699f,reach=off*(1+k/16*.35f);const Vec3 d(std::sin(turn),0,std::cos(turn));
+                        for(float up:{.3f,2.f,5.f,9.f})if((placed=tryPlace(r,rest+d*reach+Vec3(0,up,0),d*-1.f) && std::fabs(r.player.position().y-rest.y)<6))break;
+                    }
+                    if(!placed){std::snprintf(line,sizeof(line)," [%lu %.1f m: no place]",key,off);why+=line;continue;}
+                    int seconds=15;
+                    for(int i=0;i<30*seconds && !attacked;++i) {
+                        whole(r);frame(r);
+                        if(i==60 && off>0 && a.ch) {  // it may look the other way: now the player stands before its face
+                            CharTransform t;if(A.world.getTransform(a.ch,&t)) {
+                                const float yaw=2*std::atan2(t.rotation[1],t.rotation[3]);const Vec3 d(std::sin(yaw),0,std::cos(yaw));
+                                const Vec3 stood=r.player.position();
+                                if(!tryPlace(r,t.position+d*off+Vec3(0,.3f,0),d*-1.f) || std::fabs(r.player.position().y-t.position.y)>2)
+                                    tryPlace(r,stood,normalize(stood-t.position)*-1.f);  // no ground there: back to where it was
+                            }
+                        }
+                        attacked=A.npc_attacks.phase(n)==NpcAttackPhase::Attacking;   // the player's wounds can be from another
+                    }
+                    if(!attacked) {
+                        CharTransform t;const Vec3 now=a.ch && A.world.getTransform(a.ch,&t)?t.position:rest;const Vec3 gap=r.player.position()-now;
+                        const auto* ai=a.ai_slot>=0?&A.enemy_ai[a.ai_slot]:nullptr;
+                        std::snprintf(line,sizeof(line)," [%lu %.1f m: %s%sstate %d clip %u may %d, player %.1f m off %.1f up, there %d]",key,off,a.awaiting?"waits for the map, ":"",ai && !ai->los_cached?"no sight, ":"",ai?int(ai->output.state):-1,
+                                      ai?unsigned(ai->output.attack_clip):0,ai?int(ai->output.may_attack):-1,std::sqrt(gap.x*gap.x+gap.z*gap.z),gap.y,int(a.visit_enabled));
+                        why+=line;
+                    }
+                }
+            }
+            struck+=attacked;
+            if(!attacked)std::printf("FIGHT %s %s think %lu of %zu:%s\n",map,kind.name.c_str(),(unsigned long)kind.think,many,why.c_str());
+        }
+        std::printf("FIGHTS %s part %d of %d: kinds=%d struck=%d\n",map,part+1,parts,int(kinds.size()),struck);
+    }
+    // The ground round one enemy at its rest: surfaces from above on 12 bearings, and whether it sees a player there.
+    static void stand(const char* root,const char* map,unsigned long key) {
+        auto b=boot(root,map,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+        auto& r=*b->r;auto& A=r.map_.actors;
+        for(int n=0;n<A.actor_count;++n) {
+            const Actor& a=A.actors[n];if(a.progression_key!=key)continue;
+            const Vec3 at=a.rest();SurfaceHit h;const auto& c=r.gameplayCollision();
+            const auto floors=[&](Vec3 p){float y=p.y+6;for(int k=0;k<6 && c.raycast(Vec3(p.x,y,p.z),Vec3(0,-1,0),y-(p.y-6),&h);++k){std::printf(" %+.1f",h.point.y-p.y);y=h.point.y-.05f;}};
+            std::printf("STAND %lu at %.2f %.2f %.2f yaw %.2f, floors here:",key,at.x,at.y,at.z,a.home_yaw);floors(at);std::printf("\n");
+            for(float off:{2.f,4.f,7.f})for(int k=0;k<12;++k) {
+                const float turn=k*.523599f;const Vec3 d(std::sin(turn),0,std::cos(turn)),to=at+d*off;
+                const Vec3 eye=at+Vec3(0,1.4f,0),chest=to+Vec3(0,1.f,0);
+                std::printf("  %.0f m %3d deg, level sight %s, floors:",off,k*30,c.raycast(eye,normalize(chest-eye),length(chest-eye),&h)?"blocked":"clear");floors(to);std::printf("\n");
+            }
+        }
+    }
     static void list(const char* root,const char* map) {
         auto b=boot(root,map,nullptr,[](ProgressionState&){});
         const auto& m=b->script().machine();
@@ -3966,6 +4218,7 @@ public:
             if(map_encounter::byKey(A.actors[i].progression_key) && enemyAiForActor(&A,i)<0)
                 std::printf("  no AI: %lu%s\n",(unsigned long)A.actors[i].progression_key,A.actors[i].attack_count && !A.actors[i].can_attack?", withdrawn":"");
         REQUIRE(A.enemy_ai_count+idle==placed);
+        REQUIRE(A.npc_attacks.count()==A.actor_count);  // with too small a table nobody of the map attacks
         for(int i=0;i<60;++i)frame(*b->r);
         unsigned refused=0,partial=0;
         for(uint32_t i=0;i<m.count();++i){refused+=m.verdict(i)>=events::Verdict::NoInstruction;partial+=m.verdict(i)==events::Verdict::Partial;}
@@ -3984,12 +4237,14 @@ int main(int argc,char** argv) {
     if(argc<3){std::fprintf(stderr,"usage: %s <DarkSouls3DS dir> depths | props <map>... | lifts <map>... | travels <map>... | list <map>...\n",argv[0]);return 2;}
     using H=ds::runtime::RuntimeInputHarness;
     if(!std::strcmp(argv[2],"list"))for(int i=3;i<argc;++i)H::list(argv[1],argv[i]);
+    else if(!std::strcmp(argv[2],"fights") && argc==6)H::fights(argv[1],argv[3],std::atoi(argv[4]),std::atoi(argv[5]));
     else if(!std::strcmp(argv[2],"props"))for(int i=3;i<argc;++i)H::props(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"lifts"))for(int i=3;i<argc;++i)H::lifts(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"travels"))for(int i=3;i<argc;++i){H::travels(argv[1],argv[i]);H::spawners(argv[1],argv[i]);H::moves(argv[1],argv[i]);}
     else if(!std::strcmp(argv[2],"handles"))for(int i=3;i<argc;++i)H::handles(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"moves"))for(int i=3;i<argc;++i)H::moves(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"sounds"))for(int i=3;i<argc;++i)H::sounds(argv[1],argv[i]);
+    else if(!std::strcmp(argv[2],"walks"))for(int i=3;i<argc;++i)H::walks(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"mimics"))for(int i=3;i<argc;++i)H::mimics(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"treasures"))for(int i=3;i<argc;++i)H::treasures(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"way"))H::way(argv[1]);
@@ -4013,6 +4268,11 @@ int main(int argc,char** argv) {
     else if(!std::strcmp(argv[2],"hunters"))H::hunters(argv[1]);
     else if(!std::strcmp(argv[2],"cats"))H::cats(argv[1]);
     else if(!std::strcmp(argv[2],"ledges"))for(int i=3;i<argc;++i)H::ledges(argv[1],argv[i]);
+    else if(!std::strcmp(argv[2],"stand") && argc>=5)for(int i=4;i<argc;++i)H::stand(argv[1],argv[3],std::strtoul(argv[i],nullptr,10));
+    else if(!std::strcmp(argv[2],"alarm"))H::alarm(argv[1]);
+    else if(!std::strcmp(argv[2],"clearing"))H::clearing(argv[1]);
+    else if(!std::strcmp(argv[2],"slimes"))H::slimes(argv[1]);
+    else if(!std::strcmp(argv[2],"listed"))for(int i=3;i<argc;++i)H::listed(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"lizards"))for(int i=3;i<argc;++i)H::lizards(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"criticals"))for(int i=3;i<argc;++i)H::criticals(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"dusk"))H::dusk(argv[1]);
@@ -4064,6 +4324,7 @@ int main(int argc,char** argv) {
     else if(!std::strcmp(argv[2],"portal"))H::portal(argv[1]);
     else if(!std::strcmp(argv[2],"gough"))H::gough(argv[1]);
     else if(!std::strcmp(argv[2],"stray"))H::stray(argv[1]);
+    else if(!std::strcmp(argv[2],"nest"))H::nest(argv[1]);
     else if(!std::strcmp(argv[2],"items3"))H::items3(argv[1]);
     else if(!std::strcmp(argv[2],"journeys"))H::journeys(argv[1]);
     else if(!std::strcmp(argv[2],"scenes") && argc>3)H::scenes(argv[1],argv[3],argc>4?uint32_t(std::atoi(argv[4])):0);

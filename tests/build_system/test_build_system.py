@@ -498,10 +498,10 @@ def test_sound_record_lists_production_order_and_ids_only() -> None:
         assert all(re.fullmatch(r"frpg_[a-z0-9]+", f) for f in entry["fevs"])
     names = [s.name for s in production_steps()]
     assert names.index("crow-transfer") < names.index("sound-banks") < names.index("crow-return") < names.index("sound-additions")
-    # breakables binds the final scene and collision, so none of the steps after it writes one; the models, props and event
+    # breakables binds the final scene and collision: the two steps after it that write one bind it again; the models, props and event
     # scripts name the sounds of a map; the steps before the last read the player in the maps' own folders.
     start = names.index("sound-additions")
-    assert names[start:start + 9] == ["sound-additions", "gargoyle-sounds", "breakables", "story-objects", "people", "bounce-clips", "map-sounds",
+    assert names[start:start + 10] == ["sound-additions", "gargoyle-sounds", "breakables", "story-objects", "doors-and-bodies", "people", "bounce-clips", "map-sounds",
                                       "items", "shared-player"]
     # The story objects of Firelink come after the breakables that bind the scene, before the events and the seams that read them.
     assert names.index("breakables") < names.index("story-objects") < names.index("people") < names.index("map-seams")

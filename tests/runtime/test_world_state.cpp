@@ -55,8 +55,8 @@ void table() {
         CHECK(b.initial_level>=1 && b.initial_level<=bonfire_source::kNormalMaxLevel);
         maps.insert(b.map);hidden+=b.required!=0;
     }
-    // The lower Undead Burg has no bonfire of its own, and neither has the Asylum of the second visit: its place is 1801's.
-    CHECK(objects.size()==43 && maps.size()==sizeof(world_maps::kMaps)/sizeof(world_maps::kMaps[0])-2 && hidden==8);
+    // 44 with the Altar of Sunlight's. The lower Undead Burg has no bonfire of its own, and neither has the Asylum of the second visit: its place is 1801's.
+    CHECK(objects.size()==44 && maps.size()==sizeof(world_maps::kMaps)/sizeof(world_maps::kMaps[0])-2 && hidden==8);
     CHECK(!maps.count(world_maps::LowerBurg) && !maps.count(world_maps::AsylumReturn) && maps.count(world_maps::Asylum));
     for(const auto& b:world_maps::bonfires)CHECK(world_maps::place(b.map)==b.map);
 }

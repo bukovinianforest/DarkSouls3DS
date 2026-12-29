@@ -1,9 +1,12 @@
-"""What enemies hear: noise of the player's clips, listeners and the armor that is loud (hearing_source_tables.h).
+"""What enemies hear and smell: noise of the player's clips, listeners, the armor that is loud (hearing_source_tables.h).
 
 The native contract is reviewed in hearing.py and docs/HEARING.md. A listener without a sight target keeps the last sound
 for SoundTargetForgetTime (native 0x61A720 stores it, 0x6191D0 turns "sound and no sight target" into AI state 1), and
 common_logic_func.lua answers state 1 with NpcThinkParam.goalAction_ToCaution: 1 turns to the sound, 2 walks and 3 runs to
 2.5 m from it when it is farther than 3 m, 4 starts a goal of its own (Hawkeye Gough), 0 does nothing.
+
+A target nearer than NpcThinkParam.nose_dist and both bodies' radii is found whatever stands between and wherever the enemy
+looks (native 0x615D80, its first branch). The fight itself starts within BattleStartDist.
 """
 from __future__ import annotations
 
@@ -41,6 +44,8 @@ def extract(game_dir: Path) -> dict:
                 continue
             listeners.append(dict(think=ident, action=row["goalAction_ToCaution"], cut=row["ear_soundcut_dist"],
                                   ear=row["ear_dist"], forget=row["SoundTargetForgetTime"]))
+    noses = [dict(think=i, reach=min(r["nose_dist"], r["BattleStartDist"])) for i, r in sorted(tables["NpcThinkParam"].rows.items())
+             if min(r["nose_dist"], r["BattleStartDist"]) > 0]
     loud = [i for i in ARMOR if tables["EquipParamProtector"].rows[i]["defenseMaterial"] in native["armor_materials"]
             and tables["EquipParamProtector"].rows[i]["bodyEquip"]]
     effects = tables["SpEffectParam"].rows
@@ -56,7 +61,7 @@ def extract(game_dir: Path) -> dict:
         raise ValueError("the rows of one model differ in what draws them")
     return dict(schema=1, types=native["types"], lured=lured, decay=native["constants"]["range_decay_per_manager_tick"],
                 armor_rate=native["constants"]["armor_rate"], forget_rate=native["constants"]["forget_frame_multiplier"],
-                clips=clips, listeners=listeners, skipped=skipped, loud=sorted(loud), quiet=quiet, sources=src.manifest(), param_report=report)
+                clips=clips, listeners=listeners, noses=noses, skipped=skipped, loud=sorted(loud), quiet=quiet, sources=src.manifest(), param_report=report)
 
 
 def header(d: dict) -> str:
@@ -82,6 +87,9 @@ def header(d: dict) -> str:
            "// metres and centimetres, forget frames.",
            "struct Listener { uint32_t think; uint8_t action,cut; uint16_t ear,forget; };", "inline constexpr Listener kListeners[]={",
            *lines([f"{{{r['think']},{r['action']},{r['cut']},{r['ear']},{r['forget']}}}," for r in d["listeners"]]), "};",
+           "// Who finds its target without seeing it: the smaller of nose_dist and BattleStartDist, metres.",
+           "struct Nose { uint32_t think; uint16_t reach; };", "inline constexpr Nose kNoses[]={",
+           *lines([f"{{{r['think']},{r['reach']}}}," for r in d["noses"]], 10), "};",
            "// Chest pieces whose material makes every noise louder.",
            "inline constexpr uint32_t kLoudArmorPieces[]={", *lines([f"{i}," for i in d["loud"]], 10), "};",
            "// Rings that take percent of every noise (SpEffectParam.hearingSearchEnemyCut).",

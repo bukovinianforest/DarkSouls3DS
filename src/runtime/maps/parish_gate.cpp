@@ -31,6 +31,21 @@ bool sourceClip(Actors& a, CharHandle h, uint32_t id, bool end=false) {
     a.anim.setForcedLod(ah,0);
     return a.anim.play(ah,clip,p);
 }
+// The player stands free in front of the lever's handle: 0.9 m and 45 degrees of ObjActParam 1200.
+bool atLever(Actors& a, const CharacterController& player, const char* part, DoorAction* use) {
+    return player.grounded() && (player.moving() || player.state()==CharacterState::Idle) && a.player_model>=0 &&
+        a.doors.action(sourceDoor(a,part),use) && length(player.position()-use->stand)<=.9f &&
+        dot(Vec3(-std::sin(player.yaw()),0,-std::cos(player.yaw())),use->facing)>=.70710678f;
+}
+int soleCollisionPart(const CollisionData& data, const char* name) {
+    int part=-1;
+    for (unsigned i=0;i<data.part_count;++i)
+        if (!std::strcmp(data.parts[i].name,name)) {
+            if (part>=0) return -1;
+            part=int(i);
+        }
+    return part;
+}
 bool inside(const OriginalAiData& data, uint32_t id, Vec3 p) {
     bool value = false;
     return data.contains(id,p,value) && value;
@@ -52,12 +67,7 @@ bool BurgModule::prepareParishGate(GameRuntime& rt) {
     }
     if (!promoted) return true;
     if (promoted != 3) return false;
-    int part=-1;
-    for (unsigned i=0;i<m.coll.part_count;++i)
-        if (!std::strcmp(m.coll.parts[i].name,"o1201_1000")) {
-            if (part>=0) return false;
-            part=int(i);
-        }
+    const int part=soleCollisionPart(m.coll,"o1201_1000");
     const bool closed=persistentSession(rt).progression.flag(pg::kClosed);
     if (part<0) return false;
     if (m.col_query.broadPhase()==CollisionBroadPhase::Bvh &&
@@ -247,11 +257,9 @@ void BurgModule::updateParishGate(GameRuntime& rt,float dt) {
 void BurgModule::useParishLever(GameRuntime& rt,RuntimeFrame& f) {
     auto& m=session(rt); auto& g=m.parish_gate; auto& a=m.actors; auto& player=playerCharacter(rt);
     g.hint=false;
-    if (!g.present || g.cooldown>0 || (uiReady(rt) && (dualScreen(rt).menuOpen() || dualScreen(rt).dialogueActive())) || !a.world.valid(g.lever) || !a.world.valid(g.gate) ||
-        !player.grounded() || (!player.moving() && player.state()!=CharacterState::Idle) || a.player_model<0) return;
     DoorAction use;
-    if (!a.doors.action(sourceDoor(a,"o1200_1000"),&use) || length(player.position()-use.stand)>.9f ||
-        dot(Vec3(-std::sin(player.yaw()),0,-std::cos(player.yaw())),use.facing)<.70710678f) return;
+    if (!g.present || g.cooldown>0 || (uiReady(rt) && (dualScreen(rt).menuOpen() || dualScreen(rt).dialogueActive())) ||
+        !a.world.valid(g.lever) || !a.world.valid(g.gate) || !atLever(a,player,"o1200_1000",&use)) return;
     g.hint=true;
     if (!(f.down&KEY_A)) return;
     CharacterController::ActionClip clip;
@@ -259,5 +267,87 @@ void BurgModule::useParishLever(GameRuntime& rt,RuntimeFrame& f) {
         player.startAction(clip,use.stand,std::atan2(-use.facing.x,-use.facing.z)) && toggleParishGate(rt,false)) {
         f.down&=~KEY_A; combatInput(rt).clear();
     }
+}
+
+// The gate o1201_1001 and its lever o1200_1001. A map converted before they were live objects keeps the drawn ones.
+bool BurgModule::prepareSideGate(GameRuntime& rt) {
+    auto& m=session(rt); auto& g=m.side_gate;
+    g={};
+    const auto& scene=m.scene.data();
+    for (uint32_t i=0;i<scene.chunk_count;++i) {
+        const auto& c=scene.chunks[i];
+        if ((c.batch_count || c.lod1_batch_count) && !std::strcmp(scene.parts[c.part].name,"o1201_1001")) return true;
+    }
+    const int part=soleCollisionPart(m.coll,"o1201_1001");
+    if (part<0) return true;
+    if (m.col_query.broadPhase()==CollisionBroadPhase::Bvh &&
+        !m.world.coversVerticalTravel(m.coll_bvh,unsigned(part),pg::kLowestOffset,pg::kHighestOffset)) {
+        logf("Side gate: collision BVH misses the gate stroke");return false;
+    }
+    const bool open=persistentSession(rt).progression.flag(pg::kSideOpen);
+    if (!m.world.bindVerticalPart(unsigned(part)) || !m.world.setVerticalOffset(part,open ? 0 : -pg::kRaisedHeight)) {
+        logf("Side gate: original collision part unavailable");return false;
+    }
+    g.present=true;g.collision_part=part;
+    return true;
+}
+
+void BurgModule::resetSideGate(GameRuntime& rt) {
+    auto& m=session(rt); auto& g=m.side_gate;
+    if (!g.present) return;
+    const int part=g.collision_part;
+    g={};g.present=true;g.collision_part=part;
+    m.world.setVerticalOffset(part,persistentSession(rt).progression.flag(pg::kSideOpen) ? 0 : -pg::kRaisedHeight);
+    updateSideGate(rt,0);
+}
+
+void BurgModule::updateSideGate(GameRuntime& rt,float dt) {
+    auto& m=session(rt); auto& a=m.actors; auto& g=m.side_gate;
+    if (!g.present) return;
+    const bool open=persistentSession(rt).progression.flag(pg::kSideOpen);
+    if (!a.world.valid(g.gate) || !a.world.valid(g.lever)) {
+        const int grate=sourceDoor(a,"o1201_1001"),lever=sourceDoor(a,"o1200_1001");
+        if (grate<0 || lever<0) return; // area admission retries on entry and direct Continue
+        g.gate=a.doors.handle(grate);g.lever=a.doors.handle(lever);
+        a.doors.claimForEvent(grate);a.doors.claimForEvent(lever);
+        if (!sourceClip(a,g.gate,open ? pg::kSideRaise : pg::kSideDown,true) || (open && !sourceClip(a,g.lever,1,true))) {
+            logf("Side gate: saved object pose unavailable");g.present=false;return;
+        }
+        g.moving=false;
+    }
+    if (!g.moving) return;
+    const auto ah=a.world.animation(g.gate);
+    const int clip=a.anim.clip(ah);
+    const auto* model=a.world.modelData(a.world.model(g.gate));
+    AnimClipInfo info; float height;
+    if (!a.anim.clipInfo(a.anim.modelOf(ah),clip,&info)) return;
+    g.time=std::fmin(info.duration,g.time+dt);  // the drawn pose and the solid part share this clock
+    a.anim.seek(ah,g.time);
+    if (!model || !pg::gateHeight(*model,clip,g.time,height)) {
+        logf("Side gate: moving object lost source pose");g.moving=false;height=pg::kRaisedHeight;
+    }
+    m.world.setVerticalOffset(g.collision_part,height-pg::kRaisedHeight);
+    if (g.time>=info.duration) g.moving=false;
+}
+
+void BurgModule::useSideLever(GameRuntime& rt,RuntimeFrame& f) {
+    auto& m=session(rt); auto& g=m.side_gate; auto& a=m.actors; auto& player=playerCharacter(rt);
+    auto& p=persistentSession(rt).progression;
+    g.hint=false;
+    DoorAction use;
+    if (!g.present || g.moving || p.flag(pg::kSideOpen) || m.parish_gate.hint ||
+        (uiReady(rt) && (dualScreen(rt).menuOpen() || dualScreen(rt).dialogueActive())) ||
+        !a.world.valid(g.lever) || !a.world.valid(g.gate) || !atLever(a,player,"o1200_1001",&use)) return;
+    g.hint=true;
+    if (!(f.down&KEY_A)) return;
+    auto next=p;
+    CharacterController::ActionClip clip;
+    if (!next.setFlag(pg::kSideOpen) || !actionClip(playerView(&a),8000,&clip) ||
+        !player.startAction(clip,use.stand,std::atan2(-use.facing.x,-use.facing.z)) || !sourceClip(a,g.lever,1) ||
+        !sourceClip(a,g.gate,pg::kSideRaise) || !a.anim.setSpeed(a.world.animation(g.gate),0)) return;
+    p=next;g.moving=true;g.time=0;g.hint=false;
+    f.down&=~KEY_A;combatInput(rt).clear();
+    logf("Side gate: lever 1011120 pulled, gate 1011121 clip=%lu",(unsigned long)pg::kSideRaise);
+    saveProgression(rt,false);
 }
 } // namespace ds::runtime

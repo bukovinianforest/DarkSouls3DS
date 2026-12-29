@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import struct
 from pathlib import Path
 
 from .. import animated_objects as AO
+from .. import breakable_pack
 from .. import character as CH
 from .. import formats as F
 from .. import map_seams
@@ -47,7 +47,7 @@ def export(game: Path, map_id: str, map_dir: Path, cache: Path, tex3ds: Path) ->
         return {}
     events, instances, msb, _ = map_events.script(game, map_id)
     obj_dir, problems = game / "obj", []
-    used = SO.uses(msb, instances, events, scan_gameparam(game)[0]["ObjActParam"].rows, obj_dir)
+    used = map_events.object_uses(map_id, msb, instances, events, scan_gameparam(game)[0]["ObjActParam"].rows, obj_dir)
     actors, _, report = SO.plan(msb, obj_dir, used, problems.append)
     library = textures.TextureLibrary()
     for m in (map_id, *rule.next_door[:1]):
@@ -90,11 +90,7 @@ def export(game: Path, map_id: str, map_dir: Path, cache: Path, tex3ds: Path) ->
         files = {"scene.dsm": after}
         dbk = map_dir / "breakables.dbk"
         if dbk.is_file():                        # it names the scene it belongs to
-            crc = [struct.pack("<I", F.FILE_HEADER.unpack_from(b, 0)[7]) for b in (scene, after)]
-            data = dbk.read_bytes()
-            if data.count(crc[0]) != 1:
-                raise ValueError(f"{map_id}: breakables.dbk does not belong to this scene")
-            files["breakables.dbk"] = data.replace(*crc)
+            files["breakables.dbk"] = breakable_pack.rebind(dbk.read_bytes(), (scene, after))
         for name, data in files.items():
             map_seams.store(map_dir / name, data)
     return dict(map=map_id, objects=report, hidden=sorted(hidden))

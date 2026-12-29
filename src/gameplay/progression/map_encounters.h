@@ -5,6 +5,7 @@
 // behave as before. A hand-written map can have one too: its people (runtime/maps/talk_module.h). It names nobody else,
 // so every other key still finds the map's own tables.
 #pragma once
+#include <initializer_list>
 #include "burg_encounter_tables.h"
 #include "engine/assets/scene_file.h"
 #include "world_maps.h"
@@ -90,6 +91,13 @@ inline bool usesModel(const char* model) {
     for(uint32_t i=0;g_active && model && i<g_active->count;++i)
         if(placed(g_active->rows[i].flags) && !(g_active->rows[i].flags&dsf::kEncounterBoss) && !std::strcmp(g_active->npcs[i].model,model))return true;
     return false;
+}
+// On a hand-written map: it comes with the roster's people. Its own soldiers' models stay that map's, also when the roster
+// places one more of them (EMEVD 11015250, 11010120, 11015110).
+inline bool visitsModel(const char* model) {
+    if(!g_active || g_active->whole || !usesModel(model))return false;
+    for(const char* own:{"c2500","c2540","c2550"})if(!std::strcmp(model,own))return false;
+    return true;
 }
 // A boss of the roster uses it.
 inline bool usesBossModel(const char* model) {

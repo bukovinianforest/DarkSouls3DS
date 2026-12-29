@@ -812,7 +812,7 @@ int main(int argc, char** argv) {
     commitLimit(4, 400);
     texturePressure(400);
     deferredImports(400);
-    deferredImportCancelled(400);
+    deferredImportCancelled(600);
     if (one.update != ~0u) {
         refusedTexture(one);
         refusedRecovered(one);

@@ -11,7 +11,7 @@ def test_creation_source_rows():
     if not game:pytest.skip('local original DSR required')
     tables,_=scan_gameparam(Path(game));rows=source_rows(tables)
     assert rows['classes']['knight']['row']==3001
-    assert [r['row']for r in rows['gifts']]==[2400,2402,2403,2407]
+    assert [r['row']for r in rows['gifts']]==list(range(2400,2409))
 
 def test_creation_geometry_and_preview():
     output=os.environ.get('DS_CREATION_OUTPUT')

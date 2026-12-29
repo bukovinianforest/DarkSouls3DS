@@ -81,7 +81,7 @@ void GameRuntime::drawLauncher(bool,float){unexpected("bow or crossbow input");}
 void GameRuntime::applyPlayerBuffSettings(){unexpected("player effect change");}
 bool GameRuntime::commitHomeward(uint32_t,uint32_t){unexpected("Homeward commit");}
 bool GameRuntime::commitWarp(uint32_t){unexpected("warp commit");}
-void requestPlayerSparePack(Actors*,bool wanted){if(wanted)unexpected("spare clip pack");}
+void requestPlayerSparePack(Actors*,bool wanted,bool stone,bool lens){if(wanted || stone || lens)unexpected("spare clip pack");}
 bool actionClip(const CharacterData&,uint32_t,CharacterController::ActionClip*){unexpected("action clip");}
 bool GameRuntime::changePlayerEquipment(const ds::ui::UIAction&){unexpected("equipment transaction outside input-only fixture");}
 void GameRuntime::configurePlayerItems(){unexpected("equipment change");}

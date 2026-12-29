@@ -318,6 +318,7 @@ target_sources(runtime_input_tests PRIVATE
     ../../src/gameplay/cutscene/cutscene_camera_diagnostic.cpp
     ../../src/gameplay/cutscene/cutscene_sound_playback.cpp
     ../../src/runtime/runtime_crow_transfer.cpp
+    ../../src/runtime/runtime_guide_items.cpp
     ../../src/runtime/runtime_cinematic_video.cpp
     ../../src/gameplay/cutscene/cinematic_video.cpp
     cinematic_video_player_host.cpp

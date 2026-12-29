@@ -1,5 +1,6 @@
 #include "merchant_camera_source.h"
 #include "burg_module.h"
+#include "scripted_map.h"
 #include "runtime/hellkite_integration.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/boss/taurus_encounter.h"
@@ -66,7 +67,7 @@ bool BurgModule::prepareCollision(GameRuntime& rt) {
     logf("Taurus fog bindings entry=%d exit=%d enabled=%u; source line-action ready; player-only grounded7410 adapter",
          map.fog_barriers.part(1011890),map.fog_barriers.part(1011892),
          unsigned(!persistentSession(rt).progression.flag(taurus_source::kDefeated)));
-    return prepareGargoyleFog(rt) && prepareParishGate(rt);
+    return prepareGargoyleFog(rt) && prepareParishGate(rt) && prepareSideGate(rt);
 }
 bool BurgModule::synchronizeFogBarriers(GameRuntime& rt) {
     auto& barriers=session(rt).fog_barriers;
@@ -82,8 +83,11 @@ void BurgModule::prepareVisuals(GameRuntime& rt,RuntimeFrame& frame) {
     const bool enabled=!persistentSession(rt).progression.flag(taurus_source::kDefeated);
     // Bell Gargoyle walls: present from map load until EMEVD 11010001 (flag 3).
     const bool gargoyles=!persistentSession(rt).progression.flag(bell_gargoyle_source::kDefeated);
-    frame.fog_gates={4,{{1011891,enabled},{1011893,enabled},
-        {bell_gargoyle_source::kEntryFogVfx,gargoyles},{bell_gargoyle_source::kExitFogVfx,gargoyles}}};
+    // The two walls of light on the way: the map's script takes each away at its first crossing (EMEVD 11010090).
+    const auto light=[&](uint32_t effect){return map_ && map_->effectShown(effect);};
+    frame.fog_gates={6,{{1011891,enabled},{1011893,enabled},
+        {bell_gargoyle_source::kEntryFogVfx,gargoyles},{bell_gargoyle_source::kExitFogVfx,gargoyles},
+        {1011701,light(1011701)},{1011703,light(1011703)}}};
 }
 void BurgModule::beforeActorsLoad(GameRuntime& rt) {
     if(!SolaireState::initialize(persistentSession(rt).progression))
@@ -92,6 +96,10 @@ void BurgModule::beforeActorsLoad(GameRuntime& rt) {
     if(p.flag(1005) && !p.ensureSolaireTreasure())
         logf("Solaire mandatory ItemLot6000 deferred: pending storage full");
     loadScript(rt);
+    // Without the script nothing would open the walls of light on the only way through the map.
+    auto& map=session(rt);const auto* parts=map.world.data();
+    for(uint32_t k=0;!map_ && parts && k<parts->part_count;++k)
+        for(const char* wall:{"o1416_0000","o1419_0000"})if(!std::strcmp(parts->parts[k].name,wall))map.world.setPartEnabled(k,false);
 }
 void BurgModule::afterFrame(GameRuntime& rt) {
     startBellCutscene(rt);
@@ -127,6 +135,16 @@ bool BurgSeamModule::prepareCamera(GameRuntime& rt) {
         return result==LoadError::None; // normal activation rejection / MapManager rollback
     }
     return false;
+}
+
+// The aqueduct door (o1308) stands on both maps of the seam and opens from one side: from the marker 101, where it is pushed
+// (EMEVD 11010101; 11010102 answers at the marker 100).
+bool BurgSeamModule::atOpenSide(GameRuntime& rt) {
+    if(TalkModule::atOpenSide(rt))return true;
+    const auto& a=session(rt).actors;
+    if(a.door_hint<0)return false;
+    const auto* o=gameplay::WorldObjectPolicy::object(world_maps::id(config(rt).map),a.world.name(a.doors.handle(a.door_hint)));
+    return o && o->entity==1011320 && a.doors.pushSide(a.door_hint,playerCharacter(rt).position());
 }
 
 void BurgSeamModule::afterGameplayFrame(GameRuntime& rt, const Vec3& previous) {
@@ -175,6 +193,7 @@ void BurgSeamModule::afterGameplayFrame(GameRuntime& rt, const Vec3& previous) {
 void BurgModule::actorsLoaded(GameRuntime& rt) {
     poseLiftCopy(rt, false);  // logged once, from worldObjectsRestored
     resetParishGate(rt);
+    resetSideGate(rt);
     initializeBurgFire(rt);
     initializeTaurus(rt);
     initializeGargoyles(rt);
@@ -196,6 +215,7 @@ void BurgModule::playerRespawned(GameRuntime& rt) {
 }
 void BurgModule::restoreEncounters(GameRuntime& rt) {
     resetParishGate(rt);
+    resetSideGate(rt);
     initializeBurgFire(rt);
     synchronizeFogBarriers(rt);
     initializeAlley(rt);
@@ -222,6 +242,7 @@ void BurgModule::beforeNpcUpdate(GameRuntime& rt, RuntimeFrame& frame) {
     }
     settleGargoyleTailLot(rt);
     updateParishGate(rt,frame.combat_dt);
+    updateSideGate(rt,frame.combat_dt);
     updateBell(rt,frame.combat_dt);
     updateBurgFire(rt,frame.combat_dt);
     updateAlley(rt,frame.combat_dt);
@@ -693,10 +714,17 @@ bool BurgModule::uiAction(GameRuntime& rt,const ds::ui::UIAction& action) {
 }
 void BurgModule::interaction(GameRuntime& rt,RuntimeFrame& f) {
     useParishLever(rt,f);
+    useSideLever(rt,f);
     useBellLever(rt,f);
     if(!peopled() || !gamePaused(rt))updateTalk(rt,f);
-    if(peopled() && !gamePaused(rt) && attach(rt))updateScript(rt,f,true);
-    auto& map=session(rt);auto& p=persistentSession(rt).progression;
+    auto& map=session(rt);
+    // The module's own prompts go first; map.solaire_hint is still the last frame's here.
+    const auto& A=map.actors;
+    const bool offered=A.door_hint>=0 || A.ladder_hint>=0 || A.taurus_fog_hint || map.parish_gate.hint || map.side_gate.hint || map.parish_bell.hint ||
+        map.solaire_hint || map.merchant_hint || map.talk_hint || map.source_object_hint || map.chest_loot_hint>=0 ||
+        map.burg_treasure_hint>=0 || map.breakable_treasure_hint>=0 || A.map_treasure_hint>=0;
+    if(peopled() && !gamePaused(rt) && attach(rt))updateScript(rt,f,offered || busy(rt));
+    auto& p=persistentSession(rt).progression;
     auto& player=playerCharacter(rt);auto& ui=dualScreen(rt);
     map.solaire_hint=solaire_hint_=false;
     if(!uiReady(rt)||solaire_actor_<0)return;

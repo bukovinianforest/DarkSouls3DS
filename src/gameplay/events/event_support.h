@@ -38,6 +38,8 @@ constexpr Support support(uint32_t category,uint32_t index) {
     case kind(4,6):case kind(4,8):                                             // health of a boss's part, state of its clip
     case kind(5,0):case kind(5,1):case kind(5,2):                              // object destroyed, struck, ObjAct performed
     case kind(3,12):case kind(4,11):case kind(4,12):                           // number kept in flags, the player's class, covenant
+    case kind(3,14):case kind(3,15):                                           // something was left in a region, and what it was
+    case kind(3,21):                                                           // the added chapters are owned
     case kind(3,24):                                                           // how many white phantoms are here
     case kind(4,4):case kind(4,10):                                            // whom it fights, the player's Skull Lantern
     case kind(11,2):                                                           // the map collision the player stands on
@@ -49,6 +51,7 @@ constexpr Support support(uint32_t category,uint32_t index) {
     case kind(2003,24):case kind(2003,35):                                     // take an item from the player, move remains
     case kind(2003,25):case kind(2009,4):                                      // summon sign, a boss's health for the phantoms
     case kind(2003,4):case kind(2003,36):                                      // give the player an item lot
+    case kind(2003,33):case kind(2003,34):                                     // the crow's nest: the next trade, what it brought
     case kind(2003,11):case kind(2003,12):case kind(2010,3):                   // boss: health bar, reward, music
     case kind(2003,3):                                                         // spawner on or off
     case kind(2004,6):case kind(2004,22):case kind(2004,27):                   // boss: ordered clip, breakable part, hit volumes

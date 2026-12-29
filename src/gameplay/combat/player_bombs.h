@@ -16,6 +16,7 @@ inline ProjectileSpec playerBombSpec(const bomb_source::Item& b) {
     s.source_fire=b.fire;s.source_poise=b.poise;s.stamina_damage=b.stamina;s.damage_level=b.level;s.unblockable=b.unblockable;
     s.lure=b.lure;
     if(!b.attack && !b.lure && b.child && b.blast>0)if(const auto* row=ailment_source::ofBullet(b.child))s.status=row->id; // Bullet child's SpEffect
+    if(b.goods==bomb_source::kTalisman){s.status=bomb_source::kTalismanDry;s.colour=0xd8d4c0;}  // the pale colour is the port's
     return s;
 }
 inline float playerBombDamage(float fire,uint32_t entity) {

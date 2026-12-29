@@ -74,7 +74,8 @@ CATEGORY_PREFIX = {5: "HD", 2: "BD", 1: "AM", 6: "LG"}          # EquipParamProt
 # pose), 110 a broken guard (the shield knocked aside, the head down to 1.25 m, back to the idle pose,
 # 1.17 s), 6065 a death (the head ends 0.08 m above the floor, 1.33 s). Not 83: it swings the shield
 # onto the back.
-PLAYER_ANIMS = (0, 200, 201, 202, 203, 500, 700, 701, 702, 703, 2000, 7060, 7061, 7062, 7110, 7120, 7410, 7500, 7530,
+PLAYER_ANIMS = (0, 200, 201, 202, 203, 500, 700, 701, 702, 703, 900,  # 900: MoveParam.dashEscapeF, the running jump
+                2000, 7060, 7061, 7062, 7110, 7120, 7410, 7500, 7530,
                 710, 711, 712, 713, 720, 721, 722, 723, 730, 731, 732, 733,  # native MoveParam5/10/15
                 233000, 233001, 233002, 233300, 233301, 533300, 233800, 233801, 233810,  # a53_3301 fully imports a53_3300
                 584300,  # Drake Sword two-handed heavy (a58_4300, own TAE: bullet 1000 at dummy 1); 4301/4310 import it

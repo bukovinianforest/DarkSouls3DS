@@ -55,17 +55,30 @@ class Residents:
     places: frozenset[int] = frozenset()     # talk ids spoken by a place, not by a body (c1000)
     without: frozenset[int] = frozenset()    # events that share flags with the people's and belong to the module
     foes: frozenset[int] = frozenset()       # enemies the module knows nothing of
+    signs: frozenset[int] = frozenset()      # helpers whose white summon sign the script places
     story: frozenset[int] = frozenset()      # events of the map itself the module leaves to its script (firelink_story)
+    props: frozenset[int] = frozenset()      # breakable objects these events watch; the map's own table of them has their row
     next_door: tuple = ()                    # (map, its events, its objects) that reach into this map: a lift between them
 
 
 RESIDENTS = {
-    "m10_01_00_00": Residents(apart=frozenset({6001}), places=frozenset({101648})),              # the Altar of Sunlight
+    "m10_01_00_00": Residents(apart=frozenset({6001}), places=frozenset({101648}),              # the Altar of Sunlight
+                              # The Titanite Demon, the Channeler of the church and the crystal lizard; the six who climb
+                              # over the parapets (11015250), the one who kicks the burning barrel down the stairs and the one
+                              # behind the boxes (11015110).
+                              foes=frozenset({1010340, 1010370, 1010400, 1010250, 1010251, *range(1010260, 1010264), 1010103,
+                                              1010102}),
+                              signs=frozenset({6540, 6590}),            # Solaire and Lautrec, at the Bell Gargoyles' fog
+                              # ... the two walls of light that end at their first crossing, the church knight who is gone while Rhea prays there.
+                              # The crystal lizard hides until its barrel is broken (11015130).
+                              story=frozenset({11010120, 11015110, 11015130, 11010090, 11010150, 11010582}),
+                              props=frozenset({1011103, 1011000})),
     "m10_02_00_00": Residents(also=frozenset({6060}), places=frozenset({102606}),                # the fire keeper
                               without=frozenset({11020800}),                            # the chest of lost key items
                               foes=frozenset({*range(1020200, 1020207), *range(1020209, 1020215)}),    # the graveyard's dead
-                              # The basin gives way to Frampt after both bells, the pit under it, his way to the Altar.
-                              story=frozenset({11020350, 11020351, 11020352, 11026200}),
+                              # The basin gives way to Frampt after both bells, the pit under it, his way to the Altar; what is left
+                              # of the fire keeper.
+                              story=frozenset({11020350, 11020351, 11020352, 11026200, 11020105}),
                               next_door=("m16_00_00_00", frozenset({11600200}), frozenset({1601200}))),  # the lift of New Londo
 }
 PLACE_NAMES = {101648: "Altar of Sunlight", 102606: "Anastacia of Astora"}
@@ -117,7 +130,7 @@ def residents(game, map_id: str, placements: dict, npcs: dict, talks) -> set[int
     rule = RESIDENTS[map_id]
     zones = [z for z, zone in map_zones.ZONES.items() if zone.base == map_id]
     away = {int(c.entity_id) for z in zones for c in map_zones.layout(game, z)[0].characters} | rule.apart
-    return rule.foes | {p["entity"] for p in placements.values() if p["entity"] in range(6000, 7000) and p["entity"] not in away and
+    return rule.foes | rule.signs | {p["entity"] for p in placements.values() if p["entity"] in range(6000, 7000) and p["entity"] not in away and
             (p["entity"] in rule.also or p["talk_id"] in talks or
              p["model"] == "c0000" and exclusion(p, npcs[p["npc_param"]], talks) is None)}
 

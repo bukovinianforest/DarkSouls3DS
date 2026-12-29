@@ -94,6 +94,7 @@
 #include "gameplay/character/animation_state.h"
 #include "gameplay/character/actor_animation.h"
 #include "gameplay/combat/npc_attack.h"
+#include "gameplay/ai/patrol_source_tables.h"
 #include "gameplay/combat/combat_pressure.h"
 #include "gameplay/combat/projectiles.h"
 #include "gameplay/combat/npc_projectiles.h"
@@ -134,7 +135,7 @@
 namespace ds::runtime {
 using namespace ds::gameplay;
 using ds::app::Config;
-// Burg's required roster is 32: 16 source objects (Parish lever o1200, gate o1201 and the Firelink
+// Burg's required roster is 32: 16 source objects (the levers o1200, the gates o1201 and the Firelink
 // lift's posed copy o1460 included) and 16 characters (Parish knight c2793, boar c3460, Balder c2560,
 // Berenike c2570, Andre c2640, the Bell Gargoyles c5350 and the Hellkite c3430/c3431 included); no spare slot.
 // Slot 33 is the Bell Gargoyle's severed tail c5352, loaded at the roof wake and freed at the sleep
@@ -145,9 +146,9 @@ constexpr int kMaxModels = 56;
 // The Burg loads 89 map actors (75 encounters, 10 Parish specials, ambush, BK, Solaire and Andre); the most of any
 // map is the Demon Ruins' 202, then Blighttown's 134.
 constexpr int kMaxActors = 212;
-// 24 object instances +89 map actors +2 source dragon appearances, plus spare slots; +1 for the Bell
+// 26 object instances +89 map actors +2 source dragon appearances, plus spare slots; +1 for the Bell
 // Gargoyle's severed tail c5352 (the whole Burg roster awake used all 117, Task 13 Azahar) and +1 for Andre.
-constexpr int kModuleInstances = 119;
+constexpr int kModuleInstances = 121;
 // A scripted map: its enemies, the player and up to 48 script objects.
 constexpr int kMaxWorldInstances = 262;
 // One controller per reviewed Burg placement and Parish special, plus the existing ambush,
@@ -159,6 +160,7 @@ constexpr int kResidentEnemyAi = int(sizeof(burg_encounter::kNpcs)/sizeof(burg_e
 constexpr int kMaxEnemyAi = 208;
 static_assert(kResidentEnemyAi>=13 && kResidentEnemyAi<=kMaxEnemyAi && kMaxEnemyAi<=kMaxActors,"source NPC roster exceeds actor capacity");
 // Above the capacity the script machine refuses to load and no enemy of the map has an AI.
+static_assert(kMaxActors<=gameplay::NpcAttackGroup::kMaxNpcs,"a map with more characters would have none that attacks");
 static_assert(uint32_t(kMaxEnemyAi)<=gameplay::OriginalAi::kMaxActorCapacity,"the script machine holds the largest roster");
 constexpr int kMaxDoors = 32; // Retain Burg source door instances without starving the player model.
 // Normal-heap bytes the player's weapon pack keys may take before the rest goes to linear memory
@@ -207,6 +209,7 @@ struct SourceRows {
     const burg_encounter::Npc* poise = nullptr;           // sourcePoiseEncounter
     const combat_source::NpcVariant* variant = nullptr;   // sourceNpcVariant
     const hearing_source::Listener* ear = nullptr;        // listener(variant->think)
+    float nose = 0;                                       // noseReach(variant->think)
     const OriginalThink* think = nullptr;                 // OriginalAiData::think(variant->think), once think_known
     float hp = 0;                                         // asylumHollowHp
     bool think_known = false;
@@ -236,11 +239,13 @@ struct Actor : AnimationSets { // one MSB instance; variant_offset is an explici
     float max_health = 100.0f;
     ds::ui::HealthFeedback health_feedback;
     gameplay::EnemyAilments ailments; // poison, toxic and bleed of the player's weapons
+    float talisman = 0;     // seconds of Lloyd's Talisman left: no Estus, and a mimic sleeps
     PoiseState poise; // source-bound optional NPCs reuse the existing native resource kernel
     float react = 0;        // seconds of hit reaction left
     SlideMotion push;       // how the blow it reacts to slides it (updateNpcAttackMotion), the way and the seconds gone
     Vec3 push_way;
     float push_time = 0;
+    float sunk = 0;     // metres its place lies under the floor above it: the ground such a one looks out of (Chaos Eaters)
     bool interaction_only = false; // initial friendly map NPC: no combat adapter yet
     bool friendly = false; // interaction_only until the map's script makes it hostile, but it can be hit (kEncounterFriendly)
     bool dead = false;
@@ -365,6 +370,12 @@ struct EnemyAiRuntime {
     // Source SetNest: the AI's POINT_INITIAL; respawn still uses Actor::home.
     bool nest_set = false;
     Vec3 nest;
+    // The way it walks while nobody is there (patrol_source_tables.h): the point it leads to now, null: it stands.
+    const gameplay::patrol_source::Route* route=nullptr;
+    uint8_t route_at=0;
+    bool route_back=false;
+    Vec3 routePoint() const { const float* p=route->points[route_at];return Vec3(p[0],p[1],p[2]); }
+    void routeNext(uint32_t roll);
     HollowAiOutput output;
     NavStatus path_status = NavStatus::InvalidMesh;
     uint8_t path_phase = 0; // 0 idle, 1 sliced A*, 2 sliced waypoint build
@@ -589,6 +600,12 @@ struct Actors {
         // ends, and c5352 waiting to be placed at dummy 130 after this frame's pose.
         GargoyleTail tail;
         bool cut_reaction=false,tail_place=false;
+        Quarrel quarrel;        // whom it fights: the player or a white phantom (helpers.h)
+        // Neither the statue on the tower, nor on its way down, nor over.
+        bool fighting() const {
+            return bound && !dead && controller.active() && controller.hp()>0 &&
+                controller.state()!=AsylumDemonState::Standby && controller.state()!=AsylumDemonState::Entrance;
+        }
     };
     BellGargoyle gargoyles[2];
     Helpers helpers;
@@ -815,6 +832,7 @@ struct Actors {
     WeaponPackResidency weapon_packs;
     bool weapon_packs_active = false;
     uint8_t cast_pack = 0;                  // pinned clip pack of the selected spell (requestPlayerCastPack)
+    bool stone_pack = false, lens_pack = false;     // the clips of the Prism Stone and of the Binoculars (guide_items.h)
     bool spare_pack = false;                // the clips of seldom actions (warp, Repair Powder) are pinned (requestPlayerSparePack)
     uint8_t wear_changed = 0;               // a blow changed the state of a held item (1) or a piece of armour (2): GameRuntime::applyWear
     bool reaction_pack = false;             // the clips of blows, falls and bounces are pinned (loadPlayerWeaponPacks)

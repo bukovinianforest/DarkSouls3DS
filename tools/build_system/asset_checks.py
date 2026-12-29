@@ -106,8 +106,8 @@ def _check_weapon_packs(folder: str) -> tuple[str, list[str], dict]:
         if not pack.is_file():
             errors.append(f"weapon pack wp_a{group:02d}.dsa missing next to the c0000 variants")
     from dsconv.gameplay.player_magic import cast_packs
-    from dsconv.weapon_packs import ROLL_PACK, SPARE_PACK
-    for group in (*cast_packs(), ROLL_PACK, SPARE_PACK):
+    from dsconv.weapon_packs import GUIDE_PACKS, ROLL_PACK, SPARE_PACK
+    for group in (*cast_packs(), ROLL_PACK, SPARE_PACK, *GUIDE_PACKS):
         if not find(f"wp_a{group:02d}.dsa").is_file():
             errors.append(f"clip pack wp_a{group:02d}.dsa missing next to the c0000 variants")
     blobs = {group: pack.read_bytes() for group, pack in packs.items() if pack.is_file()}

@@ -29,3 +29,49 @@
         std::printf("STRAY slab=%d ladder=%d music=%d\n",held(*b,1070),b->script().object(kLadder)!=nullptr,int(r.map_.script_music));
         std::puts("STRAY PASS");
     }
+    // The crow's nest (events 11810641 and 11815110): a thing left there is gone, its present lies there, once per kind.
+    static void nest(const char* root) {
+        constexpr uint32_t kRubbish=380,kTraded=11810611,kTaken=51810900,kLot=3100;
+        auto b=boot(root,kAsylumAgain,nullptr,returned);auto& r=*b->r;auto& p=b->persistent.progression;
+        REQUIRE(r.ui.initialize());r.ui_ready=true;REQUIRE(p.add(kRubbish,2));
+        const auto pick=[&](uint32_t want) {   // the list shows a page: down to the row, then use it
+            gameplay::SpareItem all[64];const unsigned n=std::min(64u,gameplay::spareItems(p,0,all,64));
+            for(unsigned i=0;i<n;++i) {
+                if(all[i].key==want){act(*b,ui::UIActionType::ServicePick,int(r.ui.model().service.cursor));return true;}
+                act(*b,ui::UIActionType::ServiceMove,ui::kServiceDown);
+            }
+            return false;
+        };
+        const auto leave=[&] {
+            place(r,region(*b,1812200)+Vec3(0,.5f,0));frames(r,.5f);
+            REQUIRE(press(*b) && r.ui.model().service.active);
+            REQUIRE(pick(gameplay::inventoryKey(gameplay::ItemKind::Goods,kRubbish)));
+            frames(r,2);REQUIRE(!r.ui.model().service.active);
+        };
+        leave();
+        std::printf("NEST left: rubbish=%u traded=%d\n",p.quantity(kRubbish),p.flag(kTraded));
+        REQUIRE(p.quantity(kRubbish)==1 && p.flag(kTraded) && !p.flag(kTaken));
+        // Event 11815110 brings it as the map loads: it lies there once the player has come back.
+        const ProgressionState::Snapshot traded=p.snapshot();
+        b.reset();   // one map at a time: the tables of its enemies are shared
+        auto c=boot(root,kAsylumAgain,nullptr,[&](ProgressionState& q){returned(q);REQUIRE(q.restore(traded));});
+        auto& back=*c->r;auto& q=c->persistent.progression;
+        place(back,region(*c,1812201)+Vec3(0,.5f,0));frames(back,2);
+        std::printf("NEST back: traded=%d taken=%d\n",q.flag(kTraded),q.flag(kTaken));
+        REQUIRE(until(*c,6,[&]{if(hint(*c))press(*c);return q.flag(kTaken);}));
+        std::printf("NEST present lot %u taken, traded=%d\n",kLot,q.flag(kTraded));
+        // The same kind a second time stays the player's.
+        const unsigned kept=q.quantity(kRubbish);
+        REQUIRE(back.ui.initialize());back.ui_ready=true;
+        place(back,region(*c,1812200)+Vec3(0,.5f,0));frames(back,.5f);
+        if(press(*c) && back.ui.model().service.active) {
+            gameplay::SpareItem all[64];const unsigned n=std::min(64u,gameplay::spareItems(q,0,all,64));
+            for(unsigned k=0;k<n;++k) {
+                if(all[k].key==gameplay::inventoryKey(gameplay::ItemKind::Goods,kRubbish)){act(*c,ui::UIActionType::ServicePick,int(back.ui.model().service.cursor));break;}
+                act(*c,ui::UIActionType::ServiceMove,ui::kServiceDown);
+            }
+            frames(back,2);
+        }
+        REQUIRE(q.quantity(kRubbish)==kept);
+        std::puts("NEST PASS");
+    }

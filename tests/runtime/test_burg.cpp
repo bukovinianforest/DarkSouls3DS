@@ -22,6 +22,7 @@
 #include "gameplay/progression/firelink_lift_source.h"
 #include "runtime/map_paths.h"
 #include "runtime/player_session.h"
+#include <cstring>
 #include <cstdio>
 #include <cmath>
 #include <initializer_list>
@@ -101,7 +102,10 @@ int main(int argc,char**argv){
  CHECK(runtime::findMapSpawn(scene,burg_source::kCheckpoint,&entry,&yaw));freeScene(&scene);
  for(unsigned repeat=0;repeat<3;++repeat){
  std::snprintf(path,sizeof(path),"%s/collision.dsc",argv[1]);CollisionData data;CHECK(loadCollision(path,&data)==LoadError::None);if(!data.data)return 1;
- CollisionWorld world;CHECK(world.init(&data));CollisionQuery q;CHECK(q.init(&world));EngineWorldCollision adapter;CHECK(adapter.bind(&q));MapFallTriggers falls;CHECK(falls.bind(world,burg_source::kFallParts));
+ CollisionWorld world;CHECK(world.init(&data));
+ // The walls of light stand until the player walks through them (EMEVD 11010090); this route begins behind that.
+ for(uint32_t p=0;p<data.part_count;++p)for(const char* wall:{"o1416_0000","o1419_0000"})if(!std::strcmp(data.parts[p].name,wall))world.setPartEnabled(p,false);
+ CollisionQuery q;CHECK(q.init(&world));EngineWorldCollision adapter;CHECK(adapter.bind(&q));MapFallTriggers falls;CHECK(falls.bind(world,burg_source::kFallParts));
  if(repeat==0) {
    char prior[1024];std::snprintf(prior,sizeof(prior),"%s/../m10_02_00_00/collision.dsc",argv[1]);
    CollisionData old;CHECK(loadCollision(prior,&old)==LoadError::None);

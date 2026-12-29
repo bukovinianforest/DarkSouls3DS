@@ -112,6 +112,13 @@ private:
         float previous_time=0, cooldown=0;
         uint32_t clip=0;
     } parish_gate;
+    // The other gate of the map, o1201_1001: the lever o1200_1001 raises it for good (EMEVD 11010621).
+    struct SideGate {
+        bool present=false, hint=false, moving=false;
+        int collision_part=-1;
+        CharHandle gate, lever;
+        float time=0;
+    } side_gate;
     // Firelink lift o1460 (m10_02, maps/firelink_lift.cpp): one clock drives the drawn pose, the two
     // bound platform parts and the gate parts. `clip` is the clip shown (ride, plates or restore pose).
     struct FirelinkLift {
@@ -185,6 +192,7 @@ private:
     LadderSet ladders{};
     CameraSystem cameras{};
     CameraHandle bow_camera{};
+    gameplay::guide_items::PathStones path_stones;      // the Prism Stones dropped during this visit
     CameraHandle diagnostic_camera{};
     CameraHandle handoff_target_camera{};
     CameraHandle stream_preview_camera{};

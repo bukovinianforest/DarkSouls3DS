@@ -6,6 +6,8 @@
 
 namespace ds::gameplay::parish_gate {
 constexpr uint32_t kClosed = 61010610, kGuardComplete = 11010607;
+constexpr uint32_t kSideOpen = 11010621;         // the event's own flag: the gate o1201_1001 is up
+constexpr uint32_t kSideDown = 3, kSideRaise = 4; // its clips: EndOfAnimation of the closed gate, ForceAnimation on use
 constexpr uint32_t kGuard = 6010, kBoar = 1010310;
 constexpr int kNavFaces[] = {1130, 1131}; // NVM n1018B1, event 1013100, local faces 80/81.
 constexpr float kRaisedHeight = 5.f;

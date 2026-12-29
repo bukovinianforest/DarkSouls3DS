@@ -1,4 +1,4 @@
-"""Promote two static Parish objects to their original animated instances in a private map overlay."""
+"""Promote the two gates of the Burg and their levers to their original animated instances in a private map overlay."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,9 @@ from ..profiles import PROFILES
 from ..validate import validate_character_bytes
 
 MAP = 'm10_01_00_00'
-OBJECTS = {'o1200_1000': 1011100, 'o1201_1000': 1011101}
+# lever and gate of the Parish (event 11010600), lever and gate on the way below the bridge (event 11010621)
+OBJECTS = {'o1200_1000': 1011100, 'o1201_1000': 1011101, 'o1200_1001': 1011120, 'o1201_1001': 1011121}
+GATES = (b'o1201_1000', b'o1201_1001')
 
 
 def source_clips(tae):
@@ -68,8 +70,8 @@ def replace_static_draws(data, targets=OBJECTS):
 
 
 def sweep_gate_bvh(collision, data, minimum, maximum):
-    """Enlarge the existing leaf and ancestor boxes for the gate's downward travel."""
-    return bvh_sweep.sweep_parts(collision, data, {b'o1201_1000': (minimum, maximum)})
+    """Enlarge the existing leaf and ancestor boxes for the gates' downward travel."""
+    return bvh_sweep.sweep_parts(collision, data, {name: (minimum, maximum) for name in GATES})
 
 
 GATE_TRAVEL = 5.0   # export() verifies the lowering clip moves the gate by this much (+-0.001)
@@ -100,9 +102,11 @@ def export(game, parent_map, output, cache, tex3ds):
     tables, _ = scan_gameparam(game)
     converter = textures.Tex3dsConverter(tex3ds, cache, 4)
     output.mkdir(parents=True, exist_ok=True)
+    models = {}
     for name, entity in OBJECTS.items():
         part, = [p for p in msb.objects if p.name == name and p.entity_id == entity and objects.yaw_only(p)]
-        model = part.model.name
+        models.setdefault(part.model.name, []).append(part)
+    for model, parts in models.items():
         binder = objects.load_object_binders(game / 'obj', model)
         # These two DSR binders spell the only skeleton basename 'skelton.hkx'.
         skel, = [e for e in binder.anibnd.entries if e.name.lower().endswith('skelton.hkx')]
@@ -127,7 +131,7 @@ def export(game, parent_map, output, cache, tex3ds):
             source = library.get(stem)
             return source.loader() if source else None
         dest = output / 'objs' / model
-        result = character.convert_character(None, model, [objects.instance(part, _draw_groups(part))],
+        result = character.convert_character(None, model, [objects.instance(p, _draw_groups(p)) for p in parts],
                                              dest, converter, PROFILES['low'], tuple(sorted(clips)),
                                              binders=binder, texture_source=texture, texel_scale=1.0, obj_action=action)
         report = validate_character_bytes((dest / (model + '.dsa')).read_bytes(), dest)

@@ -11,6 +11,7 @@
 #include "runtime/burg_transition.h"
 #include "runtime/player_session.h"
 #include "gameplay/testing/seam_residency_input.h"
+#include <cstring>
 #include <cstdio>
 #include <initializer_list>
 using namespace ds;using namespace ds::gameplay;
@@ -34,6 +35,9 @@ int main(int argc,char**argv) {
     if(argc!=2)return 2;
     Map firelink,burg;CHECK(firelink.load(argv[1],"m10_02_00_00",1002));CHECK(burg.load(argv[1],"m10_01_00_00",1001));
     if(!firelink.api.valid() || !burg.api.valid())return 1;
+    // The walls of light stand until the player walks through them (EMEVD 11010090); this route begins behind that.
+    for(uint32_t p=0;p<burg.data.part_count;++p)
+        for(const char* wall:{"o1416_0000","o1419_0000"})if(!std::strcmp(burg.data.parts[p].name,wall))burg.world.setPartEnabled(p,false);
     // What characters pass on each map: the NPC-only barrier, water, and the zone, fall and exit planes.
     for(const Map* map:{&firelink,&burg}) {
         unsigned npc_only=0,passable=0;

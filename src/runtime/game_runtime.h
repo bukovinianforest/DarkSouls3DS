@@ -305,6 +305,17 @@ private:
     double bvh_load_ms{};
     double bvh_check_ms{};
     BowAim bow_aim{};
+    bool looking_=false;    // through the Binoculars
+    void useGuideItem(uint32_t goods);
+    // An item used from the list. The clips of some lie in packs that are held only for the quick slots: such a pack is
+    // fetched first and held until the use is over. False: it cannot be used now.
+    uint32_t asked_goods_=0;
+    float asked_wait_=0;
+    bool asked_started_=false;
+    bool useListedItem(uint32_t goods);
+    void updateListedItem(float dt);
+    bool updateBinoculars(Frame& frame_state);  // whether they are up; takes the buttons that lower them
+    static BowAim::Settings lensView();
     FreeCamera cam{};
     CharacterController& player;
     StaticWorldCollision legacy_collision{};

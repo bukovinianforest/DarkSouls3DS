@@ -22,7 +22,7 @@ void GameRuntime::updateUi(Frame& frame_state) {
                                                     map_.starting_treasure_pos);
         if(map_.firelink_npc_hint>=0 || map_.solaire_hint)vitals.context_hint="B: Talk";
         if(map_.merchant_hint || map_.talk_hint)vitals.context_hint="B: Talk";
-        if(map_.parish_gate.hint || map_.parish_bell.hint)vitals.context_hint="B: Pull lever";
+        if(map_.parish_gate.hint || map_.side_gate.hint || map_.parish_bell.hint)vitals.context_hint="B: Pull lever";
         if(map_.source_object_hint)vitals.context_hint="B: Kick ladder";
         if(map_.chest_loot_hint>=0)vitals.context_hint="B: Pick up item";
         if(map_.firelink_treasure_hint>=0 || map_.burg_treasure_hint>=0 || map_.breakable_treasure_hint>=0)vitals.context_hint="B: Pick up item";
@@ -86,7 +86,7 @@ void GameRuntime::updateUi(Frame& frame_state) {
         }
         ui.setEquipment(equipment);
         ds::ui::HudState hud{};
-        hud.precision_aim=bow_aim.active();
+        hud.precision_aim=bow_aim.active() && !looking_;
         hud.hp = player_status.hp;
         hud.stamina = player_status.stamina;
         for(unsigned i=0;i<ProjectilePool::kCapacity && hud.projectile_count<ds::ui::HudState::kProjectiles;++i) {
@@ -146,7 +146,7 @@ void GameRuntime::updateUi(Frame& frame_state) {
                 const bool selected=lock.locked()&&lock.target()==i;
                 if((pass==0)!=selected || (!selected&&!a.health_feedback.visible()) ||
                    a.combat<0 || a.entity_id<=0 || !map_.actors.world.visible(a.ch))continue;
-                const Vec3 point=actorFeet(&map_.actors,i)+Vec3(0,2.05f,0);
+                const Vec3 point=actorGround(&map_.actors,i)+Vec3(0,2.05f,0);
                 const Vec3 delta=point-frame_state.eye;const float distance=length(delta);
                 int x,y;SurfaceHit wall;
                 if(distance<0.1f||distance>15.0f||

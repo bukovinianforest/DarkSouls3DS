@@ -51,6 +51,7 @@ class Options:
     object_collision: bool = False   # MSB objects' physics as switchable collision parts (doors, props)
     scripted_objects: bool = False   # objects the map's events change become objs/ instances (scripted_objects)
     posed_objects: bool = False      # skinned objects that never move (corpses) become geometry (posed_objects)
+    only_objects: tuple = ()         # not empty: the scene holds nothing but these MSB objects (posed_bodies)
     characters: tuple = ("c2500",)   # skinned character models converted to chars/<model>/
     char_anims: tuple = ()           # animation ids (empty: character.DEFAULT_ANIMS)
     char_anims_for: tuple = ()       # ((model, animation ids), ...): replaces char_anims for that model
@@ -128,6 +129,8 @@ def _signature(src: MapSources, opts: Options) -> str:
         h.update(b"scripted_objects5")
     if opts.posed_objects:
         h.update(b"posed_objects1")
+    if opts.only_objects:
+        h.update(b"only_objects1" + repr(sorted(opts.only_objects)).encode())
     if opts.max_chunk_bytes:
         h.update(f"|max_chunk={opts.max_chunk_bytes}".encode())
     if opts.gather_triangles:
@@ -310,7 +313,7 @@ def convert_map(opts: Options) -> dict:
     report_dir = opts.out_root / opts.profile.name / "reports"
     sig = _signature(src, opts)
     sig_file = report_dir / f"{map_id}.signature"
-    cutscene_path = game.root / "remo" / "scn180101.remobnd.dcx" if map_id == "m18_01_00_00" else None
+    cutscene_path = game.root / "remo" / "scn180101.remobnd.dcx" if map_id == "m18_01_00_00" and not opts.only_objects else None
     need_cutscene_camera = cutscene_path is not None and cutscene_path.exists()
     if not opts.force and sig_file.exists() and sig_file.read_text().strip() == sig \
             and (out_dir / "scene.dsm").exists() and (out_dir / "collision.dsc").exists() \
@@ -456,6 +459,10 @@ def convert_map(opts: Options) -> dict:
                                     F.CAT_OBJECT, model, lin, trans, _draw_groups(part),
                                     independent_visibility=int(getattr(part,"entity_id",-1))>=0))
         lit_parts.append(part)
+
+    if opts.only_objects:      # with the light and the textures the whole map gives them
+        pairs = [(inst, part) for inst, part in zip(instances, lit_parts, strict=True) if part.name in opts.only_objects]
+        instances, lit_parts = [i for i, _ in pairs], [p for _, p in pairs]
 
     # Entities (player starts, characters, treasures) and their debug markers.
     entities = []

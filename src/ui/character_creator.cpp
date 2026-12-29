@@ -9,6 +9,7 @@ constexpr auto gold=rgba(214,185,115),white=rgba(232,231,223),dim=rgba(177,171,1
 // average male head (the source faces preview blurred); the draft keeps their source defaults.
 constexpr const char* tabs[]={"Name","Class","Gift","Ready"};
 constexpr unsigned kPages=4,kReady=kPages-1;
+constexpr unsigned kGifts=sizeof(gameplay::kCreationGifts)/sizeof(gameplay::kCreationGifts[0]);
 constexpr const char* letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-' ";
 }
 CharacterCreator::CharacterCreator() {
@@ -22,7 +23,7 @@ bool CharacterCreator::setSkin(const UiSkin& skin) {
         if(skin.spriteIndex(id)<0)return false;
     skin_=&skin;rebuild();return true;
 }
-unsigned CharacterCreator::rows() const {return page_==2?4:page_==1?gameplay::creation_source::kProfileCount:1;}
+unsigned CharacterCreator::rows() const {return page_==2?kGifts:page_==1?gameplay::creation_source::kProfileCount:1;}
 void CharacterCreator::page(unsigned p) {page_=p;selection_=0;closeup_=false;error_[0]=0;}
 void CharacterCreator::rotate(float d) {yaw_+=d;if(yaw_>6.283185f)yaw_-=6.283185f;if(yaw_<0)yaw_+=6.283185f;}
 void CharacterCreator::error(const char* s){std::snprintf(error_,sizeof(error_),"%s",s?s:"");rebuild();}
@@ -36,7 +37,7 @@ CreationResult CharacterCreator::activate(int c) {
     if(c==213)rotate(.3f);
     if(c==0&&page_==0){keyboard_=true;key_=0;}
     if(page_==1&&c>=0&&c<int(gameplay::creation_source::kProfileCount)){draft_.source_class=gameplay::creation_source::kProfiles[c].id;closeup_=false;}
-    if(page_==2&&c>=0&&c<4){gift_=unsigned(c);draft_.gift_row=gameplay::kCreationGifts[gift_].row;}
+    if(page_==2&&c>=0&&c<int(kGifts)){gift_=unsigned(c);draft_.gift_row=gameplay::kCreationGifts[gift_].row;}
     return CreationResult::Editing;
 }
 CreationResult CharacterCreator::update(const TitleInput& in) {
@@ -65,7 +66,7 @@ CreationResult CharacterCreator::update(const TitleInput& in) {
             unsigned selected=0;for(unsigned i=0;i<row_count;++i)if(gameplay::creation_source::kProfiles[i].id==draft_.source_class)selected=i;
             command=int((selected+row_count+(in.right?1:-1))%row_count);
         }
-        else if(selection_<row_count&&page_==2)command=int((gift_+(in.right?1:3))%4);
+        else if(selection_<row_count&&page_==2)command=int((gift_+(in.right?1:kGifts-1))%kGifts);
         else rotate(in.right?.2f:-.2f);
     }
     static constexpr int kCamera[]={210,212,213};
@@ -80,10 +81,10 @@ void CharacterCreator::rebuild() {
     const char* loadout=profile.id==3000?"Longsword / Heater Shield":profile.id==3002?"Scimitar / Leather Shield":
         profile.id==3003?"Bandit's Knife / Target Shield":profile.id==3006?"Dagger, Sorcerer's Catalyst: Soul Arrow":
         profile.id==3007?"Hand Axe, Pyromancy Flame: Fireball":profile.id==3008?"Mace, Canvas Talisman: Heal":
+        profile.id==3004?"Battle Axe / Spider Shield":profile.id==3005?"Shortsword, Short Bow / Large Leather Shield":
+        profile.id==3009?"Club / Plank Shield":
         "Broadsword / Tower Kite Shield";
-    char stats1[64],stats2[64];
-    std::snprintf(stats1,sizeof(stats1),"VIT %2u  ATT %2u  END %2u  STR %2u",profile.stats[0],profile.stats[1],profile.stats[2],profile.stats[3]);
-    std::snprintf(stats2,sizeof(stats2),"DEX %2u  RES %2u  INT %2u  FTH %2u",profile.stats[4],profile.stats[5],profile.stats[6],profile.stats[7]);
+    static constexpr const char* kStats[8]={"VIT","ATT","END","STR","DEX","RES","INT","FTH"};
     // The source parchment, ink cursor, separators and DSFont24 glyphs are reused
     // from ui_original.dsu. Only placements and touch areas adapt to 320x240.
     auto sprite=[&](UiDrawList& out,SkinSprite id,int x,int y,int w,int h) {
@@ -121,18 +122,20 @@ void CharacterCreator::rebuild() {
         text(10,109,"Tap to open the keyboard.",dim);text(10,126,"Letters, numbers, space, - and '",dim);
         text(10,145,"Empty name: Chosen Undead",dim);
     } else if(page_==1) {
-        // Two columns of up to four 26 px rows (seven classes) above the stats; the camera row starts
-        // at 170, so the starting equipment line is shown on the upper screen instead.
+        // Two columns of five 26 px rows (ten classes) fill the page down to the camera row at 170; the
+        // stats and the starting equipment are shown on the upper screen, beside the character.
         for(unsigned i=0;i<gameplay::creation_source::kProfileCount;++i){
             const auto& p=gameplay::creation_source::kProfiles[i];char label[40];
             std::snprintf(label,sizeof(label),"%s%s / %u",p.id==profile.id?"* ":"",p.name,p.level);
-            button(8+int(i%2)*156,31+int(i/2)*27,148,26,label,int(i),selection_==i);
+            button(8+int(i%2)*156,30+int(i/2)*28,148,26,label,int(i),selection_==i);
         }
-        text(10,141,stats1,white);text(10,155,stats2,white);
+        if(skin_)for(unsigned i=0;i<8;++i){char s[12];std::snprintf(s,sizeof(s),"%s %2u",kStats[i],profile.stats[i]);
+            upper_.skinText(*skin_,SkinFont::Small,14,44+int(i)*16,s,white,80);}
         if(skin_)upper_.skinText(*skin_,SkinFont::Small,14,221,profile.extra_good?"Bandit's Knife / Target Shield, Master Key":loadout,dim,250);
     } else if(page_==2) {
-        for(unsigned i=0;i<4;++i){char text[40];std::snprintf(text,sizeof(text),"%c %s",gift_==i?'*':' ',gameplay::kCreationGifts[i].name);button(8,34+int(i)*28,304,26,text,int(i),selection_==i);}
-        text(10,151,gameplay::kCreationGifts[gift_].effect,dim,300);
+        for(unsigned i=0;i<kGifts;++i){char label[40];std::snprintf(label,sizeof(label),"%s%s",gift_==i?"* ":"",gameplay::kCreationGifts[i].name);
+            button(8+int(i%2)*156,30+int(i/2)*28,148,26,label,int(i),selection_==i);}
+        if(skin_)upper_.skinText(*skin_,SkinFont::Small,14,221,gameplay::kCreationGifts[gift_].effect,dim,250);
     } else {
         char title[40];std::snprintf(title,sizeof(title),"%s / Level %u",profile.name,profile.level);
         button(8,36,304,28,title,0,selection_==0);

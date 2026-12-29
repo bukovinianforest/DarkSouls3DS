@@ -63,3 +63,9 @@ target_include_directories(character_creation_tests PRIVATE ${SRC})
 target_compile_options(character_creation_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
     -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 target_link_options(character_creation_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(credits_roll_tests test_credits_roll.cpp ${SRC}/ui/credits_roll.cpp)
+target_include_directories(credits_roll_tests PRIVATE ${SRC})
+target_compile_options(credits_roll_tests PRIVATE -Wall -Wextra -O1 -g -fno-fast-math
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(credits_roll_tests PRIVATE -fsanitize=address,undefined)

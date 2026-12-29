@@ -26,6 +26,16 @@ unsigned treasureVertices(const TreasureFrame& frame,float age,Vec3 right,Vec3 u
         const auto& p=frame.points[i];const auto& s=treasure_source::kCores[p.recovery?1:0];
         if(!isFinite(p.position.x)||!isFinite(p.position.y)||!isFinite(p.position.z))continue;
         if(used+6>capacity)break;
+        if(p.stone) {
+            // The item's text names seven colours in turn; the hues, the size and the pace are the port's.
+            constexpr float hue[7][3]={{1,.35f,.3f},{1,.65f,.25f},{1,.95f,.4f},{.4f,1,.45f},{.35f,.9f,1},{.4f,.5f,1},{.85f,.45f,1}};
+            const float at=std::fmod(age*.7f+float(i)*1.7f,7.f);
+            const unsigned from=unsigned(at)%7,to=(from+1)%7;const float t=at-std::floor(at);
+            uint8_t colour[4]={0,0,0,235};
+            for(unsigned k=0;k<3;++k)colour[k]=uint8_t((hue[from][k]+(hue[to][k]-hue[from][k])*t)*255);
+            coreQuad(p.position,.22f,.22f,colour,right,up,out+used);used+=6;
+            continue;
+        }
         const float phase=std::fmod(age,s.period)/s.period;
         const float triangle=1-std::fabs(2*phase-1);
         const uint8_t color[]={uint8_t(s.r*255),uint8_t(s.g*255),uint8_t(s.b*255),

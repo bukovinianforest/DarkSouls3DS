@@ -157,7 +157,7 @@ void CharacterController::setStart(const Vec3& feet, float yaw, const WorldColli
     stamina_carry_=sprint_debit_carry_=sprint_recovery_=0;
     locomotion_clip_=-1;locomotion_time_=0;dashing_=false;
     poise_.reset(combat_.poise_max);
-    exhausted_ = grounded_ = strafing_ = false;falling_phase_=0;
+    exhausted_ = grounded_ = strafing_ = false;falling_phase_=0;wedged_=0;
     guard_time_ = -1.0f;
     recoil_ = 0;
     reaction_time_ = combat_.stagger_time;
@@ -216,23 +216,38 @@ bool CharacterController::recoverSupportedPosition(const Vec3& feet,const WorldC
     return true;
 }
 
+bool CharacterController::usable(const EvadeClip& c) {
+    if (c.count < 2 || c.count > EvadeClip::kMaxSamples || !(c.duration > 0) || !std::isfinite(c.duration) || !std::isfinite(c.direction) ||
+        (c.source_stamina && (!std::isfinite(c.stamina_cost) || c.stamina_cost<=0 ||
+                              !std::isfinite(c.minimum_stamina) || c.minimum_stamina<0)) ||
+        !validWindows(c.windows,c.window_count,c.duration) || !c.stamina.valid(c.duration) ||
+        !(c.distance[c.count - 1] > 0.05f))
+        return false;  // no usable motion
+    bool finite=true;
+    for(int k=0;k<c.count;++k)finite=finite && std::isfinite(c.distance[k]);
+    return finite;
+}
+
 int CharacterController::setEvadeClips(const EvadeClip* clips, int count) {
     evade_clip_count_ = 0;
     evade_clip_ = -1;
-    for (int i = 0; clips && i < count && evade_clip_count_ < kMaxEvadeClips; i++) {
-        const EvadeClip& c = clips[i];
-        if (c.count < 2 || c.count > EvadeClip::kMaxSamples || !(c.duration > 0) || !std::isfinite(c.duration) || !std::isfinite(c.direction) ||
-            (c.source_stamina && (!std::isfinite(c.stamina_cost) || c.stamina_cost<=0 ||
-                                  !std::isfinite(c.minimum_stamina) || c.minimum_stamina<0)) ||
-            !validWindows(c.windows,c.window_count,c.duration) || !c.stamina.valid(c.duration) ||
-            !(c.distance[c.count - 1] > 0.05f))
-            continue;  // no usable motion
-        bool finite=true;
-        for(int k=0;k<c.count;++k)finite=finite && std::isfinite(c.distance[k]);
-        if(!finite)continue;
-        evade_clips_[evade_clip_count_++] = c;
-    }
+    for (int i = 0; clips && i < count && evade_clip_count_ < kMaxEvadeClips; i++)
+        if (usable(clips[i])) evade_clips_[evade_clip_count_++] = clips[i];
     return evade_clip_count_;
+}
+
+bool CharacterController::setLeapClip(const EvadeClip& clip) {
+    if (leaping()) return leap_bound_;
+    leap_bound_ = clip.source_stamina && usable(clip);
+    if (leap_bound_) evade_clips_[kLeap] = clip;
+    return leap_bound_;
+}
+
+// c0000 clip 900: TAE0 flag 27 (no gravity) over 0-0.1 s, then TAE300 output 27 (gravity multiplier) from 0 to 1 over 0.1-0.3 s.
+float CharacterController::gravityShare() const {
+    constexpr float kNone=.1f,kFull=.3f;
+    if(!leaping() || state_time_>=kFull)return 1.f;
+    return state_time_<=kNone?0.f:(state_time_-kNone)/(kFull-kNone);
 }
 
 uint32_t CharacterController::evadeClipId() const {
@@ -895,7 +910,8 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
             }
         }
     }
-    velocity_y_ = std::fmax(-settings_.terminal_speed, velocity_y_ - settings_.gravity * dt);
+    const bool was_grounded = grounded_;
+    velocity_y_ = std::fmax(-settings_.terminal_speed, velocity_y_ - settings_.gravity * dt * gravityShare());
     float fall = -velocity_y_ * dt;
     SurfaceHit hit;
     // On the ground it steps down as far as it steps up: the asylum's stairs have risers of up to
@@ -941,6 +957,7 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
         next.y = collision_lift ? std::fmax(next.y, hit.point.y) : hit.point.y;
         velocity_y_ = 0;
         grounded_ = true;
+        wedged_ = 0;
     } else {
         // Substep the descending capsule too, so high fall speeds cannot cross thin obstacles.
         int parts = int(std::ceil(fall / 0.10f));
@@ -951,7 +968,22 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
             world.resolveCapsule(&next, settings_.radius, settings_.height);
             if (velocity_y_ > 0 && next.y < wanted - 1e-4f) velocity_y_ = 0;  // a ceiling ends the rise
         }
-        grounded_ = false;
+        // Walls too steep to stand on can hold the capsule between them. It would hang there for good, faster and faster,
+        // so after half a second without any descent they count as its floor and the character walks out.
+        // The lowest place of this fall. Being pushed back up between the walls does not begin a new one; a fall from well
+        // above, also one that began in the air, does.
+        if (before.y > wedge_low_ + 0.5f) {
+            wedge_low_ = before.y;
+            wedged_ = 0;
+        }
+        if (fall < 0 || next.y < wedge_low_ - 0.05f) {
+            wedge_low_ = next.y;
+            wedged_ = 0;
+        } else {
+            wedged_ += dt;
+        }
+        grounded_ = wedged_ > kWedgeSeconds;
+        if (grounded_) velocity_y_ = 0;
     }
     // A floor snap changes the capsule's relation to adjacent stair risers and walls. On an even floor it ends where the
     // first question was asked, and nothing touched it there.
@@ -1004,6 +1036,7 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
     const float roll_cost=source_evade ? source_evade->stamina_cost : settings_.roll_cost;
     const bool roll_affordable=(combat_.native_stamina && !source_evade) ? false :
         source_evade ? stamina_>source_evade->minimum_stamina : stamina_>=roll_cost;
+    const bool jump_affordable=leap_bound_ ? stamina_>evade_clips_[kLeap].minimum_stamina : stamina_>=settings_.jump_cost;
     if(combat_.source_poise)poise_.update(dt,combat_.poise_max,combat_.poise_recovery,poiseResetHeld());
     state_time_ += dt;
     if(state_==CharacterState::Acting && action_.loop_in_place)state_time_=std::fmod(state_time_,action_.duration);
@@ -1033,6 +1066,10 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
                             : state_time_ >= evade_clips_[evade_clip_].duration ||
                               (!evade_clips_[evade_clip_].source_windows && state_time_ >= motion_end_ && magnitude > 0))
             changeState(CharacterState::Idle);
+        // TAE0 flag 51 (no fall motion) of clip 900 ends at 0.567 s: whoever is over a drop then falls.
+        constexpr float kFallMotion=.567f;
+        if (leaping() && !grounded_ && state_time_ >= kFallMotion)
+            changeState(input.run && magnitude > 0 ? CharacterState::Running : CharacterState::Idle);
     }
     if (state_ == CharacterState::Staggered && state_time_ >= reaction_time_) changeState(CharacterState::Idle);
     if(state_==CharacterState::Acting && falling_phase_ && falling_phase_<3) {
@@ -1052,7 +1089,7 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         // roll or a jump without run history cannot become a free cancel.
         const bool roll=input.roll && grounded_ && roll_affordable && !recoiling();
         const bool jump=dash_allowed && input.jump && grounded_ && since_run_+dt<=settings_.run_jump_window &&
-                        stamina_>=settings_.jump_cost && !recoiling();
+                        jump_affordable && !recoiling();
         const bool evade=(roll || jump) && canTransition(ActionClip::Evade);
         const bool guard=source && input.guard && canTransition(ActionClip::Guard);
         const bool move=magnitude>0 && canTransition(ActionClip::Move);
@@ -1068,7 +1105,17 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         mobile = false;
         changeState(CharacterState::Idle);
     }
-    if (mobile && dash_allowed && input.jump && grounded_ && since_run_ <= settings_.run_jump_window && stamina_ >= settings_.jump_cost) {
+    if (mobile && dash_allowed && input.jump && grounded_ && since_run_ <= settings_.run_jump_window && jump_affordable && leap_bound_) {
+        const EvadeClip& c = evade_clips_[kLeap];
+        spendStamina(c.stamina_cost,true);
+        regen_delay_ = 0.65f;
+        roll_direction_ = magnitude > 0 ? normalize(wish) : forwardFromAngles(yaw_, 0);
+        yaw_ = std::remainder(std::atan2(roll_direction_.x,roll_direction_.z)-c.direction-3.14159265f,6.2831853f);
+        evade_clip_ = kLeap;
+        motion_end_ = c.duration;
+        changeState(CharacterState::Rolling);
+        mobile = false;
+    } else if (mobile && dash_allowed && input.jump && grounded_ && since_run_ <= settings_.run_jump_window && jump_affordable) {
         spendStamina(settings_.jump_cost);
         regen_delay_ = 0.65f;
         Vec3 dir = magnitude > 0 ? normalize(wish) : forwardFromAngles(yaw_, 0);

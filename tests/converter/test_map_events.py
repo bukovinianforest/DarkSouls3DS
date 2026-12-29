@@ -128,8 +128,8 @@ def test_the_players_clips_of_an_oath_come_with_the_map(game_dir):
     forest, dragon = map_actions.player_clips(game_dir, "m12_00_00_00"), map_actions.player_clips(game_dir, "m13_02_00_00")
     assert {7905, 7410} <= set(forest) and not {7898, 7913} & set(forest)
     assert {7910, 7911, 7912, 7913} <= set(dragon)
-    assert map_actions.player_clips(game_dir, "m10_01_00_00") == [7895, 7896, 7897, 7898, 7905]
-    assert map_actions.player_clips(game_dir, "m10_02_00_00") == [7905, 8000]
+    assert map_actions.player_clips(game_dir, "m10_01_00_00") == [7112, 7410, 7895, 7896, 7897, 7898, 7905]
+    assert map_actions.player_clips(game_dir, "m10_02_00_00") == [7112, 7905, 8000]
 
 
 def test_only_the_white_signs_call_helpers():

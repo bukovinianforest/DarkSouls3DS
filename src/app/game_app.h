@@ -56,6 +56,7 @@ private:
     void closePlatform();
     bool ui_ready = false;
     int exit_code_ = 1;
+    bool credits_ = false;      // an ending has been seen: its credits follow when the renderer is closed
     ds::ui::TitleAction title_action = ds::ui::TitleAction::None;
 };
 }

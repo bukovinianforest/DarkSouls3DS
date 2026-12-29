@@ -1,4 +1,5 @@
 #include "burg_module.h"
+#include "scripted_map.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/boss/bell_gargoyle_fog_source.h"
 #include "gameplay/props/breakable_source_tables.h"
@@ -312,6 +313,7 @@ void BurgModule::updateGargoylesBefore(GameRuntime& rt, float dt) {
                          map.gargoyle_barriers.part(gs::kEntryFog) >= 0 && !progression.flag(gs::kDefeated);
     if (out.victory) {
         synchronizeGargoyleFog(rt);
+        if (map_) map_->dismissHelpers();
         logf("Bell Gargoyle victory event=11010001 GameArea=%lu souls=%lu total=%lu", (unsigned long)gs::kGameArea,
              (unsigned long)gs::kSouls, (unsigned long)progression.souls());
         if (uiReady(rt)) dualScreen(rt).postMessage("VICTORY ACHIEVED", 5);
@@ -334,22 +336,23 @@ void BurgModule::updateGargoylesBefore(GameRuntime& rt, float dt) {
                  (unsigned long)gs::kCutClip, cut.time, g.controller.hp());
         }
         const auto clip = g.boss.clipState();
+        const Foe foe = foeOf(&a, g.quarrel.foe, player, playerUsingItem(rt));  // the player, or a white phantom
         gameplay::AsylumDemonInput c;
-        c.dt = dt; c.boss_feet = g.boss.feet(); c.boss_yaw = g.boss.yaw(); c.player_feet = feet;
-        c.player_alive = in.player_alive; c.player_in_arena = in.in_arena;
+        c.dt = dt; c.boss_feet = g.boss.feet(); c.boss_yaw = g.boss.yaw(); c.player_feet = foe.feet;
+        c.player_alive = in.player_alive && foe.alive; c.player_in_arena = in.in_arena;
         c.clip_id = clip.anim_id; c.clip_time = clip.time; c.clip_finished = clip.finished;
         c.health_ratio = g.controller.hp() / g.controller.maxHp();
         c.target_distance_known =
-            sourceAttackDistance(feet - c.boss_feet, gs::kRadius, player.settings().radius, c.target_distance);
-        const Vec3 gap = feet - c.boss_feet;
+            sourceAttackDistance(foe.feet - c.boss_feet, gs::kRadius, foe.radius, c.target_distance);
+        const Vec3 gap = foe.feet - c.boss_feet;
         c.target_distance_xz =
-            std::fmax(0.f, std::sqrt(gap.x * gap.x + gap.z * gap.z) - gs::kRadius - player.settings().radius);
+            std::fmax(0.f, std::sqrt(gap.x * gap.x + gap.z * gap.z) - gs::kRadius - foe.radius);
         c.source_combo = clip.clip >= 0 && sourceActionFlag(*g.boss.data(), unsigned(clip.clip), clip.time, 23);
         c.attack_hit = g.hit; g.hit = false; c.movement_blocked = g.blocked;
         c.backstep_available = g.boss.hasClip(701); c.step_clips = stepClips(g.boss);
         c.run_available = g.boss.hasClip(500);
-        c.player_attacking = a.attack.swing >= 0; c.player_attack_serial = a.attack.serial();
-        c.player_using_item = playerUsingItem(rt);
+        c.player_attacking = foe.id == kPlayerHome ? a.attack.swing >= 0 : foe.attacking; c.player_attack_serial = foe.serial;
+        c.player_using_item = foe.using_item;
         // 535000_battle reads GetPartsDmg(PARTS_IDX_TAIL = 0): broken after 1010800's tail cut
         // (EMEVD 11015397); 1010801 has no NPC part and reads it intact.
         c.known_parts = 1; c.broken_parts = gargoyleBrokenParts(g);
@@ -357,7 +360,7 @@ void BurgModule::updateGargoylesBefore(GameRuntime& rt, float dt) {
         g.command = g.controller.update(c);
         auto& cmd = g.command;
         Vec3 destination;
-        if (g.controller.sourceMovementTarget(feet, &destination)) {
+        if (g.controller.sourceMovementTarget(foe.feet, &destination)) {
             // Slide along a wall contact at the source turn rate; collision stays authoritative.
             Vec3 heading = destination - c.boss_feet; heading.y = 0;
             const float into = dot(heading, g.wall_normal);

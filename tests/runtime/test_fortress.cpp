@@ -64,25 +64,24 @@ public:
                 stands=y>-1e8f && tryPlace(r,Vec3(p.x,y,p.z),Vec3(0,0,-1));at=Vec3(p.x,y,p.z);
             }
             if(!stands){std::printf("BOMB %ld no floor at (%.1f %.1f %.1f) size (%.1f %.1f %.1f)\n",long(a.region),middle.x,middle.y,middle.z,area->size[0],area->size[1],area->size[2]);continue;}
-            frames(r,2.5f);
-            const bool aimed=b->script().flag(a.flag);
-            const Actor& who=actor(*b,1500100);
-            std::printf("GIANT awake=%d parked=%d\n",int(r.map_.actors.anim.valid(r.map_.actors.world.animation(who.ch))),int(who.ai_parked));
-            const_cast<ScriptedMap&>(b->script()).setFlag(11505100,true);
-            Vec3 last;bool flew=false;float near=1e9f,health=r.player.health();int bursts=0;
-            for(int i=0;i<30*12;++i) {
-                frame(r);bool any=false;
-                for(unsigned k=0;k<ProjectilePool::kCapacity;++k) {
-                    const auto& p=r.map_.actors.projectiles.shots()[k];if(!p.active)continue;
-                    if(!any)last=p.position;
-                    any=flew=true;near=std::fmin(near,length(p.position-r.player.position()));
-                }
-                if(flew && !any){++bursts;break;}
+            // The giant turns to the place and throws by its own script; the first bomb may still be the one for the last place.
+            const auto flying=[&](Vec3* where){
+                bool any=false;
+                for(unsigned k=0;k<ProjectilePool::kCapacity;++k)if(const auto& p=r.map_.actors.projectiles.shots()[k];p.active){if(!any)*where=p.position;any=true;}
+                return any;
+            };
+            Vec3 last;bool aimed=false,flew=false;float near=1e9f,health=0;
+            for(int i=0;i<30*30 && !(flew && !flying(&last));++i) {
+                r.player.heal(1e6f);health=r.player.health();frame(r);
+                aimed|=b->script().flag(a.flag);
+                Vec3 now;const bool any=flying(&now);
+                if(aimed && b->script().flag(11505100) && any)flew=true; // launched for this place
+                if(flew && any)near=std::fmin(near,length(now-r.player.position()));
             }
-            const Vec3 miss=last-at;
+            const Vec3 miss(last.x-middle.x,0,last.z-middle.z); // the script aims at the middle of the region, not at the player
             std::printf("BOMB region=%ld at=(%.1f %.1f %.1f) giant=(%.1f %.1f %.1f) aimed=%d flew=%d ended=(%.1f %.1f %.1f) miss=%.1f near=%.1f hurt=%.0f\n",
                         long(a.region),at.x,at.y,at.z,giant.x,giant.y,giant.z,int(aimed),int(flew),last.x,last.y,last.z,length(miss),near,health-r.player.health());
-            if(aimed){++thrown;hit+=flew && length(miss)<12;}      // elsewhere the place found is outside of the region
+            if(aimed){++thrown;hit+=flew && length(miss)<6;}      // elsewhere the place found is outside of the region
             r.player.heal(1e6f);frames(r,2);
         }
         REQUIRE(thrown>=3 && hit==thrown);

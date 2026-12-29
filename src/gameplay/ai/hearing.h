@@ -27,6 +27,11 @@ struct PlayerNoise {
         return nullptr;
     }
 };
+// Metres within which an enemy finds its target without seeing it, 0 for most of them.
+inline float noseReach(uint32_t think) {
+    for(const auto& n:hearing_source::kNoses)if(n.think==think)return float(n.reach);
+    return 0;
+}
 inline const hearing_source::Listener* listener(uint32_t think) {
     using namespace hearing_source;
     unsigned lo=0,hi=sizeof(kListeners)/sizeof(kListeners[0]);

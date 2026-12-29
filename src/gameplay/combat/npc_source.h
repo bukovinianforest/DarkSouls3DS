@@ -119,7 +119,7 @@ inline const combat_source::NpcAttack* sourceNpcAttack(uint32_t id,uint32_t enti
 }
 // Whose attack a bullet of `key` is. The hand-written maps know the bullets of their enemies by the attack alone, unless
 // their area makes them stronger.
-inline uint32_t bulletOwner(uint32_t key) { return map_encounter::active() || people::byKey(key) || areaStrength(key)?key:0; }
+inline uint32_t bulletOwner(uint32_t key) { return map_encounter::active() || map_encounter::byKey(key) || people::byKey(key) || areaStrength(key)?key:0; }
 // The attack as `entity` deals it, by a blow or a bullet: AtkParam_Npc is the same for all of a kind, and the effects its
 // NpcParam row wears for good multiply it before the defence (native 0x2D9690, stamina 0x2DA220).
 inline combat_source::NpcAttack ownedAttack(combat_source::NpcAttack a,uint32_t entity) {

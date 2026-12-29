@@ -87,7 +87,7 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
     if (player.state() == CharacterState::Dead) releaseLock(LockLoss::Reset);
     if (lock.locked()) {
         const int t = lock.target();
-        const bool kept = lock.update(lockState(&map_.actors, t), actorFeet(&map_.actors, t), player.position(), frame_state.dt,
+        const bool kept = lock.update(lockState(&map_.actors, t), actorGround(&map_.actors, t), player.position(), frame_state.dt,
                                       &gameplayCollision(),lockIdentity(&map_.actors,t));
         frame_state.lock_rays += lock.raysLastCall();
         if (!kept) {
@@ -440,14 +440,15 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
         ProgressionState proposed;
         const auto admission=door_entity ? WorldObjectPolicy::Result::Ready :
             chest ? (map_.chest_event.active()?WorldObjectPolicy::Result::EventOwned:ChestLifecycle::eligible(*source,persistent_.progression)) :
-            source ? WorldObjectPolicy::prepare(*source,persistent_.progression,&proposed) : WorldObjectPolicy::Result::Unsupported;
+            source ? WorldObjectPolicy::prepare(*source,persistent_.progression,&proposed,map_module_.get().atOpenSide(*this)) : WorldObjectPolicy::Result::Unsupported;
         if (admission!=WorldObjectPolicy::Result::Ready) {
             logf("world door rejected map=%lu part=%s entity=%lu flag=%lu reason=%s key=%lu alternate=%lu failed_message=%ld",
                  (unsigned long)world_maps::id(cfg.map),door_name?door_name:"?",(unsigned long)(source?source->entity:0),
                  (unsigned long)(source?source->opened_flag:0),WorldObjectPolicy::reason(admission),
                  (unsigned long)(source?source->requirement:0),(unsigned long)(source?source->alternate:0),
                  long(source?source->failed_message:-1));
-            if(ui_ready)ui.postMessage(admission==WorldObjectPolicy::Result::Locked?"Locked":"Unavailable",2.0f);
+            if(ui_ready)ui.postMessage(admission==WorldObjectPolicy::Result::Locked?"Locked":
+                admission==WorldObjectPolicy::Result::OtherSide?"Opens from the other side":"Won't open",2.0f);
             consume_action();
         } else if (door_entity && !canOpenDoor(door_entity, persistent_.progression)) {
             logf("Asylum door %s entity %lu: required source item/activation unavailable",
@@ -465,14 +466,16 @@ void GameRuntime::updateLockAndInteractions(Frame& frame_state) {
                 act = f2_route_action;
                 door_action_available = true;
             } else {
-                door_action_available = map_.actors.doors.action(door, &act);
+                door_action_available = map_.actors.doors.action(door, player.position(), &act);
             }
             const bool has_player_action = map_.actors.player_model >= 0 && door_action_available &&
                                            actionClip(playerView(&map_.actors), act.player_anim, &clip);
-            if (!has_player_action || (source && act.player_anim!=source->player_clip)) {
+            // The clip of the pull side is the push clip + 2 (0x315ED0).
+            const uint32_t expected=source?source->player_clip+(map_.actors.doors.pushSide(door,player.position())?0:2):0;
+            if (!has_player_action || (source && act.player_anim!=expected)) {
                 logf("world door rejected part=%s entity=%lu reason=source-player-animation-unavailable-or-mismatch expected=%lu available=%u",
                      door_name?door_name:"?",(unsigned long)(source?source->entity:door_entity),
-                     (unsigned long)(source?source->player_clip:starting_door?7110:0),unsigned(has_player_action));
+                     (unsigned long)(source?expected:starting_door?7110:0),unsigned(has_player_action));
                 go = false;
             } else if (has_player_action) {
                 // ObjAct110.chrSorbType1 only turns the user; never move the

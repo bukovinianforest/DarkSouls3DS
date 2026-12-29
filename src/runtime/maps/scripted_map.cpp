@@ -6,10 +6,12 @@
 #include <cstring>
 #include <new>
 #include "engine/assets/breakable_file.h"
+#include "gameplay/character/bomb_source_tables.h"
 #include "gameplay/combat/loadout_source_tables.h"
 #include "gameplay/progression/coating_source_tables.h"
 #include "gameplay/progression/effect_source_tables.h"
 #include "gameplay/progression/item_catalog.h"
+#include "gameplay/progression/spare_items.h"
 #include "gameplay/progression/world_flag_table.h"
 #include "gameplay/progression/world_maps.h"
 #include "runtime/actor_integration.h"
@@ -20,6 +22,8 @@
 #include "runtime/map_paths.h"
 #include "runtime/source_boss.h"
 #include "gameplay/events/boss_requests.h"
+#include "ui/ui_gameplay_adapter.h"
+#include "ui/ui_system.h"
 namespace ds::runtime {
 using namespace ds::app;
 namespace ev=ds::gameplay::events;
@@ -65,7 +69,7 @@ constexpr float kSunk=.5f;                             // metres: the places the
 constexpr dsf::EventActKind actKind(const dsf::EventObjAct& a) { return dsf::EventActKind(a.flags&dsf::kEventActKindMask); }
 constexpr int kNobody=INT32_MIN;
 constexpr int32_t kIdleAi=1;                             // NpcThinkParam row that does nothing (goal 11000)
-constexpr uint32_t kSleep=3150,kSleepIcon=3151;        // effects of Lloyd's Talisman, which this port does not have yet
+constexpr uint32_t kSleep=gameplay::bomb_source::kTalismanSleep,kSleepIcon=gameplay::bomb_source::kTalismanDry;  // Lloyd's Talisman
 constexpr uint32_t kTaeState=231;                      // TAE event the script asks for with 4[08]
 constexpr float kOwedSeconds=10;                       // so long a clip waits for the one whom it was meant for
 constexpr float kPersonRadius=.4f,kPersonHeight=1.8f;   // the room a helper needs where it appears
@@ -102,7 +106,9 @@ bool actorEvent(const Actors& A,const Actor& who,uint32_t type,int32_t id,float 
     const AnimHandle h=who.ch?A.world.animation(who.ch):AnimHandle();
     return A.anim.valid(h) && clipEventNow(A.models[who.model].data,A.anim.clip(h),A.anim.time(h),dt,type,id);
 }
-bool wears(const Actor* who,uint32_t effect) { return who && effect && who->stance==effect; }
+bool wears(const Actor* who,uint32_t effect) {
+    return who && effect && (who->stance==effect || (who->talisman>0 && (effect==kSleep || effect==kSleepIcon)));
+}
 // Question::code: the conditions that events wait for on most frames.
 enum Asks : uint8_t { kInRegion=1,kDead,kHealth,kHealthShare,kPresent,kAttacked,kWears,kDestroyed,kPerformed,kNearObject,kInPlace };
 constexpr uint16_t kAskPlayer=0xffff;
@@ -177,8 +183,24 @@ int ScriptedMap::away(int32_t* entities,int capacity) {
     machine.start();
     outside_=arriving_;machine.update(0);machine.update(0);outside_=false;
     for(int i=0;i<3;++i)machine.update(0);
+    // Hidden inside an object that the player may still break (EMEVD 11015130, the crystal lizard's barrel): it is here.
+    const auto inside=[&](int32_t entity) {
+        ev::Call c;
+        for(uint32_t i=0;i<machine.count();++i) {
+            // knows() leaves every event that asks about an object out of the trial, so such an event has not run at all.
+            if(!machine.alive(i) && machine.verdict(i)!=ev::Verdict::NoEntity)continue;
+            bool breaks=false;
+            for(uint32_t line=0,end=data_.events[data_.starts[i].row].count;line<end;++line) {
+                machine.fetch(i,line,&c);
+                if(!breaks && c.kind()==kind(1003,2) && flag(uint32_t(c.i32(4)))==(c.u8(1)!=0))break;  // over: it is dead
+                if(c.kind()==kind(5,0))breaks=true;
+                else if(breaks && c.kind()==kind(2004,5) && c.i32(0)==entity && c.u8(4))return true;
+            }
+        }
+        return false;
+    };
     int n=0;
-    for(int i=0;i<trial_->people_count;++i)if(!trial_->people[i].on && n<capacity)entities[n++]=trial_->people[i].id;
+    for(int i=0;i<trial_->people_count;++i)if(!trial_->people[i].on && n<capacity && !inside(trial_->people[i].id))entities[n++]=trial_->people[i].id;
     if(trial_->flag_count==Trial::kMaxFlags || trial_->people_count==Trial::kMaxPeople)logf("event script: the trial run ran out of room");
     machine.shutdown();
     delete trial_;trial_=nullptr;
@@ -303,6 +325,9 @@ void ScriptedMap::bindEntities() {
 bool ScriptedMap::bindBreakables() {
     auto& b=s_.map->breakables;
     const uint32_t count=data_.breakables.count,first=b.on?b.table.record_count:0;
+    // Some of them have a row among the props already.
+    for(uint32_t i=0;i<data_.objects.count;++i)for(uint32_t k=0;k<first && data_.objects[i].entity>0;++k)
+        if(b.table.records[k].entity_id==data_.objects[i].entity)objects_[i].breakable=int(k);
     if(!count || b.merged || (!b.on && b.table.buffer))return true;
     const uint32_t total=first+count,bits=(total+7)/8;
     const size_t records=total*sizeof(dsf::BreakableRecord);
@@ -422,8 +447,11 @@ bool ScriptedMap::update(float dt,bool pressed,bool busy) {
     updateSpawners(dt);
     rewardWildBosses();
     updateActs();
+    if(nest_.open && (s_.player->health()<=0 || !s_.ui->model().service.active)){nest_.open=false;showNest();}
+    nest_.left=nest_.chosen;nest_.chosen=0;
     frame_=dt;
     machine_.update(dt);
+    nest_.left=0;
     s_.map->actors.traps.struck=0;
     updateHazards(dt);
     for(uint32_t i=0;performed_ && i<data_.acts.count;++i) {
@@ -484,6 +512,9 @@ void ScriptedMap::forgetVisit(bool load) {
     for(uint32_t i=0;i<data_.flags.count;++i)
         if(forgottenAtRest(data_.flags[i],load))flags_[i>>3]=uint8_t(flags_[i>>3]&~(1u<<(i&7)));
     forgetSigns(load);
+    if(nest_.open){nest_.open=false;showNest();}
+    nest_.chosen=0;
+    if(load)for(Present& gift:presents_)gift={};
     ++map_flag_revision_;
     auto& A=s_.map->actors;
     for(int i=0;i<character_count_;++i) {
@@ -540,6 +571,7 @@ void ScriptedMap::treasures(const Vec3& eye,visuals::TreasureFrame* out) const {
         for(unsigned k=count-1;k>to;--k)far[k]=far[k-1],out->points[k]=out->points[k-1];
         far[to]=d;out->points[to]={p,0,data_.treasures[i].lots[0],false};
     }
+    for(const Present& gift:presents_)if(gift.lot && count<most)out->points[count++]={gift.at,0,gift.lot,false};
     out->count=count;
     out->sign_count=0;
     for(const Sign& s:signs_)if(signOnOffer(s))out->signs[out->sign_count++]={s.at,s.yaw,std::fmax(.25f,1.f-sign_wait_/kSignWait)};
@@ -642,11 +674,13 @@ bool ScriptedMap::knows(const Call& c) const {
     const auto isCharacter=[&](int32_t e){return e==kPlayer || find(e).kind==Kind::Character || find(e).kind==Kind::Boss || elsewhere(e);};
     Vec3 p;
     // Nobody is anywhere yet, and nothing can be used.
-    if(trial_ && (c.category==5 || (c.category==3 && (c.index==2 || c.index==3 || c.index==5 || c.index==7 || c.index>=18))))return false;
+    if(trial_ && (c.category==5 || (c.category==3 && (c.index==2 || c.index==3 || c.index==5 || c.index==7 || c.index==14 || c.index>=18))))return false;
     switch(c.kind()) {
     case kind(3,2):return isCharacter(c.i32(4)) && (data_.region(c.i32(8)) || nextDoor(c.i32(8)));
     case kind(3,3):return (position(c.i32(4),&p) || elsewhere(c.i32(4))) && position(c.i32(8),&p);
     case kind(3,7):return data_.region(c.i32(4)) || nextDoor(c.i32(4));
+    case kind(3,14):return data_.region(c.i32(4))!=nullptr;
+    case kind(2003,34):return gameplay::item_catalog::lot(uint32_t(c.i32(0))) && data_.region(c.i32(4));
     case kind(3,5):case kind(3,18):
         if(c.i32(4)==1)return data_.region(c.i32(8))!=nullptr;
         return c.i32(4)==0?data_.object(c.i32(8))>=0 || nextDoor(c.i32(8)):isCharacter(c.i32(8));
@@ -738,6 +772,15 @@ bool ScriptedMap::test(const Call& c) {
     case kind(3,3):return position(c.i32(4),&a) && position(c.i32(8),&b) && (length(a-b)<=c.f32(12))==(c.u8(1)!=0);
     case kind(3,4):return (p.quantity(gameplay::ItemKind(c.u8(1)),uint32_t(c.i32(4)))>0)==(c.u8(8)!=0);
     case kind(3,5):case kind(3,18):case kind(3,19):return button(c);
+    case kind(3,14): {
+        if(nest_.left)return true;
+        const auto* nest=data_.region(c.i32(4));
+        if(s_.ui && !nest_.open && !presentAtHand() && ev::inside(*nest,s_.player->position()) && offer("Leave an item")) {
+            nest_.open=true;nest_.cursor={};showNest();
+        }
+        return false;
+    }
+    case kind(3,15):return nest_.left && nest_.left==gameplay::inventoryKey(gameplay::ItemKind(c.i32(4)),uint32_t(c.i32(8)));
     case kind(3,8): {
         char here[16];std::snprintf(here,sizeof(here),"m%02u_%02u",unsigned(c.u8(2)),unsigned(c.u8(3)));
         return (!outside_ && !std::strncmp(gameplay::world_maps::sceneName(map_),here,6))==(c.u8(1)!=0);
@@ -949,9 +992,9 @@ bool ScriptedMap::characterPoint(int32_t entity,int32_t dummy,Vec3* point,Vec3* 
     *point=p;*direction=ev::flatUnit(ahead-p);
     return true;
 }
-bool ScriptedMap::offer(int32_t text) {
+bool ScriptedMap::offer(int32_t text) { return offer(data_.message(text)); }
+bool ScriptedMap::offer(const char* words) {
     if(busy_ || hint_[0])return false;
-    const char* words=data_.message(text);
     std::snprintf(hint_,sizeof(hint_),"B: %s",words?words:"Use");
     if(!pressed_ || used_)return false;
     used_=true;
@@ -1077,6 +1120,10 @@ float ScriptedMap::act(const Call& c) {
     case kind(2003,32):setNumber(uint32_t(entity),c.u8(4),0);return 0;
     case kind(2004,38):s_.persistent->progression.betrayCovenant();s_.persistent->progression.joinCovenant(0);save_=true;return 0;
     case kind(2003,4):case kind(2003,36):award(uint32_t(entity));return 0;
+    case kind(2003,33):   // the crow takes it; what it brings is there when the map loads again (event 11815110)
+        if(nest_.left && !flag(uint32_t(entity)) && s_.persistent->progression.consume(nest_.left,1)){setFlag(uint32_t(entity),true);save_=true;}
+        return 0;
+    case kind(2003,34):bringPresent(c);return 0;
     case kind(2003,3):if(const int i=spawnerOf(entity);i>=0)spawners_[i].on=c.u8(4);return 0;
     case kind(2005,4):
         for(uint32_t i=0;i<data_.treasures.count;++i)
@@ -1228,6 +1275,7 @@ float ScriptedMap::act(const Call& c) {
     case kind(2004,8):case kind(2004,21): {
         const uint32_t effect=uint32_t(c.i32(4)),want=c.index==8?effect:0;
         if(effect==gameplay::weapon_versus::kUndyingEffect){a->unbound=c.index==21;return 0;}
+        if(c.index==21 && (effect==kSleep || effect==kSleepIcon)){a->talisman=0;return 0;}
         if(!a->set(effect) || (c.index==21 && a->stance!=effect))return 0;
         setStance(&A,*a,want);
         if(!script->forced && a->aliveForGameplay() && a->react<=0 && !a->critical_reserved)playIdle(&A,*a,.2f);
@@ -1621,13 +1669,14 @@ int32_t ScriptedMap::firstMusic() const {
     }
     return 0;
 }
+void ScriptedMap::dismissHelpers() { for(Sign& s:signs_)if(s.here)s.leave=kVictorySeconds; }
 void ScriptedMap::rewardBoss(uint32_t area) {
     const auto* row=gameplay::map_encounter::boss(area);
     if(!row){logOnce(area,"no reward known for");return;}
     if(SourceBoss* b=boss(int32_t(area)))b->bar=-1;
     s_.persistent->progression.addSouls(row->souls);
     save_=true;
-    for(Sign& s:signs_)if(s.here)s.leave=kVictorySeconds;
+    dismissHelpers();
     if(s_.ui)s_.ui->postMessage("VICTORY ACHIEVED",kVictorySeconds);
     logf("event script: boss %lu won, souls=%lu",(unsigned long)area,(unsigned long)row->souls);
 }
@@ -1746,9 +1795,23 @@ bool ScriptedMap::award(uint32_t lot) {
     save_|=given;
     return given;
 }
+bool ScriptedMap::presentAtHand() const {
+    float nearest=kTreasureReachSquared;
+    for(const Present& gift:presents_) {
+        const float place[3]={gift.at.x,gift.at.y,gift.at.z};
+        if(gift.lot && treasureNearer(s_.player->position(),place,&nearest))return true;
+    }
+    return false;
+}
 void ScriptedMap::updateTreasures() {
     if(busy_ || !canPillage(*s_.player))return;
     int best=-1;float nearest=kTreasureReachSquared;
+    for(Present& gift:presents_) {
+        const float place[3]={gift.at.x,gift.at.y,gift.at.z};
+        if(!gift.lot || !treasureNearer(s_.player->position(),place,&nearest))continue;
+        if(offer(kPillageCorpse) && award(gift.lot)){setFlag(gift.trade,false);gift={};}
+        return;
+    }
     for(uint32_t i=0;i<data_.treasures.count;++i) {
         if(treasureLeft(i) && treasureNearer(s_.player->position(),data_.treasures[i].position,&nearest))best=int(i);
     }
@@ -1756,6 +1819,60 @@ void ScriptedMap::updateTreasures() {
     bool taken=true;
     for(uint32_t lot:data_.treasures[uint32_t(best)].lots)if(lot)taken&=award(lot);
     if(taken)treasures_[best]|=kTaken;
+}
+
+// --- The crow's nest -------------------------------------------------------------------------
+// The original's player drops an item there; this port has no dropping, so he picks one from a list. What the crow does not
+// want stays with him.
+void ScriptedMap::showNest() {
+    const auto& state=s_.persistent->progression;
+    ui::ServiceSnapshot list;
+    if(nest_.open) {
+        list=ui::serviceWindow("The nest",nest_.cursor.index,gameplay::spareItems(state,0,nullptr,0));
+        std::snprintf(list.empty,sizeof(list.empty),"Nothing to leave");
+        std::snprintf(list.pick,sizeof(list.pick),"Leave");
+        gameplay::SpareItem spare[ui::ServiceSnapshot::kRows];
+        gameplay::spareItems(state,list.first,spare,list.rows);
+        for(unsigned r=0;r<list.rows;++r) {
+            list.row[r].item=ui::itemOfKey(spare[r].key);
+            std::snprintf(list.row[r].value,sizeof(list.row[r].value),"%lu",(unsigned long)spare[r].count);
+        }
+    }
+    s_.ui->setService(list);
+}
+void ScriptedMap::nestAction(const ui::UIAction& a) {
+    using Type=ui::UIActionType;
+    if(!nest_.open || !s_.ui)return;
+    const auto& state=s_.persistent->progression;
+    if(a.type==Type::ServiceBack)nest_.open=false;
+    else if(a.type==Type::ServiceMove) {
+        const int page=ui::ServiceSnapshot::kRows;
+        nest_.cursor.move(a.slot==ui::kServiceUp?-1:a.slot==ui::kServiceDown?1:a.slot==ui::kServicePageUp?-page:page,
+                          gameplay::spareItems(state,0,nullptr,0));
+    } else if(a.type==Type::ServicePick) {
+        const auto& shown=s_.ui->model().service;
+        // A tap on another row selects it first, as in the other menus.
+        if(a.slot!=shown.cursor)nest_.cursor.index=unsigned(shown.first)+a.slot;
+        else if(gameplay::SpareItem spare;gameplay::spareItems(state,nest_.cursor.index,&spare,1)>nest_.cursor.index) {
+            nest_.chosen=spare.key;nest_.open=false;
+        }
+    } else return;
+    showNest();
+}
+void ScriptedMap::bringPresent(const Call& c) {
+    const auto* r=data_.region(c.i32(4));
+    const uint32_t trade=uint32_t(c.i32(8));
+    Present* free=nullptr;
+    for(Present& gift:presents_) {
+        if(gift.lot && gift.trade==trade)return;
+        if(!gift.lot && !free)free=&gift;
+    }
+    if(!free)return;
+    // They would lie in one point: each a little further round the middle.
+    const float turn=2.4f*float(free-presents_);
+    *free={uint32_t(c.i32(0)),trade,at(r->position)+Vec3(.3f*std::sin(turn),0,.3f*std::cos(turn))};
+    gameplay::SurfaceHit hit;
+    if(s_.collision && s_.collision->ground(free->at+Vec3(0,1,0),3.f,&hit))free->at.y=hit.point.y;
 }
 
 // --- Helpers ---------------------------------------------------------------------------------

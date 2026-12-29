@@ -105,6 +105,8 @@ bool hasMappedAttackWindow(const CharacterData& c, int anim);
 int nearestTarget(const Actors* A, const Vec3& p, float* dist);
 bool actorActive(const Actors* A, int i);
 Vec3 actorFeet(const Actors* A, int i);
+// Its feet, or the ground above them where its place lies under the floor (Actor::sunk): what sights and shots go by.
+Vec3 actorGround(const Actors* A, int i);
 uint32_t lockCandidates(const Actors* A, LockCandidate* out, uint32_t max);
 LockTargetState lockState(const Actors* A, int i);
 uint32_t lockIdentity(const Actors* A, int i);
@@ -138,8 +140,9 @@ uint8_t weaponPackGroup(uint32_t item);
 void requestPlayerWeaponPacks(Actors* A,const ProgressionState& progression);
 // The rolls of the Dark Wood Grain Ring (loadout_source::kNimblePack) while it is worn at a light load.
 void requestPlayerRollPack(Actors* A,const ProgressionState& progression);
-// The pack of the clips of seldom actions: a bonfire's list of places is open, or Repair Powder lies in a quick slot.
-void requestPlayerSparePack(Actors* A,bool wanted);
+// The pack of the clips of seldom actions: a bonfire's list of places is open, or Repair Powder lies in a quick slot or is
+// used from the list (GameRuntime::useListedItem).
+void requestPlayerSparePack(Actors* A,bool wanted,bool stone=false,bool lens=false);
 // Pins the clip pack (wp_a200 and up, magic_source::CastClip::pack) of the selected spell while a hand
 // holds a catalyst that casts it, and unpins the one before. Cheap when nothing changed.
 void requestPlayerCastPack(Actors* A,const ProgressionState& progression);

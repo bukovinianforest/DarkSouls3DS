@@ -961,7 +961,7 @@ bool GameRuntime::pollInput(Frame& frame_state) {
                 }
             } else if (action.type == ds::ui::UIActionType::UseItem && action.item.space == ds::ui::ItemSpace::Goods &&
                 ProgressionState::quickItemSupported(action.item.id)) {
-                if (beginConsumable(action.item.id)) {
+                if (useListedItem(action.item.id)) {
                     ui.closeMenu();
                 } else ui.postMessage(persistent_.progression.quantity(action.item.id) ? "Cannot use item now" : "No item remaining", 1.5f, true);
             } else if (action.type == ds::ui::UIActionType::SelectItem && action.item.space == ds::ui::ItemSpace::Goods &&

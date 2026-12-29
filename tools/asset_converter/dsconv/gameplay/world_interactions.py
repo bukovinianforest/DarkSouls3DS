@@ -13,6 +13,48 @@ from . import event_data as E, item_data as I
 
 MAPS = {"m18_01_00_00": 1801, "m10_02_00_00": 1002, "m10_01_00_00": 1001}
 BURG_DOOR_MODELS = {"o1305", "o1306", "o1308", "o1310", "o1312", "o1313", "o1314", "o1317"}
+FIRELINK_DOOR_MODELS = {"o1465"}        # the lift room; dsconv.gameplay.map_doors makes it a live door
+# The door between Firelink and the aqueduct is an object of the Burg that no ObjAct names: EMEVD 11010101 opens it from
+# the aqueduct and 11010102 answers on the other side. It stands on the floor of Firelink (h0030B2/h0031B2).
+AQUEDUCT_DOOR, OPENS, REFUSES = 1011320, 11010101, 11010102
+OPEN_SIDE_EFFECT, OTHER_SIDE_MESSAGE = 4150, 10010161
+
+
+def aqueduct_door(ev) -> dict:
+    """The door's row from its two events: slot 0 of each."""
+    opens = [i for i in ev.instances if i.event_id == OPENS and AQUEDUCT_DOOR in i.args.values()]
+    refuses = [i for i in ev.instances if i.event_id == REFUSES and AQUEDUCT_DOOR in i.args.values()]
+    if len(opens) != 1 or len(refuses) != 1:
+        raise ValueError("the aqueduct door's events changed")
+    a = opens[0].args
+    if (a["dummy_id"], a["dummy_id_1"], refuses[0].args["dummy_id"]) != (101, 121, 100):
+        raise ValueError("the aqueduct door opens from another side")
+    if not E.find(ev.event(REFUSES).calls, "DisplayDialog", text=OTHER_SIDE_MESSAGE):
+        raise ValueError("the aqueduct door's message changed")
+    return dict(part="o1308", entity=AQUEDUCT_DOOR, model="o1308", family="Door", param=0, msb_flag=0,
+                opened_flag=OPENS + opens[0].slot, requirement_type=2, requirement=OPEN_SIDE_EFFECT, alternate_type=0,
+                alternate=0, pass_flag=0, player_animation=int(a["animation_id_1"]), object_animation=int(a["animation_id"]),
+                failed_message=OTHER_SIDE_MESSAGE, constructor_disabled=False,
+                event_bindings=[dict(event=i.event_id, slot=i.slot, args=i.args) for i in opens + refuses])
+
+
+def pull_sides(src, doors: list[dict]) -> list[dict]:
+    """Doors open from both sides (0x315FD0): the marker 120 of the model is the place on the side it swings to."""
+    from ..animated_objects import load_object_binders, dummy_frame
+    stands, out = {}, []
+    for r in doors:
+        if r["family"] != "Door":
+            continue
+        if r["model"] not in stands:
+            binders = load_object_binders(src.path(f"obj/{r['model']}.objbnd.dcx").parent, r["model"])
+            handle, _ = dummy_frame(binders, 100)
+            stand, _ = dummy_frame(binders, 120)
+            other, _ = dummy_frame(binders, 121)
+            if (stand[2] - handle[2]) * (other[2] - handle[2]) >= 0:
+                raise ValueError(f"{r['model']}: both places are on one side")
+            stands[r["model"]] = stand
+        out.append(dict(map_id=r["map_id"], entity=r["entity"], stand=stands[r["model"]]))
+    return out
 
 
 def extract(game: Path) -> dict:
@@ -62,7 +104,8 @@ def extract(game: Path) -> dict:
                 family = "Asylum"
             elif part.model.name == "o0110":
                 family = "Chest"
-            elif map_id == 1001 and part.model.name in BURG_DOOR_MODELS:
+            elif map_id == 1001 and part.model.name in BURG_DOOR_MODELS or \
+                    map_id == 1002 and part.model.name in FIRELINK_DOOR_MODELS:
                 family = "Door"
             # o1318 is controlled by the already accepted actor ambush11010111.
             if entity == 1011318:
@@ -119,6 +162,9 @@ def extract(game: Path) -> dict:
                               constructor_disabled=ctor_disabled,
                               event_bindings=[dict(event=i.event_id, slot=i.slot, args=i.args)
                                               for i, _ in bindings]))
+        if map_id == 1001:      # seen and used from both maps, saved once
+            door = aqueduct_door(ev)
+            doors += [dict(door, map=name, map_id=1002), dict(door, map=name, map_id=1001)]
         calls = [c for e in ev.events.values() for c in e.calls if c.name == "RegisterLadder"]
         for entity in sorted({c.args["obj"] for c in calls}):
             matches = [p for p in msb.objects if p.entity_id == entity]
@@ -152,7 +198,7 @@ def extract(game: Path) -> dict:
         raise ValueError("source shortcut object animation changed")
     if {r['entity'] for r in rotations} != {1021650, 1021651, 1021652, 1021653}:
         raise ValueError('source Firelink chest rotation bindings are incomplete')
-    return dict(doors=doors, ladders=ladders, chests=chests, chest_rotations=rotations, sources=src.manifest(),
+    return dict(doors=doors, pull_sides=pull_sides(src, doors), ladders=ladders, chests=chests, chest_rotations=rotations, sources=src.manifest(),
                 shortcut=dict(entity=1011149,event=11010100,stand=stand,facing=facing,prompt=prompt,
                               player_clip=8005,object_clip=0,delay=.5,range=1.5,facing_angle=60),
                 qualifier_policy="Primary goods and explicit second goods/Master Key are alternatives. "
@@ -174,6 +220,9 @@ def header(data: dict) -> str:
                                  "requirement_type", "alternate_type")]
         lines.append(f' {{{r["map_id"]},{r["entity"]},"{r["part"]}",ObjectKind::{r["family"]},' +
                      ",".join(map(str, values)) + (",true}," if r["constructor_disabled"] else ",false},"))
+    lines += ["};", "// Where the one who pulls a door stands, in the space of its model.",
+              "struct PullSide { uint32_t map, entity; float stand[3]; };", "constexpr PullSide kPullSides[] = {"]
+    lines += [f' {{{r["map_id"]},{r["entity"]},{{' + ",".join(f"{v:.9f}f" for v in r["stand"]) + "}}," for r in data["pull_sides"]]
     lines += ["};", "struct ChestRotation { uint32_t map, entity; const char* part; float rotation[4]; };",
               "inline constexpr ChestRotation kChestRotations[] = {"]
     for r in data['chest_rotations']:

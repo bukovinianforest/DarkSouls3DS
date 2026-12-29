@@ -11,6 +11,7 @@
 #include "gameplay/testing/route_resume_test.h"
 #include "gameplay/testing/recovery_input_test.h"
 #include "ui/title_screen_3ds.h"
+#include "ui/credits_3ds.h"
 #include "ui/donation_exit_3ds.h"
 #include "ui/ui_gameplay_adapter.h"
 #include <cstdio>
@@ -276,6 +277,7 @@ void GameApp::closeRenderer() {
         (unsigned long)allocations.min_request,(unsigned long)allocations.min_alignment,(unsigned long)allocations.min_caller,
         (unsigned long)allocations.failed_request,(unsigned long)allocations.failed_alignment,(unsigned long)allocations.failed_caller);
     logLinearPhase(LinearPhase::AppEnd,"",true);
+    if(credits_)ds::ui::showCredits3ds(cfg.data_root,cfg.sound);   // the screens are free and RomFS is still open
 }
 void GameApp::closeLog() {
     log_.stop();
@@ -419,7 +421,8 @@ int GameApp::run() {
         }
     }
     // After an ending the title comes back. Started from a launcher (.3dsx), the player is in the launcher again.
-    if(persistent->storyEnded() && !cfg.return_title && !envIsHomebrew())aptSetChainloaderToSelf();
+    credits_=persistent->storyEnded();
+    if(credits_ && !cfg.return_title && !envIsHomebrew())aptSetChainloaderToSelf();
     input_devices_.stop(); // No reconnect or accessory IPC during final save.
     host.final_shutdown=true;
     maps.shutdown(host);

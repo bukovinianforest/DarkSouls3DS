@@ -15,6 +15,11 @@ void AsylumModule::beforeActorsLoad(GameRuntime& rt) {
 }
 void AsylumModule::actorsLoaded(GameRuntime& rt) {
     auto& map=session(rt);auto& persistent=persistentSession(rt);
+    // The third body with starting equipment lies there for the hunter, sorcerer, pyromancer and cleric (EMEVD 11810400
+    // slots 5 to 8); the first two are there for everybody.
+    const unsigned start_class=persistent.progression.sourceClass();
+    for (uint32_t i=0;i<map.scene.data().part_count;++i)
+        if (!strcmp(map.scene.data().parts[i].name,"o0500_0043")) map.scene.setPartHidden(i,start_class<5 || start_class>8);
     // Oscar's talk character is the c0000 MSB entity 6023 (c0000_0002), not
     // the return-visit Hollow Oscar c0000_0003 / entity6024. c0000.dsa
     // is also the selected player model and therefore has no ordinary MSB

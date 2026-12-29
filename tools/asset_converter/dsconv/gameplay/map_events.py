@@ -137,9 +137,9 @@ def travels(game: Path, map_id: str, msb, lines_at: list) -> list[tuple]:
 TREASURE_PROMPTS = 10010101, 10010107
 SIGN_TEXTS = 50000000, 140010       # the prompt at a white summon sign (0x4CABF0) and the notice after it is used
 HEALTH_BAR, NAME_TEXT = (2003, 11), 1 << 28    # a bar's NPC_name text has its id plus NAME_TEXT among the messages
-# Events of the common script: a flag -> item lots (970: a defeat, up to three; 911, 890: a gift), a character's death
+# Events of the common script: a flag -> item lots (970: a defeat, up to three; 911, 890, 910: a gift), a character's death
 # with its flag -> an item lot, and the first state of every NPC.
-FLAG_LOTS, DEATH_LOT, NPC_STATES = (970, 911, 890), 960, 50
+FLAG_LOTS, DEATH_LOT, NPC_STATES = (970, 911, 890, 910), 960, 50
 # ... and the covenants: an oath plays the player's clips and turns the flag a talk set for it off again, which that talk waits for
 # (840); a flag per covenant while the player is in it, which the lists of the talks ask for (870); absolution (770), whether there
 # is something to forgive (772), and the guardians of the forest killed, which the forest's covenant does not forgive (745).
@@ -327,12 +327,24 @@ def story_layout(game: Path, map_id: str, msb, events: dict, neighbours: bool = 
         own |= borrowed
     told = {e for e in events if e in rule.story or rule.next_door and e in rule.next_door[1]}
     named = {i.int(at) for inst in V.instances(events) if inst.event in told for i in events[inst.event].resolved(inst.args)
-             for at, _ in V.ENTITIES.get(i.kind, ())} & own
-    objects = [o for o in objects if int(o.entity_id) in named]
+             for at, _ in V.ENTITIES.get(i.kind, ())}
+    objects = [o for o in objects if int(o.entity_id) in named & own]
     names = {o.name for o in objects}
-    return events, SimpleNamespace(regions=msb.regions, characters=msb.characters, objects=objects, vfx=[], treasures=[],
+    return events, SimpleNamespace(regions=msb.regions, characters=msb.characters, objects=objects,
+                                   vfx=[v for v in msb.vfx if int(v.entity_id) in named] if rule.story else [],
+                                   treasures=[t for t in msb.treasures if t.treasure_part is not None and t.treasure_part.name in names],
                                    obj_acts=[a for a in msb.obj_acts if a.obj_act_part is not None and a.obj_act_part.name in names],
                                    collisions=msb.collisions if rule.story else [], map_pieces=msb.map_pieces if rule.story else [])
+
+
+def object_uses(map_id: str, msb, instances, events: dict, act_rows: dict, obj_dir: Path) -> dict:
+    """scripted_objects.uses, but a prop of the map's own table (people.Residents.props) stays that."""
+    used = SO.uses(msb, instances, events, act_rows, obj_dir)
+    props = people.RESIDENTS[map_id].props if map_id in people.RESIDENTS else ()
+    for part in msb.objects:
+        if int(getattr(part, "entity_id", -1)) in props:
+            used.pop(part.name, None)
+    return used
 
 
 def script(game: Path, map_id: str, neighbours: bool = True) -> tuple[dict, list, SimpleNamespace, set[int]]:
@@ -364,7 +376,7 @@ def extract(game: Path, map_id: str, map_dir: Path | None = None) -> dict:
     src, params = Sources.open(game), scan_gameparam(game)[0]
     act_rows, object_rows = params["ObjActParam"].rows, params["ObjectParam"].rows
     obj_dir = game / "obj"
-    used = SO.uses(msb, instances, events, act_rows, obj_dir)
+    used = object_uses(map_id, msb, instances, events, act_rows, obj_dir)
     lent = people.RESIDENTS[map_id].next_door[2] if map_id in people.RESIDENTS and people.RESIDENTS[map_id].next_door else ()
     ids = sorted(events)
     row_of = {e: k for k, e in enumerate(ids)}

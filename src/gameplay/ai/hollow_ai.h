@@ -65,6 +65,7 @@ struct HollowAiSettings {
     uint32_t seed = 1; // source entity ID in the caller; independent deterministic action sequences
     HollowMeleePolicy melee=HollowMeleePolicy::Legacy;
     uint32_t animation_offset=0; // original NpcParam; common reaction clips resolved by the caller
+    uint32_t roll_clip=0;       // GOAL_COMMON_ApproachStep, logical 700: the roll that strikes
     uint32_t melee_clips[15]{}; // bound logical3000..3014, including PARAMDEF base fallback
     float source_body_radius=-1; // source NPC binding; negative means unavailable
     // Optional original Lua decision provider. Navigation/combat ownership remains in this FSM.
@@ -113,6 +114,7 @@ struct HollowAiInput {
     float dt = 0.0f;
     bool line_of_sight = false;  // caller schedules the expensive collision raycast
     bool player_alive = true;
+    bool smelled=false; // within its nose's reach: found through walls and behind its back (native 0x615D80)
     float sight_range=0; // > 0: sightRange of a target that hides; the settings' detection_range otherwise
     // A sound this enemy remembers while it sees nobody: 1 turns to it, 2 walks and 3 runs to it (hearing_source::Listener).
     uint8_t heard=0;
@@ -153,6 +155,7 @@ struct HollowAiInput {
     bool nav_valid[2]{};
     float player_yaw=0;
     float player_health_ratio=1;
+    bool on_route=false;      // it walks a route while nobody is there: `home` is the point it leads to now
     // A helper of the player (runtime/helpers.h). The player's fields above are those of the enemy it fights; with none
     // (no_target) they are the host's. TARGET_LOCALPLAYER of its script is `host`.
     bool escort=false,no_target=false;
@@ -183,6 +186,7 @@ struct HollowAiOutput {
     float action_lifetime=0;
     bool source_approach=false; // use the existing validated combat-ring navigation
     bool around_host=false;     // ... around a helper's host instead of the target
+    bool face_point=false;      // turns to `destination` instead of the target
     bool fixed_point=false;     // destination is a point of the script, which can lie beside the walkable floor
     bool source_retreat=false; // LeaveTarget selects a valid outward goal on the same floor
     uint32_t completed_goal=0;

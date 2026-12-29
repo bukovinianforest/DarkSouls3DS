@@ -315,6 +315,7 @@ Coverage coverage(const Scene& s,const VisParams& v,const DrawList& draws,std::v
         if(v.use_draw_groups && !((c.draw_groups[0]&v.draw_groups[0])|(c.draw_groups[1]&v.draw_groups[1])|
             (c.draw_groups[2]&v.draw_groups[2])|(c.draw_groups[3]&v.draw_groups[3])))continue;
         if(distanceToAabbSq(v.eye,c.aabb_min,c.aabb_max)>v.draw_distance*v.draw_distance || !v.frustum.intersectsAabb(c.aabb_min,c.aabb_max))continue;
+        if(!c.batch_count && !c.lod1_batch_count)continue; // its model is a live object (the lever of the gate)
         needed[c.cell]=true;++out.chunks;
         bool drawn=false;for(unsigned j=0;j<draws.count;++j)drawn|=draws.items[j].chunk==i;
         if(drawn)++out.drawn;

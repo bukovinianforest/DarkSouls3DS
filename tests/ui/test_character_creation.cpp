@@ -26,7 +26,7 @@ int main(int argc,char** argv) {
     // Arbitrary input cannot cross the bounded wire name or advertise unimplemented classes.
     assert(!creationNameValid(""));assert(!creationNameValid("   "));assert(!creationNameValid("../save"));
     assert(!creationNameValid("12345678901234567"));assert(!creationNameValid("\xD0\x90"));assert(creationNameValid("A-b '7"));
-    ProgressionState p;d.source_class=3004;assert(!buildCreatedCharacter(d,1,&p));d.source_class=3001;
+    ProgressionState p;d.source_class=3010;assert(!buildCreatedCharacter(d,1,&p));d.source_class=3001;
     for(const auto& gift:kCreationGifts) {
         d.gift_row=gift.row;d.hair=1;std::strcpy(d.name,"Ash Knight");assert(buildCreatedCharacter(d,1,&p));
         assert(p.stats().level==5&&p.stats()==CharacterStats{}&&p.weapon()==202000&&p.shield()==1452000&&!p.human());
@@ -64,6 +64,13 @@ int main(int argc,char** argv) {
         assert(restored.face()==face.id&&restored.sourceClass()==profile.id&&restored.stats()==created.stats());
         auto bad=restored.snapshot();bad.face=999;assert(!restored.restore(bad));assert(restored.face()==face.id);
     }
+    {   // Hunter: the bow waits in the second right hand with its 30 arrows. Deprived: no armour at all.
+        CharacterDraft c;ProgressionState made;c.source_class=3005;assert(buildCreatedCharacter(c,8,&made));
+        assert(made.equipped(EquipmentSlot(1))==1200000&&made.quantity(ItemKind::Weapon,2000000)==30&&made.ammo()==2000000);
+        c.source_class=3009;assert(buildCreatedCharacter(c,8,&made));
+        for(unsigned i=4;i<8;++i)assert(!made.equipped(EquipmentSlot(i)));
+        assert(creation_source::kProfileCount==10&&sizeof(kCreationGifts)/sizeof(kCreationGifts[0])==9);
+    }
     static_assert(creation_motion_source::additionalClip(203000));
     static_assert(creation_motion_source::additionalClip(915100));
     static_assert(!creation_motion_source::additionalClip(233000));
@@ -76,12 +83,12 @@ int main(int argc,char** argv) {
     touch(editing,10,60);touch(editing,270,180);assert(!editing.keyboard()&&!std::strcmp(editing.draft().name,"A"));
     // Name / Class / Gift / Ready (80 px tabs); no face or hair page, no face close-up.
     touch(editing,120,10);assert(editing.page()==1&&!editing.closeup());
-    touch(editing,200,10);assert(editing.page()==2);touch(editing,20,95);assert(editing.draft().gift_row==2403);
+    touch(editing,200,10);assert(editing.page()==2);touch(editing,180,71);assert(editing.draft().gift_row==2403);
     touch(editing,280,10);assert(editing.page()==3);assert(touch(editing,220,220)==CreationResult::Confirm);
     assert(original.snapshot().souls==before.souls&&original.hair()==0);
     touch(editing,120,10);touch(editing,180,45);assert(editing.draft().source_class==3000);
     assert(editing.draft().hair==0&&editing.draft().face==1000&&editing.draft().gift_row==2403&&!strcmp(editing.draft().name,"A"));
-    for(unsigned i=0;i<creation_source::kProfileCount;++i){touch(editing,20+int(i%2)*156,44+int(i/2)*27);assert(editing.draft().source_class==creation_source::kProfiles[i].id);}
+    for(unsigned i=0;i<creation_source::kProfileCount;++i){touch(editing,20+int(i%2)*156,43+int(i/2)*28);assert(editing.draft().source_class==creation_source::kProfiles[i].id);}
     assert(original.snapshot().souls==before.souls);
     // Every page fits; focus navigation and independently owned camera controls are bounded.
     for(int page=0;page<4;++page){touch(editing,page*80+8,10);assert(!editing.lower().overflowed()&&!editing.upper().overflowed());

@@ -13,6 +13,7 @@ public:
     // Acknowledge the native action before FOV/loss can cancel the next FSM stage.
     bool completeAction(const HollowAiInput&);
     bool awaitingAction()const {return awaiting_action_;} // completeAction() does nothing for anybody else
+    void setRoll(bool ready) {roll_=ready;}   // its model has the clip of ApproachStep
     void advance(float dt) {if(dt>0 && dt<1)seconds_+=dt;}
     uint32_t decisions()const{return decisions_;}
     uint32_t unsupported()const{return unsupported_;}
@@ -37,6 +38,7 @@ private:
     bool sample(const HollowAiInput&,HollowMeleePlan&);
     bool decode(const HollowAiInput&,HollowMeleePlan&);
     bool decodePlan(const HollowAiInput&,HollowMeleePlan&);
+    bool movement(const HollowAiInput& in,HollowMeleePlan& out);
     bool conditionals(const HollowAiInput&);
     bool scriptGoal(const HollowAiInput&);
     OriginalAiInput observation(const HollowAiInput&)const;
@@ -48,6 +50,8 @@ private:
     OriginalGoalPlan pending_{};
     OriginalGoalCounters goal_counters_{};
     uint8_t cursor_=0;
+    bool roll_=false;
+    float goal_since_=-1;           // when a goal that repeats itself (ApproachStep, TurnAround) began, <0: none
     float seconds_=0,attack_range_=2,approach_reach_=2;
     uint32_t decisions_=0,unsupported_=0;
     uint32_t unsupported_goal_=0;float unsupported_token_=0;

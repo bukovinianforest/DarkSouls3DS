@@ -7,9 +7,9 @@ using namespace ds;using namespace ds::visuals;namespace fs=std::filesystem;
 int main(int argc,char**argv){assert(argc==3);spy::model_texenv_flush=true;const fs::path bundle=argv[1],fixture=argv[2];fs::create_directories(fixture);
  FogGateVisuals owner;for(const char* map:{"m18_01_00_00","m10_01_00_00","m10_02_00_00","m18_01_00_00"}) {
   const auto dir=bundle/"maps"/map;FogGateData d;assert(loadFogGates((dir/"fog_gates.fgx").c_str(),&d)==LoadError::None);
-  const bool empty=std::string(map)=="m10_02_00_00",burg=std::string(map)=="m10_01_00_00";const unsigned walls=empty?0:burg?4:2; // the Burg has the Bell Gargoyles' two walls since 2cd841f
+  const bool empty=std::string(map)=="m10_02_00_00",burg=std::string(map)=="m10_01_00_00";const unsigned walls=empty?0:burg?6:2; // the Burg: Taurus, the Bell Gargoyles' two walls, the two walls of light
   assert(d.count==walls);
-  if(std::string(map)=="m10_01_00_00")assert(d.gates[0].entity==1011891&&d.gates[0].fxr==81005&&d.gates[1].entity==1011893&&d.gates[1].fxr==81006&&d.gates[2].entity==1011991&&d.gates[3].entity==1011993);
+  if(std::string(map)=="m10_01_00_00")assert(d.gates[0].entity==1011891&&d.gates[0].fxr==81005&&d.gates[1].entity==1011893&&d.gates[1].fxr==81006&&d.gates[2].entity==1011991&&d.gates[3].entity==1011993&&d.gates[4].entity==1011701&&d.gates[5].entity==1011703);
   fs::copy_file(dir/"fog_gates.fgx",fixture/"fog_gates.fgx",fs::copy_options::overwrite_existing);
   for(unsigned i=0;i<2;++i){auto p=fixture/(i?"fog_20035.t3x":"fog_20032.t3x");if(empty){fs::remove(p);continue;}FILE*f=fopen(p.c_str(),"wb");unsigned v[]={i?256u:128u,i?256u:128u,GPU_ETC1A4};assert(f&&fwrite(v,sizeof(v),1,f)==1);fclose(f);}
   assert(owner.init(fixture.c_str()));assert(owner.gpuBytes()==(empty?0:81920+walls*9504));assert(texture_mock::live.size()==(empty?0:2));

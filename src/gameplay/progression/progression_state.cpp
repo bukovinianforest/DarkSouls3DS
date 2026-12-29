@@ -2,6 +2,7 @@
 #include "../character/magic_source_tables.h"
 #include "character_creation.h"
 #include "../character/bomb_source_tables.h"
+#include "../character/guide_items.h"
 #include "world_interaction_source_tables.h"
 #include "neutral_npc_source_tables.h"
 #include "gameplay/boss/taurus_source_tables.h"
@@ -152,7 +153,7 @@ bool ProgressionState::activateHand(bool left,unsigned slot) {
 }
 
 bool ProgressionState::quickItemSupported(uint32_t id) {
-    return id==201 || id==durability::kPowder || id==status_source::kMossGoods || id==homeward_source::kGoods || id==darksign_source::kGoods || player_source::resourceItem(id) || bomb_source::item(id) || coating_source::resin(id) || effect_source::goods(id);
+    return id==201 || id==durability::kPowder || guide_items::guide(id) || id==status_source::kMossGoods || id==homeward_source::kGoods || id==darksign_source::kGoods || player_source::resourceItem(id) || bomb_source::item(id) || coating_source::resin(id) || effect_source::goods(id);
 }
 bool ProgressionState::assignQuickSlot(unsigned slot,uint32_t id) {
     if(slot>=kQuickSlots || (id && (!quickItemSupported(id) || (id==201 ? !state_.estus_capacity : !has(id)))))return false;
@@ -2162,6 +2163,8 @@ bool AsylumSaveCodec::saveFile(const char* path, const AsylumSaveData& data,
 bool BonfireController::known(uint32_t entity_id) { return flagFor(entity_id) != 0; }
 
 bool BonfireController::revealed(uint32_t entity_id, const ProgressionState& state) {
+    // Firelink's is out from the death of its keeper until their soul is back (EMEVD 11020105, 11020106).
+    if (entity_id == 1021960 && state.flag(11020100) && !state.flag(11020101)) return false;
     for (const auto& b : world_maps::bonfires) if (b.object == entity_id) return !b.required || state.flag(b.required);
     return false;
 }

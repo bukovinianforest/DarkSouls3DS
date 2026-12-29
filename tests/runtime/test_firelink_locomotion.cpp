@@ -1,3 +1,4 @@
+#include <cstring>
 // Real collision + ordinary CharacterController inputs, with explicit mock UI
 // acknowledgements. This verifies the approach routes and the acceptance driver's
 // lifecycle; actual dialogue/awards/save acceptance is covered by emulator logs.
@@ -19,7 +20,10 @@ static unsigned checks=0,failures=0;
 int main(int argc,char**argv) {
     if(argc!=2)return 2;char path[1024];std::snprintf(path,sizeof(path),"%s/collision.dsc",argv[1]);
     CollisionData data;CHECK(loadCollision(path,&data)==LoadError::None);if(!data.data)return 1;
-    CollisionWorld world;CHECK(world.init(&data));CollisionQuery q;CHECK(q.init(&world));
+    CollisionWorld world;CHECK(world.init(&data));
+    // The aqueduct's one-way door stands open here: this is the walk through the tunnel, the door has its own test.
+    for(uint32_t p=0;p<data.part_count;++p)if(!std::strncmp(data.parts[p].name,"o1308",5))world.setPartEnabled(p,false);
+   CollisionQuery q;CHECK(q.init(&world));
     EngineWorldCollision adapter;CHECK(adapter.bind(&q));MapFallTriggers falls;CHECK(falls.bind(world,firelink_source::kFallParts));
     using Phase=FirelinkInputTest::Phase;
     for(bool recovery:{false,true})for(float dt:{1.f/60,1.f/30,1.f/20}) {

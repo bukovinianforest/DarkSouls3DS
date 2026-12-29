@@ -213,7 +213,7 @@ const ItemCatalog& gameItemCatalog() {
         // Firelink ItemLots / English item FMG. Ownership is supported; actions remain
         // unavailable until their source combat/item bindings have been integrated.
         {goods(401), "Large Soul of a Lost Undead", "Use to acquire 400 souls.", ItemCategory::Consumable, kIconSoul, kCapUse | kCapQuickSlot, 0, 0, nullptr},
-        {goods(371), "Binoculars", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
+        {goods(371), "Binoculars", "Look at distant places. Any button lowers them.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(292), "Firebomb", "Throw to inflict fire damage. Simplified effect.", ItemCategory::Consumable, kIconBomb, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {{ItemSpace::Weapon,1410000}, "Caduceus Round Shield", "Source equipment; requirements and preview apply.", ItemCategory::Shield, kIconShield, kCapEquip, kEquipShield, 0, nullptr},
         {{ItemSpace::Weapon,350000}, "Zweihander", nullptr, ItemCategory::Weapon, kIconSword, 0, 0, 0, nullptr},
@@ -260,7 +260,7 @@ const ItemCatalog& gameItemCatalog() {
         {goods(291), "Poison Throwing Knife", "Throw to build up poison on the target.", ItemCategory::Consumable, kIconBomb, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(293), "Dung Pie", "Throw to build up toxic on whoever the blast reaches, and on yourself.", ItemCategory::Consumable, kIconBomb, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(294), "Alluring Skull", "Throw to lure the Parish boar for a few seconds. Simplified effect.", ItemCategory::Consumable, kIconBomb, kCapUse | kCapQuickSlot, 0, 0, nullptr},
-        {goods(296), "Lloyd's Talisman", "Use is not supported in this alpha.", ItemCategory::Consumable, kIconNone, 0, 0, 0, nullptr},
+        {goods(296), "Lloyd's Talisman", "Throw to keep enemies from drinking Estus for a while. Puts a mimic to sleep.", ItemCategory::Consumable, kIconBomb, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(297), "Black Firebomb", "Throw to inflict fire damage. Simplified effect.", ItemCategory::Consumable, kIconBomb, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(310), "Charcoal Pine Resin", "Temporarily adds fire damage to an enchantable right-hand weapon.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(311), "Gold Pine Resin", "Temporarily adds lightning damage to an enchantable right-hand weapon.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
@@ -268,7 +268,7 @@ const ItemCatalog& gameItemCatalog() {
         {goods(313), "Rotten Pine Resin", "Temporarily builds up poison on the enemies an enchantable right-hand weapon hits.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(117), "Darksign", "Returns to the last bonfire; all souls and Humanity are lost.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(330), "Homeward Bone", "Returns to the last bonfire without losing souls.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
-        {goods(370), "Prism Stone", "Use is not supported in this alpha.", ItemCategory::Consumable, kIconNone, 0, 0, 0, nullptr},
+        {goods(370), "Prism Stone", "Drop a glowing stone to mark the way.", ItemCategory::Consumable, kIconNone, kCapUse | kCapQuickSlot, 0, 0, nullptr},
         {goods(384), "Peculiar Doll", "Key item.", ItemCategory::Key, kIconKey, 0, 0, 0, nullptr},
         {goods(1070), "Titanite Slab", "Use is not supported in this alpha.", ItemCategory::Material, kIconNone, 0, 0, 0, nullptr},
         // Parish corpse treasures (MSB m10_01 / ItemLotParam 1010000..1010520). Keys and the Nameless

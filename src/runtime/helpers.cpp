@@ -4,6 +4,7 @@
 #include "engine/core/finite.h"
 #include "gameplay/combat/people_source.h"
 #include "runtime/actor_integration.h"
+#include "runtime/gargoyle_integration.h"
 #include "runtime/source_boss.h"
 namespace ds::runtime {
 using namespace ds::app;
@@ -11,6 +12,7 @@ using namespace ds::gameplay;
 namespace {
 constexpr float kChoosing=1.f;                           // seconds between two choices of one AI
 constexpr float kEye=1.2f,kTurn=6.283185307f;
+constexpr float kGargoyleEye=100;                        // NpcThinkParam 535000 and 535001 eye_dist
 constexpr int kRays=4;                                   // sight tests of one choice
 struct Eyes {
     int id=kNoFoe;
@@ -28,12 +30,19 @@ bool sees(const WorldCollision& world,const Vec3& from,const Vec3& to) {
 bool fightable(const Actor& a) {
     return a.touchable() && a.can_attack && !a.ally() && !a.interaction_only && !a.friendly && !a.held && !a.event_controlled;
 }
+// The Bell Gargoyles keep a module of their own, beside the bosses from data.
+const Actors::BellGargoyle* gargoyleOf(const Actors* A,int id) {
+    const int g=gargoyleOfLock(id);
+    return g>=0 && A->gargoyles[g].boss.active()?&A->gargoyles[g]:nullptr;
+}
 Vec3 feetOf(const Actors* A,int id,const CharacterController& player) {
+    if(const auto* g=gargoyleOf(A,id))return g->boss.feet();
     if(const auto* b=sourceBossOfLock(A,id))return b->actor.feet();
-    return id>=0 && id<A->actor_count?actorFeet(A,id):player.position();
+    return id>=0 && id<A->actor_count?actorGround(A,id):player.position();
 }
 bool stillThere(const Actors* A,int id,const CharacterController& player) {
     if(id==kPlayerHome)return player.health()>0;
+    if(const auto* g=gargoyleOf(A,id))return g->fighting();
     if(const auto* b=sourceBossOfLock(A,id))return b->fighting();
     return id>=0 && id<A->actor_count && (A->actors[id].ally()?A->actors[id].aliveForGameplay():fightable(A->actors[id]));
 }
@@ -74,6 +83,7 @@ void choose(const Actors* A,Quarrel& q,const Eyes& eyes,const CharacterControlle
     if(eyes.helper) {
         for(int i=0;i<A->actor_count;++i)if(fightable(A->actors[i]))offer(i);
         for(int i=0;i<A->boss_count;++i)if(!A->bosses[i].prop && A->bosses[i].fighting())offer(kSourceBossLockId+i);
+        for(int g=0;g<2;++g)if(A->gargoyles[g].fighting())offer(kGargoyleLockId+g);
     } else {
         if(player.health()>0)offer(kPlayerHome);
         for(int i=0;i<A->helpers.count;++i)offer(A->helpers.actor[i]);
@@ -95,14 +105,17 @@ void release(Actors* A,Actor& a,int id) {
 }
 // The one that struck or was struck, by its combat volume.
 int idOfCombatant(const Actors* A,int combatant) {
+    if(const int g=gargoyleOfCombatant(A,combatant);g>=0)return kGargoyleLockId+g;
     if(const auto* b=sourceBossOfCombatant(A,combatant))return kSourceBossLockId+int(b-A->bosses);
     return actorOfCombatant(A,combatant);
 }
 uint32_t keyOf(const Actors* A,int id) {
+    if(const int g=gargoyleOfLock(id);g>=0)return g?bell_gargoyle_source::kSecond:bell_gargoyle_source::kFirst;
     if(const auto* b=sourceBossOfLock(A,id))return b->npc->key;
     return A->actors[id].progression_key;
 }
 Quarrel* quarrelOf(Actors* A,int id) {
+    if(const int g=gargoyleOfLock(id);g>=0)return &A->gargoyles[g].quarrel;
     if(auto* b=sourceBossOfLock(A,id))return &b->quarrel;
     const int ai=id>=0 && id<A->actor_count?enemyAiForActor(A,id):-1;
     return ai>=0?&A->enemy_ai[ai].quarrel:nullptr;
@@ -120,6 +133,12 @@ void Quarrel::hurt(int id) {
 
 Foe foeOf(const Actors* A,int id,const CharacterController& player,bool player_using_item) {
     Foe f;f.id=id;
+    if(const auto* g=gargoyleOf(A,id)) {
+        f.feet=g->boss.feet();f.yaw=g->boss.yaw();f.radius=bell_gargoyle_source::kRadius;
+        f.health=g->controller.hp()/g->controller.maxHp();f.alive=g->fighting();f.attacking=g->boss.attacksEnabled();
+        f.serial=g->command.clip_id;
+        return f;
+    }
     if(const auto* b=sourceBossOfLock(A,id)) {
         f.feet=b->actor.feet();f.yaw=b->actor.yaw();f.radius=b->npc->radius;
         f.health=b->controller.hp()/b->controller.maxHp();f.alive=b->fighting();f.attacking=b->actor.attacksEnabled();
@@ -219,6 +238,7 @@ void updateHelpers(Actors* A,const CharacterController& player,const WorldCollis
         h.any=false;
         for(int i=0;i<A->enemy_ai_count;++i)A->enemy_ai[i].quarrel.clear();
         for(int i=0;i<A->boss_count;++i)A->bosses[i].quarrel.clear();
+        for(auto& g:A->gargoyles)g.quarrel.clear();
         return;
     }
     if(!h.any) {
@@ -237,7 +257,7 @@ void updateHelpers(Actors* A,const CharacterController& player,const WorldCollis
         Eyes eyes;
         eyes.id=ai.actor;eyes.helper=a.ally();
         eyes.fights=a.ally()?ai.quarrel.foe!=kNoFoe:state!=HollowAiState::Idle && state!=HollowAiState::ReturnHome;
-        eyes.feet=t.position;eyes.yaw=2.f*std::atan2(t.rotation[1],t.rotation[3]);
+        eyes.feet=t.position+Vec3(0,a.sunk,0);eyes.yaw=2.f*std::atan2(t.rotation[1],t.rotation[3]);
         eyes.range=s.detection_range;eyes.vertical=s.vertical_range;
         eyes.cone=s.field_of_view_degrees*.5f*float(M_PI)/180.f;eyes.patience=s.lose_target_seconds;
         const int before=ai.quarrel.foe;
@@ -257,6 +277,17 @@ void updateHelpers(Actors* A,const CharacterController& player,const WorldCollis
         choose(A,b.quarrel,eyes,player,world,dt);
         if(b.quarrel.foe!=before)logf("boss %lu target %d -> %d",(unsigned long)b.npc->key,before,int(b.quarrel.foe));
     }
+    for(int i=0;i<2;++i) {
+        auto& g=A->gargoyles[i];
+        if(!g.fighting())continue;
+        Eyes eyes;
+        eyes.id=kGargoyleLockId+i;eyes.fights=true;
+        eyes.feet=g.boss.feet();eyes.yaw=g.boss.yaw();
+        eyes.range=eyes.vertical=kGargoyleEye;eyes.cone=float(M_PI);eyes.patience=Quarrel::kKeep;
+        const int before=g.quarrel.foe;
+        choose(A,g.quarrel,eyes,player,world,dt);
+        if(g.quarrel.foe!=before)logf("Bell Gargoyle %d target %d -> %d",i,before,int(g.quarrel.foe));
+    }
 }
 
 void applyQuarrelHit(Actors* A,const HitEvent& h,ProgressionState& progression,const WorldCollision& collision,uint32_t frame,DeferredLog* log) {
@@ -264,19 +295,20 @@ void applyQuarrelHit(Actors* A,const HitEvent& h,ProgressionState& progression,c
     if(from<0 || to<0 || from==to)return;
     SourceBoss* const striker=sourceBossOfLock(A,from);
     SourceBoss* const struck=sourceBossOfLock(A,to);
-    const int striker_ai=striker?-1:enemyAiForActor(A,from);
-    if(!striker && A->actors[from].parried_clip)return;
+    const int gargoyle=gargoyleOfLock(from),torn=gargoyleOfLock(to);   // of the two, or -1
+    const int striker_ai=striker || gargoyle>=0?-1:enemyAiForActor(A,from);
+    if(!striker && gargoyle<0 && A->actors[from].parried_clip)return;
     // The attack row of the shot or of the blade's window.
     const uint32_t key=keyOf(A,from);
     const auto* shot=A->projectiles.shotOf(h);
     uint32_t id=0,row_key=key;
-    Vec3 at=striker?striker->actor.feet():actorFeet(A,from);
+    Vec3 at=actorFeet(A,from);
     if(shot) {
         const auto by=ProjectilePool::phaseOf(h);
         row_key=bulletOwner(key);
         id=shotAttack(*shot,by,row_key);at=shot->from(by);
     } else {
-        const auto* window=striker?striker->actor.attackOfSwing(h.swing):
+        const auto* window=striker?striker->actor.attackOfSwing(h.swing):gargoyle>=0?A->gargoyles[gargoyle].boss.attackOfSwing(h.swing):
             striker_ai>=0 && A->enemy_ai[striker_ai].awake?A->enemy_ai[striker_ai].awake->tae_attack_driver.attackOfSwing(h.swing):nullptr;
         if(window)id=window->ref_id;
     }
@@ -292,6 +324,7 @@ void applyQuarrelHit(Actors* A,const HitEvent& h,ProgressionState& progression,c
     float damage=physical+element[0]+element[1]+element[2];
     if(!ds::isFinite(damage) || damage<0)return;
     if(striker)striker->hit=true;
+    else if(gargoyle>=0)A->gargoyles[gargoyle].hit=true;
     else if(striker_ai>=0)A->enemy_ai[striker_ai].attack_hit_pending=true;
     if(auto* q=quarrelOf(A,to))q->hurt(from);
     if(struck) {
@@ -299,6 +332,14 @@ void applyQuarrelHit(Actors* A,const HitEvent& h,ProgressionState& progression,c
         const bool killed=struck->hurt(damage,struck->actor.bodyPartSource(h.part));
         log->add("quarrel %lu -> boss %lu attack=%lu HP=%.1f->%.1f dead=%u frame=%lu",(unsigned long)key,(unsigned long)struck->npc->key,
                  (unsigned long)id,before,struck->controller.hp(),unsigned(killed),(unsigned long)frame);
+        return;
+    }
+    if(torn>=0) {
+        auto& g=A->gargoyles[torn];
+        const float before=g.controller.hp();
+        const bool killed=receiveGargoyleHit(*A,unsigned(torn),damage,g.boss.bodyPartSource(h.part));
+        log->add("quarrel %lu -> Bell Gargoyle %lu attack=%lu HP=%.1f->%.1f dead=%u frame=%lu",(unsigned long)key,(unsigned long)victim,
+                 (unsigned long)id,before,g.controller.hp(),unsigned(killed),(unsigned long)frame);
         return;
     }
     Actor& a=A->actors[to];
@@ -321,6 +362,7 @@ void applyQuarrelHit(Actors* A,const HitEvent& h,ProgressionState& progression,c
         bool broken=false;
         if(ai->guard.hit(std::sin(yaw)*gap.x+std::cos(yaw)*gap.z,row->unblockable,row->stamina,&damage,&broken,row->damage_level,-1,guarded)) {
             if(striker)striker->hit=broken;
+            else if(gargoyle>=0)A->gargoyles[gargoyle].hit=broken;
             else if(striker_ai>=0 && !broken)A->enemy_ai[striker_ai].blocked_attack_pending=true;
             if(a.health>damage) {
                 a.health=a.left(damage);a.engaged=true;

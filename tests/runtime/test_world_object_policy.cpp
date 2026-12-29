@@ -34,7 +34,11 @@ int main(int argc,char** argv) {
     CHECK(alternate.add(2100,1));CHECK(WorldObjectPolicy::prepare(*door,alternate,&proposed)==R::Ready);
     CHECK(proposed.quantity(2100)==1 && !proposed.has(2019));
     const auto* special=WorldObjectPolicy::object(1001,"o1314_0000");CHECK(special);
-    if(special)CHECK(WorldObjectPolicy::eligible(*special,alternate)==R::Unsupported);
+    if(special) { // a one-way door: only the side matters, and once open it is open for good
+        CHECK(WorldObjectPolicy::eligible(*special,alternate)==R::OtherSide);
+        ProgressionState opened;CHECK(WorldObjectPolicy::prepare(*special,alternate,&opened,true)==R::Ready);
+        CHECK(opened.flag(11010160) && WorldObjectPolicy::eligible(*special,opened)==R::AlreadyOpen);
+    }
     const auto* event=WorldObjectPolicy::object(1001,"o1318_01");CHECK(event);
     if(event)CHECK(WorldObjectPolicy::eligible(*event,alternate)==R::EventOwned);
     CHECK(alternate.enterMap(1002));CHECK(WorldObjectPolicy::eligible(*door,alternate)==R::Unsupported);

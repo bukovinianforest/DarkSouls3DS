@@ -16,6 +16,8 @@ REQUIRED_CLIPS = (7550, 7540)
 REQUIRED_DUMMIES = (17, 1)
 # goodsUseAnim -> (style index, c0000 clip, TAE65 dummy)
 STYLES = {3: (0, 7550, 17), 2: (1, 7540, 1)}
+TALISMAN = (3150, 3151)  # Bullet 161: a mimic's sleep, no Estus
+NO_ESTUS_STATE = 154
 LURE_STATE = 176  # SpEffectParam.stateInfo of the Alluring Skull child effect
 
 def extract(game):
@@ -80,6 +82,23 @@ def extract(game):
         lifetime=b["life"],radius=b["hitRadius"],pitch=b["shootAngleXZ"],
         blast=c["hitRadius"],blast_max=c["hitRadiusMax"],spread=c["spreadTime"],life=c["life"],fire=0.0,stamina=0.0,poise=0.0,level=0,
         unblockable=False,style=1,lure=0.0))
+    # Lloyd's Talisman: a lobbed (goodsUseAnim 3) bullet whose child cloud has no attack row, only SpEffects 3150 (a mimic's
+    # sleep) and 3151 (no Estus: stateInfo 154), both for 25 s.
+    g = tables["EquipParamGoods"].rows[296]
+    b = tables["Bullet"].rows[160]; c = tables["Bullet"].rows[161]
+    sleep, dry = (tables["SpEffectParam"].rows[c[f"spEffectId{k}"]] for k in (0, 1))
+    if (g["goodsUseAnim"] != 3 or g["refCategory"] != 1 or g["refId"] != 160 or not g["isConsume"] or
+        b["HitBulletID"] != 161 or b["atkId_Bullet"] or b["isPenetrate"] or b["isPenetrateMap"] or b["numShoot"] != 1 or
+        c["atkId_Bullet"] or c["HitBulletID"] != -1 or (c["spEffectId0"], c["spEffectId1"]) != TALISMAN or
+        dry["stateInfo"] != NO_ESTUS_STATE or sleep["effectEndurance"] != dry["effectEndurance"]):
+        raise ValueError("Unreviewed player Lloyd's Talisman dependency")
+    talisman = dry["effectEndurance"]
+    rows.append(dict(goods=296,bullet=160,child=161,attack=0,
+        speed=b["initVellocity"],minimum=b["minVellocity"],maximum=b["maxVellocity"],
+        acceleration=b["accelOutRange"],gravity=b["gravityOutRange"],range=b["dist"],
+        lifetime=b["life"],radius=b["hitRadius"],pitch=b["shootAngleXZ"],
+        blast=c["hitRadius"],blast_max=c["hitRadiusMax"],spread=c["spreadTime"],life=c["life"],fire=0.0,stamina=0.0,poise=0.0,level=0,
+        unblockable=False,style=0,lure=0.0))
     for goods in (290, 291):
         g = tables["EquipParamGoods"].rows[goods]
         b = tables["Bullet"].rows[g["refId"]]
@@ -101,7 +120,7 @@ def extract(game):
     ids=set()
     for path in (root/"src/gameplay").rglob("*tables.h"):
         ids.update(int(n) for n in re.findall(r"\{\s*\d+,\s*(\d+),\s*\d+,\s*\d+,\s*\d+,\s*[\d.]+f,\s*\{",path.read_text()))
-    return dict(clip=7550,dummy=17,cue=styles[0]["cue"],styles=styles,items=rows,
+    return dict(clip=7550,dummy=17,cue=styles[0]["cue"],styles=styles,items=rows,talisman=talisman,
                 guards=[dict(npc=i,cut=tables["NpcParam"].rows[i]["fireGuardCutRate"]) for i in sorted(ids)])
 
 def header(data):
@@ -123,7 +142,10 @@ def header(data):
         keys=('speed','minimum','maximum','acceleration','gravity','range','lifetime','radius','pitch','blast','blast_max','spread','life','fire','stamina','poise')
         lines.append("{"+','.join(str(r[k]) for k in ('goods','bullet','child','attack'))+','+','.join(f"{r[k]:.9f}f" for k in keys)+f",{r['level']},{'true' if r['unblockable'] else 'false'},{r['style']},{r['lure']:.9f}f"+
                      (f",{r['physical']:.9f}f,{r['attribute']},"+','.join(f"{r[k]:.9f}f" for k in ('near_acceleration','near_gravity','homing','homing_begin','homing_stop')) if 'physical' in r else '')+"},")
-    lines += ["};", "// Dung Pie: Bullet 150 spEffectIDForShooter builds toxic up on the thrower (SpEffectParam 3121).", "constexpr uint32_t kDungPie=293,kDungPieShooter=3121;", "inline const Item* item(uint32_t id) { for(const auto& x:kItems)if(x.goods==id)return &x;return nullptr; }",
+    lines += ["};", "// Dung Pie: Bullet 150 spEffectIDForShooter builds toxic up on the thrower (SpEffectParam 3121).", "constexpr uint32_t kDungPie=293,kDungPieShooter=3121;",
+              "// Lloyd's Talisman: the cloud (Bullet 161) puts a mimic to sleep and keeps whoever it reaches from drinking Estus.",
+              f"constexpr uint32_t kTalisman=296,kTalismanSleep={TALISMAN[0]},kTalismanDry={TALISMAN[1]};",
+              f"constexpr float kTalismanSeconds={data['talisman']:.9f}f;", "inline const Item* item(uint32_t id) { for(const auto& x:kItems)if(x.goods==id)return &x;return nullptr; }",
               "struct Guard { uint32_t npc; float cut; };", "constexpr Guard kGuards[]={"]
     lines += [f"{{{x['npc']},{x['cut']:.9f}f}}," for x in data['guards']]
     lines += ["};", "inline float fireGuard(uint32_t npc) { for(const auto& x:kGuards)if(x.npc==npc)return x.cut;return -1; }", "}"]

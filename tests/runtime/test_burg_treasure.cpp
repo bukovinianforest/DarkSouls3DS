@@ -71,7 +71,11 @@ int main(int argc,char**argv) {
     }
     CollisionData data;char path[1024];std::snprintf(path,sizeof(path),"%s/collision.dsc",argv[1]);
     CHECK(loadCollision(path,&data)==LoadError::None);if(!data.data)return 1;
-    CollisionWorld world;CHECK(world.init(&data));CollisionQuery query;CHECK(query.init(&world));
+    CollisionWorld world;CHECK(world.init(&data));
+    // The walls of light stand until the player walks through them (EMEVD 11010090); this route begins behind that.
+    for(uint32_t i=0;i<data.part_count;++i)
+        for(const char* wall:{"o1416_0000","o1419_0000"})if(!std::strcmp(data.parts[i].name,wall))world.setPartEnabled(i,false);
+    CollisionQuery query;CHECK(query.init(&world));
     EngineWorldCollision collision;CHECK(collision.bind(&query));
     for(int schedule=0;schedule<4;++schedule) {
         ProgressionState state;state.newGame(7);CHECK(state.initializeKnightEquipment());CHECK(state.enterMap(1001));

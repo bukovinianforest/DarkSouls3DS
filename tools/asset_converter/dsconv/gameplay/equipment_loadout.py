@@ -13,7 +13,7 @@ ARMOR = tuple(ident for ident, _ in PLAYER_ARMOR) + PLAYER_PACK_ARMOR
 # EquipParamProtector.equipModelCategory -> EquipmentSlot (Head 4, Chest 5, Hands 6, Legs 7)
 ARMOR_SLOT = {5: 4, 2: 5, 1: 6, 6: 7}
 # Rings whose whole effect the port applies. The other rows are wearable and say so with supported = false.
-SUPPORTED_RINGS = (100, 101, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 116, 117, 120, 121, 122, 123, 124, 125, 126, 127, 128,
+SUPPORTED_RINGS = (100, 101, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 116, 117, 120, 121, 122, 123, 124, 125, 126, 127, 128, 137, 139,
                    119, 138, 142, 145, 143, 146, 147, 148, 149, 150)
 # Rings whose rule is a stateInfo and lives in ProgressionState: item discovery (itemDiscovery), the two rings that
 # break at death (resolveDeath; native 0x401DD0 and 0x362160 treat states 159 and 160 alike, 160 also under a curse).
@@ -22,7 +22,10 @@ STATE_RINGS = {121: (2100, 66), 126: (2130, 159), 127: (2131, 160)}
 # equippedNoise), 124 the sight cut (Ring.sight, equippedSight), 125 the priority that keeps the water's penalty off
 # (ailments.kDryRings, GameRuntime::bindPlayerLocomotion), 138 nothing but its effect id, which the scripts of m16 ask for,
 # 145 maxDurability 10 (SpEffect 2270): the wear counter's limit is 10 + that (durability.h kThriftyRing, native 0x74BA80, kb 305).
-RULE_ELSEWHERE = (123, 124, 125, 138, 145)
+# 137 a condition the talk scripts ask for, 139 the lava's burn under its shield (ailments.kBurnRing).
+# The row of 139 (2210) also names a fire attack of 80; what applies it was not found, so it does nothing here.
+RULE_ELSEWHERE = (123, 124, 125, 137, 138, 139, 145)
+UNEXPLAINED_FIELDS = {2210: {"fireAttackPower", "spAttribute"}}
 # Rings with a native rule about one field: the ring's SpEffect, the field and its value.
 # 116 (0x2D94A0): a cast takes 2 of the 3 units one use is counted in; the catalyst 1306000 (state 203) 6, both 3.
 # 117 (0x3AD3F0, 0x3AD560, 0x387E30): backstab and riposte use the ThrowParam rows + 100000, whose clips put CRITICAL_EFFECT
@@ -40,7 +43,7 @@ NIMBLE_ROLLS = (735, 736, 737, 738)                 # in the clip pack weapon_pa
 # Why a ring does nothing yet (its SpEffectParam field or stateInfo -> the missing system).
 RING_GAPS = {
     102: "covenant state 190", 103: "covenant state 188",
-    130: "covenant state 169", 137: "talk condition", 139: "state 186: no lava", 141: "state 193 not recovered",
+    130: "covenant state 169", 141: "state 193 not recovered",
     144: "physicsAttackRate under state 197 not recovered"}
 NEUTRAL_EFFECT = 2320   # a covenant ring: every rate 1, every value 0 (stateInfo aside)
 CHANNELS = ("physics", "magic", "fire", "thunder")
@@ -74,7 +77,7 @@ def worn_effect(rows, ident, *, complete):
     complete: refuse a row with a rule outside EFFECT_FIELDS."""
     effect, neutral = rows[ident], rows[NEUTRAL_EFFECT]
     other = [k for k, v in effect.items() if v != neutral[k] and k not in EFFECT_FIELDS and k not in ELSEWHERE_FIELDS
-             and not DESCRIPTIVE.search(k)]
+             and not DESCRIPTIVE.search(k) and k not in UNEXPLAINED_FIELDS.get(ident, ())]
     if other and complete:
         raise ValueError(f"SpEffectParam {ident}: unreviewed {other}")
     cuts = {effect[c + "DamageCutRate"] for c in ("slash", "blow", "thrust", "neutral", "magic", "fire", "thunder")}

@@ -35,6 +35,51 @@ bool playHollowLocomotion(Actors* A, Actor& a, uint32_t id) {
     return result;
 }
 
+// The walk, strafe or run clip for a step along `way`, and how far that clip carries it in dt.
+static bool stepLocomotion(Actors* A,Actor& a,const HollowAiOutput& output,Vec3 way,float dt,float* distance) {
+    // Seven kinds (c3090, c3210, c3320, c3520, c4170-c4172) have no run clip, though their scripts order a run: they walk.
+    const CharacterData& data=A->models[a.model].data;
+    const bool run=output.run && animationIndex(data,actorAnimationId(a,data,500))>=0;
+    uint32_t locomotion=run?500u:200u;
+    if(output.face_target && !run) {
+        CharTransform faced;A->world.getTransform(a.ch,&faced);
+        const float yaw=2*std::atan2(faced.rotation[1],faced.rotation[3]);
+        const float front=way.x*std::sin(yaw)+way.z*std::cos(yaw);
+        const float side=way.x*std::cos(yaw)-way.z*std::sin(yaw);
+        locomotion=std::fabs(side)>std::fabs(front)?(side>0?202u:203u):front<0?201u:200u;
+    }
+    const auto h=A->world.animation(a.ch);
+    return playHollowLocomotion(A,a,locomotion) &&
+           actorLocomotionDistance(data,A->anim.clip(h),A->anim.time(h),dt*A->anim.speed(h),distance);
+}
+
+// NpcThinkParam.disablePathMove: to the place itself, not along the mesh. The Mosquito, the wisps and the butterflies
+// hang in the air with no mesh under them. The ghosts and the drakes have it too, but keep to the mesh they are on.
+static bool fliesStraight(const Actor& a) {
+    if(!(map_encounter::flags(a.progression_key)&dsf::kEncounterFlies) || (a.nature&gameplay::weapon_versus::Ghost))return false;
+    const auto* npc=sourceNpcVariant(a.progression_key);
+    return npc && npc->npc/1000!=352;
+}
+
+static void flyStraight(Actors* A,Actor& a,const HollowAiOutput& output,Vec3 goal,const WorldCollision& world,float dt,CharTransform* at) {
+    constexpr float kBody=1.1f,kRadius=.4f,kArrive=.3f;   // NpcParam 309000: hitYOffset, hitRadius
+    const Vec3 way=goal-at->position;const float left=length(way);float step=0;
+    if(left<=kArrive || !stepLocomotion(A,a,output,way,dt,&step)){playIdle(A,a,.18f);return;}
+    step=std::fmin(step,left);
+    const Vec3 body=at->position+Vec3(0,kBody,0);
+    uint32_t wall=~0u;
+    // Along a wall or a floor when the way itself is closed.
+    const Vec3 ways[]={way*(1/left),Vec3(way.x,0,way.z),Vec3(0,way.y,0)};
+    for(const Vec3& to:ways) {
+        const float size=length(to);
+        if(size<.05f || world.blocked(body,to*(1/size),step+kRadius,&wall))continue;
+        at->position+=to*(std::fmin(step,size)/size);
+        A->world.setPosition(a.ch,at->position);
+        break;
+    }
+    if(!output.face_target)A->world.setYaw(a.ch,std::atan2(way.x,way.z));
+}
+
 namespace {
 // The roster enemy's own NpcParam body for path following and body contacts; the hand-written maps keep
 // their reviewed .36 x 1.7 m, Firelink's skeletons excepted.
@@ -213,7 +258,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
     if (const auto* struck = listening ? A->projectiles.newestLure(true) : nullptr)
         decoy.position = struck->position, decoy.range = hearing_source::kTypes[kDecoyNoise].range, decoy.life = hearing_source::kTypes[kDecoyNoise].life;
     const float tau = 6.2831853f;
-    bool wants_path[kMaxEnemyAi] = {};
+    bool wants_path[kMaxEnemyAi] = {}, flies[kMaxEnemyAi] = {};
     Vec3 goals[kMaxEnemyAi], foes[kMaxEnemyAi];  // foes: where the one it fights stands
     CharTransform transforms[kMaxEnemyAi];
     bool have_transform[kMaxEnemyAi] = {};
@@ -307,7 +352,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         else if ((frame + uint32_t(ai.actor * 3)) % 5u == 0u) {
             const auto* encounter=rows.encounter;
             const float eye=encounter ? std::fmin(1.2f,encounter->height*.8f) : 1.2f;
-            const Vec3 from = transform.position + Vec3(0, eye, 0), to = p + Vec3(0, 1.2f, 0);
+            const Vec3 from = transform.position + Vec3(0, eye + a.sunk, 0), to = p + Vec3(0, 1.2f, 0);
             const Vec3 ray = to - from;
             const float len = length(ray);
             ai.los_cached = len <= 0.05f || !world.blocked(from, ray * (1.0f / len), len, &ai.sight_wall);
@@ -318,7 +363,18 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         input.feet = transform.position;
         input.yaw = yaw;
         input.player = p;
-        input.home = a.helper ? host : ai.nest_set ? ai.nest : a.home;
+        // GOAL_COMMON_NonBattleAct: a route goes before the nest. Its next point waits until this one is reached.
+        input.on_route = ai.route && !a.helper;
+        if(input.on_route) {
+            const auto state=ai.controller.state();const Vec3 point=ai.routePoint(),asked=ai.path_request-point;
+            const float near=ai.controller.settings().home_radius;
+            const auto at=[&](const Vec3& p){const Vec3 d=transform.position-p;return d.x*d.x+d.z*d.z<=near*near;};
+            // A point beside the floor is reached where the way to it ends.
+            if((state==HollowAiState::Idle && at(point)) ||
+               (state==HollowAiState::ReturnHome && ai.path_revision && dot(asked,asked)<.01f && at(ai.path_goal)))
+                ai.routeNext(uint32_t(frame)*2654435761u+uint32_t(n));
+        }
+        input.home = a.helper ? host : ai.route ? ai.routePoint() : ai.nest_set ? ai.nest : a.home;
         if (a.helper) {
             input.escort = true;input.no_target = ai.quarrel.foe == kNoFoe;
             input.host = host;input.host_radius = player.settings().radius;input.host_health_ratio = player.health()/player.maxHealth();
@@ -328,6 +384,8 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         input.dt = dt;
         input.line_of_sight = ai.los_cached;
         input.player_alive = foe.alive;
+        const float rise=p.y-transform.position.y,smells=rows.nose>0?rows.nose+std::fmax(perception.source_body_radius,0.f)+foe.radius:0;
+        input.smelled = smells>0 && foe.alive && !unseen && distance2+rise*rise<smells*smells;
         // One under Undead Rapport follows nobody: without a foe it goes back to where it belongs.
         if (a.charm > 0 && foe.id == kNoFoe) input.player_alive = false;
         if(player_sight<1)input.sight_range=sees;
@@ -396,7 +454,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         if(ai.action.running()) {
             if(a.dead || a.react>0 || !input.player_alive)ai.action.cancel();
             else {
-                bool blocked=false;
+                bool blocked=a.talisman>0;
                 if(const auto* data=A->original_ai.data())if(const auto* binding=data->binding(uint32_t(a.entity_id)))
                     for(const auto effect:binding->effects)if(effect==int(npc_action_source::kHealBlockedEffect))blocked=true;
                 const auto command=ai.action.sample(input.animation,A->anim.time(reaction_handle),
@@ -558,6 +616,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             if(ai.output.completed_goal)ai.pressure.completed(ai.output.goal_result,ai.output.completed_goal);
             if(ai.output.cancel_attack)++ai.pressure.goals_interrupted;
         }
+        if(ai.output.completed_goal==2019 && ai.output.goal_result==1 && ai.route)ai.routeNext(uint32_t(frame)*2654435761u+uint32_t(n));
         if(ai.output.source_combo_window)
             logf("AI source combo entity=%ld next=%lu reason=%s animation=%lu time=%.3f frame=%lu",
                  (long)a.progression_key,(unsigned long)ai.output.attack_clip,
@@ -661,7 +720,20 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
             }
             if(a.aliveForGameplay())ai.guard.regenerate(float(percent),dt);
         }
+        // Native 0x33F480: launching with behaviour 228600200, 210 or 220 also sets flag 11505100, on which the fortress' script
+        // drops the giant's bomb (EMEVD 11505110). Those rows have no bullet of their own.
+        if(rows.think && rows.think->id==286001 && ai.output.state==HollowAiState::Evade && !ai.output.state_changed && reaction_clip>=0) {
+            const auto& data=A->models[a.model].data;const auto& clip=data.anims[reaction_clip];const float now=A->anim.time(reaction_handle);
+            for(uint32_t e=0;e<clip.event_count;++e) {
+                const auto& event=data.events[clip.first_event+e];int32_t judge=-1;
+                if(event.type!=2 || event.param_size<12)continue;
+                std::memcpy(&judge,event.params+8,sizeof(judge));
+                if(now>=event.start && a.shot_time<event.start && (judge==200 || judge==210 || judge==220))A->asked_flags.add(11505100,true);
+            }
+            a.shot_time=now;
+        }
         if(ai.output.state_changed && ai.output.state==HollowAiState::Evade) {
+            a.shot_time=-1;
             A->npc_attacks.interrupt(ai.actor);endNpcSwing(A,a);
             const auto& data=A->models[a.model].data;
             const uint32_t id=actorAnimationId(a,data,ai.output.evade_clip);
@@ -694,7 +766,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         }
         if(ai.output.face_target && ai.output.state!=HollowAiState::Evade && a.react<=0 && !input.attack_active &&
            !stanceFlag(A,a,7)) {
-            const Vec3 target=ai.controller.lastKnownPlayer()-transform.position;
+            const Vec3 target=(ai.output.face_point ? ai.output.destination : ai.controller.lastKnownPlayer())-transform.position;
             if(target.x*target.x+target.z*target.z>0.01f) {
                 const float want=std::atan2(target.x,target.z),delta=std::remainder(want-yaw,tau);
                 const float next_yaw=ai.output.source_attack_facing ?
@@ -758,6 +830,12 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         const float ring = ai.output.source_retreat ? ai.output.preferred_range :
                            retreat ? HollowBowPlan::leave_distance : a.ranged ? 8.0f : approach ? melee_ring : 3.1f;
         goals[n] = ai.output.destination;
+        if (fliesStraight(a)) {
+            flies[n] = true;
+            if (group_target) goals[n] = goal_target;
+            if (retreat) goals[n] = transform.position + Vec3(transform.position.x - goal_target.x, 0, transform.position.z - goal_target.z);
+            continue;
+        }
         bool straight = false;  // to the target itself
         if (group_target) {
             if ((ai.approach_slot_valid || ai.approach_no_slot) && std::fabs(ai.approach_radius - ring) > 0.01f) {
@@ -962,6 +1040,10 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
     // Follow each actor's verified walk-only route through the shared engine mover.
     for (int n = 0; n < A->enemy_ai_count; n++) {
         EnemyAiRuntime& ai = A->enemy_ai[n];
+        if (have_transform[n] && flies[n] && dt>0) {
+            flyStraight(A,A->actors[ai.actor],ai.output,goals[n],world,dt,&transforms[n]);
+            continue;
+        }
         if (!have_transform[n] || !ai.output.move || !ai.path_valid || !(dt>0)) continue;
         const Vec3 p = foes[n];
         Actor& a = A->actors[ai.actor];
@@ -993,18 +1075,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         const uint32_t next=nextPathWaypoint(ai.awake->path,ai.waypoint,transform.position,movement_settings.arrive);
         float distance=0;
         if(next<ai.awake->path.point_count) {
-            uint32_t locomotion=ai.output.run?500u:200u;
-            if(ai.output.face_target && !ai.output.run) {
-                const Vec3 direction=ai.awake->path.points[next]-transform.position;
-                CharTransform faced;A->world.getTransform(a.ch,&faced);
-                const float yaw=2*std::atan2(faced.rotation[1],faced.rotation[3]);
-                const float front=direction.x*std::sin(yaw)+direction.z*std::cos(yaw);
-                const float side=direction.x*std::cos(yaw)-direction.z*std::sin(yaw);
-                locomotion=std::fabs(side)>std::fabs(front)?(side>0?202u:203u):front<0?201u:200u;
-            }
-            const auto h=A->world.animation(a.ch);
-            if(!playHollowLocomotion(A,a,locomotion) ||
-               !actorLocomotionDistance(A->models[a.model].data,A->anim.clip(h),A->anim.time(h),dt*A->anim.speed(h),&distance)) {
+            if(!stepLocomotion(A,a,ai.output,ai.awake->path.points[next]-transform.position,dt,&distance)) {
                 // Missing clip/root data cannot move the actor or its combat body.
                 playIdle(A,a,.18f);
                 ai.path_valid=false;ai.replan=.5f;ai.navigation_failed_pending=true;

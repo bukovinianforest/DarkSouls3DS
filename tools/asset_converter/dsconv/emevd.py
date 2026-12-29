@@ -143,7 +143,7 @@ def removed_effects(events: dict[int, Event]) -> set[int]:
 # object or a region; an anchor's type is another argument, so it is "any" too.
 ENTITIES: dict[tuple[int, int], tuple[tuple[int, str], ...]] = {
     (3, 2): ((4, "any"), (8, "region")), (3, 3): ((4, "any"), (8, "any")), (3, 5): ((8, "any"),),
-    (3, 7): ((4, "region"),), (3, 18): ((8, "any"), (36, "object")), (3, 19): ((8, "any"), (36, "object")),
+    (3, 7): ((4, "region"),), (3, 14): ((4, "region"),), (2003, 34): ((4, "region"),), (3, 18): ((8, "any"), (36, "object")), (3, 19): ((8, "any"), (36, "object")),
     (4, 0): ((4, "character"),), (4, 1): ((4, "any"), (8, "any")), (4, 2): ((4, "character"),),
     (4, 3): ((4, "character"),), (4, 4): ((4, "character"), (8, "character")), (4, 5): ((4, "character"),),
     (4, 6): ((4, "character"),), (4, 7): ((4, "character"),), (4, 8): ((4, "character"),),

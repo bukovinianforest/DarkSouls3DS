@@ -177,7 +177,7 @@ void GameRuntime::respawn(const char* why) {
     map_.actors.attack = PlayerAttack();
     estus_use.cancel();
     soul_item_use.cancel();
-    effect_item_use.cancel();
+    effect_item_use.cancel();looking_=false;asked_goods_=0;asked_started_=false;
     bomb_use.cancel();
     spell_use.cancel();
     bow_use.cancel();

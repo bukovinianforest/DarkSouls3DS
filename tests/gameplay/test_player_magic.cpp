@@ -6,6 +6,7 @@
 #include "gameplay/combat/weapon_coating.h"
 #include "gameplay/character/soul_mass.h"
 #include "gameplay/ai/hollow_ai.h"
+#include "gameplay/ai/hearing.h"
 #include "gameplay/character/player_items.h"
 #include "gameplay/progression/player_source_tables.h"
 #include "gameplay/progression/character_creation.h"
@@ -247,6 +248,12 @@ static void hidden_body() {                                 // Magic 3410 -> 530
  for(unsigned i=0;i<10;++i){in.player={0,0,3};near_ai.update(in);in.player={0,0,8};far_ai.update(in);}
  CHECK(near_ai.state()!=HollowAiState::Idle && far_ai.state()==HollowAiState::Idle);
  in.sight_range=0;far_ai.update(in);CHECK(far_ai.state()!=HollowAiState::Idle);   // the same place without the spell
+ // Behind its back and behind a wall: a hollow finds nobody, one with a nose does (native 0x615D80).
+ HollowAiController back;CHECK(back.init(eyes));back.reset({});
+ HollowAiInput b;b.dt=dt;b.player={0,0,-4};b.line_of_sight=false;
+ for(unsigned i=0;i<10;++i)back.update(b);
+ CHECK(back.state()==HollowAiState::Idle && noseReach(250000)==0 && noseReach(230003)==20);
+ b.smelled=true;back.update(b);CHECK(back.state()!=HollowAiState::Idle);
 }
 static void chameleon() {                                   // Magic 3550 -> Bullet 2700 -> 1500 and 1510
  const float dt=1.f/60;PlayerEffects e;

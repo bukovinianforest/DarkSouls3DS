@@ -69,6 +69,9 @@ int DoorSystem::add(CharHandle h, bool retain_collision) {
     const CharacterData* data = world_->modelData(world_->model(h));
     if (data && data->obj_action) {
         const dsf::CharObjAction& a = *data->obj_action;
+        // Some models (o1308) hold the shut door as their first clip and open with the action's own one.
+        const int opening = anim_->findClip(anim_->modelOf(ah), a.object_anim);
+        d.open_clip = int16_t(opening > 0 ? opening : 0);
         const Mat34 m = transformMatrix(t);
         const float* p = a.dummy_pos;
         const float* f = a.dummy_forward;
@@ -128,12 +131,15 @@ int DoorSystem::findInteractable(const Vec3& feet, const Vec3& facing) const {
         if (d.event_owned || d.st != DoorState::Closed || !world_->valid(d.h)) continue;
         if (feet.y < d.mn[1] - 1.0f || feet.y > d.mx[1]) continue;  // another floor
         if (d.has_action) {
-            const float side = (feet.x - 0.5f * (d.mn[0] + d.mx[0])) * d.facing.x + (feet.z - 0.5f * (d.mn[2] + d.mx[2])) * d.facing.z;
-            const float sx = feet.x - d.stand.x, sz = feet.z - d.stand.z;
+            const bool push = pushSide(int(i), feet);
+            if (!push && !d.two_sided) continue;  // the swing side of a one-sided action
+            const Vec3& stand = push ? d.stand : d.pull_stand;
+            const float sx = feet.x - stand.x, sz = feet.z - stand.z;
             const float reach = d.valid_distance + cfg_.action_slack;
             const float d2 = sx * sx + sz * sz;
-            if (side >= 0.0f || d2 > reach * reach) continue;  // the swing side, or too far
-            if (facing.x * d.facing.x + facing.z * d.facing.z < d.cos_player) continue;
+            if (d2 > reach * reach) continue;
+            const float ahead = facing.x * d.facing.x + facing.z * d.facing.z;
+            if ((push ? ahead : -ahead) < d.cos_player) continue;
             if (best >= 0 && d2 >= best_d2) continue;  // a nearer door won
             best_d2 = d2;
             best = int(i);
@@ -163,17 +169,57 @@ bool DoorSystem::action(int door, DoorAction* out) const {
     return true;
 }
 
+float DoorSystem::pullDistance(const Vec3& feet) const {
+    float best = 1e9f;
+    for (uint32_t i = 0; i < count_; ++i) {
+        const Door& d = doors_[i];
+        if (!d.two_sided || state(int(i)) != DoorState::Closed || pushSide(int(i), feet)) continue;
+        best = std::fmin(best, length(feet - d.pull_stand));
+    }
+    return best;
+}
+
+bool DoorSystem::pushSide(int door, const Vec3& feet) const {
+    if (door < 0 || uint32_t(door) >= count_) return true;
+    const Door& d = doors_[door];
+    return (feet.x - 0.5f * (d.mn[0] + d.mx[0])) * d.facing.x + (feet.z - 0.5f * (d.mn[2] + d.mx[2])) * d.facing.z < 0.0f;
+}
+
+bool DoorSystem::action(int door, const Vec3& feet, DoorAction* out) const {
+    if (!action(door, out)) return false;
+    const Door& d = doors_[door];
+    if (d.two_sided && !pushSide(door, feet)) {
+        out->player_anim = d.pull_anim;
+        out->stand = d.pull_stand;
+        out->facing = d.facing * -1.0f;
+    }
+    return true;
+}
+
+bool DoorSystem::setPullSide(int door, const Vec3& stand, uint32_t player_anim) {
+    CharTransform t;
+    if (door < 0 || uint32_t(door) >= count_ || !doors_[door].has_action || !world_->getTransform(doors_[door].h, &t)) return false;
+    Door& d = doors_[door];
+    const Mat34 m = transformMatrix(t);
+    d.pull_stand = Vec3(m.m[0][0] * stand.x + m.m[0][1] * stand.y + m.m[0][2] * stand.z + m.m[0][3],
+                        m.m[1][0] * stand.x + m.m[1][1] * stand.y + m.m[1][2] * stand.z + m.m[1][3],
+                        m.m[2][0] * stand.x + m.m[2][1] * stand.y + m.m[2][2] * stand.z + m.m[2][3]);
+    d.pull_anim = player_anim;
+    d.two_sided = true;
+    return true;
+}
+
 bool DoorSystem::open(int door, bool instant) {
     if (door < 0 || uint32_t(door) >= count_) return false;
     Door& d = doors_[door];
     if (d.event_owned || d.st != DoorState::Closed) return false;
     AnimClipInfo opening;
-    if (!anim_->clipInfo(anim_->modelOf(world_->animation(d.h)),0,&opening)) return false;
+    if (!anim_->clipInfo(anim_->modelOf(world_->animation(d.h)),d.open_clip,&opening)) return false;
     d.duration=opening.duration; // openSource may have used a different-duration source clip
     AnimPlayParams p;
     p.loop = AnimLoop::Once;
     p.start_time = instant ? d.duration : 0.0f;
-    if (!anim_->play(world_->animation(d.h), 0, p)) return false;
+    if (!anim_->play(world_->animation(d.h), d.open_clip, p)) return false;
     d.pass_fraction = cfg_.pass_fraction;
     d.st = DoorState::Opening;
     if (instant) {

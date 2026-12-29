@@ -70,6 +70,7 @@ struct OriginalAiInput {
     uint32_t regions[8]{};
     uint8_t region_count=0;
     Vec3 feet,player,home;
+    bool on_route=false;      // `home` is the point its walking route leads to now
     float yaw=0,player_yaw=0;
     float player_health_ratio=1;
     bool positions_valid=false,equipment_valid=false,nav_valid[2]{};
@@ -83,6 +84,7 @@ struct OriginalAiInput {
     Vec3 friend_feet;
     float friend_distance=0;
     bool two_handed[2]{};
+    int8_t category_right=-1; // WEP_CATE of the weapon now in the right hand, <0: the one of its placement
     uint8_t weapon_slot[2]{}; // current primary/secondary selection, ARM_L / ARM_R
     uint16_t nav_flags[2]{};
     uint32_t animation=0;

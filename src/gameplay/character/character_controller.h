@@ -236,6 +236,11 @@ public:
     };
     static constexpr int kMaxEvadeClips = 4;
     int setEvadeClips(const EvadeClip* clips, int count);  // returns how many were usable
+    // The running jump of the source (MoveParam.dashEscapeF): a forward leap that ends in a roll, moved by its clip like
+    // the rolls. The body stays at the height of its floor; over an edge it falls as soon as the clip's gravity is back.
+    // Without the clip a jump is the ballistic one of MovementSettings.
+    bool setLeapClip(const EvadeClip& clip);
+    bool leaping() const { return state_==CharacterState::Rolling && evade_clip_==kLeap; }
     uint32_t evadeClipId() const;  // clip of the current or last evade, 0 without evade clips
     float evadeClipTime() const;   // normalized time of the evade animation now
 
@@ -396,6 +401,8 @@ private:
     float plain_death_time_=2;            // combat_.death_time before a death clip of its own lengthened it
     Vec3 feet_, roll_direction_;
     float yaw_ = 0, velocity_y_ = 0, speed_ = 0;
+    static constexpr float kWedgeSeconds = 0.5f;
+    float wedged_ = 0, wedge_low_ = 0;  // s the walls beside it have held the falling capsule up, its lowest place (m)
     float fall_origin_y_=0,landed_height_=0;
     float max_health_=100,max_stamina_=100;
     float health_ = 100, stamina_ = 100, regen_delay_ = 0;
@@ -412,7 +419,11 @@ private:
     uint32_t blocked_hit_serial_ = 0;
     WearContacts wear_contacts_;
     CharacterState state_ = CharacterState::Idle;
-    EvadeClip evade_clips_[kMaxEvadeClips];
+    static constexpr int kLeap = kMaxEvadeClips;  // the leap's place after the rolls
+    static bool usable(const EvadeClip&);
+    float gravityShare() const;
+    EvadeClip evade_clips_[kMaxEvadeClips+1];
+    bool leap_bound_ = false;
     int evade_clip_count_ = 0, evade_clip_ = -1;
     float motion_end_ = 0;  // evade time after which the recorded motion is (almost) complete
     float since_run_ = 1e9f;  // seconds since the character was last running

@@ -7,7 +7,7 @@ from ..player_surface import SURFACE
 def source_rows(tables):
     classes = {}
     for name, ident in (("warrior", 3000), ("knight", 3001), ("wanderer", 3002), ("thief", 3003), ("bandit", 3004),
-                        ("sorcerer", 3006), ("pyromancer", 3007), ("cleric", 3008)):
+                        ("hunter", 3005), ("deprived", 3009), ("sorcerer", 3006), ("pyromancer", 3007), ("cleric", 3008)):
         row = tables["CharaInitParam"].rows[ident]
         classes[name] = dict(row=ident, level=row['soulLv'],
             stats=[row[k] for k in ('baseVit','baseWil','baseEnd','baseStr','baseDex','baseDurability','baseMag','baseFai')],
@@ -27,8 +27,13 @@ def source_rows(tables):
     assert classes['sorcerer']==dict(row=3006,level=3,stats=[8,15,8,9,11,8,15,8],armor=[220000,221000,222000,223000],hands=[100000,1403000],catalyst=1300000,spell=3000,goods=[(3000,1),(103,1),(117,1)])
     assert classes['pyromancer']==dict(row=3007,level=1,stats=[10,12,11,12,9,12,10,8],armor=[230000,231000,232000,233000],hands=[700000,1406000],catalyst=1330000,spell=4000,goods=[(4000,1),(103,1),(117,1)])
     assert classes['cleric']==dict(row=3008,level=2,stats=[11,11,9,12,8,11,8,14],armor=[900000,311000,312000,313000],hands=[801000,1400000],catalyst=1361000,spell=5000,goods=[(5000,1),(103,1),(117,1)])
+    assert classes['bandit']==dict(row=3004,level=4,stats=[12,8,14,14,9,11,8,10],armor=[50000,51000,52000,53000],hands=[701000,1462000],catalyst=-1,spell=-1,goods=[(103,1),(117,1)])
+    assert classes['hunter']==dict(row=3005,level=4,stats=[11,9,11,12,14,11,9,9],armor=[900000,241000,242000,243000],hands=[200000,1402000],catalyst=1200000,spell=-1,goods=[(103,1),(117,1)])
+    assert classes['deprived']==dict(row=3009,level=6,stats=[11]*8,armor=[900000,901000,902000,903000],hands=[800000,1409000],catalyst=-1,spell=-1,goods=[(103,1),(117,1)])
+    hunter=tables['CharaInitParam'].rows[3005]
+    assert (hunter['equip_Arrow'],hunter['arrowNum'])==(2000000,30)
     gifts=[]
-    for ident,goods,count,ring in ((2400,0,0,0),(2402,297,10,0),(2403,501,1,0),(2407,0,0,111)):
+    for ident,goods,count,ring in ((2400,0,0,0),(2401,240,3,0),(2402,297,10,0),(2403,501,1,0),(2404,371,1,0),(2405,376,1,0),(2406,2100,1,0),(2407,0,0,111),(2408,0,0,137)):
         r=tables['CharaInitParam'].rows[ident]
         assert r['item_01']==goods and r['itemNum_01']==count
         assert r['equip_Accessory01']==ring

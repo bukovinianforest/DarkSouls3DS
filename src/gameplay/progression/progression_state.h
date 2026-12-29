@@ -54,7 +54,7 @@ public:
     static constexpr uint8_t kLegacyBonfireCount = 3; // frozen v7/v8 wire order: two Asylum, Firelink
     // Burg (v11), the Undead Parish (v16) and the other maps (v19) are appended, serialized by source
     // map/object identity.
-    static constexpr uint8_t kBonfireCount = 43;
+    static constexpr uint8_t kBonfireCount = 44;
     enum class TreasureResult : uint8_t { Collected, AlreadyCollected, Disabled };
     enum class LotResult : uint8_t { Awarded, AlreadyAwarded, UnsupportedItem, UnknownLot, Capacity };
 

@@ -103,6 +103,9 @@ constexpr Bonfire kModuleBonfires[] = {
     // kindle argument, talk proxy c1000_0005, SpawnPointEvent 1012964. Save v16 appends this slot.
     {Burg,burg_source::kParishBonfire,burg_source::kParishBonfireFlag,burg_source::kParishCheckpoint,
      burg_source::kParishBonfirePosition[0],burg_source::kParishBonfirePosition[1],burg_source::kParishBonfirePosition[2],1,0},
+    // Altar of Sunlight, under the Hellkite's bridge (same m10_01 map): EMEVD 11010008 RegisterBonfire(11010984,1011961)
+    // without a kindle argument, talk proxy c1000_0001, SpawnPointEvent 1012961.
+    {Burg,1011961,11010984,1012961,24.35f,10.0f,22.2f,1,0},
 };
 // The rows above keep the first slots of older saves; the other maps' generated rows follow.
 struct BonfireTable {

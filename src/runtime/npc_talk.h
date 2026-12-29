@@ -54,9 +54,6 @@ private:
     void settle(gameplay::ProgressionState& s,ui::DualScreenUI& ui);
     void show(const gameplay::ProgressionState& s,ui::DualScreenUI& ui);
     void buy(gameplay::ProgressionState& s);
-    // What the player may sell: held, not worn, worth something. Returns how many rows there are.
-    struct Spare { uint32_t key=0,count=0,price=0; };
-    unsigned spareRows(const gameplay::ProgressionState& s,unsigned first,Spare* out,unsigned capacity) const;
     void sell(gameplay::ProgressionState& s);
     unsigned amountLimit(const gameplay::ProgressionState& s) const;        // of the window that asks for a number, 0: none
     void speak(uint32_t voice) { voice_=voice;voice_changed_=true; }

@@ -151,12 +151,14 @@ struct OriginalAi::Impl {
     static int registrationHint(lua_State*) {return 0;} // engine scheduling hints; adapter owns scheduling
     static void budget(lua_State* l,lua_Debug*) {luaL_error(l,"AI instruction budget exceeded");}
     static constexpr int kFriend=10;   // TARGET_FRI_0
+    static constexpr int kMovePoint=103; // POINT_MOVE_POINT: where its route leads now
     bool targetPoint(const Actor& a,int target,const OriginalAiInput& in,Vec3& p)const {
         if(in.positions_valid) {
             if(target==-1){p=in.feet;return true;}
             if(target==21&&in.escort){p=in.host;return true;}
             if(target==kFriend){p=in.friend_feet;return in.friend_known;}
             if(target==0||target==21){p=in.player;return true;}
+            if(target==kMovePoint){p=in.home;return in.on_route;}
             if(target==100||target==111){p=in.home;return true;}
         }
         if((target==100||target==111)&&a.binding){p=Vec3(a.binding->position[0],a.binding->position[1],a.binding->position[2]);return true;}
@@ -240,7 +242,7 @@ struct OriginalAi::Impl {
         if(!std::strcmp(method,"GetDist")) {
             const int target=luaL_checkint(l,2);
             if(target==21&&a->in.escort)return push(a->in.host_distance);
-            if(target==kFriend&&a->in.friend_known)return push(a->in.friend_distance);
+            if(target==kFriend)return push(a->in.friend_known?a->in.friend_distance:-1);  // native 0x5B2A30: nobody is -1
             if(target!=0) {
                 Vec3 p;if(!s->targetPoint(*a,target,a->in,p)||!a->in.positions_valid)return luaL_error(l,"unsupported AI distance target");
                 return push(length(p-a->in.feet));
@@ -316,6 +318,7 @@ struct OriginalAi::Impl {
             return push(a->in.weapon_slot[arm]);
         }
         if(!std::strcmp(method,"GetWepCateRight")) {
+            if(a->in.category_right>=0)return push(a->in.category_right);
             if(!a->binding||a->binding->category_right<0)return luaL_error(l,"source NPC weapon category unavailable");
             return push(a->binding->category_right);
         }

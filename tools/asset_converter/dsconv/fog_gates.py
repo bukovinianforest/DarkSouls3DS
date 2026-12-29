@@ -42,10 +42,12 @@ BINDINGS={
     'm18_01_00_00':((1811991,81802),(1811701,81805)),
     'm10_02_00_00':(),
     # Taurus entry/exit, then the Bell Gargoyle entry (11015390) and tower-door walls (both 11010001).
-    'm10_01_00_00':((1011891,81005),(1011893,81006),(1011991,81003),(1011993,81004)),
+    'm10_01_00_00':((1011891,81005),(1011893,81006),(1011991,81003),(1011993,81004),
+                    (1011701,81019),(1011703,81016)),  # the walls of light on the way (11010090)
 }
 FOG_WALLS=range(81000,82000) # FXR ids of the maps' own fog walls
 REFERENCE=81802 # reviewed wall that lends its finer values to a wall outside the family (maps without reviewed gates)
+UNREVIEWED=(81016,81019) # the Burg's walls of light: near enough to REFERENCE, like the walls of the other maps
 MAX_GATES=10 # bounded records per active map; GPU pool uses actual count
 PROFILE=struct.Struct('<2I5f') # local id, supported family, veil parameters
 GATE=struct.Struct('<2I38fI') # FGX1 source fields followed by profile reference
@@ -187,7 +189,7 @@ def convert(game:Path,out:Path,tex3ds:Path,cache:Path,map_name="m18_01_00_00"):
     bindings=BINDINGS[map_name] if map_name in BINDINGS else script_bindings(game,map_name)
     used={};entries={}
     # An effect of the map wins over one of its block and over the common one; m18_01 holds REFERENCE.
-    banks=[map_name[:6],'CommonEffects'] if map_name in BINDINGS else [base_map(map_name)[:6],map_name[:3],'CommonEffects','m18_01']
+    banks=[map_name[:6],'CommonEffects','m18_01'] if map_name in BINDINGS else [base_map(map_name)[:6],map_name[:3],'CommonEffects','m18_01']
     for bank in (banks if bindings else []):
         path=game/f'sfx/FRPG_SfxBnd_{bank}.ffxbnd.dcx'
         if not path.exists():continue
@@ -205,7 +207,7 @@ def convert(game:Path,out:Path,tex3ds:Path,cache:Path,map_name="m18_01_00_00"):
         reader=FogReader(read(f'f{fxr:07}.ffx'));why=None
         try:layers=source_layers(reader);(veil_params,look),offset=gate_look(layers),layers[0][1]
         except ValueError as e:
-            if map_name in BINDINGS:raise
+            if map_name in BINDINGS and fxr not in UNREVIEWED:raise
             why=str(e);layers=near_layers(reader)
             veil_params,look,offset=approximate_look(reader,FogReader(read(f'f{REFERENCE:07}.ffx')))
         if veil_params not in veils:veils.append(veil_params)

@@ -11,6 +11,7 @@ public:
     bool prepareCamera(GameRuntime& rt) override;
     void afterGameplayFrame(GameRuntime& rt, const Vec3& previous) override;
     void uiInput(GameRuntime& rt, RuntimeFrame& frame) override;
+    bool atOpenSide(GameRuntime& rt) override;
 protected:
     void publishMerchant(GameRuntime& rt);
     bool merchantAction(GameRuntime& rt, const ds::ui::UIAction& action);
@@ -51,6 +52,10 @@ private:
     void updateParishGate(GameRuntime& rt, float dt);
     void useParishLever(GameRuntime& rt, RuntimeFrame& frame);
     bool toggleParishGate(GameRuntime& rt, bool guard);
+    bool prepareSideGate(GameRuntime& rt);
+    void resetSideGate(GameRuntime& rt);
+    void updateSideGate(GameRuntime& rt, float dt);
+    void useSideLever(GameRuntime& rt, RuntimeFrame& frame);
     bool synchronizeFogBarriers(GameRuntime& rt);
     void initializeSolaire(GameRuntime& rt);
     void updateSolaire(GameRuntime& rt);

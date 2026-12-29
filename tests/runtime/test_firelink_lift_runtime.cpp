@@ -55,6 +55,11 @@ class RuntimeInputHarness {
         REQUIRE(r.player.grounded());
         (void)r.player.takeLandedHeight();
     }
+    static void press(GameRuntime& r, uint32_t key) {
+        runtime_hid_host::down = runtime_hid_host::held = key; runtime_hid_host::up = 0; runtime_hid_host::circle = {};
+        runtime_hid_host::advance(1.f / 30); ++r.frame; GameRuntime::Frame f;
+        REQUIRE(r.pollInput(f)); REQUIRE(r.updatePlayer(f)); r.prepareView(f); r.updateCombat(f);
+    }
     // Floor height of platform `i` 1 m off its centre (the bare floor, not the plate).
     static float platformTop(GameRuntime& r, int i) {
         auto& m = r.map_; auto& L = m.firelink_lift;
@@ -133,6 +138,57 @@ class RuntimeInputHarness {
     }
 
 public:
+    // The doors of Firelink. The aqueduct's (o1308, EMEVD 11010101) opens from the aqueduct alone and stays open; the lift
+    // room's (o1465, ObjAct 11020120) needs the key 2015 or the Master Key 2100 and opens from both sides.
+    static int doors(const char* root) {
+        struct Place { const char* door; Vec3 push, pull; uint32_t flag; };
+        const Place aqueduct{"o1308", {-50.99f, -33.7f, 9.55f}, {-49.08f, -33.7f, 8.37f}, 11010101};
+        const Place lift{"o1465_0000", {-49.68f, -74.f, -51.97f}, {-50.88f, -74.f, -51.55f}, 11020120};
+        for (int run = 0; run < 3; ++run) {
+            const Place& w = run ? lift : aqueduct;
+            auto b = boot(root, "m10_02_00_00", false, false); auto& r = *b->r; auto& a = r.map_.actors;
+            auto& p = b->persistent.progression;
+            int door = -1;
+            for (uint32_t i = 0; i < a.doors.count(); ++i) if (!std::strcmp(a.world.name(a.doors.handle(int(i))), w.door)) door = int(i);
+            REQUIRE(door >= 0 && a.doors.collisionPart(door) >= 0 && a.doors.state(door) == DoorState::Closed);
+            const auto use = [&](const Vec3& from, bool push) {
+                const auto& part = r.map_.coll.parts[a.doors.collisionPart(door)];
+                const Vec3 way(.5f * (part.aabb_min[0] + part.aabb_max[0]) - from.x, 0, .5f * (part.aabb_min[2] + part.aabb_max[2]) - from.z);
+                place(r, from + Vec3(0, .2f, 0));
+                r.player.setStart(r.player.position(), std::atan2(-way.x, -way.z), &r.gameplayCollision());
+                for (int k = 0; k < 30; ++k) { // with the motion packs the main loop streams: the pull clip comes near a door
+                    r.player.heal(r.player.maxHealth()); frame(r, 1.f / 30); r.streamWeaponPacks(); r.commitWeaponPacks();
+                }
+                const Vec3 at = r.player.position();
+                std::printf("doors %s from %.2f %.2f %.2f hint=%d push=%d\n", w.door, at.x, at.y, at.z, a.door_hint, a.doors.pushSide(door, at));
+                REQUIRE(a.door_hint == door && a.doors.pushSide(door, at) == push);
+                const auto panel = [&] { // how the model stands: every bone's axes
+                    std::vector<float> m; Mat34 bone;
+                    for (int k = 0; k < 16; ++k) if (a.world.boneWorldTransform(a.doors.handle(door), k, &bone)) for (int q = 0; q < 12; ++q) m.push_back(bone.m[q / 4][q % 4]); // a bone that carries nothing has no place
+                    return m;
+                };
+                const auto shut = panel();
+                press(r, KEY_B);
+                const uint32_t clip = r.player.actionClipId();
+                for (int k = 0; k < 150; ++k) { r.player.heal(r.player.maxHealth()); frame(r, 1.f / 30); }
+                std::printf("doors %s clip=%lu state=%d flag=%d\n", w.door, (unsigned long)clip, int(a.doors.state(door)), p.flag(w.flag));
+                const bool open = a.doors.state(door) == DoorState::Open;
+                REQUIRE(open == p.flag(w.flag) && (!open || clip == (push ? 7110u : 7112u)));
+                const auto now = panel(); float swung = 0; std::printf("doors %s bones %zu %zu instance=%d visible=%d\n", w.door, shut.size() / 12, now.size() / 12, a.world.valid(a.doors.handle(door)), a.world.visible(a.doors.handle(door))); REQUIRE((!open || !shut.empty()) && now.size() == shut.size());
+                for (size_t k = 0; k < now.size(); ++k) swung = std::max(swung, std::fabs(now[k] - shut[k]));
+                std::printf("doors %s panel swung %.2f\n", w.door, swung); REQUIRE(open == (swung > .5f)); // it is seen open too
+                return open;
+            };
+            if (run == 0) { REQUIRE(!use(w.pull, false)); REQUIRE(use(w.push, true)); }
+            else {
+                REQUIRE(!use(run == 1 ? w.push : w.pull, run == 1));
+                REQUIRE(p.add(2100, 1));
+                REQUIRE(use(run == 1 ? w.push : w.pull, run == 1));
+            }
+            r.shutdown();
+        }
+        std::puts("FIRELINK doors PASS"); return 0;
+    }
     static void restoreUnactivated(const char* root) {
         auto b = boot(root, "m10_02_00_00", false, false); auto& r = *b->r; auto& m = r.map_; auto& L = m.firelink_lift;
         REQUIRE(L.present && m.actors.world.valid(m.actors.lift) && L.object == m.actors.lift);
@@ -352,6 +408,7 @@ public:
         REQUIRE(!unit.resident && a.residency.waking != u && !a.world.valid(a.lift));
         REQUIRE(!m.gpu.data && m.gpu.gpu_bytes == 0 && !m.gpu.vdat && !m.data.clip_keys && !m.data.keys);
     }
+    // Units wake one at a time, so those nearer than the lift (the church's channeler, the smith) come first.
     // Wakes the copy at `at` within `frames` updates; every update that leaves an instance leaves it
     // posed (`check`), so no frame draws the bind pose.
     template <class Check> static unsigned wakeAt(GameRuntime& r, int u, const Vec3& at, unsigned frames, Check check) {
@@ -495,7 +552,7 @@ public:
         // A rest or respawn while it sleeps poses nothing and breaks nothing; the next wake poses it.
         p.resetEnemyDefeats(); respawnActors(&a, &p); mod.actorsReset(r); mod.worldObjectsRestored(r);
         requireLiftAsleep(r, u);
-        wakeAt(r, u, atDistance(a, 10.f), 30, [&] { requirePose(a, fs::kPoseS1); });
+        wakeAt(r, u, atDistance(a, 10.f), 120, [&] { requirePose(a, fs::kPoseS1); });
         std::printf("burg_copy_sleep: rest while asleep, then wake -> clip 12 pose\n");
         // A wake refused for memory waits, logs once and retries like any residency member.
         residencyFrame(r, arrival); requireLiftAsleep(r, u); releaseResidencyGpu(&a, &r.renderer);
@@ -506,7 +563,7 @@ public:
         const unsigned deferred = count(text, "wake-deferred unit=o1460 reason=memory");
         REQUIRE(deferred == 1 && unit.deferred && unit.retry > 0);
         R.room_override = false;
-        const unsigned retried = wakeAt(r, u, atDistance(a, 10.f), ActorResidency::kRetryUpdates + 30, [&] { requirePose(a, fs::kPoseS1); });
+        const unsigned retried = wakeAt(r, u, atDistance(a, 10.f), ActorResidency::kRetryUpdates + 120, [&] { requirePose(a, fs::kPoseS1); });
         REQUIRE(!unit.deferred);
         std::printf("burg_copy_sleep: refused wake logged %u time(s), woke %u updates after room returned\n", deferred, retried);
         r.shutdown();
@@ -516,9 +573,9 @@ public:
             const int u2 = liftUnit(a2); REQUIRE(u2 >= 0);
             requireLiftAsleep(r2, u2);
             auto check = [&] { if (k == 0) requirePose(a2, fs::kPoseS0); else requireReference(a2); };
-            wakeAt(r2, u2, atDistance(a2, 40.f), 30, check);
+            wakeAt(r2, u2, atDistance(a2, 40.f), 120, check);
             residencyFrame(r2, atDistance(a2, 100.f)); requireLiftAsleep(r2, u2); releaseResidencyGpu(&a2, &r2.renderer);
-            wakeAt(r2, u2, atDistance(a2, 0.f), 30, check);
+            wakeAt(r2, u2, atDistance(a2, 0.f), 120, check);
             std::printf("burg_copy_sleep: flags %d/0 -> %s after wake, sleep, wake\n", k == 0, k == 0 ? "clip 11 end pose" : "reference pose");
             r2.shutdown();
         }
@@ -527,8 +584,9 @@ public:
 } // namespace ds::runtime
 
 int main(int argc, char** argv) {
-    REQUIRE(argc == 2);
+    REQUIRE(argc == 2 || argc == 3);
     using H = ds::runtime::RuntimeInputHarness;
+    if (argc == 3 && !std::strcmp(argv[2], "doors")) return H::doors(argv[1]);
     H::restoreUnactivated(argv[1]);
     H::firstRide(argv[1]);
     H::interruptedRide(argv[1]);

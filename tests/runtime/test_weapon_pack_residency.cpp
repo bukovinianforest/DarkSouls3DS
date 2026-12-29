@@ -363,15 +363,18 @@ static void pinOverflowRefusedNotEvicted() {
         w.pin(26);  // the rolls of a ring
         w.pin(27);  // the warp between bonfires
         w.pin(24);  // the player's reactions to heavy blows
-        w.pin(29);  // the clips of a death: the ninth and last place
-        CHECK(w.loadNow(base.data) && w.ready(25) && w.ready(26) && w.ready(27) && w.ready(24) && w.ready(29) && w.memory().packs == 9);
-        w.pin(30);  // a tenth pack does not fit: refused, nothing evicted
+        w.pin(250);  // the Prism Stone
+        w.pin(251);  // the Binoculars
+        w.pin(29);  // the clips of a death: the eleventh and last place
+        CHECK(w.loadNow(base.data) && w.ready(25) && w.ready(26) && w.ready(27) && w.ready(24) && w.ready(29));
+        CHECK(w.ready(250) && w.ready(251) && w.memory().packs == 11);
+        w.pin(30);  // a twelfth pack does not fit: refused, nothing evicted
         CHECK(ds::app::g_log.find("weapon pack: refused group=30") != std::string::npos);
         for (int i = 0; i < 20; i++) w.update(1 << 20);
         CHECK(w.commit(base.data));
         CHECK(!w.ready(30) && !w.pack(30) && !w.failed(30));
-        CHECK(w.ready(20) && w.ready(23) && w.ready(28) && w.ready(32) && w.memory().packs == 9);
-        // A wanted group refused the same way while nine are pinned or wanted.
+        CHECK(w.ready(20) && w.ready(23) && w.ready(28) && w.ready(32) && w.memory().packs == 11);
+        // A wanted group refused the same way while eleven are pinned or wanted.
         w.want(20, 31);
         CHECK(!w.ready(23) && w.ready(20) && w.ready(28));
         CHECK(w.commit(base.data) && !w.pack(23));
@@ -389,6 +392,8 @@ static void pinOverflowRefusedNotEvicted() {
         w.unpin(27);
         w.unpin(24);
         w.unpin(29);
+        w.unpin(250);
+        w.unpin(251);
     }
     CHECK(g_keys.live_bytes == 0 && g_scratch_live == 0);
     std::printf("pinOverflowRefusedNotEvicted\n");
@@ -1079,7 +1084,7 @@ int main() {
         return 2;
     }
     g_dir = dir;
-    for (uint8_t g : {20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}) writePack(g);
+    for (uint8_t g : {20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 250, 251}) writePack(g);
     wantLoadsAndCommits();
     sameGroupBothHandsOnePack();
     switchReleasesOldAfterViewRebuild();
@@ -1098,7 +1103,7 @@ int main() {
     oomNeedKeepsLargest();
     oomNeedReportedUntilLoaded();
     oomClaimScalesByLoadedCompaction();
-    for (uint8_t g : {20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}) removePack(g);
+    for (uint8_t g : {20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 250, 251}) removePack(g);
     std::remove((g_dir + "/base.dsa").c_str());
     rmdir(dir);
     if (std::getenv("WEAPON_PACK_LOG")) std::fputs(ds::app::g_log.c_str(), stdout);

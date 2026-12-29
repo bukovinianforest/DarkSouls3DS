@@ -79,4 +79,4 @@ def test_rings_of_items2_have_native_rules(game_dir):
  assert (rings[119]['effect'],rings[119]['state'],rings[142]['effect'],rings[142]['state'],rings[145]['effect'])==(2080,168,2240,199,2270)
  assert data['bow_range_rate']==pytest.approx(.65) and data['eye_heal']==30
  assert {(d['weapon'],d['effect'],d['heal']) for d in data['eye_drains']}=={(450000,6720,7),(703000,6990,5),(856000,6730,10),(857000,6730,10)}
- assert {i for i,r in rings.items() if not r['supported']}=={102,103,130,137,139,141,144}
+ assert {i for i,r in rings.items() if not r['supported']}=={102,103,130,141,144}

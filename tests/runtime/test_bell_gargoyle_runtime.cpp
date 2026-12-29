@@ -1556,11 +1556,14 @@ class RuntimeInputHarness {
             health[i] = A.actors[i].health; dead[i] = A.actors[i].dead;
         }
         REQUIRE(hurt >= 0);
-        uint64_t awake_linear = 0, char_linear = 0, object_linear = 0; int awake = 0;
+        uint64_t awake_linear = 0, char_linear = 0, object_linear = 0, person_linear = 0, largest_person = 0; int awake = 0;
         for (int u = 0; u < R.count; ++u) if (R.units[u].resident && !fightsHere(A, u) && (settled || !R.units[u].person)) {   // people sleep by their distance on the walk
             ++awake; awake_linear += unitLinear(R.units[u]);
             (R.units[u].object ? object_linear : char_linear) += unitLinear(R.units[u]);
+            if (R.units[u].person) { person_linear += unitLinear(R.units[u]); largest_person = std::max<uint64_t>(largest_person, unitLinear(R.units[u])); }
         }
+        int people = 0;
+        for (int u = 0; u < R.count; ++u) people += R.units[u].resident && R.units[u].person && !fightsHere(A, u) && !settled;
         const uint32_t claim_before = r.residency_claim_;
         // Placed group members (the whole roster leaves some waiting for an instance): none is placed while sealed.
         const auto placedMembers = [&A] { int n = 0; for (int i = 0; i < A.actor_count; ++i) n += A.actors[i].residency_group >= 0 && !A.actors[i].dormant; return n; };
@@ -1587,9 +1590,12 @@ class RuntimeInputHarness {
                     (unsigned long)gain, (unsigned long)claim_before, (unsigned long)r.residency_claim_,
                     (unsigned long)residencyGeometryClaim(&A));
         for (int u = 0; u < R.count; ++u) REQUIRE(R.units[u].resident == fightsHere(A, u));
-        REQUIRE(R.waking < 0 && R.seal_sleeps == awake && R.seal_linear == awake_linear);
+        // A person still near on the walk sleeps with them.
+        REQUIRE(R.waking < 0 && (R.seal_sleeps == awake ? R.seal_linear == awake_linear :
+                                 R.seal_sleeps > awake && R.seal_sleeps <= awake + people && R.seal_linear > awake_linear));
         // The characters' bytes through the credit, the lift's through the claim it no longer holds.
-        REQUIRE(gain >= char_linear && residencyGeometryClaim(&A) == unitLinear(R.units[A.models[A.gargoyle_model].residency_unit]));
+        // Of the people the reserve holds one group that stands together, so several woken by the fixture count once.
+        REQUIRE(gain >= char_linear - person_linear + largest_person && residencyGeometryClaim(&A) == unitLinear(R.units[A.models[A.gargoyle_model].residency_unit]));
         REQUIRE(r.map_.scfg.geometry_budget == r.gameplayGeometryBudget());
         for (int i = 0; i < A.actor_count; ++i) REQUIRE(A.actors[i].health == health[i] && A.actors[i].dead == dead[i]);
         // Still sealed: nothing wakes, and no group member takes what the units freed.
@@ -1689,6 +1695,228 @@ class RuntimeInputHarness {
         if (settled) checkSettled(A, digest); // read again from the file into the pool they moved to
         r.shutdown(); std::printf("%s PASS\n", mode); return 0;
     }
+    // The two walls of light on the way through the map (EMEVD 11010090): solid and drawn, crossed once with clip 7410 from
+    // the side it is met on, then gone for good; the other side of the second one works too.
+    static int light(GameRuntime& r) {
+        auto& m = r.map_; auto& p = r.persistent_.progression;
+        struct Wall { const char* part; uint32_t effect, done; Vec3 from, to; };
+        // Region centres 1012600/1012601 and 1012603/1012602 (MSB, runtime axes), done = 11010090 + slot.
+        const Wall walls[] = {{"o1419_0000", 1011701, 11010090, {-49.49f, -21.8f, 33.88f}, {-50.4f, -21.9f, 31.95f}},
+                              {"o1416_0000", 1011703, 11010091, {0.75f, 27.5f, -37.08f}, {2.8f, 27.6f, -37.08f}}};
+        const auto shown = [&](uint32_t effect) {
+            RuntimeFrame f; r.map_module_.get().prepareVisuals(r, f);
+            for (unsigned i = 0; i < f.fog_gates.count; ++i) if (f.fog_gates.instances[i].entity == effect) return f.fog_gates.instances[i].enabled;
+            return false;
+        };
+        for (const Wall& w : walls) {
+            int part = -1; const auto& c = *m.world.data();
+            for (uint32_t k = 0; k < c.part_count; ++k) if (!std::strcmp(c.parts[k].name, w.part)) part = int(k);
+            const Vec3 way = w.to - w.from; const float yaw = std::atan2(-way.x, -way.z); // forward is -z at yaw 0
+            stand(r, w.from, yaw); sealStep(r); sealStep(r);
+            std::printf("%s part=%d enabled=%d shown=%d prompt=%s feet=%.2f %.2f %.2f\n", w.part, part, part >= 0 && m.world.partEnabled(part),
+                        shown(w.effect), m.script_hint ? m.script_hint : "-", r.player.position().x, r.player.position().y, r.player.position().z);
+            REQUIRE(part >= 0 && m.world.partEnabled(part) && shown(w.effect) && !p.flag(w.done) && m.script_hint);
+            r.player.heal(r.player.maxHealth()); step(r, KEY_B, 1.f / 30); releaseResidencyGpu(&m.actors, &r.renderer);
+            bool walked = false;
+            for (unsigned k = 0; k < 150; ++k) { sealStep(r); walked |= r.player.actionClipId() == 7410; }
+            const Vec3 at = r.player.position(); const float along = dot(at - w.from, way) / dot(way, way);
+            std::printf("%s after: feet=%.2f %.2f %.2f along=%.2f walked=%d enabled=%d shown=%d flag=%d\n", w.part, at.x, at.y, at.z, along,
+                        walked, m.world.partEnabled(part), shown(w.effect), p.flag(w.done));
+            REQUIRE(walked && along > .6f && r.player.grounded() && !m.world.partEnabled(part) && !shown(w.effect) && p.flag(w.done));
+        }
+        r.shutdown(); std::puts("light PASS"); return 0;
+    }
+    // The player's own moves by the pad: the running jump (MoveParam.dashEscapeF, clip 900: 6 m along the ground, a roll
+    // at the end, 30 stamina, no second one before the clip lets go) and the strike out of a fall.
+    // Where the player starts and where the characters of the map stand.
+    static std::vector<Vec3> places(GameRuntime& r) {
+        std::vector<Vec3> at{r.player.position()}; auto& a = r.map_.actors;
+        for (int i = 0; i < a.actor_count; ++i) {
+            if (a.actors[i].entity_id == 1010400) continue;  // the crystal lizard sits inside a barrel (event 11015130)
+            SurfaceHit hit; const Vec3 p = a.actors[i].home;
+            if (r.gameplayCollision().groundSupport(p + Vec3(0, .5f, 0), 1.5f, .3f, &hit)) at.push_back(hit.point);
+        }
+        return at;
+    }
+    // Jump after jump into whatever stands around, in sixteen directions from each of those places: no way through a wall, no
+    // climb a step would not give, and never hung up in the air.
+    static int hops(GameRuntime& r) {
+        const auto& world = r.gameplayCollision(); const float dt = 1.f / 60; const auto at = places(r);
+        unsigned jumps = 0, through = 0, climbs = 0, hung = 0;
+        for (const Vec3& from : at) for (int k = 0; k < 16; ++k) {
+            const float yaw = k * .392699f; r.player.setStart(from, yaw, &world);
+            float air = 0; Vec3 last = r.player.position(), rest = last; bool bad = false;
+            for (int t = 0; t < 420 && !bad; ++t) {
+                PlayerInput in; in.move_z = 1; in.run = true; in.jump = t > 30 && t % 8 == 0;
+                if (t % 60 == 0) r.player.heal(r.player.maxHealth());
+                const bool was = r.player.leaping(); r.player.update(in, yaw, dt, &world);
+                jumps += !was && r.player.leaping();
+                const Vec3 now = r.player.position(); SurfaceHit hit; const Vec3 up(0, .9f, 0), step = now - last; const float far = length(step);
+                if (far > 1e-3f && world.raycast(last + up, step * (1 / far), far, &hit) && hit.normal.y < .5f) {
+                    ++through; bad = true;
+                    std::printf("hops through a wall at %.2f %.2f %.2f, from %.1f %.1f %.1f yaw %.2f\n", now.x, now.y, now.z, from.x, from.y, from.z, yaw);
+                }
+                if (now.y > last.y + .45f) { // more than a step in one tick; stairs rise by their treads
+                    ++climbs; bad = true;
+                    std::printf("hops climbed %.2f m at %.2f %.2f %.2f, from %.1f %.1f %.1f yaw %.2f\n", now.y - last.y, now.x, now.y, now.z, from.x, from.y, from.z, yaw);
+                }
+                if (r.player.grounded() || length(now - rest) > .25f) { air = 0; rest = now; } else air += dt;
+                if (air > 1.5f) { // the leap itself holds its height for .57 s
+                    ++hung; bad = true;
+                    std::printf("hops hung at %.2f %.2f %.2f, from %.1f %.1f %.1f yaw %.2f\n", now.x, now.y, now.z, from.x, from.y, from.z, yaw);
+                }
+                if (from.y - now.y > 30) break;
+                last = now;
+            }
+        }
+        std::printf("hops places=%zu jumps=%u through=%u climbs=%u hung=%u\n", at.size(), jumps, through, climbs, hung);
+        REQUIRE(jumps > 1000 && !through && !climbs && !hung);
+        r.shutdown(); std::puts("hops PASS"); return 0;
+    }
+    static int moves(GameRuntime& r) {
+        auto& p = r.persistent_.progression; const float dt = 1.f / 30;
+        const auto frame = [&](uint32_t down, uint32_t held, float stick) {
+            static unsigned tick = 500000;
+            runtime_hid_host::down = down; runtime_hid_host::held = down | held; runtime_hid_host::up = 0;
+            runtime_hid_host::circle = {0, short(stick * 156)};
+            runtime_hid_host::advance(dt); r.frame = ++tick; GameRuntime::Frame f;
+            REQUIRE(r.pollInput(f)); REQUIRE(r.updatePlayer(f)); r.prepareView(f); r.updateCombat(f);
+            releaseResidencyGpu(&r.map_.actors, &r.renderer);
+        };
+        Vec3 at; float best = -1, yaw = 0;
+        const auto homes = places(r);
+        for (const Vec3& home : homes) for (int k = 0; k < 32 && best < 15; ++k) { // the longest level way ahead
+            const float a = float(k) * .19635f; const Vec3 way(-std::sin(a), 0, -std::cos(a)), from = home + way * 1.5f; float free = 0;
+            bool met = false; // somebody stands on it
+            for (const Vec3& h : homes) {
+                const Vec3 off = h - from; const float along = dot(off, way);
+                met |= along > -.5f && along < 16 && length(off - way * along) < 1.5f;
+            }
+            if (met) continue;
+            for (; free < 16; free += .5f) {
+                Vec3 q = from + way * free + Vec3(0, .02f, 0); const Vec3 asked = q; SurfaceHit hit;
+                if (r.gameplayCollision().resolveCapsule(&q, .3f, 1.7f) && length(q - asked) > .05f) break;
+                if (!r.gameplayCollision().groundSupport(q + Vec3(0, .3f, 0), .8f, .3f, &hit) || std::fabs(hit.point.y - from.y) > .2f) break;
+            }
+            if (free > best) { best = free; yaw = a; at = from; }
+        }
+        stand(r, at, yaw);
+        std::printf("moves at %.1f %.1f %.1f, %.1f m free\n", at.x, at.y, at.z, best); REQUIRE(best >= 12);
+        r.player.setStart(at, yaw, &r.gameplayCollision()); r.follow.reset(r.player.position(), yaw, &r.cameraCollision());
+        const auto run = [&](float seconds) { for (int k = 0; k < int(seconds * 30); ++k) frame(0, KEY_A, 1); };
+        for (int i = 0; i < r.map_.actors.actor_count; ++i) r.map_.actors.actors[i].visit_enabled = false; // nobody in the way
+        frame(0, 0, 0);     // keys count only after a frame without any: the layout has just changed
+        frame(KEY_A, 0, 1); // the button counts from the frame it goes down
+        for (int k = 0; k < 8 && r.player.state() != CharacterState::Running; ++k) run(.2f);
+        std::printf("moves state=%d speed=%.2f stamina=%.0f\n", int(r.player.state()), r.player.speed(), r.player.stamina());
+        std::printf("moves input: tracking=%d held=%.2f since=%.2f\n", int(r.b_tracking), r.b_held_time, r.since_run_input);
+        REQUIRE(r.player.state() == CharacterState::Running);
+        frame(0, 0, 1); const float before = r.player.stamina();
+        unsigned pressed = 0; for (; pressed < 6 && !r.player.leaping(); ++pressed) frame(pressed % 2 ? 0 : KEY_A, 0, 1);
+        const Vec3 start = r.player.position(); REQUIRE(r.player.leaping() && r.player.evadeClipId() == 900);
+        std::printf("moves jump cost=%.1f\n", before - r.player.stamina());
+        float safe = 0, high = 0, wide = 0, again = -1; const float t0 = r.player.stateTime(); int leaps = 1; float t = t0;
+        for (int k = 0; k < 75; ++k) { // B again and again, as a player who hops along does
+            const float last = r.player.stateTime(); const bool was = r.player.leaping();
+            frame(k % 2 ? 0 : KEY_A, 0, 1); t += dt;
+            if (r.player.leaping() && (!was || r.player.stateTime() < last)) { ++leaps; if (again < 0) again = t; }
+            if (leaps == 1 && r.player.leaping()) { safe += r.player.invulnerable() ? dt : 0; wide = length(r.player.position() - start); }
+            high = std::fmax(high, r.player.position().y - start.y);
+        }
+        std::printf("moves jump went %.2f m, rose %.2f m, safe %.2f s, next evade after %.2f s, leaps=%d\n", wide, high, safe, again, leaps);
+        REQUIRE(wide > 5.f && high < .35f && safe > .28f && safe < .4f && (again < 0 || again > 1.2f));
+        // A strike out of a fall, with each weapon class a new character can hold. The game has no such clip for
+        // katanas and thrusting swords (KB 64, 407): those keep falling.
+        const uint32_t held = p.weapon(); unsigned struck = 0, tried = 0;
+        for (uint32_t weapon : {held, 100000u, 200000u, 300000u, 400000u, 700000u, 750000u, 800000u, 1000000u, 1100000u, 1450000u}) {
+            if (weapon != held && (!p.add(inventoryKey(ItemKind::Weapon, weapon), 1) || !p.equip(EquipmentSlot::RightHand1, weapon))) continue;
+            ++tried; stand(r, at, yaw); for (int k = 0; k < 90; ++k) { frame(0, 0, 0); r.streamWeaponPacks(); r.commitWeaponPacks(); } // as the main loop does
+            r.player.setStart(at + Vec3(0, 7, 0), yaw, &r.gameplayCollision()); r.player.heal(r.player.maxHealth());
+            bool air = false; uint32_t clip = 0; const char* why = "-";
+            for (int k = 0; k < 40 && !r.player.grounded(); ++k) {
+                frame(k == 6 ? KEY_R : 0, 0, 0);
+                if (r.player.fallingAction()) { air = true; clip = r.player.actionClipId(); }
+                else if (r.map_.actors.player_admission) why = r.map_.actors.player_admission;
+            }
+            std::printf("moves fall weapon=%u strike=%d clip=%u refused=%s\n", unsigned(weapon), air, unsigned(clip), why); struck += air;
+        }
+        std::printf("moves %u of %u weapons strike out of a fall\n", struck, tried); REQUIRE(struck == tried && tried > 3);
+        r.shutdown(); std::puts("moves PASS"); return 0;
+    }
+    // A second in place, with the player's motion packs streamed as the main loop does: the pull clips come near a door.
+    static void settle(GameRuntime& r) {
+        for (int k = 0; k < 30; ++k) { sealStep(r); r.streamWeaponPacks(); r.commitWeaponPacks(); }
+    }
+    // The lever o1200_1001 raises the gate o1201_1001 for good (EMEVD 11010621), an open door is used from the side it
+    // swings to as well (o1313_0000: only that side has a floor), and what no ObjAct names asks for nothing (o1290).
+    static int gate(GameRuntime& r) {
+        auto& m = r.map_; auto& a = m.actors; auto& p = r.persistent_.progression;
+        const auto door = [&](const char* name) {
+            for (uint32_t i = 0; i < a.doors.count(); ++i) if (!std::strcmp(a.world.name(a.doors.handle(int(i))), name)) return int(i);
+            return -1;
+        };
+        REQUIRE(m.side_gate.present && door("o1200_1001") >= 0 && door("o1201_1001") >= 0);
+        const Vec3 through(19.f, 10.6f, 21.9f);
+        const auto blocked = [&] {
+            CollisionHit hit; const Vec3 way(std::sin(-1.0471976f), 0, std::cos(-1.0471976f));
+            return m.col_query.raycast(through - way * 1.5f, way, 3.f, {}, &hit) && int(hit.surface.part) == m.side_gate.collision_part;
+        };
+        DoorAction use; REQUIRE(a.doors.action(door("o1200_1001"), &use));
+        stand(r, use.stand + Vec3(0, .2f, 0), std::atan2(-use.facing.x, -use.facing.z));
+        for (int k = 0; k < 6; ++k) sealStep(r);
+        std::printf("gate lever hint=%d blocked=%d\n", m.side_gate.hint, blocked());
+        REQUIRE(m.side_gate.hint && !m.parish_gate.hint && blocked());
+        step(r, KEY_B, 1.f / 30); releaseResidencyGpu(&a, &r.renderer);
+        for (unsigned k = 0; k < 240; ++k) sealStep(r);
+        std::printf("gate up flag=%d blocked=%d hint=%d\n", p.flag(parish_gate::kSideOpen), blocked(), m.side_gate.hint);
+        REQUIRE(p.flag(parish_gate::kSideOpen) && !blocked() && !m.side_gate.hint && !m.side_gate.moving);
+        const int pull = door("o1313_0000"); const Vec3 inside(24.f, -15.f, 102.9f);
+        const float* mn = m.coll.parts[a.doors.collisionPart(pull)].aabb_min; const float* mx = m.coll.parts[a.doors.collisionPart(pull)].aabb_max;
+        const Vec3 middle(.5f * (mn[0] + mx[0]), mn[1], .5f * (mn[2] + mx[2]));
+        const Vec3 way = middle - inside; DoorAction drawn; REQUIRE(a.doors.action(pull, inside, &drawn));
+        std::printf("pull stand point %.2f %.2f %.2f\n", drawn.stand.x, drawn.stand.y, drawn.stand.z);
+        stand(r, drawn.stand + Vec3(0, .2f, 0), std::atan2(-way.x, -way.z)); settle(r);
+        const Vec3 at = r.player.position();
+        std::printf("pull hint=%d door=%d push=%d at %.2f %.2f %.2f, %.2f m from the stand point\n", a.door_hint, pull,
+                    a.doors.pushSide(pull, at), at.x, at.y, at.z, a.doors.pullDistance(at));
+        REQUIRE(a.door_hint == pull && !a.doors.pushSide(pull, r.player.position()));
+        r.player.heal(r.player.maxHealth()); step(r, KEY_B, 1.f / 30); releaseResidencyGpu(&a, &r.renderer);
+        REQUIRE(r.player.actionClipId() == 7112);
+        for (unsigned k = 0; k < 150; ++k) sealStep(r);
+        REQUIRE(a.doors.state(pull) == DoorState::Open);
+        unsigned bare = 0;
+        for (uint32_t i = 0; i < a.doors.count(); ++i) {
+            CharTransform t;
+            if (WorldObjectPolicy::object(world_maps::Burg, a.world.name(a.doors.handle(int(i)))) || !a.world.getTransform(a.doors.handle(int(i)), &t)) continue;
+            ++bare;
+            for (int k = 0; k < 16; ++k) {
+                const float yaw = k * .392699f; const Vec3 ahead(-std::sin(yaw), 0, -std::cos(yaw));
+                REQUIRE(a.doors.findInteractable(t.position - ahead, ahead) != int(i));
+            }
+        }
+        std::printf("gate %u door-like objects without an action ask for nothing\n", bare); REQUIRE(bare);
+        r.shutdown(); std::puts("gate PASS"); return 0;
+    }
+    // The one-way door o1314_0000 (ObjActParam 1314, effect 4150): EMEVD 11010150 gives the effect in region 1012401, so
+    // it stays shut from 1012400 and opens for good from the other side. Region centres: MSB, runtime axes.
+    static int side(GameRuntime& r) {
+        auto& m = r.map_; auto& p = r.persistent_.progression;
+        const Vec3 shut(-6.6f, -9.6f, 103.39f), open(-5.5f, -9.6f, 104.5f), middle = (shut + open) * .5f;
+        const auto use = [&](const Vec3& from) {
+            const Vec3 way = middle - from; stand(r, from, std::atan2(-way.x, -way.z)); settle(r);
+            const int door = m.actors.door_hint;
+            const Vec3 at = r.player.position();
+            std::printf("side from %.2f %.2f %.2f door=%s\n", at.x, at.y, at.z, door >= 0 ? m.actors.world.name(m.actors.doors.handle(door)) : "-");
+            REQUIRE(door >= 0 && !std::strcmp(m.actors.world.name(m.actors.doors.handle(door)), "o1314_0000"));
+            r.player.heal(r.player.maxHealth()); step(r, KEY_B, 1.f / 30); releaseResidencyGpu(&m.actors, &r.renderer);
+            for (unsigned k = 0; k < 150; ++k) sealStep(r);
+            std::printf("side flag=%d state=%d\n", p.flag(11010160), int(m.actors.doors.state(door)));
+            return m.actors.doors.state(door) == DoorState::Open;
+        };
+        REQUIRE(!use(shut) && !p.flag(11010160));
+        REQUIRE(use(open) && p.flag(11010160));
+        r.shutdown(); std::puts("side PASS"); return 0;
+    }
 public:
     static int run(const char* assets, const char* mode) {
         ds::app::GameApp app; PersistentSession persistent;
@@ -1722,6 +1950,11 @@ public:
         auto& A = m.actors;
         if (!std::strcmp(mode, "taurus-side")) return taurusSide(r);
         if (!std::strcmp(mode, "tower")) return tower(r);
+        if (!std::strcmp(mode, "light")) return light(r);
+        if (!std::strcmp(mode, "side")) return side(r);
+        if (!std::strcmp(mode, "gate")) return gate(r);
+        if (!std::strcmp(mode, "hops")) return hops(r);
+        if (!std::strcmp(mode, "moves")) return moves(r);
         if (!std::strcmp(mode, "church")) return church(r);
         if (!std::strcmp(mode, "bell")) return bell(r, persistent);
         if (!std::strcmp(mode, "tail_sizes")) return tailSizes(r);

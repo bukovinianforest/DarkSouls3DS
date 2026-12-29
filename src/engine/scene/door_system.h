@@ -66,6 +66,14 @@ public:
     int findInteractable(const Vec3& feet, const Vec3& facing) const;
     // The door's object action in world space; false if its model has none (open it without one).
     bool action(int door, DoorAction* out) const;
+    // The same for the side `feet` is on: the pull side has its own stand point and player clip.
+    bool action(int door, const Vec3& feet, DoorAction* out) const;
+    // A door of the source opens from both sides: whoever stands where it swings to pulls it. `stand`: the marker of
+    // that side in the model's space. Without a call only the push side is offered. False if the model has no action.
+    bool setPullSide(int door, const Vec3& stand, uint32_t player_anim);
+    bool pushSide(int door, const Vec3& feet) const;  // true: `feet` is on the side it is pushed from
+    // How far `feet` is from the stand point of the closest shut door it would pull (1e9: none).
+    float pullDistance(const Vec3& feet) const;
     // Starts the opening clip (instant: jumps to its last frame and switches the collision off now).
     bool open(int door, bool instant = false);
     // Source event opening. Selects an exported original animation ID; collision
@@ -98,6 +106,10 @@ private:
         uint32_t player_anim = 0;
         float valid_distance = 0, cos_player = 1;
         Vec3 stand, facing;
+        bool two_sided = false;
+        int16_t open_clip = 0;  // clip of the model that opens it
+        uint32_t pull_anim = 0;
+        Vec3 pull_stand;
     };
     CharacterWorld* world_ = nullptr;
     AnimationSystem* anim_ = nullptr;

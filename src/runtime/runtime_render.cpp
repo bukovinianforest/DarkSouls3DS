@@ -416,7 +416,8 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
     if(map_.surfaces_ready && map_.lighting_on && !island) {
         uint32_t lit=0;
         for(uint32_t i=0;i<map_.light_data.flame_count;++i)
-            if(persistent_.progression.flag(map_.light_data.flames[i].lit_flag))lit|=1u<<i;
+            if(const uint32_t flag=map_.light_data.flames[i].lit_flag;persistent_.progression.flag(flag) &&
+               (flag!=gameplay::BonfireController::flagFor(1021960) || gameplay::BonfireController::revealed(1021960,persistent_.progression)))lit|=1u<<i;
         // Compose map and encounter emitters into the existing single bounded
         // pass. One GPU-buffer upload avoids reusing its storage twice in a frame.
         dsl::FlameRecord flames[dsl::kMaxFlames];
@@ -442,7 +443,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                                       map_.scene.data().info->fog_color,renderer.textures().dummy(),&rstats);
     if(map_.surfaces_ready && game_mode) {
         Mat34 hand{};const Mat34* held=nullptr;auto& a=map_.actors;
-        if(bomb_use.active() && bomb_use.style()==0 && a.player_model>=0 && a.scratch_model) { // Lob items only: no skull model
+        if(bomb_use.active() && bomb_use.style()==0 && bomb_use.goods()!=296 && a.player_model>=0 && a.scratch_model) { // Lob items only: no skull model, and the talisman is no bomb
             const auto& cd=playerView(&a);
             CharTransform t;t.position=player.position();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
             const Mat34 world=transformMatrix(t);const PoseSource pose{nullptr,{},a.scratch_model};
@@ -475,6 +476,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                 }
                 break;
             }
+        }
+        for(unsigned i=0;i<map_.path_stones.count() && treasures.count<visuals::TreasureFrame::kCapacity;++i) {
+            visuals::TreasurePoint point;point.position=map_.path_stones.at(i);point.stone=true;
+            treasures.points[treasures.count++]=point;
         }
         // Corpse treasures inside breakable props shine once the prop is broken (EMEVD 11010400).
         for(unsigned i=0;i<breakable_treasure::kHiddenCount;++i) {

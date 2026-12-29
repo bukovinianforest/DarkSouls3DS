@@ -11,6 +11,7 @@ class TalkModule : public MapModule {
 public:
     ~TalkModule() override;
     const ScriptedMap* script() const { return map_; }
+    bool atOpenSide(GameRuntime&) override;
 protected:
     // --- The event script, one call per hook of the module. Without the data (a hand-written map converted before its
     // people were) nothing happens and `peopled()` is false.

@@ -45,7 +45,7 @@ class PackError(ValueError):
 GATE_PART = b"o1201_1000"     # Parish gate collision part (Burg): its BVH leaves carry the sweep of the gate stroke
 # Moving collision parts whose BVH leaves carry their travel (bvh_sweep): object model -> collision parts. The
 # Parish gate o1201 (Burg) and the Firelink lift platforms o1460 (gameplay.firelink_lift: PA, PB).
-MOVING_PARTS = {"o1201": (GATE_PART,), "o1460": (b"o1460_0000_PA", b"o1460_0000_PB")}
+MOVING_PARTS = {"o1201": (GATE_PART, b"o1201_1001"), "o1460": (b"o1460_0000_PA", b"o1460_0000_PB")}
 # Triangles per BVH leaf of the packed collision (default 4). The Burg's normal heap is tight with the full roster:
 # 6 frees 415 KiB against 4 (1419 KiB index) and wakes the same enemy groups as the build without breakables
 # (Azahar cal40 arrival run, 2026-12-10), for about 0.4-0.6 ms more collision time there.
@@ -120,7 +120,7 @@ def check_bvh_coverage(old_collision: bytes, old_bvh: bytes, new_collision: byte
 
 def sweep_moving_parts(collision: bytes, bvh: bytes, map_dir: Path) -> tuple:
     """-> (bvh, {part name: (lowest, highest)}): the travel sweep of every moving part (MOVING_PARTS) that the
-    collision holds and whose object DSA the map dir has: the Parish gate o1201_1000 (parish_gate.gate_stroke)
+    collision holds and whose object DSA the map dir has: the gates o1201_1000 and o1201_1001 (parish_gate.gate_stroke)
     and the lift platforms o1460_0000_PA/PB (firelink_lift.stroke). A model without its parts (the posed lift
     copy in the Burg) or parts without the model's DSA sweep nothing. The moving parts of a scripted map are the ones
     its events.dsq names (lifts)."""
@@ -131,7 +131,8 @@ def sweep_moving_parts(collision: bytes, bvh: bytes, map_dir: Path) -> tuple:
     travel = {}
     for model, names in MOVING_PARTS.items():
         dsa = Path(map_dir) / "objs" / model / f"{model}.dsa"
-        if not set(names) <= parts or not dsa.is_file():
+        names = [n for n in names if n in parts]
+        if not names or not dsa.is_file():
             continue
         low, high = strokes[model](dsa.read_bytes())
         travel.update({name: (low, high) for name in names})
@@ -163,6 +164,16 @@ def scripted_parts(map_dir: Path) -> frozenset:
         return frozenset()
     rows = F.read_container(path.read_bytes(), F.EVENT_MAGIC, F.EVENT_VERSION).section("OBJC", F.EVENT_OBJECT)
     return frozenset(r[1].rstrip(b"\0").decode() for r in rows if r[-2] & F.EVENT_OBJECT_ACTOR)
+
+
+def rebind(props: bytes, *changed: tuple[bytes, bytes]) -> bytes:
+    """breakables.dbk for a scene or a collision that changed without moving what the table names: (before, after) each."""
+    for before, after in changed:
+        crc = [struct.pack("<I", F.FILE_HEADER.unpack_from(b, 0)[7]) for b in (before, after)]
+        if props.count(crc[0]) != 1:
+            raise ValueError("breakables.dbk belongs to another scene or collision")
+        props = props.replace(*crc)
+    return props
 
 
 def build_records(entries, part_index, debris_index) -> list:

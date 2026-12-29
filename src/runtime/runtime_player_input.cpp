@@ -137,6 +137,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
         } else left_chord.reset();
         updateLockAndInteractions(frame_state);
         const bool autoplay_run = applyDevelopmentInput(frame_state) || (cfg.dev_crow_input==6 && development_.crow_input.run);
+        const bool lens=updateBinoculars(frame_state);
         // R: light attack, Y: heavy attack; a press is kept 0.4 s so it can chain into the combo
         if((frame_state.down&KEY_X) && !ui.menuOpen() && !ui.dialogueActive() && player.health()>0 && !opening_handoff) {
             if(persistent_.progression.cycleQuickSlot())logf("quick item cycled slot=%u goods=%lu",
@@ -154,7 +155,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             player.health()>0 && player.state()!=CharacterState::Staggered && player.state()!=CharacterState::Climbing &&
             player.state()!=CharacterState::Rolling && player.state()!=CharacterState::Jumping;
         const bool was_aiming=bow_aim.active();
-        if(bow_aim.update((frame_state.held&KEY_L)!=0,precision_safe,player.position(),follow.yaw(),follow.pitch(),
+        bow_aim.settings=lens?lensView():BowAim::Settings{};
+        if(bow_aim.update(lens || (frame_state.held&KEY_L)!=0,lens || precision_safe,player.position(),follow.yaw(),follow.pitch(),
                           frame_state.camera_stick.x!=0?frame_state.camera_stick.x:frame_state.in.move_x,
                           frame_state.camera_stick.y!=0?frame_state.camera_stick.y:frame_state.in.move_z,frame_state.dt,map_.col_query)) {
             if(lock.locked())releaseLock(LockLoss::Manual);
@@ -831,7 +833,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             landPlayer(landed_height);
             if((pi.roll && player.state()==CharacterState::Rolling &&
                 (previous_state!=CharacterState::Rolling || player.stateTime()<previous_time)) ||
-               (pi.jump && player.state()==CharacterState::Jumping && previous_state!=CharacterState::Jumping)) {
+               (pi.jump && ((player.state()==CharacterState::Jumping && previous_state!=CharacterState::Jumping) ||
+                            (player.leaping() && player.stateTime()<=FixedStep::kStep)))) {
                 combat_input.clear();
                 if(map_.actors.combat_log)logf("combat action=%s clip=%lu stamina_spent=%.2f remaining=%.2f iframes=%u",
                     pi.roll?"roll":"jump",(unsigned long)player.evadeClipId(),stamina_before-player.stamina(),
@@ -893,6 +896,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 if(commitHomeward(effect_commit.target,effect_commit.goods))return true;
                 logf("Homeward commit rejected: count unchanged; no transfer");
                 if(ui_ready)ui.postMessage("Cannot return now",2.0f,true);
+            } else if(guide_items::guide(effect_commit.goods)) {
+                useGuideItem(effect_commit.goods);
             } else if(effect_commit.goods) {
                 const uint32_t effect_goods=effect_commit.goods,effect_target=effect_commit.target;
                 const uint32_t before=persistent_.progression.quantity(effect_goods);
@@ -951,9 +956,13 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 if (ui_ready) ui.postItemMessage(ds::ui::goods(used.goods)," used");
             }
             {
-                bool powder=false;
-                for(unsigned q=0;q<ProgressionState::kQuickSlots;++q)powder|=persistent_.progression.quickItem(q)==durability::kPowder;
-                requestPlayerSparePack(&map_.actors,powder || map_.bonfire_menu.wantsWarpClip());
+                updateListedItem(FixedStep::kStep);
+                bool powder=asked_goods_==durability::kPowder,stone=asked_goods_==guide_items::kPrismStone,lens=asked_goods_==guide_items::kBinoculars;
+                for(unsigned q=0;q<ProgressionState::kQuickSlots;++q) {
+                    const uint32_t slotted=persistent_.progression.quickItem(q);
+                    powder|=slotted==durability::kPowder;stone|=slotted==guide_items::kPrismStone;lens|=slotted==guide_items::kBinoculars;
+                }
+                requestPlayerSparePack(&map_.actors,powder || map_.bonfire_menu.wantsWarpClip(),stone,lens || looking_);
             }
             CharacterController::ActionClip leave;
             if(map_.bonfire_menu.stage()==BonfireMenu::Stage::PlaceConfirm && map_.actors.player_model>=0 &&

@@ -549,8 +549,8 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
     // Darksign shares Homeward Bone's use clip, commit and destination (darksign_source.h).
     const bool darksign=goods==darksign_source::kGoods;
     const bool homeward=goods==homeward_source::kGoods || darksign;
-    const bool powder=goods==durability::kPowder;
-    if(goods==status_source::kMossGoods || resin || homeward || effect || powder) {
+    const bool powder=goods==durability::kPowder,stone=goods==guide_items::kPrismStone,glass=goods==guide_items::kBinoculars;
+    if(goods==status_source::kMossGoods || resin || homeward || effect || powder || stone || glass) {
         if(map_.actors.player_model<0)return false;
         const uint32_t weapon=homeward?homewardDestination(persistent_.progression):resin || powder?persistent_.progression.weapon():0;
         const unsigned slot=resin?persistent_.progression.activeHand(false):0;
@@ -562,8 +562,8 @@ bool GameRuntime::beginConsumable(uint32_t goods,bool confirmed) {
         if(resin && (!persistent_.player_.effects().canCoat(goods,weapon,slot) ||
                      persistent_.player_.hands().running()))return false;
         if(effect && !persistent_.player_.effects().canApply(goods))return false;
-        const uint32_t clip_id=powder?durability::kPowderClip:homeward?homeward_source::kClip:resin?coating_source::kClip:effect?effect->clip:status_source::kMossClip;
-        const float commit_time=powder?durability::kPowderCommit:homeward?homeward_source::kCommit:resin?coating_source::kCommit:effect?effect->commit:status_source::kMossCommit;
+        const uint32_t clip_id=stone?guide_items::kStoneClip:glass?guide_items::kRaiseClip:powder?durability::kPowderClip:homeward?homeward_source::kClip:resin?coating_source::kClip:effect?effect->clip:status_source::kMossClip;
+        const float commit_time=stone?guide_items::kStoneRelease:glass?guide_items::kRaiseRelease:powder?durability::kPowderCommit:homeward?homeward_source::kCommit:resin?coating_source::kCommit:effect?effect->commit:status_source::kMossCommit;
         const auto& data=playerView(&map_.actors);
         const int anim=animationIndex(data,clip_id);
         CharacterController::ActionClip clip;unsigned commits=0;float at=-1;

@@ -42,6 +42,9 @@ ROLL_PACK = 240         # equipment_loadout.NIMBLE_ROLLS, clips only
 # Clips of seldom actions: leaving for another bonfire (src/gameplay/progression/warp_source_tables.h) and Repair Powder
 # (goodsUseAnim 5, src/gameplay/progression/durability.h).
 SPARE_PACK, WARP_CLIP, POWDER_CLIP = 241, 7725, 7560
+# The Prism Stone (goodsUseAnim 7) and the Binoculars held and lowered (4; they go up by the powder's clip), each while its
+# item lies in a quick slot (src/gameplay/character/guide_items.h).
+GUIDE_PACKS = {250: (7580,), 251: (7561, 7562)}
 # What a blow does to the player (src/gameplay/character/hit_reactions.h): one pack of the reactions and the weapon's
 # bounces, and one pack of one clip per way to die, loaded at the death. 2000 is in c0000.dsa. A blow from the side that
 # throws the player plays the clip of a blow from the front, turned a quarter (the game's own side clips move the same way).
@@ -389,11 +392,14 @@ def convert_roll_pack(game_root: Path, out_dir: Path, *, base_dsa: Path) -> list
 
 def convert_spare_pack(game_root: Path, out_dir: Path, *, base_dsa: Path) -> list[Path]:
     """The clips of seldom actions: the runtime loads them while a bonfire's list of places is open or Repair Powder
-    lies in a quick slot."""
+    lies in a quick slot; and GUIDE_PACKS."""
     missing = convert_clip_pack(game_root, SPARE_PACK, [WARP_CLIP, POWDER_CLIP], out_dir, base_dsa=base_dsa)
     if missing:
         raise ValueError(f"wp_a{SPARE_PACK}: clips missing from the source anibnds: {missing}")
-    return [out_dir / f"wp_a{SPARE_PACK}.dsa"]
+    for group, clips in GUIDE_PACKS.items():
+        if convert_clip_pack(game_root, group, list(clips), out_dir, base_dsa=base_dsa):
+            raise ValueError(f"wp_a{group}: clips missing from the source anibnds")
+    return [out_dir / f"wp_a{group}.dsa" for group in (SPARE_PACK, *GUIDE_PACKS)]
 
 
 def convert_reaction_packs(game_root: Path, out_dir: Path, *, base_dsa: Path) -> list[Path]:

@@ -56,6 +56,7 @@ set(DS_RUNTIME_SOURCES
     src/runtime/runtime_audio.cpp
     src/runtime/runtime_cinematic.cpp
     src/runtime/runtime_crow_transfer.cpp
+    src/runtime/runtime_guide_items.cpp
     src/runtime/runtime_cinematic_video.cpp
     src/runtime/cinematic_video_player_3ds.cpp
     src/runtime/breakable_debris_cache.cpp
@@ -211,6 +212,8 @@ add_executable(DarkSouls3DS
 set(DS_UI_SOURCES
     src/ui/title_screen.cpp
     src/ui/title_screen_3ds.cpp
+    src/ui/credits_roll.cpp
+    src/ui/credits_3ds.cpp
     src/ui/donation_exit_3ds.cpp
     src/ui/character_creator.cpp
     src/ui/character_creator_3ds.cpp

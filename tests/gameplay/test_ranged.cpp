@@ -216,8 +216,8 @@ static void enemyBullets() {
         ProjectileSpec s=playerBombSpec(*item);
         CHECK(s.status==3120 && s.source_attack==0 && !s.effect && s.source_fire==0);
         CHECK(ailment_source::effect(bomb_source::kDungPieShooter) && ailment_source::effect(bomb_source::kDungPieShooter)->kind==ailment_source::kToxic);
-        // Every other thrown item keeps its old spec: no status.
-        for(const auto& b:bomb_source::kItems)if(b.goods!=bomb_source::kDungPie)CHECK(playerBombSpec(b).status==0);
+        // No other thrown item but the talisman (its own check) carries a status.
+        for(const auto& b:bomb_source::kItems)if(b.goods!=bomb_source::kDungPie && b.goods!=bomb_source::kTalisman)CHECK(playerBombSpec(b).status==0);
         const int thrower=combat.add({0.35f,1.7f,1},{0,0,0}),struck=combat.add({0.35f,1.7f,0},{0,0,-3}),beside=combat.add({0.35f,1.7f,0},{1.0f,0,-3});
         CHECK(pool.spawn(combat,thrower,{0,1,0},{0,0,-1},s));
         unsigned flight=0,blast[2]={};

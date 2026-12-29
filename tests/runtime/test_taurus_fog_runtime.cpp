@@ -158,10 +158,13 @@ public:
             assert(!finishTaurusEncounter(p,r.player.position()));
             std::printf("TAURUS_FOG separate load from actual HOST fixture save, no phantom entry barrier souls=%u\n",p.souls());
         }
-        // Taurus entry/exit, then the Bell Gargoyle entry/exit (still up: flag 3 is not set here).
-        RuntimeFrame visual;r.map_module_.get().prepareVisuals(r,visual);assert(visual.fog_gates.count==4);
+        // Taurus entry/exit, then the Bell Gargoyle entry/exit (still up: flag 3 is not set here),
+        // then the two walls of light (EMEVD 11010090: the map's script shows each until its first crossing).
+        RuntimeFrame visual;r.map_module_.get().prepareVisuals(r,visual);assert(visual.fog_gates.count==6);
         assert(!visual.fog_gates.instances[0].enabled&&!visual.fog_gates.instances[1].enabled);
         assert(visual.fog_gates.instances[2].enabled&&visual.fog_gates.instances[3].enabled);
+        assert(visual.fog_gates.instances[4].enabled&&visual.fog_gates.instances[5].enabled);
+        assert(visual.fog_gates.instances[4].entity==1011701&&visual.fog_gates.instances[5].entity==1011703);
         r.shutdown();assert(!m.world.valid()&&m.coll.data==nullptr);
         std::puts("PASS Taurus passage/collision/state/restore/cleanup HOST; no native or hardware claim");return 0;
     }

@@ -31,4 +31,5 @@ bool UiRenderer3ds::setSkin(const UiSkin*){std::abort();}
 void UiRenderer3ds::shutdown(){if(ready())std::abort();}
 TitleAction runTitleScreen3ds(Renderer&,UiRenderer3ds&,const char*,const char*,TitleOptions*,float,char*,size_t,gameplay::CharacterDraft*,app::InputDevices*){std::abort();}
 void showDonationExit3ds(){}
+void showCredits3ds(const char*,bool){std::abort();}
 }

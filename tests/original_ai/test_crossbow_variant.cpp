@@ -56,7 +56,8 @@ int main(int argc,char** argv) {
         assert(source.attach(vm,binding->entity,binding->goal,binding->think,30,false,"m10_01_00_00",part));source.configure(settings);
         HollowAiInput in;in.player={0,0,1.7f};in.player_radius=.32f;in.dt=1.f/60;in.line_of_sight=true;
         in.nav_valid[0]=in.nav_valid[1]=true;HollowMeleePlan plan;
-        assert(settings.source_plan(settings.source_context,in,plan));assert(plan.unsupported_action==3011);
+        // Without the weapon change (the game always has it: actor_lifecycle.cpp) the script's own blow at nobody is all that is left.
+        assert(settings.source_plan(settings.source_context,in,plan));assert(!plan.animation_action && plan.count==1 && plan.clips[0]==3011);
         settings.source_reset(settings.source_context,true);in.action_available=in.variant_action_available=true;
         assert(settings.source_plan(settings.source_context,in,plan));
         assert(plan.source_goal==2100 && plan.animation_action==3011 && plan.duration==10 && !plan.face_target && !plan.count);

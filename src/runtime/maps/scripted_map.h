@@ -5,6 +5,7 @@
 #pragma once
 #include "gameplay/events/event_geometry.h"
 #include "gameplay/events/event_vm.h"
+#include "gameplay/progression/list_cursor.h"
 #include "gameplay/props/breakable_system.h"
 #include "runtime/actor_state.h"
 #include "visuals/fog_gate.h"
@@ -58,12 +59,15 @@ public:
     bool storyEnded() const { return story_ended_; }
     uint32_t takeRespawnPoint() { const uint32_t v=respawn_;respawn_=0;return v; }
     void pauseHint();
+    // The boss is dead: whoever was called to help goes home.
+    void dismissHelpers();
     // Bonfire rest, after respawnActors.
     void rest();
     // Death, after respawnActors: the original loads the stage again (global_event.lua SoloPlayDeath_2), so the objects
     // are back at their placements and every event starts anew.
     void reload();
     bool ladderOpen(const Vec3& foot) const;
+    bool atOpenSide() const { return open_side_>0; }
     void fogGates(visuals::FogGateFrame*) const;
     // Whether an effect the map places burns; the script switches those it names.
     bool effectShown(uint32_t entity) const;
@@ -72,6 +76,9 @@ public:
     // The treasures not taken yet that are nearest to `eye`, as many as fit.
     void treasures(const Vec3& eye,visuals::TreasureFrame*) const;
     bool takeSaveRequest() { const bool v=save_;save_=false;return v; }
+    // The list of what can be left in the crow's nest is open; a button or a touch on it.
+    bool nestOpen() const { return nest_.open; }
+    void nestAction(const ds::ui::UIAction&);
 
     const gameplay::events::EventMachine& machine() const { return machine_; }
     const gameplay::events::EventData& data() const { return data_; }
@@ -123,6 +130,10 @@ public:
     };
     const Lift& lift(uint32_t i) const { return lifts_[i]; }
     bool treasureLeft(uint32_t i) const;           // data().treasures[i] is on offer
+    // What the crow brought for something left in its nest (2003[34]): a lot to pick up there, and the trade it ends.
+    struct Present { uint32_t lot=0,trade=0;Vec3 at; };
+    static constexpr int kMaxPresents=24;          // the game has 21 trades
+    const Present& present(int i) const { return presents_[i]; }
     // A white summon sign (PlaceSummonSign 2003[25], kind 0) and the character it calls.
     struct Sign {
         int32_t entity=0;
@@ -230,6 +241,7 @@ private:
     bool characterPoint(int32_t entity,int32_t dummy,Vec3* point,Vec3* direction) const;
     // Items
     bool award(uint32_t lot);
+    bool presentAtHand() const; // something the nest brought lies within reach: it goes before another trade
     void updateTreasures();
     // Helpers
     void placeSign(const gameplay::events::Call&);
@@ -250,7 +262,11 @@ private:
     void switchActs(int32_t entity,int32_t param,int32_t which,bool on);
     bool button(const gameplay::events::Call&);
     bool offer(int32_t text);
+    bool offer(const char* words);
     void message(int32_t id);
+    // The crow's nest
+    void showNest();
+    void bringPresent(const gameplay::events::Call&);
 
     Services s_{};
     gameplay::events::EventData data_;
@@ -281,6 +297,11 @@ private:
     Sign signs_[kMaxSigns];
     Spawner spawners_[gameplay::map_encounter::kMaxSpawners];
     float sign_wait_=0;                  // until the next one can be used
+    // The player leaves an item from a list: this port has no dropping. `chosen` waits for the next update, `left` lies in
+    // the nest during that one, when the script asks what it is.
+    struct Nest { bool open=false;gameplay::ListCursor cursor;uint32_t chosen=0,left=0; };
+    Nest nest_;
+    Present presents_[kMaxPresents];
     float open_side_=0;                  // seconds left of the effect that opens a door from this side
     // An object that hurts whoever its point touches; its swing and attack are Actors::traps'.
     struct Hazard {

@@ -19,6 +19,7 @@ struct HollowMeleePlan {
     bool run=false,face_target=true;
     bool turn_in_action=false; // keeps facing the target through an animation action (a cast)
     bool movement_defined=false;
+    bool turn_to_point=false;  // Turn faces `destination`, a place of the map
     bool around_host=false; // Approach, Leave and Side keep to a helper's host instead of the target
     bool source_life_success=false; // source child succeeds on lifetime end, not only on reaching its target
     uint32_t step_clip=0, unsupported_action=0, animation_action=0;

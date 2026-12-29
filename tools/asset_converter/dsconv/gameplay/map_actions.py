@@ -14,7 +14,8 @@ import json
 from pathlib import Path
 
 from .. import formats as F, scripted_objects as SO
-from . import map_events
+from ..gamedir import map_file
+from . import map_events, people
 
 GROUP = 99          # no weapon motion group: src/runtime/maps/talk_module.cpp kActionPack
 PLAYER = 10000      # EMEVD id of the player
@@ -39,7 +40,16 @@ def player_clips(game: Path, map_id: str) -> list[int]:
     """The same for a map of the game."""
     from ..gameparam import scan_gameparam
     events, instances, msb, _ = map_events.script(game, map_id)
-    return wanted_clips(msb, instances, events, scan_gameparam(game)[0]["ObjActParam"].rows)
+    rows = scan_gameparam(game)[0]["ObjActParam"].rows
+    return sorted({*wanted_clips(msb, instances, events, rows), *(pull_clips(game, map_id, rows) if map_id in people.RESIDENTS else ())})
+
+
+def pull_clips(game: Path, map_id: str, act_rows: dict) -> set[int]:
+    """The clips that pull the doors of a map with a hand-written module: script() leaves its ObjActs out."""
+    from soulstruct.darksouls1r.maps import MSB
+    acts = MSB.from_path(game / map_file(map_id)).obj_acts
+    return {int(SO.act_param(a, act_rows)[1]["playerAnimId"]) + 2 for a in acts
+            if a.obj_act_part is not None and int(a.obj_act_state) == SO.ACT_DOOR and SO.act_param(a, act_rows)[1] is not None}
 
 
 def base_clips(dsa: bytes) -> set[int]:

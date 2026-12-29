@@ -330,7 +330,7 @@ int loadModel(Actors* A, Renderer* r, const char* dir, const char* name, uint32_
     // newly listed model joins this segmented owner too (the Parish knight and boar).
     const bool roster=gameplay::map_encounter::active()!=nullptr;
     // The people of a hand-written map load as its enemies' units do, whatever the rest of that map does.
-    const bool visitor=!roster && gameplay::map_encounter::usesModel(name);
+    const bool visitor=gameplay::map_encounter::visitsModel(name);
     const auto* unit_source=A->fragmented_character_loads || visitor?residencyUnitFor(A->residency,name):nullptr;
     const bool residency_unit=unit_source!=nullptr;
     ResidencyKeyBlocks* key_record=residency_unit?&A->residency.loading:nullptr;
@@ -919,7 +919,7 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
         else if(!entry)solaire_deferred=false;
         else if(burg && !strcmp(name,"n6001") && !loadedModel(A,"c0000")){solaire_deferred=true;continue;}
         if (name[0] == '.') continue;
-        const bool person_model=people && entry && !player_entry && map_encounter::usesModel(name);
+        const bool person_model=people && entry && !player_entry && map_encounter::visitsModel(name);
         if(people && entry && !player_entry && (person_model!=people_turn || (person_model && !personComes(name))))continue;
         if(A->model_count>=A->model_capacity){logf("character registry capacity: model=%s capacity=%d; source activation must reject missing required actors",name,A->model_capacity);continue;}
         if(!strcmp(name,"n6024") && !oscar_revisit && !roster)continue;
@@ -1084,6 +1084,7 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
                 bindings_ready=false;continue;
             }
             Actor& a = A->actors[A->actor_count];
+            a = Actor();   // the last map had another enemy in this place
             CharTransform t;
             t.position = vec3(in.pos);
             quatFromYaw(in.yaw, t.rotation);
@@ -1093,6 +1094,13 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
                 t.position.y=floor.point.y;
             a.ch = A->world.create(m.world_model, t);
             if (!a.ch) break;
+            // The Burrowers (NpcParam 339000-339003) lie under it, the upper part of the body out of the ground.
+            if(const auto* npc=roster_source?sourceNpcVariant(roster_source->key):nullptr;collision && npc && npc->npc/1000==339)
+                if(RayHit above;!collision->raycastDown(t.position+Vec3(0,.5f,0),1.5f,&above) &&
+                   collision->raycastDown(t.position+Vec3(0,burg_source->height,0),burg_source->height,&above) && above.normal.y>.6f) {
+                    a.sunk=above.point.y-t.position.y;
+                    logf("place under the floor: %s entity=%ld %.2f m",in.name,(long)in.entity_id,a.sunk);
+                }
             A->world.setDrawGroups(a.ch, in.draw_groups);
             A->world.setDisplayMask(a.ch, in.reserved);
             A->world.setName(a.ch, in.name);
@@ -1309,6 +1317,11 @@ void loadActors(Actors* A, Renderer* r, const char* map_dir, const Config& cfg, 
             // A passive source NPC (goal 250004, the Parish altar hollows) binds no attack clips.
             if(logical>=3000 && logical<(rostered?3015u:3010u))ai_settings.melee_clips[logical-3000]=a.attack_clips[k];
         }
+        for(int k=0;k<a.attack_count;++k)if(a.attack_clips[k]%10000==700)ai_settings.roll_clip=a.attack_clips[k];
+        ai.source_ai.setRoll(ai_settings.roll_clip!=0);
+        ai.route=nullptr;ai.route_at=0;ai.route_back=false;
+        if(variant)for(const auto& way:gameplay::patrol_source::kRoutes)
+            if(world_maps::is(world_maps::sceneName(world_id),way.map) && !std::strcmp(way.part,partName(*A,a)))ai.route=&way;
         if (!ai.controller.init(ai_settings)) {
             logf("enemy AI: invalid settings for entity %ld", (long)wanted);
             if(required)ready=false;
@@ -1553,7 +1566,7 @@ void freeActors(Actors* A, Renderer* r) {
     if(A->reaction_pack){A->weapon_packs.unpin(kReactionPack);A->reaction_pack=false;}
     if(A->death_pack){A->weapon_packs.unpin(A->death_pack);A->death_pack=0;}
     if(A->roll_pack){A->weapon_packs.unpin(loadout_source::kNimblePack);A->roll_pack=false;}
-    if(A->spare_pack){A->weapon_packs.unpin(warp_source::kPack);A->spare_pack=false;}
+    requestPlayerSparePack(A,false);
     releasePlayerWeaponPackGpu(A,r,true);  // map teardown waited for the GPU; the packs still exist
     A->weapon_packs.releaseAll();A->weapon_packs_active=false;
     for (int i = 0; i < A->model_count; i++) {
@@ -1591,6 +1604,7 @@ void resetEnemyAiRuntime(Actors* A,EnemyAiRuntime& ai) {
     endCharm(A,ai.actor);
     ai.action.reset();ai.equipment.reset();ai.heard_left=0;
     ai.person_action.reset();ai.weapon_slot=0;holdPersonWeapon(A,A->actors[ai.actor],0);
+    ai.route_at=0;ai.route_back=false;
     ai.blocked_attack_pending=ai.evasion_failed_pending=ai.guard_reacting=ai.action_rejected_pending=false;
     ai.source_memory_decision=0;
     ai.combat_events_pending=0;
@@ -1649,7 +1663,7 @@ static void standActor(Actors* A,int i) {
     A->combat.setEnabled(a.combat, !a.untouchable);
     A->world.setVisible(a.ch, true);
     a.health = enemyAiForActor(A, i) >= 0 ? asylumHollowHp(a.progression_key) : A->rules.npc_health;
-    a.max_health=a.health;a.health_feedback.reset();a.ailments.reset();
+    a.max_health=a.health;a.health_feedback.reset();a.ailments.reset();a.talisman=0;
     if(const auto* source=sourcePoiseEncounter(a.progression_key))a.poise.reset(source->profile.poise);
     a.react = 0;
     a.dead = a.engaged = false;a.parried_clip=0;

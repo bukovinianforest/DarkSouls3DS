@@ -4,6 +4,7 @@
 #include <cstring>
 #include "gameplay/progression/item_catalog.h"
 #include "gameplay/progression/merchant_transaction.h"
+#include "gameplay/progression/spare_items.h"
 #include "ui/ui_catalog.h"
 #include "ui/ui_gameplay_adapter.h"
 namespace ds::runtime {
@@ -149,37 +150,20 @@ void NpcTalk::buy(ProgressionState& s) {
     const unsigned total=shopRows(s,0,nullptr,0);
     if(shop_.index>=total)shop_.index=total?total-1:0;
 }
-unsigned NpcTalk::spareRows(const ProgressionState& s,unsigned first,Spare* out,unsigned capacity) const {
-    unsigned total=0;
-    for(unsigned i=0;i<s.stackCount();++i) {
-        const uint32_t key=s.stackKey(i),kind=key>>28,id=key&0x0FFFFFFFu;
-        const uint32_t price=item_catalog::sellPrice(key);
-        if(!price)continue;
-        uint32_t count=s.quantity(key);
-        if(kind) {
-            const unsigned from=kind==1?0:kind==2?4:8,to=kind==1?4:kind==2?8:10;
-            for(unsigned slot=from;slot<to && count;++slot)if(s.equipped(EquipmentSlot(slot))==id)--count;
-        }
-        if(!count)continue;
-        if(total>=first && total-first<capacity)out[total-first]={key,count,price};
-        ++total;
-    }
-    return total;
-}
 void NpcTalk::sell(ProgressionState& s) {
-    Spare g;
+    SpareItem g;
     buying_=false;stale_=true;
-    if(spareRows(s,shop_.index,&g,1)<=shop_.index || amount_>g.count || !s.consume(g.key,amount_))return;
+    if(spareItems(s,shop_.index,&g,1)<=shop_.index || amount_>g.count || !s.consume(g.key,amount_))return;
     s.addSouls(uint32_t(std::min<uint64_t>(uint64_t(g.price)*amount_,ProgressionState::kMaxSouls)));
     speakers_[owner_].machine.used();changed_=true;
-    const unsigned total=spareRows(s,0,nullptr,0);
+    const unsigned total=spareItems(s,0,nullptr,0);
     if(shop_.index>=total)shop_.index=total?total-1:0;
 }
 unsigned NpcTalk::amountLimit(const ProgressionState& s) const {
     const auto& m=speakers_[owner_].machine;
     if(m.window()==Window::Dialog)return m.dialogLimit(s);
     if(m.window()==Window::Shop && buying_){Goods g;return shopRows(s,shop_.index,&g,1)>shop_.index?purchaseLimit(g,s):1;}
-    if(m.window()==Window::Sell && buying_){Spare g;return spareRows(s,shop_.index,&g,1)>shop_.index?unsigned(std::min<uint32_t>(g.count,99)):1;}
+    if(m.window()==Window::Sell && buying_){SpareItem g;return spareItems(s,shop_.index,&g,1)>shop_.index?unsigned(std::min<uint32_t>(g.count,99)):1;}
     return 0;
 }
 bool NpcTalk::action(const ui::UIAction& a,ProgressionState& state,ui::DualScreenUI& ui) {
@@ -221,7 +205,7 @@ bool NpcTalk::action(const ui::UIAction& a,ProgressionState& state,ui::DualScree
             else if(pick)m.pickEntry(list_.index);
             else list_.move(rows,m.entryCount());
         } else if(window==Window::Shop || window==Window::Sell) {
-            const unsigned total=window==Window::Shop?shopRows(state,0,nullptr,0):spareRows(state,0,nullptr,0);
+            const unsigned total=window==Window::Shop?shopRows(state,0,nullptr,0):spareItems(state,0,nullptr,0);
             notice_="";
             if(select)shop_.index=row;
             else if(pick){amount_=1;buying_=total>shop_.index;}
@@ -265,11 +249,11 @@ ui::ServiceSnapshot NpcTalk::shopWindow(const ProgressionState& state,const char
     return s;
 }
 ui::ServiceSnapshot NpcTalk::sellWindow(const ProgressionState& state,const char* name) const {
-    ui::ServiceSnapshot s=ui::serviceWindow(name,shop_.index,spareRows(state,0,nullptr,0));
+    ui::ServiceSnapshot s=ui::serviceWindow(name,shop_.index,spareItems(state,0,nullptr,0));
     std::snprintf(s.status,sizeof(s.status),"Souls %lu",(unsigned long)state.souls());
     copy(s.empty,sizeof(s.empty),"Nothing to sell");copy(s.pick,sizeof(s.pick),"Sell");
-    Spare g[ui::ServiceSnapshot::kRows];
-    spareRows(state,s.first,g,s.rows);
+    SpareItem g[ui::ServiceSnapshot::kRows];
+    spareItems(state,s.first,g,s.rows);
     for(unsigned r=0;r<s.rows;++r) {
         auto& row=s.row[r];
         row.item=itemOf(g[r].key>>28?uint8_t((g[r].key>>28)-1):3,g[r].key&0x0FFFFFFFu);
@@ -281,8 +265,8 @@ ui::ServiceSnapshot NpcTalk::sellWindow(const ProgressionState& state,const char
     return s;
 }
 ui::DialogueSnapshot NpcTalk::saleWindow(const ProgressionState& state) const {
-    ui::DialogueSnapshot d;Spare g;
-    if(spareRows(state,shop_.index,&g,1)<=shop_.index)return d;
+    ui::DialogueSnapshot d;SpareItem g;
+    if(spareItems(state,shop_.index,&g,1)<=shop_.index)return d;
     char name[56];nameOf(g.key>>28?uint8_t((g.key>>28)-1):3,g.key&0x0FFFFFFFu,name,sizeof(name));
     d.active=true;copy(d.speaker,sizeof(d.speaker),"Sale");
     std::snprintf(d.text,sizeof(d.text),"%s x%u\nPrice: %llu   Souls: %lu",name,amount_,

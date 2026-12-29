@@ -99,6 +99,7 @@ void bindSourceRows(const Actor& a) {
     r.revision=map_encounter::g_revision;
     r.encounter=sourceEncounter(key);r.poise=sourcePoiseEncounter(key);r.variant=sourceNpcVariant(key);
     r.ear=r.variant?listener(r.variant->think):nullptr;
+    r.nose=r.variant?noseReach(r.variant->think):0.f;
     r.hp=asylumHollowHp(key);
     r.roster=map_encounter::byKey(key)!=nullptr;r.humanoid=sourceHumanoid(key);
     a.rows=r;
@@ -116,6 +117,16 @@ uint32_t actorAnimationId(const Actor& actor,const CharacterData& data,uint32_t 
     return setClip(data,actor.variant_offset!=~0u?actor.variant_offset:v?v->offset:0,base);
 }
 
+void EnemyAiRuntime::routeNext(uint32_t roll) {
+    const int count=route->count;
+    if(count<2)return;
+    if(route->order==2) {route_at=uint8_t((route_at+1+roll%uint32_t(count-1))%count);return;}
+    if(route->order==1) {
+        if(route_at+1>=count)route_back=true;else if(!route_at)route_back=false;
+        route_at=uint8_t(route_back?route_at-1:route_at+1);return;
+    }
+    route_at=uint8_t((route_at+1)%count);
+}
 bool syncNpcVariant(Actors* actors,EnemyAiRuntime& ai) {
     const auto* mode=ai.variant_action.mode();
     if(!mode || ai.actor<0 || ai.actor>=actors->actor_count)return false;

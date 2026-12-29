@@ -539,10 +539,10 @@ void ActorResidency::reset() {
 const gameplay::actor_residency::Unit* residencyUnitFor(ActorResidency& R,const char* model) {
     // Andre is one of the people now, with a smith's whole set of clips: the table's row is for the one that only spoke.
     const auto* people=gameplay::map_encounter::loaded();
-    const bool person=people && !people->whole && gameplay::map_encounter::usesModel(model);
+    const bool person=gameplay::map_encounter::visitsModel(model);
     if(const auto* unit=person?nullptr:gameplay::actor_residency::unitFor(R.map,model))return unit;
     const bool boss=people && people->whole && gameplay::map_encounter::usesBossModel(model);
-    if(!boss && !gameplay::map_encounter::usesModel(model))return nullptr;
+    if(!boss && !person && !(people && people->whole && gameplay::map_encounter::usesModel(model)))return nullptr;
     for(int u=0;u<R.roster_unit_count;++u)if(!std::strcmp(R.roster_units[u].model,model))return &R.roster_units[u];
     if(R.roster_unit_count==ActorResidency::kMaxUnits) {
         logf("Burg residency model=%s gets no unit: all %d are taken",model,ActorResidency::kMaxUnits);
@@ -594,7 +594,7 @@ bool sleepUnitAtLoad(Actors* A,Renderer* r,uint16_t map,int model,const char* ch
     snprintf(R.chars_dir,sizeof(R.chars_dir),"%s",chars_dir);
     ResidencyUnitState& unit=R.units[R.count];
     unit=ResidencyUnitState();unit.source=source;unit.model=model;unit.keys=R.loading;
-    unit.person=!gameplay::map_encounter::active() && gameplay::map_encounter::usesModel(m.name);
+    unit.person=gameplay::map_encounter::visitsModel(m.name);
     boundResidentModel(A,model,&unit);
     m.residency_unit=R.count++;
     // Woken with the player's placement (updateActorResidency(all)); no frame has drawn it.
@@ -655,6 +655,7 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
     bool pinned[ActorResidency::kMaxUnits];int alive[ActorResidency::kMaxUnits],members[ActorResidency::kMaxUnits];
     // One pass over the actors, each in the unit of its model. The least square gives the least distance.
     constexpr float kNobody=3e38f;
+    uint32_t called=0;      // units of the white phantoms who are here: they fight on in the sealed arena too
     for(int u=0;u<R.count;++u){need[u]=present[u]=kNobody;pinned[u]=false;alive[u]=members[u]=0;}
     for(int i=0;i<A->actor_count && R.count;++i) {
         const Actor& a=A->actors[i];const int u=A->models[a.model].residency_unit;
@@ -665,6 +666,7 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
         if(const CharTransform* t=A->world.transform(a.ch)){const Vec3 from=t->position-player;const float now=dot(from,from);d=now<d?now:d;}
         present[u]=d<present[u]?d:present[u]; // a corpse holds its unit like a living member
         if(a.dead)continue;
+        if(a.helper)called|=1u<<u;
         ++alive[u];need[u]=d<need[u]?d:need[u];
     }
     for(int i=0;i<A->boss_count && R.count;++i) {
@@ -700,7 +702,7 @@ ResidencyWake updateActorResidency(Actors* A,Renderer* r,const Vec3& player,bool
         } else {
             need[u]=need[u]<kNobody?std::sqrt(need[u]):1e30f;present[u]=present[u]<kNobody?std::sqrt(present[u]):1e30f;
             if(unit.source->arena)unit.wanted=alive[u] && need[u]<unit.source->load_radius;
-            else if(sealed){need[u]=1e30f;present[u]=1e30f;}
+            else if(sealed && !(called>>u&1u)){need[u]=1e30f;present[u]=1e30f;}
             else if(R.whole_map && alive[u] && !unit.person){need[u]=0.f;present[u]=0.f;} // a dead unit still leaves by distance
             else if(R.whole_map && unit.person && need[u]<unit.source->load_radius)need[u]=need[u]*1e-3f-1.f; // people come first
         }

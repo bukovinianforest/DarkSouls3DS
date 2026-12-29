@@ -6,7 +6,11 @@
 namespace ds::runtime {
 using namespace ds::app;
 namespace { constexpr uint32_t kSceneEffect=0x80000000u; }      // map_effects.bin: a scene lights it (story_scene.py)
-bool ScriptedModule::uiAction(GameRuntime& rt,const ds::ui::UIAction& action) { return attach(rt) && talkAction(rt,action); }
+bool ScriptedModule::uiAction(GameRuntime& rt,const ds::ui::UIAction& action) {
+    if(!attach(rt))return false;
+    if(map_->nestOpen()){map_->nestAction(action);return true;}
+    return talkAction(rt,action);
+}
 int32_t ScriptedModule::firstMusic(GameRuntime& rt) { return attach(rt)?map_->firstMusic():0; }
 void ScriptedModule::interaction(GameRuntime& rt,RuntimeFrame& frame) {
     if(!attach(rt))return;

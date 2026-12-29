@@ -306,3 +306,10 @@ def test_undying_skeletons_are_flagged_by_their_effects(game_dir):
     undying = {a["model"] for a in d["actors"] if a.get("undying")}    # people rows carry no flag
     assert "c2900" in undying and "c2910" not in undying
     assert set(M.REVIVAL) & set(M.model_clips(d, "c2900")) and not set(M.REVIVAL) & set(M.model_clips(d, "c2910"))
+
+
+def test_no_burg_soldier_names_a_clip_the_burg_c2500_file_lacks(game_dir):
+    # One attack clip that the model file lacks withdraws the whole enemy (six ambush soldiers were never there).
+    rows = [a for a in M.extract(game_dir, "m10_01_00_00")["actors"] if a["model"] == "c2500"]
+    assert rows
+    assert not [a["part"] for a in rows if 3009 in a["attacks"]]

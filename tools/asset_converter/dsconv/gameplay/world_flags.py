@@ -45,7 +45,7 @@ def used(events: dict[int, V.Event], instances: list[V.Instance]) -> tuple[set[i
         if inst.event > 98 and inst.slot >= 0:  # an event that ends or restarts sets its own id (native 0x7CFDD0)
             put.add(inst.event + inst.slot)
         for i in events[inst.event].resolved(inst.args):
-            if i.kind == (2003, 2):
+            if i.kind in ((2003, 2), (2003, 33)):
                 put.add(i.int(0))
             elif i.kind in ((2003, 17), (2003, 22)):
                 put.update(range(i.int(0), i.int(4) + 1))

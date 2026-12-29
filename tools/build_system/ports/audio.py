@@ -124,8 +124,11 @@ def map_sounds(game: Path, bundle: Path, out: Path) -> dict:
     for map_id in MAPS:
         source = bundle / "maps" / map_id
         base = (source / "sounds.dsb").read_bytes()
-        samples = F.read_container(base, F.SOUND_MAGIC, F.SOUND_VERSION).section("SSMP", F.SOUND_SAMPLE)
-        streamed = all(s[2] <= MAX_SECONDS * s[3] for s in samples)
+        bank = F.read_container(base, F.SOUND_MAGIC, F.SOUND_VERSION)
+        samples = bank.section("SSMP", F.SOUND_SAMPLE)
+        # A second run finds its own mark: by then the bank may hold samples of up to LONG_SECONDS.
+        streamed = (bool(bank.section("SINF", F.SOUND_INFO)[0][4] & F.SOUND_BANK_STREAMED)
+                    or all(s[2] <= MAX_SECONDS * s[3] for s in samples))
         player = source / "chars" / "c0000"
         own, cues, models = MS.cues(source, player)
         if not streamed:

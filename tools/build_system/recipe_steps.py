@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import struct
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -491,6 +493,22 @@ def title(ctx: StepContext) -> None:
         ctx.take(out / name, f"ui/title/{name}")
 
 
+def credits(ctx: StepContext) -> None:
+    """Optional: the film is Bink, which not every ffmpeg reads. Without it the game goes from an ending to its title."""
+    ffmpeg = os.environ.get("DS_FFMPEG") or shutil.which("ffmpeg")
+    if not ffmpeg:
+        ctx.log.info("no ffmpeg (DS_FFMPEG): the build has no closing credits")
+        return
+    listed = subprocess.run([ffmpeg, "-v", "quiet", "-decoders"], capture_output=True, text=True).stdout
+    if "binkvideo" not in listed:
+        ctx.log.info(f"{ffmpeg} has no Bink decoder: the build has no closing credits")
+        return
+    out = ctx.scratch("credits")
+    ctx.module("dsconv.credits", "--game-dir", ctx.game, "--out", out, "--ffmpeg", ffmpeg)
+    for name in ("credits.cst", "credits.dsb"):
+        ctx.take(out / "ui/credits" / name, f"ui/credits/{name}")
+
+
 # Production wrote both merchant camera files on 2026-11-28 (commit 4c89dc1) in collision format DSC1,
 # hours before commit 1af9f55 raised the format to DSC2 (MSB hit filter in the part flags). The runtime
 # compiles in their CRCs (src/runtime/maps/merchant_camera_source.h), so the recipe keeps DSC1 for them.
@@ -624,12 +642,30 @@ def breakables(ctx: StepContext) -> None:
 
 
 def story_objects(ctx: StepContext) -> None:
-    # The few objects Firelink's own events change (lever, lift, ...) as actors: objs/, hidden static draws in scene.dsm and
-    # the rebound breakables.dbk. After `breakables` (it rewrites that file), before `people` and `map-seams` (both read objs/).
-    work = ctx.copy_of(f"maps/{FIRELINK}")
-    ctx.module("dsconv.gameplay.story_objects", "--game-dir", ctx.game, "--map", FIRELINK, "--map-dir", work,
-               "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds, "--report", ctx.root / f"{FIRELINK}.story.json")
-    ctx.take_changed(work, f"maps/{FIRELINK}")
+    # The few objects the events of Firelink and the Burg change (lever, lift, burning barrel, ...) as actors: objs/, hidden static
+    # draws in scene.dsm and the rebound breakables.dbk. After `breakables` (it rewrites that file), before `people` and
+    # `map-seams` (both read objs/).
+    for map_id in (FIRELINK, BURG):
+        work = ctx.copy_of(f"maps/{map_id}")
+        ctx.module("dsconv.gameplay.story_objects", "--game-dir", ctx.game, "--map", map_id, "--map-dir", work,
+                   "--cache", ctx.scratch("cache"), "--tex3ds", ctx.tex3ds, "--report", ctx.root / f"{map_id}.story.json")
+        if map_id == BURG:   # the soldiers its script brings join the models the map has anyway
+            ctx.module("dsconv.gameplay.burg_guests", "--game-dir", ctx.game, "--map-dir", work, "--tex3ds", ctx.tex3ds,
+                       "--cache", ctx.scratch("cache"))
+        ctx.take_changed(work, f"maps/{map_id}")
+
+
+def doors_and_bodies(ctx: StepContext) -> None:
+    # The two doors of Firelink the map conversion leaves out (collision.dsc/.bvh and the rebound breakables.dbk) and the posed
+    # corpses of the three hand-written maps, appended to scene.dsm. After `story_objects`, before `people` and `out_of_view`.
+    for map_id in (FIRELINK, BURG, ASYLUM):
+        work = ctx.copy_of(f"maps/{map_id}")
+        if map_id == FIRELINK:
+            ctx.module("dsconv.gameplay.map_doors", "--game-dir", ctx.game, "--map-dir", work, "--cache", ctx.scratch("cache"),
+                       "--tex3ds", ctx.tex3ds)
+        ctx.module("dsconv.posed_bodies", "--game-dir", ctx.game, "--map", map_id, "--map-dir", work,
+                   "--work", ctx.scratch(f"bodies-{map_id}"), "--tex3ds", ctx.tex3ds)
+        ctx.take_changed(work, f"maps/{map_id}")
 
 
 def people(ctx: StepContext) -> None:
@@ -792,6 +828,7 @@ def production_steps(maps: tuple[str, ...] = MAPS + DATA_MAPS) -> list[Step]:
         Step("oscar-dialogue", 6, oscar_dialogue, group="shared", description="Oscar dialogue bank"),
         Step("original-ui", 6, original_ui, group="shared", description="original menu and HUD atlas"),
         Step("title", 6, title, group="shared", description="title screen"),
+        Step("credits", 6, credits, group="shared", description="closing credits (needs an ffmpeg that reads Bink)"),
         Step("merchant-camera", 6, merchant_camera, group="shared", description="merchant camera collision",
              params={"collision_version": MERCHANT_CAMERA_COLLISION_VERSION}),
         Step("treasure", 6, treasure, group="shared", params={"port": _file_digest(PORTS / "treasure_scope.py"),
@@ -873,9 +910,14 @@ def production_steps(maps: tuple[str, ...] = MAPS + DATA_MAPS) -> list[Step]:
              requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in ("scene.dsm", "collision.dsc")),
              description="breakable props: breakables.dbk, collision parts and debris pack (binds the final scene and collision)"),
         Step("story-objects", 7, story_objects, reads_bundle=True,
-             requires=(f"maps/{FIRELINK}/scene.dsm", f"maps/{FIRELINK}/breakables.dbk"),
-             params={"module": _file_digest(CONVERTER / "dsconv" / "gameplay" / "story_objects.py")},
-             description="the objects Firelink's events change, as actors (lever, lift)"),
+             requires=tuple(f"maps/{m}/{f}" for m in (FIRELINK, BURG) for f in ("scene.dsm", "breakables.dbk")) +
+                      tuple(f"maps/{BURG}/chars/{c}/{c}.dsa" for c in ("c2500", "c2540", "c2550")),
+             params={n: _file_digest(CONVERTER / "dsconv" / "gameplay" / f"{n}.py") for n in ("story_objects", "burg_guests")},
+             description="the objects the events of Firelink and the Burg change, as actors, and the Burg's scripted soldiers"),
+        Step("doors-and-bodies", 7, doors_and_bodies, reads_bundle=True, weight=2,
+             requires=tuple(f"maps/{m}/{f}" for m in MAPS for f in ("scene.dsm", "collision.dsc", "breakables.dbk")),
+             params={n: _file_digest(CONVERTER / "dsconv" / n) for n in ("posed_bodies.py", "gameplay/map_doors.py")},
+             description="the doors of Firelink and the posed corpses of the three maps with hand-written modules"),
         Step("people", 7, people, reads_bundle=True, requires=PLAYER,
              description="the people of the Burg and Firelink: events, models, talks and voices"),
         Step("bounce-clips", 7, bounce_clips, reads_bundle=True,

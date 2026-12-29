@@ -14,8 +14,9 @@ using gameplay::events::TalkView;
 namespace {
 constexpr float kSavePause=2.f;    // seconds between saves of flags the script sets
 constexpr uint8_t kActionPack=99;  // chars/c0000/wp_a99.dsa: the player's clips only this map uses (map_actions.py)
-// On a hand-written map only its speakers ask for them, and its memory is short: held near one of them alone.
-constexpr float kActionPackNear=15.f,kActionPackFar=20.f;
+// On a hand-written map only its speakers and the doors one pulls ask for them, and its memory is short: held near one
+// of them alone.
+constexpr float kActionPackNear=15.f,kActionPackFar=20.f,kDoorPackNear=8.f,kDoorPackFar=10.f;
 bool hasActionPack(const char* map_dir) {
     char path[224];
     if(std::snprintf(path,sizeof(path),"%s/chars/c0000/wp_a%u.dsa",map_dir,unsigned(kActionPack))>=int(sizeof(path)))return false;
@@ -123,8 +124,10 @@ bool TalkModule::playScene(GameRuntime& rt) {
     told_=0;
     return scene && beginStoryScene(rt,scene);
 }
+bool TalkModule::atOpenSide(GameRuntime&) { return map_ && map_->atOpenSide(); }
 void TalkModule::updateScript(GameRuntime& rt,RuntimeFrame& frame,bool busy) {
-    if(by_speaker_)holdActionPack(rt,session(rt).talk_distance<(pinned_?kActionPackFar:kActionPackNear));
+    if(by_speaker_)holdActionPack(rt,session(rt).talk_distance<(pinned_?kActionPackFar:kActionPackNear) ||
+        session(rt).actors.doors.pullDistance(playerCharacter(rt).position())<(pinned_?kDoorPackFar:kDoorPackNear));
     if(map_->update(frame.dt,(frame.down&KEY_A)!=0,busy)) {
         frame.down&=~(KEY_A|KEY_R|KEY_Y|KEY_B);
         combatInput(rt).clear();

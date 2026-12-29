@@ -106,6 +106,10 @@ Vec3 actorFeet(const Actors* A, int i) {
     return Vec3();
 }
 
+Vec3 actorGround(const Actors* A, int i) {
+    return actorFeet(A,i)+Vec3(0,i>=0 && i<A->actor_count?A->actors[i].sunk:0.f,0);
+}
+
 static uint8_t natureOfCombatant(const Actors* A,int combatant) {
     if(const int i=actorOfCombatant(A,combatant);i>=0)return A->actors[i].nature;
     if(const auto* b=sourceBossOfCombatant(A,combatant))return weapon_versus::natureOf(b->npc->key);
@@ -122,7 +126,7 @@ static bool amongGhosts(const PlayerEffects* effects,const ProgressionState& pro
 uint32_t lockCandidates(const Actors* A, LockCandidate* out, uint32_t max) {
     uint32_t n = 0;
     for (int i = 0; i < A->actor_count && n < max; i++)
-        if (actorActive(A, i) && !A->actors[i].ally() && !stanceFlag(A, A->actors[i], 49)) out[n++] = LockCandidate{i, actorFeet(A, i),lockIdentity(A,i)};
+        if (actorActive(A, i) && !A->actors[i].ally() && !stanceFlag(A, A->actors[i], 49)) out[n++] = LockCandidate{i, actorGround(A, i),lockIdentity(A,i)};
     if (n < max && A->asylum_boss_spawned && A->asylum_boss_controller.healthBarVisible() &&
         A->world.visible(A->asylum_boss.handle()) && A->asylum_boss_controller.hp() > 0.0f)
         out[n++] = LockCandidate{kAsylumBossLockId, A->asylum_boss.feet(),lockIdentity(A,kAsylumBossLockId)};
@@ -210,11 +214,18 @@ void requestPlayerRollPack(Actors* A,const ProgressionState& progression) {
     A->roll_pack=wanted;
 }
 
-void requestPlayerSparePack(Actors* A,bool wanted) {
+namespace {
+void holdPack(Actors* A,uint8_t pack,bool wanted,bool* held) {
     wanted=wanted && A->weapon_packs_active;
-    if(wanted==A->spare_pack)return;
-    if(wanted)A->weapon_packs.pin(warp_source::kPack);else A->weapon_packs.unpin(warp_source::kPack);
-    A->spare_pack=wanted;
+    if(wanted==*held)return;
+    if(wanted)A->weapon_packs.pin(pack);else A->weapon_packs.unpin(pack);
+    *held=wanted;
+}
+}
+void requestPlayerSparePack(Actors* A,bool wanted,bool stone,bool lens) {
+    holdPack(A,warp_source::kPack,wanted || lens,&A->spare_pack);   // the Binoculars go up by the powder's clip
+    holdPack(A,guide_items::kStonePack,stone,&A->stone_pack);
+    holdPack(A,guide_items::kLensPack,lens,&A->lens_pack);
 }
 
 const char* playerWeaponRefusal(const Actors* A,uint32_t weapon) {
@@ -267,12 +278,13 @@ int bindPlayerEvades(Actors* A,CharacterController& player,const SourceActionInp
     const combat_source::RollClass* source_class=weight_class==kNimbleRollClass?&nimble:nullptr;
     for(const auto& r:combat_source::kRollClasses)if(r.weight_class==weight_class)source_class=&r;
     if(!source_class){logf("player roll class unavailable class=%u",weight_class);return player.setEvadeClips(nullptr,0);}
-    for(uint32_t id:source_class->clips) {
+    // A clip that moves the player by its own recorded path: a roll, or the running jump.
+    const auto read=[&](uint32_t id,CharacterController::EvadeClip& e) {
         const int ai=animationIndex(c,id);Vec3 total;
-        if(ai<0 || !rootMotionDelta(c,uint32_t(ai),0,c.anims[ai].duration,&total))continue;
+        if(ai<0 || !rootMotionDelta(c,uint32_t(ai),0,c.anims[ai].duration,&total))return false;
         const float len=std::sqrt(total.x*total.x+total.z*total.z);
-        if(len<.05f)continue;
-        auto& e=evade[count++];e.clip_id=id;e.duration=c.anims[ai].duration;
+        if(len<.05f)return false;
+        e.clip_id=id;e.duration=c.anims[ai].duration;
         if(!strcmp(A->models[A->player_model].name,"c0000")) {
             e.source_stamina=true;e.stamina_cost=player_source::kRollStaminaCost;
             e.minimum_stamina=player_source::kRollMinimumStamina;
@@ -288,7 +300,14 @@ int bindPlayerEvades(Actors* A,CharacterController& player,const SourceActionInp
             Vec3 d;rootMotionDelta(c,uint32_t(ai),0,e.duration*float(k)/float(e.count-1),&d);
             e.distance[k]=(d.x*total.x+d.z*total.z)/len;
         }
-    }
+        return true;
+    };
+    for(uint32_t id:source_class->clips)if(read(id,evade[count]))++count;
+    // MoveParam.dashEscapeF is 900 in every weight class (rows 0/5/10/15/16); ESD machine 1 state 36 takes the roll's 30
+    // stamina and asks for more than 10, and what may follow it is what may follow a roll.
+    constexpr uint32_t kRunningJump=900;
+    CharacterController::EvadeClip leap;
+    if(!player.setLeapClip(read(kRunningJump,leap)?leap:CharacterController::EvadeClip{}))logf("player running jump clip %lu unavailable",(unsigned long)kRunningJump);
     const int bound=player.setEvadeClips(evade,count);
     logf("player roll source class=%u MoveParam=%lu clips=%u/%u/%u/%u bound=%d",weight_class,
          (unsigned long)source_class->move_param,(unsigned)source_class->clips[0],(unsigned)source_class->clips[1],
@@ -818,6 +837,12 @@ void touchEnemy(Actors* A,const HitEvent& h,uint32_t effect,DeferredLog* log,uin
         log->add("charm entity=%lu taken=%u frame=%lu",(unsigned long)key,unsigned(taken),(unsigned long)frame);
         return;
     }
+    if(effect==bomb_source::kTalismanDry) {              // both effects of the cloud last equally long
+        if(boss || !A->actors[id].touchable() || A->actors[id].interaction_only)return;
+        A->actors[id].talisman=bomb_source::kTalismanSeconds;
+        log->add("talisman entity=%lu seconds=%.0f frame=%lu",(unsigned long)key,A->actors[id].talisman,(unsigned long)frame);
+        return;
+    }
     const auto* source=boss?&boss->npc->profile:sourceNpcVariant(key);
     if(!row || !source || (boss?boss->invincible || !boss->fighting():!A->actors[id].touchable() || A->actors[id].interaction_only))return;
     auto& ailments=boss?boss->ailments:A->actors[id].ailments;
@@ -983,6 +1008,7 @@ NpcBlow receiveNpcBlow(Actors* A,int actor,float damage,NpcFlinch flinch,Progres
 void advanceEnemyAilments(Actors* A,ProgressionState& progression,const WorldCollision& collision,float dt) {
     for(int i=0;i<A->actor_count;++i) {
         Actor& a=A->actors[i];
+        if(a.talisman>0)a.talisman=a.dead?0:std::fmax(0.f,a.talisman-dt);
         if(!a.ailments.busy() || !a.aliveForGameplay() || a.critical_reserved)continue;
         const float loss=a.ailments.advance(dt,a.max_health),before=a.health;
         if(loss<=0)continue;
@@ -1801,10 +1827,12 @@ void updateNpcAttacks(Actors* A, const CharacterController& player, float dt, co
         const float dx = pp.x - feet.x, dz = pp.z - feet.z;
         const float leave_reach=A->npc_attacks.leaveReach(i);
         // One that is busy already and does not swing loses nothing by a wall; the diagnostics want to know it all the same.
-        if (s.alive && (!ai || !s.busy || phase == NpcAttackPhase::Attacking || A->combat_pressure) &&
+        // A ghost comes through walls and strikes through them.
+        if (s.alive && !(a.nature & weapon_versus::Ghost) &&
+            (!ai || !s.busy || phase == NpcAttackPhase::Attacking || A->combat_pressure) &&
             (s.source_attack_facing || dx * dx + dz * dz <= leave_reach * leave_reach)) {
             // a wall between them: it does not see the player (chest to chest)
-            const Vec3 from = feet + Vec3(0, 1.2f, 0), to = pp + Vec3(0, 1.2f, 0);
+            const Vec3 from = feet + Vec3(0, 1.2f + a.sunk, 0), to = pp + Vec3(0, 1.2f, 0);
             const Vec3 d = to - from;
             const float len = length(d);
             uint32_t wall = ~0u;
@@ -1975,7 +2003,7 @@ void emitPlayerBomb(Actors* A,BombUse& use,const CharacterController& player,Pro
         if(const auto* row=ailment_source::effect(bomb_source::kDungPieShooter);row && effects->contact(row,true,1,0)!=PlayerEffects::Contact::Rejected)
             inventory.markPlayerStateChanged();
     logf("%s TAE65 goods=%lu clip=%lu dummy=%lu bullet=%lu child=%lu attack=%lu spawned=%u remaining=%lu origin=(%.4f %.4f %.4f); %s",
-         b->lure>0?"Alluring Skull":b->physical>0?"Throwing knife":"Firebomb",(unsigned long)goods,(unsigned long)style.clip,(unsigned long)style.dummy,
+         b->lure>0?"Alluring Skull":goods==bomb_source::kTalisman?"Lloyd's Talisman":b->physical>0?"Throwing knife":"Firebomb",(unsigned long)goods,(unsigned long)style.clip,(unsigned long)style.dummy,
          (unsigned long)b->bullet,(unsigned long)b->child,(unsigned long)b->attack,unsigned(spawned),
          (unsigned long)inventory.quantity(goods),origin.x,origin.y,origin.z,spawned?"consumed once":"pool rejection; item retained");
 }
@@ -2268,7 +2296,7 @@ void updateNpcProjectiles(Actors* A,const CharacterController& player,const Coll
     constexpr float kHumanChest=1.33f;
     for(unsigned s=0;s<ProjectilePool::kCapacity;++s)if(const int id=A->projectiles.homingTarget(s);id>=0) {
         const bool at_player=id==kPlayerHome,human=at_player || (id<A->actor_count && A->actors[id].helper);
-        const Vec3 point=(at_player?player.position():actorFeet(A,id))+Vec3(0,human?kHumanChest:.9f,0);
+        const Vec3 point=(at_player?player.position():actorGround(A,id))+Vec3(0,human?kHumanChest:.9f,0);
         A->projectiles.homingPoint(s,(at_player?player.health()>0:lockState(A,id)==LockTargetState::Active)?&point:nullptr);
     }
     const uint32_t refused=A->projectiles.rejected();
