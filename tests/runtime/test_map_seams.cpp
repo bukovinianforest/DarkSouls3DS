@@ -181,10 +181,58 @@ static void borders(const std::string& root) {
         }
     }
 }
+// Solid objects lent by the neighbour (parts "~o..."): a player walks straight through the middle of each, from both sides.
+// A border's fog of online play stood in its doorway like that: the neighbour's events remove it, this map never heard of it.
+// Such a wall may only be there when this map's own events mind it (the golden fog before the Archives).
+static void doorways(const std::string& root) {
+    constexpr float dt=1.f/30;
+    for(const auto& m:world_maps::kMaps) {
+        Map from(root,m.name);
+        if(!from.ok)continue;
+        const auto& d=from.data;std::string script;
+        if(FILE* f=std::fopen((root+"/"+m.name+"/events.dsq").c_str(),"rb")){script.resize(1<<20);script.resize(std::fread(&script[0],1,script.size(),f));std::fclose(f);}
+        for(uint32_t p=0;p<d.part_count;++p) {
+            const auto& part=d.parts[p];
+            if(!(part.flags&dsf::kCollPartNeighbour) || !(part.flags&dsf::kCollPartObject) || (part.flags&dsf::kCollPartDoor))continue;
+            CHECK(from.world.setPartEnabled(p,true));
+            Vec3 lo(1e9f,1e9f,1e9f),hi(-1e9f,-1e9f,-1e9f),a,b;float widest=-1;
+            std::vector<Vec3> points;
+            for(uint32_t t=0;t<d.triangle_count;++t)if(d.triangles[t].part==p)for(const auto i:d.triangles[t].v)points.push_back(vec3(d.vertices+3*i));
+            for(const Vec3& v:points)for(const Vec3& w:points) {
+                lo=Vec3(std::min(lo.x,v.x),std::min(lo.y,v.y),std::min(lo.z,v.z));hi=Vec3(std::max(hi.x,v.x),std::max(hi.y,v.y),std::max(hi.z,v.z));
+                const float wide=(v.x-w.x)*(v.x-w.x)+(v.z-w.z)*(v.z-w.z);
+                if(wide>widest){widest=wide;a=v;b=w;}
+            }
+            const Vec3 middle((lo.x+hi.x)/2,lo.y,(lo.z+hi.z)/2),along=normalize(Vec3(b.x-a.x,0,b.z-a.z)),ahead(-along.z,0,along.x);
+            unsigned walks=0,passed[2]={},crossed[2]={};
+            for(int on=0;on<2;++on) {
+                CHECK(from.world.setPartEnabled(p,on!=0));
+                for(int side=-1;side<=1;side+=2)for(int lane=-1;lane<=1;++lane) {
+                    const Vec3 way=ahead*float(side),at=middle-way*3.f+along*(lane*.5f);SurfaceHit g;
+                    from.layers.setNeighbours(false);
+                    const bool own=from.collision.ground(at+Vec3(0,1.5f,0),3.f,&g) && g.normal.y>=.65f;
+                    from.layers.setNeighbours(true);
+                    PlayerSession player;auto& c=player.controller();
+                    if(!own || !player.place(g.point,0,from.collision))continue;
+                    PlayerInput in;in.move_x=way.x;in.move_z=-way.z;in.run=true;   // the pad: up is -z
+                    walks+=on;bool over=false;
+                    for(int f=0;f<90 && !over;++f){c.update(in,0,dt,&from.collision);over=from.seams.update(c.position(),from.collision,&from.layers)!=nullptr;}
+                    const Vec3 gone=c.position()-middle;
+                    if(std::getenv("SEAM_TRACE"))std::printf("   on %d side %d lane %d start (%.2f %.2f %.2f) end (%.2f %.2f %.2f) over %d\n",on,side,lane,g.point.x,g.point.y,g.point.z,c.position().x,c.position().y,c.position().z,over);
+                    crossed[on]+=over;passed[on]+=over || gone.x*way.x+gone.z*way.z>.5f;
+                }
+            }
+            const bool minded=script.find(std::string(part.name,strnlen(part.name,sizeof(part.name))))!=std::string::npos;
+            std::printf("doorway %.6s %-15.16s (%.1f %.1f %.1f): walks %u, without it %u pass %u change the map, with it %u and %u%s\n",
+                        m.name,part.name,middle.x,middle.y,middle.z,walks,passed[0],crossed[0],passed[1],crossed[1],minded?", minded by the script":"");
+            CHECK(!passed[0] || passed[1] || minded);
+        }
+    }
+}
 int main(int argc,char** argv) {
     if(argc<2){std::fprintf(stderr,"usage: %s <scratch dir> [<data>/maps]\n",argv[0]);return 2;}
     synthetic(argv[1]);
-    if(argc>2)borders(argv[2]);
+    if(argc>2){doorways(argv[2]);borders(argv[2]);}
     std::printf("map seam tests: %u checks, %u failures\n",checks,failures);
     return failures!=0;
 }

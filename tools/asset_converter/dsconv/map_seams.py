@@ -8,6 +8,8 @@ triangles around them; the runtime (runtime/map_seams.h) changes the map when on
 The original loads both maps there, and a corridor often has one wall in each. So the neighbour's solid collision within
 BORROW metres of a border is also copied into the map's collision.dsc (parts "~<name>", COLL_PART_NEIGHBOUR), and
 collision.bvh and the checksum in breakables.dbk follow. Copies of an earlier run are replaced, so the step repeats.
+Objects the neighbour's own events take away stay behind (`removed`): this map would never hear of it, and the fog of
+online play, which event 0 of a map removes in single player, stood in the doorways of its neighbours as a solid wall.
 
     python -m dsconv.map_seams --game-dir <DSR> --maps-dir <data>/maps [--map m10_00_00_00 ...] [--report seams.json]
 
@@ -35,6 +37,9 @@ HAND_WRITTEN = {("m10_01_00_00", "m10_02_00_00"), ("m10_02_00_00", "m10_01_00_00
 # (its map, the map it reaches) -> the platform's collision part and how far above its bind pose it stands there (clip 20
 # of o6200). Both maps have the event that runs it (people.Residents.next_door).
 LIFTS = {("m16_00_00_00", "m10_02_00_00"): ("o6200_0000_L0", 62.5)}
+# (its map, the map it is lent to) -> (events, objects): the walls such an event takes away that must stand on both sides
+# until then. The other map runs the event too (gameplay.map_events). 1701710 is the golden fog before the Archives.
+GATES = {("m17_00_00_00", "m15_01_00_00"): (frozenset({11700085}), frozenset({1701710}))}
 STEP = 0.1            # floor raster, metres
 COARSE = 4            # coarse cells of STEP * COARSE choose where the fine raster is needed
 REACH = 0.6           # a floor cell belongs to a seam when the other floor is this close beside it
@@ -69,6 +74,21 @@ def connections(game: Path) -> dict[tuple[str, str], set[str]]:
                 out[own, name] |= parts
         out[name, zone.base], out[zone.base, name] = set(zone.border), set(zone.beyond)
     return dict(out)
+
+
+def removed(game: Path, name: str) -> dict[str, int]:
+    """The objects of a map that its events take away, at once or in time: part name -> entity id."""
+    from soulstruct.darksouls1r.maps import MSB
+    from . import emevd as V
+    events, taken = V.load(V.script_path(game, name)), set()
+    for start in V.instances(events):
+        for i in events[start.event].resolved(start.args):
+            if i.kind == (2005, 1) or i.kind == (2005, 3) and not i.args[4]:     # destroyed, switched off
+                taken.add(i.int(0))
+            elif i.kind == (5, 0):                                               # waits for its end by a blow
+                taken.add(i.int(4))
+    return {o.name: int(o.entity_id) for o in MSB.from_path(Path(game) / map_file(name)).objects
+            if int(o.entity_id) > 0 and int(o.entity_id) in taken}
 
 
 def floors(data: bytes) -> dict:
@@ -215,18 +235,21 @@ def build(game: Path, maps_dir: Path, only=None) -> dict[str, list[dict]]:
 
 
 def _without(own: bytes, added: int):
-    """A collision.dsc without the last parts, those with a flag of `added` -> (data, env, container, kept triangles)."""
+    """A collision.dsc without the parts with a flag of `added` -> (data, env, container, kept triangles). Parts another
+    step wrote behind them (the doors of Firelink, the walls of light of the Burg) move up."""
     from .gameplay import burg_taurus_route
     data, env, container = burg_taurus_route._read(own)
-    first = next((i for i, p in enumerate(data.parts) if p.flags & added), len(data.parts))
-    if any(not p.flags & added for p in data.parts[first:]):
-        raise ValueError("a part follows the added collision")
-    keep = data.tri_part < first
-    old = data.triangles[~keep]
-    data.vertices = data.vertices[:old.min() if len(old) else None]
+    stays = np.array([not p.flags & added for p in data.parts])
+    keep = stays[data.tri_part]
+    held = np.ones(len(data.vertices), bool)
+    held[data.triangles[~keep]] = False
+    held[data.triangles[keep]] = True
+    data.vertices = data.vertices[held]
+    data.triangles = (np.cumsum(held) - 1)[data.triangles].astype(np.uint32)
+    data.tri_part = (np.cumsum(stays) - 1)[data.tri_part].astype(np.uint16)
     data.triangles, data.tri_part = data.triangles[keep], data.tri_part[keep]
     data.tri_material, data.tri_flags = data.tri_material[keep], data.tri_flags[keep]
-    data.parts = data.parts[:first]
+    data.parts = [p for p, stay in zip(data.parts, stays) if stay]
     return data, env, container, keep
 
 
@@ -240,7 +263,7 @@ def plain(own: bytes) -> bytes:
 def borrow(own: bytes, neighbours: list[tuple], leaf: int, moving) -> tuple[bytes, bytes, int]:
     """`own` collision.dsc with every neighbour's solid triangles around its seams -> (collision, bvh, triangles).
     A neighbour is its collision as it meets this map, the seams and, where it lends its lift, the row of LIFTS: the whole
-    platform comes back in its bind pose, for this map's own copy of the lift to carry.
+    platform comes back in its bind pose, for this map's own copy of the lift to carry. Last, the parts it keeps to itself.
     `moving(collision, bvh)` applies the travel sweep of the map's moving parts (breakable_pack.sweep_moving_parts)."""
     from .bvh import build_bvh
     from .collision import CollisionPart
@@ -251,15 +274,16 @@ def borrow(own: bytes, neighbours: list[tuple], leaf: int, moving) -> tuple[byte
         return tuple(sorted(tuple(p) for p in np.round(t * 100).astype(int).tolist()))
     known = {key(t) for t in data.vertices[data.triangles[floors(own)["solid"][keep]]]}
     added = 0
-    for blob, seams, *lift in neighbours:
+    for blob, seams, *more in neighbours:
         other, _, _ = burg_taurus_route._read(blob)
-        platform, height = lift[0] if lift and lift[0] else (None, 0)
+        platform, height = more[0] if more and more[0] else (None, 0)
+        kept = more[1] if len(more) > 1 else ()
         t = other.vertices[other.triangles].astype(float)
         near = np.zeros(len(t), bool)
         for s in seams:
             lo, hi = s["contact"][0] - BORROW, s["contact"][1] + BORROW
             near |= (t.max(1) >= lo).all(1) & (t.min(1) <= hi).all(1)
-        near &= floors(blob)["solid"]
+        near &= floors(blob)["solid"] & np.array([p.name not in kept for p in other.parts])[other.tri_part]
         near[near] = [key(x) not in known for x in t[near]]
         for index in np.unique(other.tri_part[near]):
             lent = other.parts[index].name == platform
@@ -289,8 +313,9 @@ def store(path: Path, data: bytes) -> None:  # a new file, never written through
     os.replace(temporary, path)
 
 
-def lend(maps_dir: Path, seams: dict[str, list[dict]]) -> dict[str, int]:
-    """Rewrites collision.dsc, collision.bvh and the collision checksum of breakables.dbk of every map in `seams`."""
+def lend(maps_dir: Path, seams: dict[str, list[dict]], gone: dict[str, dict[str, int]]) -> dict[str, int]:
+    """Rewrites collision.dsc, collision.bvh and the collision checksum of breakables.dbk of every map in `seams`.
+    `gone`: `removed` of every map."""
     from . import breakable_pack, validate
     from .bvh import build_bvh
     source = {n: (maps_dir / n / "collision.dsc").read_bytes()
@@ -307,7 +332,10 @@ def lend(maps_dir: Path, seams: dict[str, list[dict]]) -> dict[str, int]:
             raise ValueError(f"{name}: collision.bvh is not the one this step can rebuild")
         others = sorted({s["name"] for s in rows})
         new, bvh, out[name] = borrow(marked[name], [(meeting(marked[o], o, name), [s for s in rows if s["name"] == o],
-                                                     LIFTS.get((o, name))) for o in others], leaf, moving)
+                                                     LIFTS.get((o, name)),
+                                                     {part for part, entity in gone[o].items()
+                                                      if entity not in GATES.get((o, name), ((), ()))[1]})
+                                                    for o in others], leaf, moving)
         if new == source[name]:
             continue
         files = [("collision.dsc", new), ("collision.bvh", bvh)]
@@ -338,7 +366,8 @@ def main(argv=None) -> None:
     for name in result:
         if (args.maps_dir / name).is_symlink():  # a test bundle that borrows this map from another one
             raise SystemExit(f"{args.maps_dir / name} is a link into another bundle; copy the map first")
-    borrowed = lend(args.maps_dir, result)
+    neighbours = {s["name"] for rows in result.values() for s in rows}
+    borrowed = lend(args.maps_dir, result, {n: removed(args.game_dir, n) for n in sorted(neighbours)})
     report = {}
     for name, seams in result.items():
         target = args.maps_dir / name / "seams.dsw"

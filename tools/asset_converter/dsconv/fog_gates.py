@@ -48,7 +48,7 @@ BINDINGS={
 FOG_WALLS=range(81000,82000) # FXR ids of the maps' own fog walls
 REFERENCE=81802 # reviewed wall that lends its finer values to a wall outside the family (maps without reviewed gates)
 UNREVIEWED=(81016,81019) # the Burg's walls of light: near enough to REFERENCE, like the walls of the other maps
-MAX_GATES=10 # bounded records per active map; GPU pool uses actual count
+MAX_GATES=12 # bounded records per active map; GPU pool uses actual count
 PROFILE=struct.Struct('<2I5f') # local id, supported family, veil parameters
 GATE=struct.Struct('<2I38fI') # FGX1 source fields followed by profile reference
 HEADER=struct.Struct('<4s5I')
@@ -64,6 +64,16 @@ def script_bindings(game:Path,map_name):
     named-=V.removed_effects(events)
     msb=MSB.from_path(game/map_file(map_name))
     return tuple((int(v.entity_id),int(v.vfx_id)) for v in msb.vfx if int(v.entity_id) in named and int(v.vfx_id) in FOG_WALLS)
+
+def lent_bindings(game:Path,map_name):
+    """The same for the wall of a neighbour that stands in this map too (map_seams.GATES): (the neighbour, its bindings)."""
+    from .gameplay.map_events import gate
+    from . import emevd as V
+    lent=gate(map_name)
+    if lent is None:return None,()
+    other,started,_=lent;events=V.load(V.script_path(game,other))
+    named={i.int(0) for inst in V.instances(events) if inst.event in started for i in events[inst.event].resolved(inst.args) if i.kind in ((2006,1),(2006,2))}
+    return other,tuple(b for b in script_bindings(game,other) if b[0] in named)
 
 def write_container(path,profiles,records):
     if len(records)>MAX_GATES or len(profiles)>MAX_GATES:raise ValueError('fog capacity exceeded')
@@ -187,9 +197,11 @@ def convert(game:Path,out:Path,tex3ds:Path,cache:Path,map_name="m18_01_00_00"):
     from . import textures as T
     out.mkdir(parents=True,exist_ok=True);cache.mkdir(parents=True,exist_ok=True)
     bindings=BINDINGS[map_name] if map_name in BINDINGS else script_bindings(game,map_name)
+    other,lent=lent_bindings(game,map_name);bindings+=lent
     used={};entries={}
     # An effect of the map wins over one of its block and over the common one; m18_01 holds REFERENCE.
     banks=[map_name[:6],'CommonEffects','m18_01'] if map_name in BINDINGS else [base_map(map_name)[:6],map_name[:3],'CommonEffects','m18_01']
+    if lent:banks[2:2]=[base_map(other)[:6],other[:3]]
     for bank in (banks if bindings else []):
         path=game/f'sfx/FRPG_SfxBnd_{bank}.ffxbnd.dcx'
         if not path.exists():continue
@@ -199,9 +211,10 @@ def convert(game:Path,out:Path,tex3ds:Path,cache:Path,map_name="m18_01_00_00"):
         b=entries[name];used[name]=hashlib.sha256(b).hexdigest();return b
     msb_path=game/map_file(map_name);msb=MSB.from_path(msb_path)
     used[str(msb_path)]=hashlib.sha256(msb_path.read_bytes()).hexdigest()
+    placed=[*msb.vfx,*(MSB.from_path(game/map_file(other)).vfx if lent else ())]
     records=[];details=[];veils=[]
     for entity,fxr in bindings:
-        event=next(x for x in msb.vfx if x.entity_id==entity)
+        event=next(x for x in placed if x.entity_id==entity)
         if event.vfx_id!=fxr:raise ValueError('source gate binding changed')
         region=event.attached_region
         reader=FogReader(read(f'f{fxr:07}.ffx'));why=None

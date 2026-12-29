@@ -8,7 +8,7 @@ class FirelinkModule final : public BurgSeamModule {
 public:
     const char* name() const override { return "Firelink Shrine"; }
     bool prepareCollision(GameRuntime& rt) override;
-    void beforeActorsLoad(GameRuntime& rt) override { loadScript(rt); }
+    void beforeActorsLoad(GameRuntime& rt) override;
     void actorsLoaded(GameRuntime& rt) override;
     void activated(GameRuntime& rt) override { settleScript(rt); }
     void shutdown(GameRuntime& rt) override { dropScript(rt); }

@@ -1,11 +1,12 @@
 """Bonfires of every map and the walkable borders between maps."""
+import dataclasses
 from pathlib import Path
 import struct
 
 import numpy as np
 import pytest
 from dsconv import formats as F, map_seams as S
-from dsconv.gameplay import world_bonfires
+from dsconv.gameplay import burg_taurus_route, firelink_lift, world_bonfires
 
 
 def test_world_bonfires_match_the_committed_table(game_dir):
@@ -93,6 +94,43 @@ def test_a_border_borrows_the_neighbours_walls_and_floor(tmp_path):
     assert [p[0].rstrip(b"\0") for p in kept.section("CPRT", F.COLL_PART)] == [b"h0A"]
 
 
+def test_a_wall_the_neighbours_events_remove_stays_there(tmp_path):
+    wall = F.COLL_PART_OBJECT
+    own = collision_file(tmp_path, ("h0A", 0, quad(-20, -1, -1, 1, 0)))
+    other = collision_file(tmp_path, ("h0B", 0, quad(0, 5, -1, 1, 0)), ("fog", wall, quad(0, 1, -1, 1, 1)), ("post", wall, quad(1, 2, -1, 1, 1)))
+    seams, moving = [dict(contact=(np.zeros(3), np.zeros(3)))], lambda _collision, bvh: bvh
+    names = lambda c: [p[0].rstrip(b"\0") for p in F.read_collision(c).section("CPRT", F.COLL_PART)]
+    out, *_ = S.borrow(own, [(other, seams, None, {"fog"})], 4, moving)
+    assert names(out) == [b"h0A", b"~h0B", b"~post"]
+    # A step that comes later may have put a part of its own behind the copies: only they go.
+    data, env, container = burg_taurus_route._read(S.borrow(own, [(other, seams)], 4, moving)[0])
+    assert [p.name for p in data.parts] == ["h0A", "~h0B", "~fog", "~post"]
+    data.parts = [data.parts[i] for i in (0, 1, 2)] + [dataclasses.replace(data.parts[3], name="door", flags=wall)]
+    late = firelink_lift._collision_bytes(data, env, container, "map", "test")
+    again, *_ = S.borrow(late, [(other, seams, None, {"fog"})], 4, moving)
+    assert names(again) == [b"h0A", b"door", b"~h0B"]     # the post is there already, as the door
+    assert names(S.plain(late)) == [b"h0A", b"door"]
+
+
+@pytest.mark.parametrize("name,parts", [("m12_00_00_00", ("o2901_0000", "o2902_0000", "o2903_0000")), ("m15_00_00_00", ("o5151_0000",)),
+                                        ("m14_00_00_00", ("o4952_0000", "o4954_0000")), ("m17_00_00_00", ("o7907_0000",))])
+def test_the_fog_of_online_play_is_no_wall_to_lend(game_dir, name, parts):
+    gone = S.removed(game_dir, name)
+    assert set(parts) <= set(gone)
+    lent = {e for (own, _), (_, walls) in S.GATES.items() if own == name for e in walls}
+    assert {gone[p] for p in parts} & lent == ({1701710} if name == "m17_00_00_00" else set())
+
+
+def test_the_golden_fog_stands_on_both_sides_until_the_lordvessel(game_dir):
+    from dsconv import fog_gates
+    from dsconv.gameplay import map_events
+    events, starts, layout, _ = map_events.script(game_dir, "m15_01_00_00")
+    assert 11700085 in events and [i.event for i in starts].count(11700085) == 1
+    assert [o.name for o in layout.objects if int(o.entity_id) == 1701710] == ["o7907_0000"]
+    assert fog_gates.lent_bindings(game_dir, "m15_01_00_00") == ("m17_00_00_00", ((1701711, 81707),))
+    assert fog_gates.lent_bindings(game_dir, "m17_00_00_00") == (None, ())
+
+
 def test_a_lift_row_lends_the_whole_platform_lowered_and_as_a_door(tmp_path):
     (name, other), (platform, height) = next(iter(S.LIFTS.items()))
     own = collision_file(tmp_path, ("h0A", 0, quad(-20, -1, -1, 1, 0)))
@@ -118,6 +156,7 @@ def test_a_collision_without_props_and_borders_is_plain(tmp_path):
     kept = F.read_collision(S.plain(own))
     assert [p[0].rstrip(b"\0") for p in kept.section("CPRT", F.COLL_PART)] == [b"h0A"]
     assert len(kept.section("CTRI", F.COLL_TRIANGLE)) == 2
-    wrong = collision_file(tmp_path, ("o1000_0000", prop, quad(0, 1, 0, 1, 0)), ("h0A", 0, quad(-1, 0, -1, 1, 0)))
-    with pytest.raises(ValueError):
-        S.plain(wrong)
+    late = collision_file(tmp_path, ("o1000_0000", prop, quad(0, 1, 0, 1, 0)), ("h0A", 0, quad(-1, 0, -1, 1, 0)))
+    kept = F.read_collision(S.plain(late))               # a part a later step wrote behind them moves up
+    assert [p[0].rstrip(b"\0") for p in kept.section("CPRT", F.COLL_PART)] == [b"h0A"]
+    assert len(kept.section("CTRI", F.COLL_TRIANGLE)) == 2

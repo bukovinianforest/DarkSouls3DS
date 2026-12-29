@@ -306,6 +306,36 @@ def residents_events(game: Path, map_id: str, src, npcs, msb, events: dict) -> t
     return residents_script(events, present | places, map_zones.entities(msb), said, asked, rule.without, rule.story), present, said, asked
 
 
+def with_neighbours_events(game: Path, events: dict, other: str, started) -> dict:
+    """The script and the events `started` of the map `other`, run from the first event as there."""
+    theirs, first = V.load(V.script_path(game, other)), events[0]
+    calls = tuple(V.Instruction(*V.RUN_EVENT, struct.pack("<ii", i.slot, i.event) + i.args)
+                  for i in V.instances(theirs) if i.event in started)
+    if not calls or set(started) & set(events):
+        raise ValueError(f"{other}: events {sorted(started)} do not start there or are taken")
+    return {**events, **{e: theirs[e] for e in started}, 0: V.Event(0, first.rest, first.instructions + calls, first.parameters)}
+
+
+def gate(map_id: str) -> tuple[str, frozenset, frozenset] | None:
+    """(the neighbour, its events, its objects): a wall of the neighbour's that stands in this map too (map_seams.GATES)."""
+    from ..map_seams import GATES
+    return next(((other, *what) for (other, name), what in GATES.items() if name == map_id), None)
+
+
+def with_gate(game: Path, map_id: str, msb, events: dict) -> tuple[dict, SimpleNamespace]:
+    """The script and the layout of a map with the wall of its neighbour, `gate`."""
+    from soulstruct.darksouls1r.maps import MSB
+    other, started, walls = gate(map_id)
+    events, theirs = with_neighbours_events(game, events, other, started), MSB.from_path(game / map_file(other))
+    named = {i.int(at) for inst in V.instances(events) if inst.event in started
+             for i in events[inst.event].resolved(inst.args) for at, _ in V.ENTITIES.get(i.kind, ())}
+    more = lambda what: [x for x in getattr(theirs, what) if int(x.entity_id) in named]
+    return events, SimpleNamespace(regions=[*msb.regions, *more("regions")], vfx=[*msb.vfx, *more("vfx")],
+                                   objects=[*msb.objects, *(o for o in theirs.objects if int(o.entity_id) in walls)],
+                                   characters=msb.characters, treasures=msb.treasures, obj_acts=msb.obj_acts,
+                                   collisions=msb.collisions, map_pieces=msb.map_pieces)
+
+
 def story_layout(game: Path, map_id: str, msb, events: dict, neighbours: bool = True) -> tuple[dict, SimpleNamespace]:
     """The layout behind the script of a map with a hand-written module: the objects its story events change, and what of
     the neighbour's reaches into it (people.Residents). The module has every other object, the treasures and the doors."""
@@ -315,11 +345,7 @@ def story_layout(game: Path, map_id: str, msb, events: dict, neighbours: bool = 
     own = {int(o.entity_id) for o in objects if int(o.entity_id) > 0}
     if rule.next_door and neighbours:
         other, started, borrowed = rule.next_door
-        theirs = V.load(V.script_path(game, other))
-        calls = tuple(V.Instruction(*V.RUN_EVENT, struct.pack("<ii", i.slot, i.event) + i.args)
-                      for i in V.instances(theirs) if i.event in started)
-        first = events[0]
-        events = {**events, **{e: theirs[e] for e in started}, 0: V.Event(0, first.rest, first.instructions + calls, first.parameters)}
+        events = with_neighbours_events(game, events, other, started)
         lent = [o for o in MSB.from_path(game / map_file(other)).objects if int(o.entity_id) in borrowed]
         for o in lent:
             o.default_animation = -1             # its event poses it before anything else
@@ -361,6 +387,8 @@ def script(game: Path, map_id: str, neighbours: bool = True) -> tuple[dict, list
         events, msb = story_layout(game, map_id, msb, events, neighbours)
     else:
         said, asked = world_flags.talk_flags(src, f"{map_id[:6]}_00_00", {int(c.talk_id) for c in msb.characters})
+        if neighbours and gate(map_id):
+            events, msb = with_gate(game, map_id, msb, events)
     for event in map_zones.ZONES[map_id].without if map_id in map_zones.ZONES else ():
         events[event] = V.Event(event, events[event].rest, (), ())      # it starts and is over
     own = map_zones.own_events(game, map_id, events, V.instances(events))
@@ -378,6 +406,7 @@ def extract(game: Path, map_id: str, map_dir: Path | None = None) -> dict:
     obj_dir = game / "obj"
     used = object_uses(map_id, msb, instances, events, act_rows, obj_dir)
     lent = people.RESIDENTS[map_id].next_door[2] if map_id in people.RESIDENTS and people.RESIDENTS[map_id].next_door else ()
+    walls = gate(map_id)[2] if gate(map_id) else ()
     ids = sorted(events)
     row_of = {e: k for k, e in enumerate(ids)}
 
@@ -412,7 +441,7 @@ def extract(game: Path, map_id: str, map_dir: Path | None = None) -> dict:
         flags = F.EVENT_OBJECT_ACTOR * bool(u and u.scripted and (actors is None or model in actors))
         flags |= F.EVENT_OBJECT_CHEST * (model == "o0110")
         clip = int(getattr(part, "default_animation", -1))
-        objects.append([int(part.entity_id) if int(part.entity_id) > 0 else -1, part.name,
+        objects.append([int(part.entity_id) if int(part.entity_id) > 0 else -1, "~" * (int(part.entity_id) in walls) + part.name,
                         coords.game_point_to_runtime(part.translate).tolist(), SO.runtime_rotation(part),
                         clip if clip in facts else -1, model if u is not None and u.scripted and facts else None,
                         len(dummies), len(wanted), flags])

@@ -138,14 +138,33 @@ class RuntimeInputHarness {
     }
 
 public:
-    // The doors of Firelink. The aqueduct's (o1308, EMEVD 11010101) opens from the aqueduct alone and stays open; the lift
-    // room's (o1465, ObjAct 11020120) needs the key 2015 or the Master Key 2100 and opens from both sides.
+    // The doors of Firelink. The aqueduct's (o1308, EMEVD 11010101) opens from the aqueduct alone and stays open. The lift
+    // room's (o1465, ObjAct 11020120) asks for a key nobody can find, 2015: event 50 of the map opens it on every entry,
+    // and whoever has no Master Key walks through it to New Londo all the same.
     static int doors(const char* root) {
         struct Place { const char* door; Vec3 push, pull; uint32_t flag; };
         const Place aqueduct{"o1308", {-50.99f, -33.7f, 9.55f}, {-49.08f, -33.7f, 8.37f}, 11010101};
         const Place lift{"o1465_0000", {-49.68f, -74.f, -51.97f}, {-50.88f, -74.f, -51.55f}, 11020120};
-        for (int run = 0; run < 3; ++run) {
-            const Place& w = run ? lift : aqueduct;
+        {
+            auto b = boot(root, "m10_02_00_00", false, false); auto& r = *b->r; auto& a = r.map_.actors;
+            int door = -1;
+            for (uint32_t i = 0; i < a.doors.count(); ++i) if (!std::strcmp(a.world.name(a.doors.handle(int(i))), lift.door)) door = int(i);
+            REQUIRE(door >= 0 && a.doors.collisionPart(door) >= 0 && !b->persistent.progression.has(2100));
+            REQUIRE(a.doors.state(door) == DoorState::Open && b->persistent.progression.flag(lift.flag));
+            REQUIRE(!r.map_.world.partEnabled(uint32_t(a.doors.collisionPart(door))));
+            for (int side = 0; side < 2; ++side) {   // through it, both ways
+                const Vec3 from = side ? lift.pull : lift.push, to = side ? lift.push : lift.pull, way = normalize(Vec3(to.x - from.x, 0, to.z - from.z));
+                place(r, from + Vec3(0, .2f, 0));
+                PlayerInput in; in.move_x = way.x; in.move_z = -way.z;
+                for (int k = 0; k < 45; ++k) r.player.update(in, 0, 1.f / 30, &r.gameplayCollision());
+                const Vec3 gone = r.player.position() - to;
+                std::printf("doors lift room side %d: %.2f m beyond it\n", side, gone.x * way.x + gone.z * way.z);
+                REQUIRE(gone.x * way.x + gone.z * way.z > .3f);
+            }
+            r.shutdown();
+        }
+        {
+            const Place& w = aqueduct;
             auto b = boot(root, "m10_02_00_00", false, false); auto& r = *b->r; auto& a = r.map_.actors;
             auto& p = b->persistent.progression;
             int door = -1;
@@ -179,12 +198,7 @@ public:
                 std::printf("doors %s panel swung %.2f\n", w.door, swung); REQUIRE(open == (swung > .5f)); // it is seen open too
                 return open;
             };
-            if (run == 0) { REQUIRE(!use(w.pull, false)); REQUIRE(use(w.push, true)); }
-            else {
-                REQUIRE(!use(run == 1 ? w.push : w.pull, run == 1));
-                REQUIRE(p.add(2100, 1));
-                REQUIRE(use(run == 1 ? w.push : w.pull, run == 1));
-            }
+            REQUIRE(!use(w.pull, false)); REQUIRE(use(w.push, true));
             r.shutdown();
         }
         std::puts("FIRELINK doors PASS"); return 0;

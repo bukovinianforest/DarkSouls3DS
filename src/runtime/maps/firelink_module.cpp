@@ -4,6 +4,13 @@
 #include "gameplay/progression/world_object_policy.h"
 namespace ds::runtime {
 using namespace ds::app;
+void FirelinkModule::beforeActorsLoad(GameRuntime& rt) {
+    // Event 50 opens the door between New Londo and its lift on every entry (EnableFlag 11020120 and 61020120): its key,
+    // goods 2015, is in no treasure, shop or drop of the game.
+    auto& p=persistentSession(rt).progression;
+    if(!p.setFlag(11020120) || !p.setFlag(61020120))logf("Firelink: no room for the flags of the lift door");
+    loadScript(rt);
+}
 void FirelinkModule::worldObjectsRestored(GameRuntime& rt) {
     auto& map=session(rt);
     for(uint32_t i=0;i<map.actors.doors.count();++i) {

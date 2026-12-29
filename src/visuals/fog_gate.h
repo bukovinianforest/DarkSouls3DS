@@ -5,7 +5,7 @@
 namespace ds::visuals {
 // Per active map, not a sum of every map's gates; the records only bound validation and state scratch, GPU
 // storage follows the map's own count.
-constexpr unsigned kMaxFogGates=10;
+constexpr unsigned kMaxFogGates=12;
 constexpr float kMaxFogSide=20;  // metres; the largest wall of the game is 13 x 18 (Demon Ruins)
 struct FogProfile { uint32_t id,family; fog_source::Veil veil; };
 static_assert(sizeof(FogProfile)==28,"FGX2 profile record");
