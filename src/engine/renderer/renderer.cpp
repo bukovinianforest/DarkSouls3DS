@@ -150,6 +150,7 @@ void Renderer::shutdown() {
     ps_pass_.shutdown();
     ps_tel_.active = false;
     tone_pass_ = false;
+    ps_release_target_ = TargetRelease::None;
     screen_dither_.shutdown();
     screen_image_.shutdown();
     if (dvlb_) {
@@ -333,6 +334,17 @@ float Renderer::beginFrame() {
     // free in this frame's flushDeferred serves the next retry.
     if (scene_) textures_.retryRefused();
     u64 t0 = svcGetSystemTick();
+    if (ps_release_target_ != TargetRelease::None) {
+        // The offscreen target that PicaScale gave up in the last frame goes back here, between frames:
+        // citro3d panics (svcBreak) on C3D_RenderTargetDelete inside a frame. The delete waits for the
+        // GPU to finish that frame, as C3D_FrameBegin would. A pending On keeps an intact target.
+        picascale::UpscaleConfig next = ps_pending_;
+        picascale::sanitize(&next);
+        if (ps_release_target_ == TargetRelease::Always || !(ps_pending_set_ && next.enabled())) {
+            ps_release_target_ = TargetRelease::None;
+            if (!tone_pass_) screen_dither_.shutdown();
+        }
+    }
     if (pacer_.on()) {
         while (pacer_.early(C3D_FrameCounter(0))) C3D_FrameSync();  // one refresh at a time
         // A stereo pair queues its left eye's copy to the screen early in the frame: it still starts on a refresh.
@@ -370,16 +382,18 @@ void Renderer::setupPicaScale(const picascale::UpscaleConfig& config) {
     bool ok = true;
     if (!screen_dither_.active()) {
         // No tone pass: PicaScale owns the offscreen target (256x512 RGBA8 + D24S8 in VRAM).
+        // A failed init may have created part of the target: released between frames (beginFrame).
         ok = screen_dither_.init();
         if (ok) ps_tel_.vram_bytes = ScreenDither::kVramBytes;
-        else { screen_dither_.shutdown(); ps_tel_.init_error = "offscreen target allocation failed"; }
+        else { ps_release_target_ = TargetRelease::Always; ps_tel_.init_error = "offscreen target allocation failed"; }
     }
     if (ok && !ps_pass_.ready() && !ps_pass_.init()) {
         ok = false;
         ps_pass_.shutdown();
         ps_tel_.init_error = "reconstruction pass initialisation failed";
-        if (!tone_pass_) { screen_dither_.shutdown(); ps_tel_.vram_bytes = 0; }
+        if (!tone_pass_) { ps_release_target_ = TargetRelease::Always; ps_tel_.vram_bytes = 0; }
     }
+    if (ok) ps_release_target_ = TargetRelease::None;  // On again before beginFrame released it: keep the target
     ps_tel_.active = ok;
     if (!ok) ++ps_tel_.fallback_events;
     drs_.configure(ps_cfg_.drs, ps_cfg_.minScale, ps_cfg_.maxScale, ps_cfg_.maxScale);
@@ -392,12 +406,13 @@ void Renderer::applyPicaScale(const picascale::UpscaleConfig& requested) {
     sanitize(&c);
     if (!c.enabled()) {
         // Off: native frames draw as before. Without the tone pass nothing else uses the offscreen
-        // target, so its VRAM goes back to the texture cache (the GPU finished the last frame).
+        // target, so its VRAM goes back to the texture cache: the next beginFrame releases it before
+        // the frame opens (this frame no longer draws on it).
         ps_cfg_ = c;
         ps_tel_.active = false;
         ps_tel_.mode = c.mode;
         ps_tel_.resolution_mode = c.resolutionMode;
-        if (!tone_pass_ && screen_dither_.active()) { screen_dither_.shutdown(); ps_tel_.vram_bytes = 0; }
+        if (!tone_pass_ && screen_dither_.active()) { ps_release_target_ = TargetRelease::IfStillOff; ps_tel_.vram_bytes = 0; }
         return;
     }
     if (!screen_dither_.active() && vramSpaceFree() < ScreenDither::kVramBytes) {

@@ -392,6 +392,12 @@ private:
     uint32_t ps_cycle_index_ = 0;
     picascale::UpscaleConfig ps_pending_;  // setPicaScale, applied by the next beginFrame
     bool ps_pending_set_ = false;
+    // PicaScale gave up its own offscreen target inside a frame; beginFrame releases it before the
+    // next C3D_FrameBegin, because citro3d panics on C3D_RenderTargetDelete inside a frame.
+    // IfStillOff: an intact target (Off), kept when a pending On needs it again.
+    // Always: a failed setup, possibly half initialised, never reused.
+    enum class TargetRelease : uint8_t { None, IfStillOff, Always };
+    TargetRelease ps_release_target_ = TargetRelease::None;
 };
 
 }  // namespace ds
