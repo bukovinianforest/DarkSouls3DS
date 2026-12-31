@@ -13,7 +13,7 @@
 #include "runtime/animation_sets.h"
 #include "runtime/helpers.h"
 #include "ui/hud_view.h"
-namespace ds::gameplay { struct Body;class CharacterController;class ProgressionState; }
+namespace ds::gameplay { struct Body;class CharacterController;class MapFallTriggers;class ProgressionState; }
 namespace ds::runtime {
 struct Actors;
 struct SourceBoss : AnimationSets {
@@ -111,7 +111,7 @@ void reviveSourceBoss(Actors*,SourceBoss&,const Vec3& feet,float yaw);
 void releaseSourceBosses(Actors*);
 // Before the characters' animation, and after it.
 void updateSourceBossesBefore(Actors*,const gameplay::CharacterController&,const NavMesh&,NavQuery&,bool using_item,float dt);
-void updateSourceBossesAfter(Actors*,const gameplay::CharacterController&,const CollisionQuery&);
+void updateSourceBossesAfter(Actors*,const gameplay::CharacterController&,const CollisionQuery&,const gameplay::MapFallTriggers&);
 
 SourceBoss* sourceBossOfEntity(Actors*,int32_t entity);
 SourceBoss* sourceBossOfCombatant(const Actors*,int combatant);

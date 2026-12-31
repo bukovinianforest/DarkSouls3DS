@@ -535,7 +535,7 @@ def hand_rule(tables, wid):
     r=tables['EquipParamWeapon'].rows[wid]
     return dict(id=wid,left_hand=bool(r['leftHandEquipable']),parry=bool(r['enableParry']) and wid not in PARRY_CLIP_IS_ATTACK,
                 two_hand=bool(r['bothHandEquipable']),
-                one_hand_motion=int(r['wepmotionOneHandId']))
+                one_hand_motion=int(r['wepmotionOneHandId']),two_hand_stance=int(r['wepmotionBothHandId']))
 
 
 def extract(game):
@@ -745,11 +745,11 @@ def header(data):
     lines += ['};',
               '// EquipParamWeapon hand facts: leftHandEquipable, enableParry, wepmotionOneHandId (the left-hand clip offset',
               '// 5000 + GetEquipWeaponCategory(2) takes from the RIGHT active weapon when one-handed; Fists for an empty hand).',
-              '// bothHandEquipable. Rows in kEquipment order.',
-              'struct HandRule { uint32_t id; bool left_hand, parry; uint8_t one_hand_motion; bool two_hand; };',
+              '// bothHandEquipable, wepmotionBothHandId (the clip family of the stance with both hands). Rows in kEquipment order.',
+              'struct HandRule { uint32_t id; bool left_hand, parry; uint8_t one_hand_motion; bool two_hand; uint8_t two_hand_stance; };',
               'constexpr uint8_t kUnarmedOneHandMotion = %d;'%data['unarmed_one_hand_motion'],
               'inline constexpr HandRule kHandRules[] = {']
-    lines += ['    {%d,%s,%s,%d,%s},'%(r['id'],'true' if r['left_hand'] else 'false','true' if r['parry'] else 'false',r['one_hand_motion'],'true' if r['two_hand'] else 'false')
+    lines += ['    {%d,%s,%s,%d,%s,%d},'%(r['id'],'true' if r['left_hand'] else 'false','true' if r['parry'] else 'false',r['one_hand_motion'],'true' if r['two_hand'] else 'false',r['two_hand_stance'])
               for r in data['hand_rules']]
     lines += ['};','inline const HandRule* handRule(uint32_t id) { const auto* e=equipment(id); return e?&kHandRules[e-kEquipment]:nullptr; }',
               '// A whip bends: its attack strikes with up to four capsules between dummies of its own skeleton (b -1: a sphere).',

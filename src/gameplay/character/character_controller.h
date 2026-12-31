@@ -85,6 +85,7 @@ struct CombatSettings {
     uint8_t source_guard_weapon_motion=0; // EquipParamWeapon.wepmotionCategory, not guardmotionCategory
     bool source_guard_requirements_met=true; // supported one-hand Knight shields
     bool source_guard_two_handed=false;
+    uint32_t source_guard_family=0; // the clips of the guard with both hands (kTwoHandGuardPack): 100000, 120000, 130000
 };
 
 struct HitInfo {

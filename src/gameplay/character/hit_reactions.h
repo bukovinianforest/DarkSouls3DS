@@ -54,10 +54,12 @@ inline Reaction damageReaction(unsigned level,BlowSide side,unsigned variant) {
         default:return {};
     }
 }
-// A guard that ran out of stamina. `removed`: the blow went through it (sourceGuardBreakRemovesGuard).
-inline Reaction guardBreakReaction(unsigned level,BlowSide side,unsigned guard_motion,bool removed) {
+// A guard that ran out of stamina. `two_hand_family`: the first clip id of the stance with both hands (100000), or 0. `removed`: the blow went through it (sourceGuardBreakRemovesGuard).
+inline Reaction guardBreakReaction(unsigned level,BlowSide side,unsigned guard_motion,bool removed,
+                                   uint32_t two_hand_family=0) {
     if(removed && (level==4 || level==7 || level==10))return throwClip(2024,side,Slide::BlowS);
     if(removed && level==6)return {2040,0,Slide::Strike};
+    if(two_hand_family)return {two_hand_family+160,0,Slide::GuardBreak};
     return {160+(guard_motion<3?guard_motion:0)*2,0,Slide::GuardBreak};
 }
 // The blow that kills; no death state slides. `physical`: AtkParam atkAttribute; `fire`: spAttribute 2.

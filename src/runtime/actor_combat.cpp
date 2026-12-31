@@ -214,6 +214,17 @@ void requestPlayerRollPack(Actors* A,const ProgressionState& progression) {
     A->roll_pack=wanted;
 }
 
+uint32_t requestPlayerGuardPack(Actors* A,uint32_t weapon) {
+    const uint8_t stance=A->weapon_packs_active && weapon?twoHandGuardStance(supportedEquipment(weapon)):uint8_t(0);
+    const uint8_t pack=stance?uint8_t(kTwoHandGuardPack+stance):uint8_t(0);
+    if(pack!=A->guard_pack) {
+        if(A->guard_pack)A->weapon_packs.unpin(A->guard_pack);
+        if(pack)A->weapon_packs.pin(pack);
+        A->guard_pack=pack;
+    }
+    return pack && A->weapon_packs.ready(pack)?stance*10000u:0;
+}
+
 namespace {
 void holdPack(Actors* A,uint8_t pack,bool wanted,bool* held) {
     wanted=wanted && A->weapon_packs_active;
@@ -339,7 +350,7 @@ void bindPlayerReaction(Actors* A,CharacterController& player,const SourceAction
                                     clip.duration,clip.count?clip.distance[clip.count-1]:0.f);
 }
 
-void bindPlayerReactionWindows(Actors* A,CharacterController& player,const SourceActionInputs& inputs,uint32_t shield) {
+void bindPlayerReactionWindows(Actors* A,CharacterController& player,const SourceActionInputs& inputs,uint32_t shield,uint32_t two_hand_family) {
     const CharacterData& c=playerView(A);
     for(uint32_t id:{110u,2000u}) {
         const int ai=animationIndex(c,id);CharacterController::ActionClip reaction;
@@ -349,16 +360,16 @@ void bindPlayerReactionWindows(Actors* A,CharacterController& player,const Sourc
         logf("player reaction source clip=%lu gates_bound=%u",(unsigned long)id,unsigned(bound));
     }
     const auto* equipment=supportedEquipment(shield);
-    const unsigned motion=equipment ? equipment->guard_motion : 0;
+    const unsigned motion=equipment && !two_hand_family ? equipment->guard_motion : 0;
     for(unsigned level:{1u,3u,4u}) {
-        const uint32_t id=(level==1?140u:level==3?141u:142u)+motion*5;
+        const uint32_t id=two_hand_family+(level==1?140u:level==3?141u:142u)+motion*5;
         const int ai=animationIndex(c,id);CharacterController::ActionClip reaction;
         const bool bound=ai>=0 && actionClip(c,id,&reaction) &&
             sourceActionWindows(c,unsigned(ai),&reaction,inputs,true) && player.setGuardReactionClip(level,reaction);
         logf("player guard source action=%u clip=%lu bound=%u",level,(unsigned long)id,unsigned(bound));
     }
     CharacterController::ActionClip raise,loop;
-    const uint32_t raise_id=100+motion*2,loop_id=1+motion*2;
+    const uint32_t raise_id=two_hand_family+100+motion*2,loop_id=two_hand_family+1+motion*2;
     const int ri=animationIndex(c,raise_id),li=animationIndex(c,loop_id);
     const bool stamina_bound=ri>=0 && li>=0 && actionClip(c,raise_id,&raise) && actionClip(c,loop_id,&loop) &&
         sourceActionWindows(c,unsigned(ri),&raise,inputs,true) && sourceActionWindows(c,unsigned(li),&loop,inputs,true) &&

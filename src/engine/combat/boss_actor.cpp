@@ -176,6 +176,40 @@ void BossActor::rootMotionWorld(int clip, float t0, float t1, bool clip_space, V
     }
 }
 
+void BossActor::keepToFloor(const CollisionQuery& query, const CollisionFilter& filter, const LargeBodyDesc& desc,
+                            const BossMoveInput& in, const Vec3& delta, LargeBodyMove* move) const {
+    // A foot's width of floor; a body an attack left on the rim of its own footprint may go on along that.
+    const auto floor = [&](const Vec3& at, float radius) {
+        Vec3 from = at;
+        if (desc.ground_reference_known) from.y = desc.ground_reference_y;
+        GroundHit g;
+        return query.groundQuery(from, desc.step_height + 0.05f, in.keep_drop, radius, &g);
+    };
+    const float narrow = std::fmin(desc.ground_radius, 0.5f);
+    if (floor(move->feet, narrow)) return;
+    const float radius = floor(feet_, narrow) ? narrow : desc.ground_radius;
+    if (radius > narrow && floor(move->feet, radius)) return;
+    const float span = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+    const Vec3 way(delta.x / span, 0, delta.z / span);
+    constexpr float kCos[] = {0.7071f, 0.2588f}, kSin[] = {0.7071f, 0.9659f};
+    for (unsigned k = 0; k < 2; ++k) {
+        for (const float side : {1.f, -1.f}) {
+            const Vec3 along(way.x * kCos[k] + side * way.z * kSin[k], 0, way.z * kCos[k] - side * way.x * kSin[k]);
+            LargeBodyMove aside = moveLargeBody(query, filter, desc, feet_, along * (span * kCos[k]), in.bodies, in.body_count, true);
+            if (!floor(aside.feet, radius)) continue;
+            *move = aside;
+            move->blocked = true;
+            const Vec3 back = along * dot(way, along) - way;  // away from the edge
+            move->wall_normal = back * (1.f / length(back));
+            return;
+        }
+    }
+    move->feet = feet_;
+    move->on_ground = move->blocked = true;
+    move->ground_height = feet_.y;
+    move->wall_normal = Vec3();
+}
+
 BossFrameResult BossActor::update(const CollisionQuery* query, const CollisionFilter& filter, const BossMoveInput& in) {
     BossFrameResult r;
     if (!world_) return r;
@@ -192,13 +226,15 @@ BossFrameResult BossActor::update(const CollisionQuery* query, const CollisionFi
         const bool gravity=in.fall_on_unsupported && in.follow_ground;
         r.move = moveLargeBody(*query, filter, description, feet_, delta, in.bodies, in.body_count,
                               in.follow_ground && !(gravity && falling_),in.diagnostics);
+        if(gravity && !falling_ && in.keep_to_floor && (delta.x!=0 || delta.z!=0))keepToFloor(*query,filter,description,in,delta,&r.move);
         if(!gravity || r.move.on_ground) {fall_velocity_=0;falling_=false;}
         else if(isFinite(in.fall_dt) && in.fall_dt>0 && in.fall_dt<=.1f &&
                 isFinite(in.gravity) && in.gravity>0 && isFinite(in.terminal_speed) && in.terminal_speed>0) {
             // Integrate the already accepted simulation time at the existing60Hz
             // cadence. No allocation, height snap, NVM projection or position warp.
             const Vec3 before=r.move.feet;
-            float remaining=in.fall_dt;falling_=true;
+            if(!falling_){fall_from_=feet_.y;fall_seconds_=0;}
+            float remaining=in.fall_dt;falling_=true;fall_seconds_+=in.fall_dt;
             while(remaining>1e-7f && falling_) {
                 const float dt=std::fmin(remaining,1.f/60.f);remaining-=dt;
                 fall_velocity_=std::fmax(-in.terminal_speed,fall_velocity_-in.gravity*dt);
@@ -216,7 +252,7 @@ BossFrameResult BossActor::update(const CollisionQuery* query, const CollisionFi
                     r.move.feet+=direction*travel;rem=direction*std::fmax(0.f,distance-travel);
                     if(hit.normal.y>=.65f) {
                         r.move.on_ground=true;r.move.ground_height=r.move.feet.y;
-                        fall_velocity_=0;falling_=false;break;
+                        fall_velocity_=0;falling_=false;r.landed=std::fmax(0.f,fall_from_-r.move.feet.y);break;
                     }
                     // A side/steep contact can slide; it cannot suspend a body
                     // over an empty drop. The original collision query admits it.

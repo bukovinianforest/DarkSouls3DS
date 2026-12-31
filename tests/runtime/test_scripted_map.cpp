@@ -2617,7 +2617,7 @@ public:
             const bool script=d.fighting(),hidden=!d.present;     // hidden: the script brings it in, with its intro
             if(hidden)showSourceBoss(&A,d,true);
             if(!script)enableSourceBoss(d,true);
-            uint32_t clips[48]{};int clip_count=0;const uint32_t hits=A.hits_taken+A.blocked;float far=0;
+            uint32_t clips[48]{};int clip_count=0;const uint32_t hits=A.hits_taken+A.blocked;float far=0;int falls=0;uint32_t off=0;bool was=false;
             const Vec3 from=d.actor.feet();
             for(int k=0;k<60*30 && !d.dead;++k) {
                 if(k%300==299)stand(k*.013f);
@@ -2626,16 +2626,51 @@ public:
                 bool seen=false;for(int n=0;n<clip_count;++n)seen|=clips[n]==clip;
                 if(!seen && clip_count<48)clips[clip_count++]=clip;
                 far=std::max(far,length(d.actor.feet()-from));
+                if(d.actor.falling() && !was){++falls;off=clip;}
+                was=d.actor.falling();REQUIRE(d.actor.fallSeconds()<9);
             }
             int attacks=0;for(int n=0;n<clip_count;++n)attacks+=clips[n]>=3000 && clips[n]<4000;
             const uint32_t struck=A.hits_taken+A.blocked-hits,souls=b->persistent.progression.souls();
             const bool fought=!d.dead,bar=d.bar>=0;
             d.invincible=false;d.hurt(1e7f,-1);
             for(int k=0;k<12*30;++k)live();
-            std::printf("SURVEY %s %u %s placed=%d start=%s hidden=%d bar=%d clips=%d attacks=%d hits=%u moved=%.0f decisions=%u error=%s fought=%d dead=%d flag=%u:%d souls=%u of %u music=%u\n",
+            std::printf("SURVEY %s %u %s placed=%d start=%s hidden=%d bar=%d clips=%d attacks=%d hits=%u moved=%.0f decisions=%u error=%s fought=%d dead=%d flag=%u:%d souls=%u of %u music=%u falls=%d last=%u\n",
                         map,entity,d.npc->model,int(placed),script?"script":"test",int(hidden),int(bar),clip_count,attacks,unsigned(struck),far,unsigned(d.ai.decisions()),d.ai.error()?d.ai.error():"none",
                         int(fought),int(d.dead),unsigned(d.row->flag),int(d.row->flag && b->persistent.progression.flag(d.row->flag)),
-                        unsigned(b->persistent.progression.souls()-souls),unsigned(d.row->souls),unsigned(r.map_module_.get().firstMusic(r)));
+                        unsigned(b->persistent.progression.souls()-souls),unsigned(d.row->souls),unsigned(r.map_module_.get().firstMusic(r)),falls,unsigned(off));
+        }
+    }
+    // Every boss of a map with no floor under it: one with a weight dies of the fall and its fight ends as with any other
+    // death; one the script keeps alive is back at its place. None falls for ever.
+    static void voids(const char* root,const char* map) {
+        int count=0;
+        runtime_host::allow_cinematic_frames=true;
+        {auto b=boot(root,map,nullptr,[](ProgressionState&){});count=b->r->map_.actors.boss_count;}
+        for(int i=0;i<count;++i) {
+            auto b=boot(root,map,nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+            auto& r=*b->r;auto& A=r.map_.actors;SourceBoss& d=A.bosses[i];
+            if(d.prop || d.gone || !d.actor.active())continue;
+            const auto live=[&]{r.player.heal(r.player.maxHealth());frame(r);};
+            for(float off:{6.f,4.f,8.f,3.f,12.f})for(int k=0;k<8;++k) {
+                const float yaw=d.home_yaw+float(k)*float(M_PI)/4;const Vec3 way(std::sin(yaw),0,std::cos(yaw));
+                if(tryPlace(r,d.actor.feet()+way*off+Vec3(0,.5f,0),way*-1.f) && std::fabs(r.player.position().y-d.actor.feet().y)<2)goto placed;
+            }
+            placed:
+            showSourceBoss(&A,d,true);enableSourceBoss(d,true);
+            for(int k=0;k<20*30 && (d.controller.state()==AsylumDemonState::Standby || k<30);++k)live();
+            const char* state=asylumDemonStateName(d.controller.state());
+            A.ai_backread_m=0;                                       // none is parked, however far the void is
+            d.actor.setPlacement(d.home+Vec3(700,0,700),0);
+            float longest=0,deepest=0;bool fell=false;
+            for(int k=0;k<14*30;++k) {
+                live();d.actor.setAttacksEnabled(false);
+                fell|=d.actor.falling();longest=std::max(longest,d.actor.fallSeconds());deepest=std::max(deepest,d.actor.fallHeight());
+            }
+            const bool home=length(d.actor.feet()-d.home)<200;
+            std::printf("VOID %s %u %s from=%s fell=%d longest=%.1f deepest=%.0f dead=%d hp=%.0f home=%d flag=%u:%d keeps=%d\n",map,unsigned(d.npc->entity),d.npc->model,state,
+                        int(fell),longest,deepest,int(d.dead),d.controller.hp(),int(home),unsigned(d.row->flag),
+                        int(d.row->flag && b->persistent.progression.flag(d.row->flag)),int(d.invincible || d.immortal));
+            REQUIRE(longest<14 && (!fell || d.dead || home));
         }
     }
     static void lower(const char* root) {
@@ -4281,6 +4316,7 @@ int main(int argc,char** argv) {
     else if(!std::strcmp(argv[2],"covenant"))H::covenant(argv[1]);
     else if(!std::strcmp(argv[2],"altar"))H::altar(argv[1]);
     else if(!std::strcmp(argv[2],"speakers"))for(int i=3;i<argc;++i)H::speakers(argv[1],argv[i]);
+    else if(!std::strcmp(argv[2],"voids"))for(int i=3;i<argc;++i)H::voids(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"bosses"))for(int i=3;i<argc;++i)H::bosses(argv[1],argv[i]);
     else if(!std::strcmp(argv[2],"offmesh"))H::offMesh(argv[1]);
     else if(!std::strcmp(argv[2],"bossprops"))H::bossProps(argv[1]);

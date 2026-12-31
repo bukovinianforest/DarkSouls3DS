@@ -1,4 +1,5 @@
 """Clips and numbers of the reactions to blows: thinned keys, bounce clips, the generated table and its ids."""
+import json
 import os
 import re
 import shutil
@@ -27,6 +28,34 @@ def test_header_names_the_packs_the_converter_writes():
     clips = re.search(r"kDeathClips\[\]=\{([\d,]+)\}", text).group(1)
     assert tuple(map(int, clips.split(","))) == W.DEATH_CLIPS
     assert W.DEATH_PACK + len(W.DEATH_CLIPS) <= 199       # the next ids in use
+
+
+def test_every_weapon_held_in_both_hands_has_its_guard_pack():
+    text = (SRC / "combat/equipment_combat.h").read_text()
+    assert re.search(rf"kTwoHandGuardPack={W.TWO_HAND_GUARD_PACK};", text)
+    named = tuple(map(int, re.findall(r"stance==(\d+)", text)))
+    assert named == W.TWO_HAND_GUARD_STANCES
+    data = json.loads((SRC.parents[1] / W.EQUIPMENT_DATA).read_text())
+    motion = {row["id"]: row["motion"] for row in data["equipment"]}
+    # Bows and crossbows (44, 46) have no guard; a shield (47, 48) keeps its own.
+    stances = {r["two_hand_stance"] for r in data["hand_rules"] if r["two_hand"] and motion[r["id"]] not in (41, 44, 46, 47, 48)}
+    assert stances == set(W.TWO_HAND_GUARD_STANCES)
+    packs = {W.TWO_HAND_GUARD_PACK + s for s in W.TWO_HAND_GUARD_STANCES}
+    assert not packs & {W.ROLL_PACK, W.SPARE_PACK, W.REACTION_PACK, *W.GUIDE_PACKS}
+
+
+@pytest.mark.skipif(not GAME.exists(), reason="needs the game")
+def test_guard_packs_hold_the_six_clips(tmp_path):
+    base = tmp_path / "base.dsa"
+    bundle = Path(os.environ.get("DS_BUNDLE_MAPS", "/nonexistent")).parent / "chars/c0000/c0000.dsa"
+    if not bundle.is_file():
+        pytest.skip("needs a converted player")
+    shutil.copy(bundle, base)
+    for stance, path in zip(W.TWO_HAND_GUARD_STANCES, W.convert_guard_packs(GAME, tmp_path, base_dsa=base)):
+        assert path.name == f"wp_a{W.TWO_HAND_GUARD_PACK + stance}.dsa"
+        assert sorted(anims(path.read_bytes())) == [stance * 10000 + c for c in W.TWO_HAND_GUARD_CLIPS]
+        shipped = bundle.parent / path.name
+        assert not shipped.is_file() or shipped.read_bytes() == path.read_bytes()
 
 
 def test_thinning_keeps_length_events_and_motion():

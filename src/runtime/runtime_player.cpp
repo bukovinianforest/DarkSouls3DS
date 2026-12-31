@@ -152,6 +152,9 @@ void GameRuntime::commitWeaponPacks() {
     if(!spell_use.active())requestPlayerCastPack(&map_.actors,persistent_.progression);
     requestPlayerRollPack(&map_.actors,persistent_.progression);
     if(commitPlayerWeaponPacks(&map_.actors,&player))spell_clips_changed_=rolls_changed_=true;
+    // The guard's clips come a few frames after the hands close on the weapon, and leave with it.
+    const uint32_t both=persistent_.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand?persistent_.progression.weapon():0;
+    if(map_.actors.player_hands && requestPlayerGuardPack(&map_.actors,both)!=map_.actors.guard_family)applyPlayerHandMode();
     if(rolls_changed_ && player.state()!=CharacterState::Rolling) {
         rolls_changed_=false;
         const unsigned rolls=playerRollClass();
@@ -278,23 +281,25 @@ void GameRuntime::applyPlayerHandMode() {
                      state.wearFactor(ItemKind::Weapon,two?state.weapon():state.shield()));
     const auto* ward=two?nullptr:persistent_.player_.effects().ward();
     applyWard(ward,&settings);player_warded_=ward!=nullptr;
+    const uint32_t family=requestPlayerGuardPack(&map_.actors,two?state.weapon():0);
+    map_.actors.guard_family=settings.source_guard_family=family;
     player.setCombatSettings(settings);
     auto clips=player_animation.clips();
     clips.idle=two?100000:0;clips.walk=two?100200:200;clips.run=two?100500:500;
     clips.walk_back=two?100201:201;clips.walk_left=two?100202:202;clips.walk_right=two?100203:203;
     const auto* equipment=supportedEquipment(two?state.weapon():state.shield());
-    const unsigned motion=equipment?equipment->guard_motion:0;
+    const unsigned motion=equipment && !family?equipment->guard_motion:0;
     const bool guards=two?twoHandGuard(equipment):equipment && equipment->can_guard;
-    clips.guard_start=guards ? 100+motion*2:0;
-    clips.guard=guards ? 1+motion*2:0;
+    clips.guard_start=guards ? family+100+motion*2:0;
+    clips.guard=guards ? family+1+motion*2:0;
     if(map_.actors.player_model>=0){const auto& c=playerView(&map_.actors);
         const int i=animationIndex(c,clips.guard_start);if(i>=0)clips.guard_start_seconds=c.anims[i].duration;
-        bindPlayerReactionWindows(&map_.actors,player,equippedActionInputs(state),two?state.weapon():state.shield());}
+        bindPlayerReactionWindows(&map_.actors,player,equippedActionInputs(state),two?state.weapon():state.shield(),family);}
     if(map_.actors.player_model>=0)bindPlayerLocomotion();
     player_animation.setClips(clips);
-    logf("player hand mode=%u effective_STR=%u weapon=%lu shield_owned=%lu guard_motion=%u equip_weight_unchanged=1",
+    logf("player hand mode=%u effective_STR=%u weapon=%lu shield_owned=%lu guard=%lu equip_weight_unchanged=1",
         unsigned(two),unsigned(two?state.stats().get(Attribute::Strength)*moveset_source::kTwoHandStrength:state.stats().get(Attribute::Strength)),
-        (unsigned long)state.weapon(),(unsigned long)state.shield(),motion);
+        (unsigned long)state.weapon(),(unsigned long)state.shield(),(unsigned long)clips.guard);
 }
 
 // D-pad up of the original; the bottom-screen spell row does it too.

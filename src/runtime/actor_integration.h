@@ -3,6 +3,7 @@
 #include "gameplay/character/player_magic.h"
 #include "runtime_diagnostics.h"
 #include <cstring>
+namespace ds::gameplay { class MapFallTriggers; }
 namespace ds::runtime {
 using ds::app::DeferredLog;
 const char* collisionPartName(const void* ctx, uint32_t i);
@@ -140,6 +141,8 @@ uint8_t weaponPackGroup(uint32_t item);
 void requestPlayerWeaponPacks(Actors* A,const ProgressionState& progression);
 // The rolls of the Dark Wood Grain Ring (loadout_source::kNimblePack) while it is worn at a light load.
 void requestPlayerRollPack(Actors* A,const ProgressionState& progression);
+// The guard of the weapon held in both hands (0: none is); its first clip id once the pack is in the view, else 0.
+uint32_t requestPlayerGuardPack(Actors* A,uint32_t weapon);
 // The pack of the clips of seldom actions: a bonfire's list of places is open, or Repair Powder lies in a quick slot or is
 // used from the list (GameRuntime::useListedItem).
 void requestPlayerSparePack(Actors* A,bool wanted,bool stone=false,bool lens=false);
@@ -261,7 +264,8 @@ int bindPlayerEvades(Actors* A,CharacterController& player,const SourceActionInp
 // Gives the player the clip of the blow just taken (hit_reactions.h): at once from the reaction pack, a death as soon as its
 // own pack is loaded. Cheap when nothing waits.
 void bindPlayerReaction(Actors* A,CharacterController& player,const SourceActionInputs& inputs,bool petrified);
-void bindPlayerReactionWindows(Actors* A,CharacterController& player,const SourceActionInputs& inputs,uint32_t shield);
+void bindPlayerReactionWindows(Actors* A,CharacterController& player,const SourceActionInputs& inputs,uint32_t shield,
+                               uint32_t two_hand_family=0);
 bool startPlayerAttack(Actors* A, CharacterController* player, uint32_t weapon, bool heavy, float yaw,uint32_t shield=0,const CharacterStats& stats={},uint32_t context=0);
 // The left weapon's attack (Command::LeftLight). Refusals in A->player_admission: a weapon pack
 // reason (weaponPackRefusal), "left-hand-unsupported" (no source row; logged once per equip), others.
@@ -295,7 +299,8 @@ NpcBlow receiveNpcBlow(Actors* A,int actor,float damage,NpcFlinch flinch,Progres
 // Enemies that step off a ledge of their way (actor_fall.cpp).
 NavFilter enemyWays(const Actor& a);
 void startEnemyFall(Actors* A,EnemyAiRuntime& ai,const Vec3& feet,const Vec3& way);
-void advanceEnemyFalls(Actors* A,ProgressionState& progression,const WorldCollision& collision,const CollisionQuery& query,float dt);
+void advanceEnemyFalls(Actors* A,ProgressionState& progression,const WorldCollision& collision,const CollisionQuery& query,
+                       const gameplay::MapFallTriggers& lethal,float dt);
 void advanceRevivals(Actors* A,ProgressionState& progression,const WorldCollision& collision,float dt); // skeletons, actor_revival.cpp
 void advanceEnemyAilments(Actors* A,ProgressionState& progression,const WorldCollision& collision,float dt);
 bool npcEvades(const Actors* A,int actor);               // the invulnerable part of a human's roll or step

@@ -29,7 +29,7 @@ void ScriptedModule::afterBossUpdate(GameRuntime& rt,RuntimeFrame& frame) {
     auto& map=session(rt);
     if(!map.actors.boss_count)return;
     const uint64_t started=ticks();
-    updateSourceBossesAfter(&map.actors,playerCharacter(rt),map.col_query);
+    updateSourceBossesAfter(&map.actors,playerCharacter(rt),map.col_query,map.fall_triggers);
     frame.boss_ms+=msSince(started);
 }
 void ScriptedModule::beforePlayerSteps(GameRuntime& rt,RuntimeFrame&,float dt) {

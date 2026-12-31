@@ -889,7 +889,7 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             synchronizePlayerPassage(); // periodic HP loss may interrupt an invulnerable action
             advanceEnemyAilments(&map_.actors,persistent_.progression,gameplayCollision(),FixedStep::kStep);
             advanceRevivals(&map_.actors,persistent_.progression,gameplayCollision(),FixedStep::kStep);
-            advanceEnemyFalls(&map_.actors,persistent_.progression,gameplayCollision(),map_.col_query,FixedStep::kStep);
+            advanceEnemyFalls(&map_.actors,persistent_.progression,gameplayCollision(),map_.col_query,map_.fall_triggers,FixedStep::kStep);
             effect_item_use.update(FixedStep::kStep,player);
             const auto effect_commit=effect_item_use.takeCommit();
             if(effect_commit.goods==homeward_source::kGoods || effect_commit.goods==darksign_source::kGoods) {

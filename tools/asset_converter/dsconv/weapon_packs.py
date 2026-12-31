@@ -55,6 +55,11 @@ REACTION_CLIPS = (*FALL_CLIPS, *range(2001, 2008), *range(2010, 2014), 2016, 201
                   2045, 2052, 2053, 2087, 2088, 160, 162, 164, 233200, 234200, 235200, 253200, 254200, 255200, 363200, 364200, 365200)
 DEATH_PACK = 140        # DEATH_PACK + the place in DEATH_CLIPS
 DEATH_CLIPS = (6000, 6001, 6010, 6011, 6020, 6021, 6030, 6031, 6040, 6041, 6052, 6053, 6055, 6060, 6083)
+# The guard with both hands on the weapon, one pack per stance (EquipParamWeapon.wepmotionBothHandId): raise, hold, the
+# three blocks and the broken guard. The game asks for guard category 0 there (native 0x324070), ESD chr/c0000 1:0 plays
+# the clips in the family of the stance. src/gameplay/combat/equipment_combat.h names the packs.
+TWO_HAND_GUARD_PACK = 233       # + the stance
+TWO_HAND_GUARD_STANCES, TWO_HAND_GUARD_CLIPS = (10, 12, 13), (1, 100, 140, 141, 142, 160)
 REACTION_KEYS_PER_SECOND, REACTION_STILL_METRES = 15.0, 0.012
 CATALYST_GROUP = 41     # catalysts (EquipParamWeapon.wepmotionCategory 41): meshes and the cast clips
 # Catalysts whose source part has no mesh: the Pyromancy Flame's WP_A_0911.flver is empty (the flame is an
@@ -366,7 +371,8 @@ def convert_player_packs(game_root: Path, tables, out_dir: Path, tex_conv, profi
     return (convert_enabled_packs(game_root, tables, out_dir, tex_conv, profile, base_dsa=base_dsa)
             + [convert_weapon_pack(game_root, tables, CATALYST_GROUP, out_dir, tex_conv, profile, base_dsa=base_dsa)]
             + convert_cast_packs(game_root, out_dir, base_dsa=base_dsa) + convert_roll_pack(game_root, out_dir, base_dsa=base_dsa)
-            + convert_spare_pack(game_root, out_dir, base_dsa=base_dsa) + convert_reaction_packs(game_root, out_dir, base_dsa=base_dsa))
+            + convert_spare_pack(game_root, out_dir, base_dsa=base_dsa)
+            + convert_guard_packs(game_root, out_dir, base_dsa=base_dsa) + convert_reaction_packs(game_root, out_dir, base_dsa=base_dsa))
 
 
 def convert_cast_packs(game_root: Path, out_dir: Path, *, base_dsa: Path) -> list[Path]:
@@ -400,6 +406,23 @@ def convert_spare_pack(game_root: Path, out_dir: Path, *, base_dsa: Path) -> lis
         if convert_clip_pack(game_root, group, list(clips), out_dir, base_dsa=base_dsa):
             raise ValueError(f"wp_a{group}: clips missing from the source anibnds")
     return [out_dir / f"wp_a{group}.dsa" for group in (SPARE_PACK, *GUIDE_PACKS)]
+
+
+def convert_guard_packs(game_root: Path, out_dir: Path, *, base_dsa: Path) -> list[Path]:
+    """The guards with both hands on the weapon (TWO_HAND_GUARD_STANCES): the runtime loads the held weapon's. Fewer
+    keys, as in the reactions."""
+    from .animation_patch import thin_animations
+    paths = []
+    for stance in TWO_HAND_GUARD_STANCES:
+        group = TWO_HAND_GUARD_PACK + stance
+        clips = [stance * 10000 + clip for clip in TWO_HAND_GUARD_CLIPS]
+        missing = convert_clip_pack(game_root, group, clips, out_dir, base_dsa=base_dsa)
+        if missing:
+            raise ValueError(f"wp_a{group}: guard clips missing from the source anibnds: {missing}")
+        path = out_dir / f"wp_a{group}.dsa"
+        path.write_bytes(thin_animations(path.read_bytes(), REACTION_KEYS_PER_SECOND, REACTION_STILL_METRES))
+        paths.append(path)
+    return paths
 
 
 def convert_reaction_packs(game_root: Path, out_dir: Path, *, base_dsa: Path) -> list[Path]:

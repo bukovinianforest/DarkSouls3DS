@@ -100,14 +100,72 @@ public:
         }
         std::puts("walls: PASS");
     }
+    // Every melee weapon of the game held in both hands: the guard raises it by the clips of its stance, holds it, takes a
+    // blow and breaks by them, and nothing of it is left when one hand takes the weapon again.
+    static void guard(const char* root) {
+        auto b=boot(root,"m10_02_00_00",nullptr,[](ProgressionState& p){REQUIRE(p.initializeKnightEquipment());});
+        auto& r=*b->r;auto& p=b->persistent.progression;r.is_new3ds=true;noEnemies(r);frames(r,.5f);
+        const auto both=[&]{return b->persistent.player_.hands().mode()==HumanoidWeaponMode::RightTwoHand;};
+        const auto layer=[&]{const auto l=r.player_animation.layer();return l.weight>0?l.id:0u;};
+        const auto rest=[&]{for(int i=0;i<150 && (r.player.state()!=CharacterState::Idle || r.player.guarding() || b->persistent.player_.hands().running());++i)frame(r);
+            REQUIRE(r.player.state()==CharacterState::Idle);r.player.heal(r.player.maxHealth());frames(r,1.5f);};
+        const auto turn=[&]{frame(r,KEY_ZR|KEY_R);frame(r,0,KEY_ZR|KEY_R);frame(r);rest();};
+        // The layer of each part of a guard held for a second and a half; 0: none.
+        struct Seen {uint32_t raise=0,hold=0,blow=0,broken=0;};
+        const auto hold=[&](bool breaks) {
+            Seen seen;frame(r,KEY_L);
+            for(int i=0;i<45;++i){if(!seen.raise)seen.raise=layer();frame(r,0,0,0,KEY_L);}
+            seen.hold=layer();
+            HitInfo blow;blow.damage=20;blow.blocked_damage=1;blow.stamina_damage=1;blow.guard_action=1;blow.source_damage_level=1;
+            blow.from=r.player.position()-Vec3(std::sin(r.player.yaw()),0,std::cos(r.player.yaw()));
+            REQUIRE(r.player.hit(blow)==HitResult::Blocked);seen.blow=r.player.guardHitClipId();
+            for(int i=0;i<4;++i)frame(r,0,0,0,KEY_L);
+            REQUIRE(r.player_animation.request().id==seen.blow);
+            for(int i=0;i<40;++i)frame(r,0,0,0,KEY_L);
+            if(breaks) {
+                blow.stamina_damage=10000;REQUIRE(r.player.hit(blow)==HitResult::GuardBroken);
+                frame(r);frame(r);seen.broken=r.player_animation.request().id;
+            }
+            frame(r,0,KEY_L);rest();return seen;
+        };
+        const auto* shield=supportedEquipment(p.shield());REQUIRE(shield);
+        const Seen one=hold(true);
+        std::printf("shield %lu: raise %lu hold %lu blow %lu broken %lu\n",(unsigned long)p.shield(),(unsigned long)one.raise,(unsigned long)one.hold,(unsigned long)one.blow,(unsigned long)one.broken);
+        REQUIRE(one.hold==1u+shield->guard_motion*2u && one.blow==140u+shield->guard_motion*5u && one.broken==160u+shield->guard_motion*2u);
+        turn();REQUIRE(both());
+        unsigned held=0,skipped=0;int longest=0;std::set<unsigned> stances;
+        for(const auto& w:combat_source::kEquipment) {
+            if(!twoHandGuard(&w))continue;
+            const uint8_t stance=equipmentHandRule(w.id)->two_hand_stance;
+            if(w.motion>=47){REQUIRE(!twoHandGuardStance(&w));continue;}          // a shield keeps its own guard
+            REQUIRE(twoHandGuardStance(&w)==stance);
+            ds::ui::UIAction equip;equip.type=ds::ui::UIActionType::EquipItem;equip.slot=0;equip.item={ds::ui::ItemSpace::Weapon,w.id};
+            if(p.weapon()!=w.id && (!p.add(inventoryKey(ItemKind::Weapon,w.id),1) || !r.changePlayerEquipment(equip))){++skipped;std::printf("skipped %lu\n",(unsigned long)w.id);continue;}
+            REQUIRE(both());frame(r);
+            // The class pack streams in first; until the guard's own is there, the shield's clips stand in for it.
+            int wait=0;for(;wait<150 && r.map_.actors.guard_family!=stance*10000u;++wait)frame(r);
+            longest=std::max(longest,wait);REQUIRE(wait<150);frames(r,.2f);
+            const bool first=stances.insert(stance).second;const Seen s=hold(first);const uint32_t family=stance*10000u;
+            if(first || s.hold!=family+1)std::printf("weapon %lu stance %u: raise %lu hold %lu blow %lu broken %lu\n",(unsigned long)w.id,unsigned(stance),
+                        (unsigned long)s.raise,(unsigned long)s.hold,(unsigned long)s.blow,(unsigned long)s.broken);
+            REQUIRE(s.raise==family+100 && s.hold==family+1 && s.blow==family+140 && (!first || s.broken==family+160));
+            ++held;
+        }
+        std::printf("weapons guarded with both hands: %u, skipped %u, stances %u, the clips came in %d frames at most\n",held,skipped,unsigned(stances.size()),longest);
+        REQUIRE(held>100 && !skipped && stances.size()==3);
+        turn();REQUIRE(!both() && !r.map_.actors.guard_pack);
+        const Seen again=hold(true);REQUIRE(again.hold==one.hold && again.blow==one.blow && again.broken==one.broken);
+        std::puts("guard: PASS");
+    }
 };
 }
 int main(int argc,char** argv) {
-    if(argc!=3){std::fprintf(stderr,"usage: %s <DarkSouls3DS dir> remastered|falls|walls\n",argv[0]);return 2;}
+    if(argc!=3){std::fprintf(stderr,"usage: %s <DarkSouls3DS dir> remastered|falls|walls|guard\n",argv[0]);return 2;}
     if(ds::gameplay::item_catalog::load((std::string(argv[1])+"/items").c_str())!=ds::LoadError::None){std::fprintf(stderr,"no item catalogue\n");return 2;}
     using H=ds::runtime::RuntimeInputHarness;
     if(!std::strcmp(argv[2],"remastered"))H::remastered(argv[1]);
     else if(!std::strcmp(argv[2],"falls"))H::falls(argv[1]);
     else if(!std::strcmp(argv[2],"walls"))H::walls(argv[1]);
+    else if(!std::strcmp(argv[2],"guard"))H::guard(argv[1]);
     else return 2;
 }

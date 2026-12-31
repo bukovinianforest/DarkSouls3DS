@@ -81,8 +81,8 @@ struct RecordingRegions : StreamBackend {
         return b;
     }
     static void packs(GameRuntime& r) { r.streamWeaponPacks();r.commitWeaponPacks(); }
-    static void frame(GameRuntime& r,uint32_t down=0,uint32_t up=0,s16 stick=0) {   // `stick`: the pad's up, away from the camera
-        runtime_hid_host::down=down;runtime_hid_host::held=down;runtime_hid_host::up=up;runtime_hid_host::circle={0,stick};
+    static void frame(GameRuntime& r,uint32_t down=0,uint32_t up=0,s16 stick=0,uint32_t held=0) {   // `stick`: the pad's up, away from the camera
+        runtime_hid_host::down=down;runtime_hid_host::held=down|held;runtime_hid_host::up=up;runtime_hid_host::circle={0,stick};
         runtime_hid_host::advance(1.f/30);++r.frame;GameRuntime::Frame f;
         REQUIRE(r.pollInput(f));REQUIRE(r.updatePlayer(f));r.prepareView(f);r.updateCombat(f);packs(r);
         // No scene is shown here: the one before a journey counts as seen.

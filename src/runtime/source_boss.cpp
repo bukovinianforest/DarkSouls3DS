@@ -1,5 +1,6 @@
 #include "source_boss.h"
 #include "actor_integration.h"
+#include "boss_fall.h"
 #include "gameplay/ai/common_goal_policy.h"
 #include "gameplay/character/action_windows.h"
 #include "gameplay/character/character_controller.h"
@@ -517,12 +518,27 @@ void updateSourceBossesBefore(Actors* A,const CharacterController& player,const 
     }
     if(const int owner=A->ai_nav_owner-kBossNavOwner;owner>=0 && owner<A->boss_count && owner!=walking)dropRoute(A,owner);   // it died, sleeps or does something else
 }
-void updateSourceBossesAfter(Actors* A,const CharacterController& player,const CollisionQuery& collision) {
+// What a fall did to it. One the script keeps alive cannot stay below: it is back at its place.
+static void afterFall(Actors* A,SourceBoss& b,const BossFrameResult& moved,const Vec3& before,const MapFallTriggers& lethal) {
+    const float loss=bossFallLoss(lethal,b.actor,moved,before,map_encounter::flags(b.npc->key));
+    if(!(loss>0) || b.controller.hp()<=0 || (b.forced && b.plainClip(b.actor.clipState().anim_id)==events::kBossFall))return;
+    const float height=std::fmax(moved.landed,b.actor.fallHeight());
+    if(loss<1)b.hurt(b.controller.maxHp()*loss,-1);
+    else if(b.invincible || b.immortal || b.prop)b.actor.setPlacement(b.home,b.home_yaw);
+    else {
+        const float had=b.controller.hp();
+        b.controller.killByEnvironment();b.health.hit(had,0);b.forced=b.looping=b.drops=false;
+        b.actor.stopAttacks();b.actor.setAttacksEnabled(false);b.actor.setHittable(false);
+    }
+    logf("boss %lu fell %.1f m, loses %.2f of its health: %.0f left",(unsigned long)b.npc->key,height,loss,b.controller.hp());
+}
+void updateSourceBossesAfter(Actors* A,const CharacterController& player,const CollisionQuery& collision,const MapFallTriggers& lethal) {
     const UprightBody body{player.position(),player.settings().radius,player.settings().height};
     ++A->boss_frame;
     for(int i=0;i<A->boss_count;++i) {
         SourceBoss& b=A->bosses[i];
         if((b.dead || b.gone) && b.walled)b.walled=false,A->world.setOccluded(b.actor.handle(),b.asleep);
+        if(b.dead && b.actor.active() && b.actor.falling() && b.present)A->world.setVisible(b.actor.handle(),false); // it died in the air
         if(!b.placed() || b.dead || b.gone || b.parked)continue;
         BossMoveInput move;
         move.ground_radius=b.npc->radius;move.clip_space_root=true;
@@ -550,8 +566,11 @@ void updateSourceBossesAfter(Actors* A,const CharacterController& player,const C
         if(b.npc->radius<=kLargeBody){move.bodies=&body;move.body_count=1;}
         move.turn=b.forced?0:b.command.turn;
         if(b.actor.falling()){move.root_motion=false;move.turn=0;}
+        move.keep_to_floor=!b.forced && clip.clip>=0 && bossWalks(b.plainClip(clip.anim_id));
+        const Vec3 before=b.actor.feet();
         const auto result=b.actor.update(collision.valid() && !flag(kNoMapCollision)?&collision:nullptr,CollisionFilter(),move);
         b.blocked=result.move.blocked;b.wall_normal=result.move.wall_normal;
+        afterFall(A,b,result,before,lethal);
         if(b.actor.attacksEnabled())fire(A,b,foeOf(A,b.quarrel.foe,player,false).feet+Vec3(0,.9f,0));
     }
 }

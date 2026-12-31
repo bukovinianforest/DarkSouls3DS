@@ -1,6 +1,7 @@
 #include "merchant_camera_source.h"
 #include "burg_module.h"
 #include "scripted_map.h"
+#include "runtime/boss_fall.h"
 #include "runtime/hellkite_integration.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/boss/taurus_encounter.h"
@@ -1085,6 +1086,7 @@ void BurgModule::updateTaurusAfter(GameRuntime& rt) {
     a.taurus_anchor_support=false;
     LargeBodyDiagnostics diagnostic;
     if(cfg.combat_log)move.diagnostics=&diagnostic;
+    move.keep_to_floor=bossWalks(clip.anim_id);
     const Vec3 before=a.taurus_boss.feet();
     const auto result=a.taurus_boss.update(map.col_query.valid()?&map.col_query:nullptr,CollisionFilter(),move);
     a.taurus_blocked=result.move.blocked;
@@ -1097,11 +1099,12 @@ void BurgModule::updateTaurusAfter(GameRuntime& rt) {
              a.taurus_boss.verticalSpeed(),unsigned(result.gravity_hit),(unsigned long)result.gravity_contact.surface.triangle,
              result.gravity_contact.surface.part,result.gravity_contact.normal.x,result.gravity_contact.normal.y,result.gravity_contact.normal.z);
     const auto lethal=map.fall_triggers.crossing(before,a.taurus_boss.feet());
-    if(lethal.part>=0 && a.taurus_controller.killByEnvironment()) {
+    if((lethal.part>=0 || fellOutOfWorld(a.taurus_boss.fallHeight(),a.taurus_boss.fallSeconds()) || result.landed>=kFallDeadly) &&
+       a.taurus_controller.killByEnvironment()) {
         a.taurus_boss.stopAttacks();a.taurus_boss.setAttacksEnabled(false);a.taurus_boss.setHittable(false);
         const bool started=a.taurus_boss.playClip(2200,false,0);
         logf("Taurus source lethal surface frame=%lu part=%s hit_filter=%u fraction=%.7f from=(%.7f %.7f %.7f) to=(%.7f %.7f %.7f) death2200=%u; rewards await original death completion",
-             (unsigned long)frame,map.coll.parts[lethal.part].name,unsigned(lethal.filter),lethal.fraction,
+             (unsigned long)frame,lethal.part>=0?map.coll.parts[lethal.part].name:"none",unsigned(lethal.filter),lethal.fraction,
              before.x,before.y,before.z,a.taurus_boss.feet().x,a.taurus_boss.feet().y,a.taurus_boss.feet().z,unsigned(started));
     }
     if(source_anchor)logf("Taurus source anchor terrain contact support=%u y=%.7f feet=%.7f %.7f %.7f",unsigned(result.move.on_ground),result.move.ground_height,a.taurus_boss.feet().x,a.taurus_boss.feet().y,a.taurus_boss.feet().z);

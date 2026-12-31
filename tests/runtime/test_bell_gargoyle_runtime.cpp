@@ -1918,6 +1918,45 @@ class RuntimeInputHarness {
         r.shutdown(); std::puts("side PASS"); return 0;
     }
 public:
+    // A fight along the eaves (fixture: the player is healed and moved from place to place): whoever leaves the roof dies
+    // of it, and none is left falling. Prints what carried each one off.
+    static int eaves(GameRuntime& r) {
+        auto& A = r.map_.actors;
+        fogWalk(r); lotArena(r);
+        const float xs[] = {4.f, 17.5f, 11.f}, zs[] = {-82.f, -90.f, -100.f, -106.f};
+        bool was[2] = {}; unsigned falls = 0, longest = 0, held[2] = {};
+        for (unsigned k = 0; k < 30 * 240; ++k) {
+            if (k % 240 == 0) { const unsigned n = k / 240; stand(r, Vec3(xs[n % 3], 50.f, zs[n / 3 % 4]), 0.f); }
+            sealStep(r);
+            for (unsigned i = 0; i < 2; ++i) {
+                auto& g = A.gargoyles[i]; const bool now = g.boss.falling() && !g.dead; const Vec3 at = g.boss.feet();
+                if (now && !was[i]) { ++falls; std::printf("EAVES t=%.1f gargoyle %u falls at (%.2f %.2f %.2f) clip %lu state %s player (%.1f %.1f)\n", k / 30.f, i, at.x, at.y, at.z,
+                    (unsigned long)g.boss.clipState().anim_id, asylumDemonStateName(g.controller.state()), r.player.position().x, r.player.position().z); }
+                if (was[i] && !now) std::printf("EAVES gargoyle %u stops at %.2f %.2f %.2f dead %u\n", i, at.x, at.y, at.z, unsigned(g.dead));
+                held[i] = now ? held[i] + 1 : 0; longest = std::max(longest, held[i]); was[i] = now;
+            }
+            if (A.gargoyles[0].dead && A.gargoyles[1].dead) break;
+        }
+        std::printf("EAVES falls %u, longest %.1f s, dead %u %u, defeated %u\n", falls, longest / 30.f, unsigned(A.gargoyles[0].dead),
+                    unsigned(A.gargoyles[1].dead), unsigned(r.persistent_.progression.flag(gs::kDefeated)));
+        REQUIRE(longest < 30 * 9);
+        // Past the eaves, whatever carried them there: each dies of it, and the fight is won.
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& g = A.gargoyles[i];
+            if (g.dead) continue;
+            for (unsigned k = 0; k < 900 && g.controller.state() == AsylumDemonState::Standby; ++k) sealStep(r);
+            for (unsigned k = 0; k < 300 && g.controller.state() == AsylumDemonState::Entrance; ++k) sealStep(r);
+            g.boss.setPlacement(Vec3(1.0f, 47.f, i ? -88.f : -91.f), 0.f);
+            unsigned k = 0;
+            for (; k < 30 * 12 && !g.dead; ++k) sealStep(r);
+            std::printf("EAVES gargoyle %u off the roof: dead %u after %.1f s at y %.1f shown %u\n", i, unsigned(g.dead), k / 30.f, g.boss.feet().y, unsigned(A.world.visible(g.boss.handle())));
+            REQUIRE(g.dead);
+        }
+        for (unsigned k = 0; k < 30 * 8; ++k) sealStep(r);
+        REQUIRE(r.persistent_.progression.flag(gs::kDefeated));
+        REQUIRE(!A.world.visible(A.gargoyles[0].boss.handle()) && !A.world.visible(A.gargoyles[1].boss.handle()));
+        r.shutdown(); std::puts("eaves PASS"); return 0;
+    }
     static int run(const char* assets, const char* mode) {
         ds::app::GameApp app; PersistentSession persistent;
         auto owner = std::make_unique<GameRuntime>(app, persistent); auto& r = *owner; auto& m = r.map_; auto& c = app.config();
@@ -1960,6 +1999,7 @@ public:
         if (!std::strcmp(mode, "tail_sizes")) return tailSizes(r);
         REQUIRE(A.gargoyle_model >= 0 && A.gargoyles[0].bound && A.gargoyles[1].bound && A.gargoyle_statue.active());
         REQUIRE(m.gargoyle_barriers.count() == 2);
+        if (!std::strcmp(mode, "eaves")) return eaves(r);
         if (seal_mode) return seal(owner, persistent, mode);
         if (!std::strcmp(mode, "arena_models_sleep")) return arenaModels(r);
         const int entry = m.gargoyle_barriers.part(gs::kEntryFog), exit = m.gargoyle_barriers.part(gs::kExitFog);

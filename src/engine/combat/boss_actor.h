@@ -53,6 +53,10 @@ struct BossMoveInput {
     // (follow_ground=false) remains authoritative. Existing callers are unchanged.
     bool fall_on_unsupported = false;
     float fall_dt = 0, gravity = 0, terminal_speed = 0;
+    // With fall_on_unsupported: the steps of this frame's clip turn aside or stop at an edge with no floor within
+    // `keep_drop` metres below it. For the ways its AI walks; an attack may still carry the body over.
+    bool keep_to_floor = false;
+    float keep_drop = 5;
 };
 
 struct BossFrameResult {
@@ -64,6 +68,7 @@ struct BossFrameResult {
     Vec3 gravity_delta;
     CollisionHit gravity_contact;
     bool gravity_hit = false, falling = false;
+    float landed = 0;                     // metres of the fall that ended this frame, 0: none did
 };
 
 class BossActor {
@@ -93,6 +98,8 @@ public:
     float yaw() const { return yaw_; }
     bool falling() const { return falling_; }
     float verticalSpeed() const { return fall_velocity_; }
+    float fallHeight() const { return falling_ ? fall_from_ - feet_.y : 0; }
+    float fallSeconds() const { return falling_ ? fall_seconds_ : 0; }
     Mat34 worldMatrix() const;
     // Places the boss without collision (a teleport); the next update() starts a new motion interval.
     bool setPlacement(const Vec3& feet, float yaw);
@@ -149,6 +156,10 @@ private:
     float yaw_ = 0.0f;
     float fall_velocity_ = 0;
     bool falling_ = false;
+    float fall_from_ = 0, fall_seconds_ = 0;
+    // The end of `move`, or of the nearest way aside of it that has a floor; false: it stays where it is.
+    void keepToFloor(const CollisionQuery& query, const CollisionFilter& filter, const LargeBodyDesc& desc,
+                     const BossMoveInput& in, const Vec3& delta, LargeBodyMove* move) const;
     LargeBodyDesc desc_;
     TaeAttackDriver driver_;
     bool attacks_ = true;

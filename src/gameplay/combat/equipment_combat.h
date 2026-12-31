@@ -57,6 +57,15 @@ inline bool twoHandGuard(const combat_source::Equipment* w) {
     const auto* rule=w?equipmentHandRule(w->id):nullptr;
     return supportedMelee(w) && rule && rule->two_hand;
 }
+// The clips of that guard. With both hands on the weapon the game asks for guard category 0 (native 0x324070, KB
+// gameplay_semantics) and plays the clips of the weapon's stance: family wepmotionBothHandId. Only a shield keeps its own
+// category; its stance has no guard of its own. Pack kTwoHandGuardPack + stance holds them. 0: no such guard.
+constexpr uint8_t kTwoHandGuardPack=233;
+inline uint8_t twoHandGuardStance(const combat_source::Equipment* w) {
+    if(!twoHandGuard(w))return 0;
+    const uint8_t stance=equipmentHandRule(w->id)->two_hand_stance;
+    return stance==10 || stance==12 || stance==13?stance:0;
+}
 // The right weapon can be held in both hands by the stance switch: the melee weapons above and crossbows.
 inline bool twoHandStance(const combat_source::Equipment* e) {
     const auto* l=e?bow_source::launcher(e->id):nullptr;

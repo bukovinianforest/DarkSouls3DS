@@ -1,5 +1,6 @@
 #include "burg_module.h"
 #include "scripted_map.h"
+#include "runtime/boss_fall.h"
 #include "runtime/game_runtime.h"
 #include "gameplay/boss/bell_gargoyle_fog_source.h"
 #include "gameplay/props/breakable_source_tables.h"
@@ -403,6 +404,7 @@ void BurgModule::updateGargoylesAfter(GameRuntime& rt, float dt) {
     UprightBody body{player.position(), player.settings().radius, player.settings().height};
     for (unsigned i = 0; i < 2; ++i) {
         auto& g = a.gargoyles[i];
+        if (g.dead && g.boss.active() && g.boss.falling()) a.world.setVisible(g.boss.handle(), false); // it died in the air
         if (!g.bound || !g.controller.active() || !a.world.visible(g.boss.handle())) continue;
         const auto state = g.controller.state();
         const auto clip = g.boss.clipState();
@@ -420,9 +422,18 @@ void BurgModule::updateGargoylesAfter(GameRuntime& rt, float dt) {
         move.terminal_speed = player.settings().terminal_speed;
         move.bodies = &body; move.body_count = 1; move.turn = g.command.turn;
         if (g.boss.falling()) { move.root_motion = false; move.turn = 0; }
+        move.keep_to_floor = bossWalks(clip.anim_id);
+        const Vec3 before = g.boss.feet();
         const auto result = g.boss.update(map.col_query.valid() ? &map.col_query : nullptr, CollisionFilter(), move);
         g.blocked = result.move.blocked;
         g.wall_normal = result.move.wall_normal;
+        // The surfaces beside the roof (h7002B1, filter 15) kill; both have fallDamageDump 100.
+        if (g.controller.hp() > 0 && bossFallLoss(map.fall_triggers, g.boss, result, before, dsf::kEncounterNoFall) >= 1 &&
+            applyPlayerDamageToAsylumDemon(g.controller, g.boss, g.controller.hp())) {
+            g.cut_reaction = false;
+            logf("Bell Gargoyle %lu fell off the roof at (%.2f %.2f %.2f)", (unsigned long)kEntities[i], g.boss.feet().x,
+                 g.boss.feet().y, g.boss.feet().z);
+        }
     }
     // MoveAndCopyDrawParent(1010810, dummy 130 of 1010800) + ForceAnimation(1010810, 8100), on this frame's
     // pose of clip 8000. The TAE 193 fade (1.5 s to kTailHide) is not ported: no per-actor opacity, so the

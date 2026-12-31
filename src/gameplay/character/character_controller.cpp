@@ -757,7 +757,7 @@ HitResult CharacterController::hit(const HitInfo& h) {
             guard_hit_clip_=-1;
             recoil_ = 0;
             if(health_<=0)return killed();
-            react(sourced?guardBreakReaction(level,side,combat_.source_guard_motion,removed):Reaction{},travel,h.push);
+            react(sourced?guardBreakReaction(level,side,combat_.source_guard_motion,removed,combat_.source_guard_family):Reaction{},travel,h.push);
             reaction_time_ = combat_.guard_break_time;
             changeState(CharacterState::Staggered);
             state_time_ = 0;

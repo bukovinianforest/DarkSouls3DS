@@ -1565,6 +1565,7 @@ void freeActors(Actors* A, Renderer* r) {
     if(A->cast_pack){A->weapon_packs.unpin(A->cast_pack);A->cast_pack=0;}
     if(A->reaction_pack){A->weapon_packs.unpin(kReactionPack);A->reaction_pack=false;}
     if(A->death_pack){A->weapon_packs.unpin(A->death_pack);A->death_pack=0;}
+    if(A->guard_pack){A->weapon_packs.unpin(A->guard_pack);A->guard_pack=0;A->guard_family=0;}
     if(A->roll_pack){A->weapon_packs.unpin(loadout_source::kNimblePack);A->roll_pack=false;}
     requestPlayerSparePack(A,false);
     releasePlayerWeaponPackGpu(A,r,true);  // map teardown waited for the GPU; the packs still exist

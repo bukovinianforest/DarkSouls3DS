@@ -96,7 +96,7 @@ uint32_t sourceBossBodies(const SourceBoss&,const Vec3&,gameplay::Body*,uint32_t
 int asylumDoorIndex(const Actors&,uint32_t){unexpected("Asylum door");}
 uint32_t asylumDoorEntity(const char*){unexpected("Asylum entity");}
 int bindPlayerEvades(Actors*,CharacterController&,const SourceActionInputs&,unsigned){unexpected("evade binding");}
-void bindPlayerReactionWindows(Actors*,CharacterController&,const SourceActionInputs&,uint32_t){unexpected("guard binding");}
+void bindPlayerReactionWindows(Actors*,CharacterController&,const SourceActionInputs&,uint32_t,uint32_t){unexpected("guard binding");}
 void placeAtEntity(FreeCamera*,const dsf::Entity&){unexpected("entity placement");}
 bool playerEquipmentPresent(const CharacterData&,uint32_t,bool){unexpected("equipment presence");}
 bool playerEquipmentPresent(const Actors*,uint32_t,bool){unexpected("equipment presence");}
@@ -128,7 +128,7 @@ bool startPlayerParry(Actors*,CharacterController&,uint32_t,uint32_t,const Chara
 bool startPlayerBackstep(Actors*,CharacterController&,uint32_t,uint32_t,const CharacterStats&){unexpected("backstep outside input-only fixture");}
 int nearestTarget(const Actors*,const Vec3&,float*){unexpected("NPC query outside input-only fixture");}
 void advanceEnemyAilments(Actors*,ProgressionState&,const WorldCollision&,float){} // no actors in this fixture
-void advanceEnemyFalls(Actors*,ProgressionState&,const WorldCollision&,const CollisionQuery&,float){} // nor here
+void advanceEnemyFalls(Actors*,ProgressionState&,const WorldCollision&,const CollisionQuery&,const MapFallTriggers&,float){} // nor here
 void advanceRevivals(Actors*,ProgressionState&,const WorldCollision&,float){} // actor_revival.cpp: no necromancer here
 
 }

@@ -3,21 +3,16 @@
 // 7062; most creatures lack the three and keep the clip they play) and is hurt by the height (EnemyIns 0x348D30 -> 0x2DD920). KB gameplay_semantics 295, 296.
 #include "actor_integration.h"
 #include "engine/core/finite.h"
+#include "gameplay/combat/enemy_fall.h"
+#include "gameplay/core/map_fall_triggers.h"
 #include "gameplay/progression/map_encounters.h"
 #include <cmath>
 namespace ds::runtime {
 using namespace ds::app;
 namespace {
 constexpr float kGravity=18,kTerminal=25;                       // as the player's (CharacterController)
-constexpr float kDeepest=30,kLongest=8;                         // out of the world: the player's port rule (KB 76)
 constexpr uint32_t kFallStart=7060,kFallLoop=7061,kFallLand=7062;
 
-float fallLoss(float height,uint32_t flags) {
-    if(height<5)return 0;
-    if(height>=20)return 1;
-    const float share=flags&dsf::kEncounterNoFall?0.f:flags&dsf::kEncounterSoftFall?.25f:1.f;
-    return share>0?std::pow(height/15,1.8f)*share:0;
-}
 bool playFall(Actors* A,const Actor& a,uint32_t clip,bool loop,float fade) {
     const auto& c=A->models[a.model].data;const int index=animationIndex(c,actorAnimationId(a,c,clip));
     AnimPlayParams p;p.loop=loop?AnimLoop::Loop:AnimLoop::Once;p.fade=fade;
@@ -58,7 +53,7 @@ void startEnemyFall(Actors* A,EnemyAiRuntime& ai,const Vec3& feet,const Vec3& wa
     playFall(A,a,kFallStart,false,.05f);
     logf("AI fall entity=%ld from=(%.2f %.2f %.2f)",long(a.progression_key),feet.x,feet.y,feet.z);
 }
-void advanceEnemyFalls(Actors* A,ProgressionState& progression,const WorldCollision& collision,const CollisionQuery& query,float dt) {
+void advanceEnemyFalls(Actors* A,ProgressionState& progression,const WorldCollision& collision,const CollisionQuery& query,const MapFallTriggers& lethal,float dt) {
     for(int n=0;n<A->enemy_ai_count;++n) {
         auto& ai=A->enemy_ai[n];auto& fall=ai.fall;
         if(!fall.active || !(dt>0))continue;
@@ -78,7 +73,8 @@ void advanceEnemyFalls(Actors* A,ProgressionState& progression,const WorldCollis
         }
         A->world.setPosition(a->ch,feet);
         const float height=fall.from-feet.y;const bool alive=a->aliveForGameplay() && a->health>0;
-        if(!landed && height<kDeepest && fall.seconds<kLongest) {
+        const bool killed=lethal.crossing(t.position,feet).part>=0;
+        if(!landed && !killed && !fellOutOfWorld(height,fall.seconds)) {
             const int clip=A->anim.clip(A->world.animation(a->ch));const auto& c=A->models[a->model].data;
             if(alive && a->react<=0 && clip>=0 && c.anims[clip].id%10000==kFallStart &&
                A->anim.time(A->world.animation(a->ch))>=c.anims[clip].duration)playFall(A,*a,kFallLoop,true,.05f);
@@ -86,7 +82,7 @@ void advanceEnemyFalls(Actors* A,ProgressionState& progression,const WorldCollis
         }
         fall.active=false;fall.way=Vec3();
         if(!alive)continue;
-        const float loss=landed?fallLoss(height,map_encounter::flags(a->progression_key))*a->max_health:a->max_health,before=a->health;
+        const float loss=landed && !killed?enemyFallLoss(height,map_encounter::flags(a->progression_key))*a->max_health:a->max_health,before=a->health;
         logf("AI fall entity=%ld ends height=%.2f landed=%u source_HP=%.2f HP=%.2f at=(%.2f %.2f %.2f)",long(a->progression_key),height,
              unsigned(landed),loss,before,feet.x,feet.y,feet.z);
         if(loss>0) {

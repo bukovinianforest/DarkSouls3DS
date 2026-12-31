@@ -837,6 +837,8 @@ struct Actors {
     uint8_t wear_changed = 0;               // a blow changed the state of a held item (1) or a piece of armour (2): GameRuntime::applyWear
     bool reaction_pack = false;             // the clips of blows, falls and bounces are pinned (loadPlayerWeaponPacks)
     uint8_t death_pack = 0;                 // pinned pack of the clip the player dies with (bindPlayerReaction)
+    uint8_t guard_pack = 0;                 // pinned pack of the held weapon's two-handed guard (requestPlayerGuardPack)
+    uint32_t guard_family = 0;              // its clips are bound (GameRuntime::applyPlayerHandMode); 0: the shield's
     bool roll_pack = false;                 // the Dark Wood Grain Ring's rolls are pinned (requestPlayerRollPack)
     float player_attack_rate = 1;           // attack rate of the player's timed effect (applyPlayerBuffSettings)
     bool solaire_pack_pin = false;          // Solaire (n6001) borrows a23 keys: pin(23) for his lifetime
