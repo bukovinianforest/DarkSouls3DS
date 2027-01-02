@@ -173,7 +173,7 @@ int main(int argc,char** argv) {
         wall.shutdown();
     }
     for(uint32_t i=0;i<data.tone_count;++i) {
-        const auto& t=data.tones[i];CHECK(t.tone.supported());
+        const auto& t=data.tones[i];CHECK(ds::SourceTone(t.tone).supported());
         int part=-1;for(uint32_t k=0;k<coll.part_count;++k)if(!std::strcmp(coll.parts[k].name,t.part_name)){part=int(k);break;}
         if(part>=0){sys.update(part,2);const auto got=sys.sourceTone();
             CHECK(got.saturation==t.tone.saturation);for(int c=0;c<3;++c)CHECK(std::fabs(got.brightness[c]-t.tone.brightness[c])<1e-6f);}

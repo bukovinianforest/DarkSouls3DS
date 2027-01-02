@@ -76,7 +76,7 @@ static_assert(sizeof(CharLightRecord) == 96, "CharLightRecord layout");
 struct ToneBinding {
     char part_name[16];
     int32_t source_row; // MSB tone_correction_id; independent of tone_map_id
-    ds::SourceTone tone;
+    ds::SourceToneRecord tone;
 };
 static_assert(sizeof(ToneBinding)==56,"ToneBinding layout");
 

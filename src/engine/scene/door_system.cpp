@@ -81,7 +81,9 @@ int DoorSystem::add(CharHandle h, bool retain_collision) {
         Vec3 fwd(m.m[0][0] * f[0] + m.m[0][2] * f[2], 0.0f, m.m[2][0] * f[0] + m.m[2][2] * f[2]);
         const float len = std::sqrt(fwd.x * fwd.x + fwd.z * fwd.z);
         if (len > 1e-4f) {
-            fwd = fwd * (1.0f / len);
+            // A chest (ObjActParam chrSorbType 1) is used from the side its dummy looks to, facing against the dummy; a door is
+            // pushed along it.
+            fwd = fwd * ((retain_collision ? -1.0f : 1.0f) / len);
             // The door swings along `fwd`; the character pushes from the other side. Stand on the dummy
             // if the panel's near face (the box projected on fwd) is at least stand_clearance ahead of it
             // (the double doors: 0.8 m), else that far behind the near face (the cell door's dummy lies on

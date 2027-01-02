@@ -57,6 +57,16 @@ void configureToneTev(const SourceTone* source) {
         // for attenuation and x+x*(g-1) for gain, without an intermediate clamp.
         // Mixed channel gains use both remaining stages; common zones use one.
         unsigned stage=4;
+        // The black level goes off before the gain, so that the clamp at zero is the only one. A grade only raises the
+        // gains; a place that still needs both gain stages keeps its blacks.
+        if(t.black>0 && !(attenuate && amplify)) {
+            float off[3];
+            for(unsigned c=0;c<3;++c)off[c]=t.brightness[c]>0?t.black/(t.brightness[c]*gain):0;
+            e=C3D_GetTexEnv(stage++);
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT);
+            C3D_TexEnvColor(e,toneRgb(off[0],off[1],off[2]));
+            C3D_TexEnvFunc(e,C3D_RGB,GPU_SUBTRACT);
+        }
         if(attenuate){
             e=C3D_GetTexEnv(stage++);
             C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT);

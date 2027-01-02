@@ -55,7 +55,7 @@ static void checkGraphics(const UiSkin* skin,HudLayout layout){
             if(b.kind!=HitKind::SystemRow&&b.kind!=HitKind::OptionPrev&&b.kind!=HitKind::OptionNext&&b.kind!=HitKind::QuitGame)continue;
             CHECK(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}
     }
-    CHECK(rows==13);  // 4 option rows x (label, prev, next) + Quit Game
+    CHECK(rows==16);  // 5 option rows x (label, prev, next) + Quit Game
     key(ui,kUiRight);auto a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerNearest);
     key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerSharpen);  // wraps
     key(ui,kUiConfirm);a=next(ui);CHECK(a.type==UIActionType::SetUpscaler&&a.slot==kUpscalerNearest);
@@ -68,15 +68,18 @@ static void checkGraphics(const UiSkin* skin,HudLayout layout){
     key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution90);
     g.resolution=kResolutionDynamic;ui.setGraphics(g);
     key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution50);  // wraps
-    // Camera speed: 50 % .. 200 % in 25 % steps, then 50 % steps to 500 % (default 100 %), wraps; the runtime echoes the step back.
+    key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemContrast&&ui.model().graphics.contrast==1);
+    key(ui,kUiRight);a=next(ui);CHECK(a.type==UIActionType::SetContrast&&a.slot==2);
+    g.contrast=2;ui.setGraphics(g);key(ui,kUiRight);a=next(ui);CHECK(a.type==UIActionType::SetContrast&&a.slot==0);  // wraps
+    // Camera speed: 50 % .. 200 % in 25 % steps, then 50 % steps to 500 %, then 100 % steps to 1000 % (default 100 %), wraps; the runtime echoes the step back.
     key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemCamera&&ui.model().camera_speed==kCameraSpeedDefault);
     key(ui,kUiRight);a=next(ui);CHECK(a.type==UIActionType::SetCameraSpeed&&a.slot==kCameraSpeedDefault+1);
     ui.setCameraSpeed(a.slot);CHECK(ui.model().camera_speed==3&&cameraSpeedScale(3)==1.25f);
     ui.setCameraSpeed(0);key(ui,kUiLeft);a=next(ui);CHECK(a.type==UIActionType::SetCameraSpeed&&a.slot==kCameraSpeedCount-1);
-    CHECK(cameraSpeedScale(0)==0.5f&&cameraSpeedScale(kCameraSpeedCount-1)==5.0f&&cameraSpeedScale(6)==2.0f&&cameraSpeedScale(7)==2.5f&&cameraSpeedStep(1.0f)==kCameraSpeedDefault);
-    CHECK(cameraSpeedStep(-3.f)==kCameraSpeedDefault&&cameraSpeedStep(9.f)==kCameraSpeedDefault&&cameraSpeedStep(1.3f)==3);
+    CHECK(cameraSpeedScale(0)==0.5f&&cameraSpeedScale(kCameraSpeedCount-1)==10.0f&&cameraSpeedScale(12)==5.0f&&cameraSpeedScale(13)==6.0f&&cameraSpeedScale(6)==2.0f&&cameraSpeedScale(7)==2.5f&&cameraSpeedStep(1.0f)==kCameraSpeedDefault);
+    CHECK(cameraSpeedStep(-3.f)==kCameraSpeedDefault&&cameraSpeedStep(11.f)==kCameraSpeedDefault&&cameraSpeedStep(1.3f)==3);
     for(uint8_t s=0;s<kCameraSpeedCount;++s)CHECK(cameraSpeedStep(cameraSpeedScale(s))==s);
-    CHECK(cameraSpeedStep(3.1f)==8&&cameraSpeedStep(5.f)==12&&cameraSpeedStep(5.1f)==kCameraSpeedDefault);
+    CHECK(cameraSpeedStep(3.1f)==8&&cameraSpeedStep(5.f)==12&&cameraSpeedStep(5.1f)==12&&cameraSpeedStep(10.f)==17);
     ui.setCameraSpeed(kCameraSpeedDefault);
     // Controls: Auto / Classic / Remastered.
     key(ui,kUiDown);CHECK(ui.model().system_cursor==kSystemControls&&ui.model().control_layout==0);
@@ -88,7 +91,7 @@ static void checkGraphics(const UiSkin* skin,HudLayout layout){
     key(ui,kUiRight);CHECK(next(ui).type==UIActionType::None);
     key(ui,kUiConfirm);CHECK(ui.model().quit_confirm&&!ui.model().quit_yes);
     key(ui,kUiBack);CHECK(!ui.model().quit_confirm&&ui.menuOpen());
-    key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);CHECK(ui.model().system_cursor==kSystemUpscaler);
+    key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);key(ui,kUiUp);CHECK(ui.model().system_cursor==kSystemUpscaler);
     // Touch: a value half changes it and selects the row; the label only selects; Quit keeps its modal.
     CHECK(tap(ui,HitKind::OptionNext,kSystemResolution));CHECK(ui.model().system_cursor==kSystemResolution);
     a=next(ui);CHECK(a.type==UIActionType::SetResolution&&a.slot==kResolution90);

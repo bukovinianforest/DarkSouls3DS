@@ -21,6 +21,7 @@ struct PlayerInput {
     bool guard = false;  // held: raises the shield while standing or walking (not running)
     bool roll = false;  // pressed edge; consume once, even when several fixed ticks run
     bool jump = false;  // pressed edge, same rule; only a run (or one just ended) turns into a jump
+    bool attack = false;  // an attack waits for the current action to let it through: it goes before walking and guarding
     bool ladder_slide = false; // ordinary B press, admitted only by the ladder owner
     // Lock-on: standing and walking face lock_target (the target's feet) and the stick strafes (back
     // steps keep the facing); running, evades and jumps still go along the stick.
@@ -38,7 +39,9 @@ struct MovementSettings {
     float invulnerable_start = 0.10f, invulnerable_end = 0.35f;
     float sprint_cost_per_second = 20.0f, stamina_regen = 18.0f;
     float gravity = 18.0f, terminal_speed = 25.0f;
-    float radius = 0.32f, height = 1.65f, step_height = 0.40f;
+    // step_height: stairs of the maps have risers of up to 0.21 m; with 0.40 m a runner climbed rubble and kerbs.
+    // step_down: an edge this low is walked down without leaving the ground.
+    float radius = 0.32f, height = 1.65f, step_height = 0.30f, step_down = 0.40f;
     // running jump: 4.6 m/s up (about 0.6 m high, 0.5 s in the air, 2.3 m at run speed), keeps the run's
     // horizontal speed, no steering in the air; allowed while running or within run_jump_window after
     float jump_speed = 4.6f, jump_cost = 15.0f, run_jump_window = 0.35f;
@@ -47,9 +50,9 @@ struct MovementSettings {
     // 0.42 m ahead of the root); the stick past ladder_stick (forward / back) climbs
     float ladder_standoff = 0.42f, ladder_stick = 0.5f;
     // Port policy (slopes and stairs): walking/running on the ground keeps its flat speed along the
-    // surface, so a climb or descent covers less horizontal ground. The grade is measured from the
-    // feet's own recent ground motion (stair treads have flat normals). DSR moves the player with a
-    // Havok hkpCharacterProxy (RTTI 0x1BD8880) whose plane projection is not recovered here.
+    // surface, and a source clip plays as much slower. The grade is measured from the feet's own recent
+    // ground motion (stair treads have flat normals). DSR moves the player with a Havok
+    // hkpCharacterProxy (RTTI 0x1BD8880) whose plane projection is not recovered here.
     bool surface_speed = true;
     float surface_grade_max = 1.0f;     // rise/run cap (45 degrees): at most 1/sqrt(2) of flat speed
 };
@@ -305,6 +308,12 @@ public:
     // clip is not to be had. The runtime binds it in the frame of the blow, a death as soon as its pack is loaded; until
     // then the plain reaction plays. A bound clip moves the character along reactionYaw() and gives its gates.
     uint32_t reactionClipId() const { return state_==CharacterState::Staggered || state_==CharacterState::Dead ? reaction_id_ : 0; }
+    // Where the body is drawn: on the floor under the capsule's centre, which itself stands on what is under its toes or
+    // behind its heels; a stair riser, which that floor takes within one tick, is spread over the next moments.
+    // Collision, hits and the camera's own smoothing keep position().
+    Vec3 drawnFeet() const { return feet_+Vec3(0,floor_gap_+step_lift_,0); }
+    // Died in the air and is still on the way down; the time of the death clip starts on the floor.
+    bool fallsDead() const { return state_==CharacterState::Dead && falls_dead_; }
     bool reactionBound() const { return reaction_bound_ && reactionClipId(); }
     float reactionYaw() const { return reaction_yaw_; }
     float reactionClipTime() const { return std::fmin(1.f,state_time_/reaction_.duration); } // normalized; while bound
@@ -392,6 +401,7 @@ private:
     Vec3 actionAside(float t) const; // how far a path has taken the character off the straight way
     void move(const Vec3& displacement, float dt, const WorldCollision& world, const Body* bodies = nullptr,
               int body_count = 0);
+    bool overSlit(const WorldCollision& world, bool stands) const;
     void changeState(CharacterState state);
     void spendStamina(float amount,bool source_debt=false);
     void regenerateStamina(float dt,unsigned percent);
@@ -436,6 +446,8 @@ private:
     uint32_t reaction_id_=0;
     uint8_t reaction_count_=0;
     bool reaction_bound_=false;
+    bool falls_dead_=false;
+    float floor_gap_=0,step_lift_=0;   // drawnFeet(): from the feet to the floor under the centre, if there is one and no slit; what is left of a step
     float reaction_yaw_=0;
     SlideMotion push_;       // of the current reaction or blow on the guard
     Vec3 push_way_;

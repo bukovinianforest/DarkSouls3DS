@@ -8,6 +8,8 @@
 namespace ds::gameplay {
 
 namespace {
+constexpr float kClearlyBelow=.05f; // m the floor under the centre may lie below the feet before it can be a slit's (overSlit)
+constexpr float kSlide=.02f;        // m a tick by which the capsule slides off an edge that cannot hold it
 bool validWindows(const ActionWindow* windows,unsigned count,float duration) {
     if(count>CharacterController::ActionClip::kMaxWindows)return false;
     for(unsigned i=0;i<count;++i) {
@@ -42,7 +44,7 @@ void CharacterController::changeState(CharacterState state) {
     if(state!=CharacterState::Acting)falling_phase_=0;
     if(state!=CharacterState::Climbing){slide_move_=-1;slide_request_=false;}
     if(state==CharacterState::Dead)resetFallHistory();
-    if(state==CharacterState::Dead && state_!=state)combat_.death_time=plain_death_time_;
+    if(state==CharacterState::Dead && state_!=state){combat_.death_time=plain_death_time_;falls_dead_=!grounded_;}
     if (state_ != state) { state_ = state; state_time_ = 0; }
 }
 
@@ -169,12 +171,18 @@ void CharacterController::setStart(const Vec3& feet, float yaw, const WorldColli
     evade_clip_ = -1;
     ladder_move_ = -1;
     since_run_ = 1e9f;
+    floor_gap_=step_lift_=0;
     untouchable_=through_map_=false;
     SurfaceHit hit;
     if (world && world->valid() && world->ground(feet + Vec3(0, 0.5f, 0), 2.0f, &hit) && hit.normal.y >= 0.65f) {
         feet_.y = hit.point.y;
         world->resolveCapsule(&feet_, settings_.radius, settings_.height);
         grounded_ = true;
+        if(feet_.x!=feet.x || feet_.z!=feet.z) {   // moved aside, out of a slit or a wall: another floor
+            if(!world->ground(feet_+Vec3(0,.5f,0),.5f+settings_.step_down,&hit) || hit.normal.y<.65f)hit.point.y=feet_.y;
+        }
+        floor_gap_=hit.point.y-feet_.y;
+        if(floor_gap_<-kClearlyBelow && overSlit(*world,true))floor_gap_=0;
     }
     resetFallHistory();
 }
@@ -496,6 +504,7 @@ bool CharacterController::startClimb(const LadderSpec& ladder, bool from_top, co
     pose_b_ = false;
     speed_ = velocity_y_ = 0;
     grounded_ = false;
+    step_lift_+=floor_gap_;floor_gap_=0;   // fades out on the first rungs
     state_ = CharacterState::Climbing;
     resetFallHistory();
     beginLadderMove(from_top ? kLadderOnTop : kLadderOnBottom);
@@ -858,6 +867,28 @@ float CharacterController::restoreAtBonfire() {
     return healed;
 }
 
+// Whether the capsule, its centre over a clearly lower floor, stands over a slit: lowered a little, the edge that holds it pushes it
+// away from itself, and there, across the hole, is floor at its level again. Beside a step there is none. Whoever walks has just
+// come from such a floor; whoever stands may stand on a stone or a crest, so the near side is asked too.
+bool CharacterController::overSlit(const WorldCollision& world,bool stands) const {
+    Vec3 lowered=feet_-Vec3(0,kClearlyBelow,0),across;float aside=0;
+    for(int i=0;i<2 && aside<1e-4f;++i) {
+        // No push aside: in the very middle of a slit, or right on top of an edge. 2 mm beside it the one leads back, the other away.
+        if(i)lowered=lowered+Vec3(.0012f,0,.0016f);
+        Vec3 held=lowered;world.resolveCapsule(&held,settings_.radius,settings_.height);
+        if(held.y<lowered.y+1e-4f)return false;
+        across=Vec3(held.x-lowered.x,0,held.z-lowered.z);aside=length(across);
+    }
+    if(aside<1e-4f)return false;
+    across=across*(settings_.radius/aside);
+    const auto level=[&](const Vec3& side) {
+        SurfaceHit hit;const float up=settings_.step_height+.04f;
+        return world.groundSupport(feet_+side+Vec3(0,up,0),up+settings_.step_down,settings_.radius,&hit) && hit.normal.y>=.65f &&
+            hit.point.y>=feet_.y-kClearlyBelow && hit.point.y<=feet_.y+2*kClearlyBelow;
+    };
+    return level(across) && (!stands || level(across*-1.0f));
+}
+
 void CharacterController::move(const Vec3& wanted, float dt, const WorldCollision& world, const Body* bodies,
                                int body_count) {
     // Out of the other characters' bodies first (sliding round them); the world resolves afterwards.
@@ -911,12 +942,13 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
         }
     }
     const bool was_grounded = grounded_;
+    const float clear_y = next.y;  // at this height nothing touches the capsule
     velocity_y_ = std::fmax(-settings_.terminal_speed, velocity_y_ - settings_.gravity * dt * gravityShare());
     float fall = -velocity_y_ * dt;
     SurfaceHit hit;
-    // On the ground it steps down as far as it steps up: the asylum's stairs have risers of up to
-    // 0.21 m, and at run speed a shorter snap launched it over several steps.
-    float snap = grounded_ ? settings_.step_height : 0.03f;
+    // On the ground it steps down a little further than it steps up: the asylum's stairs have risers of up
+    // to 0.21 m, and at run speed a shorter snap launched it over several steps.
+    float snap = grounded_ ? settings_.step_down : 0.03f;
     // Support under the capsule centre and, while moving on the ground, under its leading edge; the
     // higher wins. On the ground both probes start a step height above the feet: right after a step
     // the centre is still over the lower floor, and on treads shallower than the capsule radius the
@@ -924,6 +956,8 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
     const float rise = grounded_ ? settings_.step_height : 0.0f;
     bool floor = world.groundSupport(next + Vec3(0, rise + 0.04f, 0), rise + fall + snap + 0.04f,
                                      settings_.radius, &hit) && hit.normal.y >= 0.65f;
+    const bool under_centre = floor;
+    const float centre_y = hit.point.y;
     if (grounded_ && requested > 1e-8f) {
         // One step at a time: the edge may lie past a wall, where the support sphere starts inside it and reports its
         // own start height, and `next` may have climbed a step already.
@@ -987,9 +1021,54 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
     }
     // A floor snap changes the capsule's relation to adjacent stair risers and walls. On an even floor it ends where the
     // first question was asked, and nothing touched it there.
-    if (!clear || next.x != asked.x || next.y != asked.y || next.z != asked.z)
+    if (!clear || next.x != asked.x || next.y != asked.y || next.z != asked.z) {
+        const Vec3 snapped = next;
         world.resolveCapsule(&next, settings_.radius, settings_.height);
+        // Going down a slope or over the edge of a stair, the floor under the centre lies too low for the lower sphere, and
+        // the way out of the surface leads downhill: tick after tick it carried the character several times faster than it
+        // walked. Weight rests on a floor and does not slide, so the capsule goes up instead, no higher than it came from.
+        const Vec3 push = next - snapped;
+        const float aside = std::sqrt(push.x * push.x + push.z * push.z), deep = length(push);
+        const bool ahead = push.x * displacement.x + push.z * displacement.z > 0.5f * aside * std::sqrt(requested);
+        if (floor && was_grounded && snapped.y < clear_y && aside > 1e-5f) {
+            const float centre = settings_.radius - deep, offset = centre * aside / deep;  // the sphere's, from the contact
+            float lift = 0;
+            if (push.y <= 0 || deep >= settings_.radius) {
+                // The face of a ledge, or the sides of a slit, higher than the sphere's centre: back up, as long as the walk
+                // leads past the edge, or to where edges a little lower hold the sphere (normal.y >= .65 again).
+                constexpr float drop = 0.08f;
+                Vec3 held(snapped.x, clear_y - drop, snapped.z);
+                if (!ahead) world.resolveCapsule(&held, settings_.radius, settings_.height);
+                if (ahead) lift = clear_y - snapped.y;
+                else if (held.y >= clear_y - drop + drop * 0.65f * 0.65f) lift = held.y + 0.001f - snapped.y;
+            } else if (push.y >= 0.65f * deep || ahead) {
+                // By what takes it out of that plane, and a little more: two surfaces may hold it. What is too steep to
+                // stand on counts only when the character walks away from it, as from the edge of the stair behind it.
+                lift = 1.05f * deep * deep / push.y;
+            } else if (offset < 0.75f * settings_.radius) {
+                // Onto the edge, if it is one the sphere can stand on (normal.y >= .65 there). A steep plane takes more than
+                // this to leave; the question below finds that out, and it still pushes aside.
+                lift = std::sqrt(settings_.radius * settings_.radius - offset * offset) - centre * push.y / deep + 0.001f;
+            }
+            Vec3 rested = snapped;
+            rested.y = std::fmin(clear_y, snapped.y + lift);
+            if (lift > 0 && world.resolveCapsule(&rested, settings_.radius, settings_.height) == 0) {
+                next = rested;
+            } else if (aside > kSlide) {
+                // What cannot hold the sphere lets it slide off, not jump off; whoever walks off it needs no push.
+                const float slide = ahead ? 0.0f : kSlide / aside;
+                rested = Vec3(snapped.x + push.x * slide, clear_y, snapped.z + push.z * slide);
+                if (world.resolveCapsule(&rested, settings_.radius, settings_.height) == 0) next = rested;
+            }
+        }
+    }
     feet_ = next;
+    // The body is drawn on the floor under the centre, over a slit at the capsule's own level. That is asked when this floor has just
+    // dropped away from under the body, or under whoever stands; a body already down on a lower floor walks on there.
+    const float body = before.y + floor_gap_;
+    floor_gap_=under_centre?centre_y-feet_.y:0;
+    const bool stands = requested <= 1e-8f;
+    if (grounded_ && floor_gap_ < -kClearlyBelow && (stands || body - centre_y > kClearlyBelow) && overSlit(world, stands)) floor_gap_ = 0;
     if(grounded_) {
         if(fall_ready_ && health_>0)landed_height_=std::fmax(landed_height_,fall_origin_y_-feet_.y);
         fall_origin_y_=feet_.y;fall_ready_=true;
@@ -999,6 +1078,7 @@ void CharacterController::move(const Vec3& wanted, float dt, const WorldCollisio
 }
 
 namespace {
+constexpr float kStepLiftTime=.07f,kStepSlope=1.f; // drawnFeet(): s in which the body follows a step; the steepest ramp
 constexpr float kReactionTurn=.12f; // s in which a thrown character turns to the side of the blow (hit_reactions.h throwClip)
 struct NoMap final : WorldCollision {  // setThroughMap()
     bool valid() const override { return true; }
@@ -1038,7 +1118,9 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         source_evade ? stamina_>source_evade->minimum_stamina : stamina_>=roll_cost;
     const bool jump_affordable=leap_bound_ ? stamina_>evade_clips_[kLeap].minimum_stamina : stamina_>=settings_.jump_cost;
     if(combat_.source_poise)poise_.update(dt,combat_.poise_max,combat_.poise_recovery,poiseResetHeld());
+    const bool attack_was_open=canTransition(ActionClip::Attack);
     state_time_ += dt;
+    if(fallsDead()){state_time_=0;falls_dead_=!grounded_;}
     if(state_==CharacterState::Acting && action_.loop_in_place)state_time_=std::fmod(state_time_,action_.duration);
     regen_delay_ = std::fmax(0.0f, regen_delay_ - dt);
     strafing_ = false;
@@ -1053,6 +1135,7 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
             guard_hit_clip_=-1;recoil_=0;
         }
     }
+    step_lift_*=std::exp(-dt/kStepLiftTime);
     if (state_ == CharacterState::Climbing) {
         guard_time_ = -1.0f;
         updateClimb(mz, input.ladder_slide, dt, *world);
@@ -1091,8 +1174,12 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         const bool jump=dash_allowed && input.jump && grounded_ && since_run_+dt<=settings_.run_jump_window &&
                         jump_affordable && !recoiling();
         const bool evade=(roll || jump) && canTransition(ActionClip::Evade);
-        const bool guard=source && input.guard && canTransition(ActionClip::Guard);
-        const bool move=magnitude>0 && canTransition(ActionClip::Move);
+        // TAE0 of the rolls opens attack, walk and guard on the same frame, and the attack is admitted before this update:
+        // on that one tick a held stick or shield may not end the action, or the roll's attack becomes an ordinary one.
+        // In c0000.esd machine 1 the states after an action (32-34) leave for an attack or at the end of the clip only.
+        const bool attack_next=input.attack && !attack_was_open && canTransition(ActionClip::Attack);
+        const bool guard=source && input.guard && canTransition(ActionClip::Guard) && !attack_next;
+        const bool move=magnitude>0 && canTransition(ActionClip::Move) && !attack_next;
         if(evade || guard || (move && (!source || (!input.roll && !input.jump && !input.guard))))
             changeState(CharacterState::Idle);
     }
@@ -1187,7 +1274,7 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
         }
         }
     } else if (state_==CharacterState::Staggered || state_==CharacterState::Dead) {
-        const float t0=state_time_-dt;
+        const float t0=std::fmax(0.f,state_time_-dt);
         displacement=push_way_*(push_.at(state_time_)-push_.at(t0));
         if(reaction_bound_) {
             displacement+=forwardFromAngles(reaction_yaw_,0)*(clipDistance(reaction_,state_time_)-clipDistance(reaction_,t0));
@@ -1244,6 +1331,11 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
             const Vec3 f = forwardFromAngles(yaw_, 0), r = cross(f, Vec3(0, 1, 0));
             walk_local_ = normalize(Vec3(dot(wish, r), 0, dot(wish, f)));
         }
+        float surface=1;   // surface_speed: the share of the flat distance
+        if(settings_.surface_speed && grounded_ && magnitude>0 && grade_run_>1e-3f) {
+            const float grade=std::fmin(grade_rise_/grade_run_,settings_.surface_grade_max);
+            surface=1.0f/std::sqrt(1.0f+grade*grade);
+        }
         if(sourceLocomotion() && magnitude>0) {
             // WalkAnim_Twist defaults: enter dash above .97+.01, retain at
             // .97-.01. SuperDash remains the existing run-button admission.
@@ -1254,21 +1346,28 @@ void CharacterController::update(const PlayerInput& input, float camera_yaw, flo
                 else if(walk_local_.z<0)direction=1;
             }
             const unsigned clip=sprint && locomotion_count_==9?8:(dashing_?4:0)+direction;
-            const float advance=dt*magnitude*(guard_wanted?combat_.guard_walk_scale:1.f);
+            // on a slope the clip slows down with the distance, so the feet keep to the ground
+            const float advance=dt*magnitude*(guard_wanted?combat_.guard_walk_scale:1.f)*surface;
             displacement=normalize(wish)*locomotionDisplacement(clip,advance);
         } else {
             const float walk = settings_.walk_speed * (guard_wanted ? combat_.guard_walk_scale : 1.0f);
-            displacement = wish * ((sprint ? settings_.run_speed : walk) * dt);
-        }
-        if(settings_.surface_speed && grounded_ && magnitude>0 && grade_run_>1e-3f) {
-            const float grade=std::fmin(grade_rise_/grade_run_,settings_.surface_grade_max);
-            displacement=displacement*(1.0f/std::sqrt(1.0f+grade*grade));
+            displacement = wish * ((sprint ? settings_.run_speed : walk) * dt) * surface;
         }
         changeState(magnitude > 0 ? (sprint ? CharacterState::Running : CharacterState::Moving) : CharacterState::Idle);
     }
     const Vec3 feet_before_move=feet_;
     const bool grounded_before_move=grounded_;
+    const float gap_before_move=floor_gap_;
     move(displacement, dt, *world, input.bodies, input.body_count);
+    const float gap_change=floor_gap_-gap_before_move;
+    if(grounded_before_move && grounded_) {
+        const float rise=feet_.y-feet_before_move.y+gap_change;   // of the floor under the centre
+        const float dx=feet_.x-feet_before_move.x,dz=feet_.z-feet_before_move.z;
+        const float walked=std::fmin(std::sqrt(dx*dx+dz*dz),std::sqrt(displacement.x*displacement.x+displacement.z*displacement.z));
+        const float slope=kStepSlope*walked+.005f;   // what a ramp of this length climbs is no step; a shove is not walked
+        if(std::fabs(rise)>slope)step_lift_-=rise>0?rise-slope:rise+slope;
+    } else step_lift_-=gap_change;   // into the air, through it and out of it the body moves with the capsule
+    step_lift_=std::fmax(-settings_.step_down,std::fmin(settings_.step_down,floor_gap_+step_lift_))-floor_gap_;
     if(mobile && grounded_before_move && grounded_) {
         // About a 0.25 s window at 60 Hz: one stair riser per tread averages into the grade.
         const float dx=feet_.x-feet_before_move.x,dz=feet_.z-feet_before_move.z;

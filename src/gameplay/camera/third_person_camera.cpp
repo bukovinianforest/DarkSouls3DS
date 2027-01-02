@@ -13,6 +13,8 @@ constexpr float kMinPitch = -0.8f, kMaxPitch = 0.55f;
 // Fraction of the remaining gap an exponential follow with this time constant closes in dt.
 float smoothing(float dt, float time_constant) { return time_constant > 0 ? 1.0f - std::exp(-dt / time_constant) : 1.0f; }
 float clampf(float v, float lo, float hi) { return std::fmax(lo, std::fmin(hi, v)); }
+// The camera speed of the player is already in the axis, so it may be well above a full deflection of 1.
+float orbitAxis(float v) { return ds::isFinite(v) ? clampf(v, -kMaxOrbitInput, kMaxOrbitInput) : 0.0f; }
 }  // namespace
 
 float ThirdPersonCamera::safeDistance(const Vec3& focus, const Vec3& dir, float distance, const WorldCollision* world, bool* ceiling) {
@@ -100,7 +102,8 @@ void ThirdPersonCamera::reset(const Vec3& feet, float yaw, const WorldCollision*
     orbit_yaw_ = yaw;
     orbit_pitch_ = settings_.pitch;
     mode_ = CameraMode::Follow;
-    target_set_ = recenter_ = manual_hold_ = was_moving_ = false;
+    target_set_ = recenter_ = manual_hold_ = was_moving_ = walked_ = false;
+    walk_start_ = last_feet_ = feet;
     auto_time_ = squeeze_ = pitch_bias_ = 0;
     look_offset_ = Vec3();
     focus_ = feet + Vec3(0, settings_.height, 0);
@@ -112,8 +115,7 @@ void ThirdPersonCamera::reset(const Vec3& feet, float yaw, const WorldCollision*
 void ThirdPersonCamera::update(const Vec3& feet, const OrbitInput& input, float dt, const WorldCollision* world) {
     if (!(dt > 0) || !std::isfinite(dt)) return;
     rays_ = 0;
-    const float turn = std::isfinite(input.turn) ? clampf(input.turn, -1, 1) : 0.0f;
-    const float look = std::isfinite(input.look) ? clampf(input.look, -1, 1) : 0.0f;
+    const float turn = orbitAxis(input.turn), look = orbitAxis(input.look);
     orbit_yaw_ = std::remainder(orbit_yaw_ + turn * settings_.manual_turn_rate * dt, kTwoPi);
     orbit_pitch_ = clampf(orbit_pitch_ + look * settings_.manual_look_rate * dt, kMinPitch, kMaxPitch);
     place(feet, dt, false, world);
@@ -122,8 +124,7 @@ void ThirdPersonCamera::update(const Vec3& feet, const OrbitInput& input, float 
 void ThirdPersonCamera::update(const CameraSubject& subject, const OrbitInput& input, float dt, const WorldCollision* world) {
     if (!(dt > 0) || !std::isfinite(dt)) return;
     rays_ = 0;
-    const float turn = std::isfinite(input.turn) ? clampf(input.turn, -1, 1) : 0.0f;
-    const float look = std::isfinite(input.look) ? clampf(input.look, -1, 1) : 0.0f;
+    const float turn = orbitAxis(input.turn), look = orbitAxis(input.look);
     pitch_bias_ = clampf(pitch_bias_ + look * settings_.manual_look_rate * dt, kMinPitch - settings_.pitch, kMaxPitch - settings_.pitch);
     // pitch: higher while locked on and while walls press the eye in (it then looks down over the head)
     const float pitch = (mode_ == CameraMode::LockOn ? settings_.lock_pitch : settings_.pitch) + pitch_bias_ -
@@ -131,6 +132,12 @@ void ThirdPersonCamera::update(const CameraSubject& subject, const OrbitInput& i
     orbit_pitch_ = clampf(orbit_pitch_ + (pitch - orbit_pitch_) * smoothing(dt, settings_.follow_smoothing), kMinPitch, kMaxPitch);
     // automatic turns wait until the character has walked (or stood) steadily for recenter_delay
     auto_time_ = subject.moving != was_moving_ || subject.hold ? 0.0f : auto_time_ + dt;
+    // Turning on the spot is not a walk: the character has to get away from where the walk began, and a walk against a wall
+    // turns nothing either.
+    if (!subject.moving || !was_moving_) { walk_start_ = subject.feet; walked_ = false; }
+    if (subject.moving && length(subject.feet - walk_start_) >= settings_.recenter_distance) walked_ = true;
+    const bool advancing = walked_ && length(subject.feet - last_feet_) > 0.2f * dt;
+    last_feet_ = subject.feet;
     was_moving_ = subject.moving;
     if (subject.moving) manual_hold_ = false;
     if (mode_ == CameraMode::LockOn && target_set_) target_ += (target_raw_ - target_) * smoothing(dt, settings_.follow_smoothing);
@@ -148,15 +155,15 @@ void ThirdPersonCamera::update(const CameraSubject& subject, const OrbitInput& i
         turnTowards(subject.yaw, settings_.follow_smoothing, 1.0f, dt);
         if (std::fabs(std::remainder(subject.yaw - orbit_yaw_, kTwoPi)) < 0.02f) recenter_ = false;
     } else if (!subject.hold && !manual_hold_ &&
-               (auto_time_ >= settings_.recenter_delay || (!subject.moving && distance_ < settings_.height))) {
+               ((advancing && auto_time_ >= settings_.recenter_delay) || (!subject.moving && distance_ < settings_.height))) {
         // behind the character; walking towards the camera turns it less and less (none past back_angle)
         const float off = std::fabs(std::remainder(subject.yaw - orbit_yaw_, kTwoPi));
         float weight = 1.0f;
         if (subject.moving && off > 0.5f * kPi)
             weight = clampf((settings_.back_angle - off) / std::fmax(1e-3f, settings_.back_angle - 0.5f * kPi), 0.0f, 1.0f);
-        // If the eye is closer than the character's height, the ordinary slow
-        // standing turn can leave the view inside their back for a whole short
-        // interaction. Reuse the capped recenter response to leave that angle;
+        // A standing character turns the camera only when walls press the eye closer
+        // than the character's height: the view would otherwise stay inside their
+        // back. Reuse the capped recenter response to leave that angle;
         // manual orbit, committed actions and lock-on keep their own branches.
         const float align = distance_ < settings_.height ? std::fmin(settings_.align_time, settings_.follow_smoothing)
                                                        : settings_.align_time;

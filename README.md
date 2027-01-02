@@ -110,7 +110,8 @@ has walked the whole way in one go.
 - **Falls and landings:** the character falls and lands with the original's clips, by height and equipment load.
 - **Smooth changes** from one clip to the next, over the time the original's data give each clip.
 - **Walls:** a weapon that meets a wall near its hilt bounces off and wears.
-- **Camera speed** goes up to 500 %. **Bars:** HP and stamina have the original's lengths to each other.
+- **Camera speed** goes up to 1000 %. **Bars:** HP and stamina have the original's lengths to each other.
+- **Contrast:** System > Contrast (Low, Medium, High; Medium by default) sets how strong light, dark and colour of the world are; Low is the plain source tone.
 
 The falls need the new `chars/c0000/wp_a242.dsa`: convert again, or keep the old pose in the air. None of this has been
 tested on a console yet.
@@ -123,7 +124,7 @@ tested on a console yet.
   climbing faster than on flat ground.
 - **Buttons:** evade / run / jump moved to A, interact to B (menus still confirm with A and go back
   with B). On a New 3DS or with the Circle Pad Pro, ZR is a heavy attack and ZL a parry.
-- **Camera speed:** System > Camera speed (50–200 %) scales the C-Stick; `camera_sensitivity` in
+- **Camera speed:** System > Camera speed (50–1000 %) scales the C-Stick; `camera_sensitivity` in
   `config.ini` sets the start value.
 - **HUD:** the HP and stamina bars grow with the character's maximum HP and stamina.
 - **Getting unstuck:** the Darksign (already in the starting inventory) can be used from the quick
@@ -151,7 +152,7 @@ Game mode (the default once `scripts/convert_gameplay_assets.sh` has run):
 | ZR (New 3DS, Circle Pad Pro) | heavy attack |
 | ZL (New 3DS, Circle Pad Pro) | parry (L + Y also parries) |
 | L (hold) | guard with the shield (blocks hits from in front for stamina) |
-| C-Stick (New 3DS, Circle Pad Pro) | turn the camera; speed in the pause menu: System > Camera speed (50–500 %) |
+| C-Stick (New 3DS, Circle Pad Pro) | turn the camera; speed in the pause menu: System > Camera speed (50–1000 %) |
 | D-Pad up | lock onto the best target in view, again to release; none in view: camera behind the character |
 | D-Pad left / right | turn the camera |
 | D-Pad down | use the selected consumable (the Darksign returns to the last bonfire and costs all souls and Humanity) |
@@ -231,7 +232,7 @@ demo_nav=0           # 1: integration example, a c2500 walking navmesh paths (co
 demo_api=0           # 1: integration example using every public API, rendered from an API camera
 bench_spatial=0      # 1: spatial query benchmark at startup -> spatial_<map>.csv + ds3ds.log
 controls=auto        # auto (Remastered buttons on a New 3DS), classic or remastered (also System > Controls)
-camera_sensitivity=1 # C-Stick camera speed, 0.5 .. 2 in 0.25 steps, then to 5 in 0.5 steps (also System > Camera speed, this session)
+camera_sensitivity=1 # C-Stick camera speed, 0.5 .. 2 in 0.25 steps, then to 5 in 0.5 steps and to 10 in steps of 1 (also System > Camera speed, this session)
 camera_debug=1       # camera lines on the bottom screen (mode, target, distances, rays, time)
 start=x,y,z,yaw      # tests: the player's feet and facing instead of the MSB start
 data_root=sdmc:/3ds/DarkSouls3DS

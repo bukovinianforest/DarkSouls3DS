@@ -247,15 +247,14 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         NavFilter filter;filter.allow_ladder=filter.allow_drop=filter.allow_unknown=false;
         if (!navmesh.nearestPoly(lure->position, kLureReach, filter, &lure_point)) lure = nullptr;
     }
-    const bool listening = map_encounter::active();
-    if (listening) {
+    {
         const bool plays = A->player_model >= 0 && A->player_anim >= 0 && player.health() > 0;
         A->player_unseen=std::fmax(0.f,A->player_unseen-dt);
         A->noise.update(plays ? playerView(A).anims[A->player_anim].id : UINT32_MAX, A->player_time, host, player.combatSettings().noise, dt);
     }
     // Aural Decoy: a sound where it struck, for as long as it lies there.
     PlayerNoise decoy;
-    if (const auto* struck = listening ? A->projectiles.newestLure(true) : nullptr)
+    if (const auto* struck = A->projectiles.newestLure(true))
         decoy.position = struck->position, decoy.range = hearing_source::kTypes[kDecoyNoise].range, decoy.life = hearing_source::kTypes[kDecoyNoise].life;
     const float tau = 6.2831853f;
     bool wants_path[kMaxEnemyAi] = {}, flies[kMaxEnemyAi] = {};
@@ -544,7 +543,7 @@ void updateHollowAi(Actors* A, const CharacterController& player, float dt, uint
         const HollowAiState previous_state = ai.controller.state();
         ai.source_ai.advance(dt);
         ai.heard_left = std::fmax(0.f, ai.heard_left - dt);
-        if (const auto* ear = listening && !a.ally() ? rows.ear : nullptr) {
+        if (const auto* ear = a.ally() ? nullptr : rows.ear) {
             const auto* body = rows.encounter;
             const bool idle = previous_state == HollowAiState::Idle || previous_state == HollowAiState::ReturnHome;
             // Native 0x61A720: a new sound is taken only without a sight target.

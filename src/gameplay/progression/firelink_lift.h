@@ -9,6 +9,10 @@
 
 namespace ds::gameplay::firelink_lift {
 
+// World y of the ceiling over the shaft. The model's rigid chains go on above it, over the roof of the tower; the lift
+// is drawn up to here (m10_02 and its copy in m10_01 stand at the same place).
+constexpr float kShaftCeiling = 33.9f;
+
 // Axis-aligned, base-anchored: |dx| <= half_x && |dz| <= half_z && 0 <= feet.y - r.y <= height.
 bool insideRegion(const firelink_lift_source::Region& r, const Vec3& feet);
 

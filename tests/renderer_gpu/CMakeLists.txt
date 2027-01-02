@@ -122,3 +122,16 @@ target_compile_definitions(foliage_sway_tests PRIVATE DS_RENDER_DIAGNOSTICS=0)
 target_compile_options(foliage_sway_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
     -include ${CMAKE_CURRENT_SOURCE_DIR}/fast_draw_spy.h -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(foliage_sway_tests PRIVATE -fsanitize=address,undefined)
+# The depth mapping of decals per draw, in both passes, both eyes and both submission branches (fast_draw_spy.h).
+add_executable(decal_depth_state_tests test_decal_depth_state.cpp
+    ../../src/engine/renderer/renderer.cpp
+    ../../src/engine/renderer/texture_cache.cpp ../../src/engine/renderer/fog_curve.cpp
+    ../../src/engine/scene/scene.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/anim/character.cpp ../../src/lighting/lighting_system.cpp
+    ../../src/lighting/lighting_file.cpp ../../src/lighting/lighting_sampler.cpp
+    ${PICASCALE_HOST_SOURCES})
+target_include_directories(decal_depth_state_tests PRIVATE gpu_spy ../../src)
+target_compile_definitions(decal_depth_state_tests PRIVATE DS_RENDER_DIAGNOSTICS=0)
+target_compile_options(decal_depth_state_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math
+    -include ${CMAKE_CURRENT_SOURCE_DIR}/fast_draw_spy.h -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(decal_depth_state_tests PRIVATE -fsanitize=address,undefined)

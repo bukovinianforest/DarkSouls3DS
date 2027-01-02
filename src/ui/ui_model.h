@@ -16,8 +16,9 @@ class UiSkin;
 enum class HudLayout : uint8_t { Classic, Adapted };
 constexpr int kMenuTabCount = 4;  // Inventory, Equipment, Status, System
 
-// Rows of the System page: the two graphics options (when supported), then Quit Game.
-enum SystemRow : uint8_t { kSystemUpscaler, kSystemResolution, kSystemCamera, kSystemControls, kSystemQuit, kSystemRowCount };
+// Rows of the System page: the three graphics options, the camera speed and the controls (when graphics options are supported),
+// then Quit Game.
+enum SystemRow : uint8_t { kSystemUpscaler, kSystemResolution, kSystemContrast, kSystemCamera, kSystemControls, kSystemQuit, kSystemRowCount };
 inline uint8_t firstSystemRow(bool graphics) { return graphics ? kSystemUpscaler : kSystemQuit; }
 
 enum class InvFilter : uint8_t { All, Consumable, Key, Material, Weapon, Armor, Ring, Count };

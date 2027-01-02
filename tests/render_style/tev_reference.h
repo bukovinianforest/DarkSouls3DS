@@ -38,7 +38,7 @@ inline RGB evaluate(RGB in){
 // source saturation, positive per-channel gain, and final [0,1] clamp.
 inline RGB ideal(const ds::SourceTone& t,RGB in){
     const double y=(299*in[0]+587*in[1]+114*in[2])/1000;
-    RGB out{};for(int c=0;c<3;++c)out[c]=clamp(t.brightness[c]*(t.saturation*in[c]+(1-t.saturation)*y));return out;
+    RGB out{};for(int c=0;c<3;++c)out[c]=clamp(t.brightness[c]*(t.saturation*in[c]+(1-t.saturation)*y)-t.black);return out;
 }
 // Error propagated from coefficient rounding (<= .5/255) and stage rounding
 // (<= .5/255). Clamp is 1-Lipschitz. Integer subtraction/pass-through is exact.
@@ -59,7 +59,7 @@ inline RGB errorBound(const ds::SourceTone& t,RGB in){
             v=std::max(0.0,in[c]-k*y);g=t.brightness[c]*double(t.saturation);
         }
         const double gq=g>1?1+byte(g-1):byte(g);
-        bound[c]=gq*ev+std::abs(gq-g)*v+(g==1?0:q)+1e-6;
+        bound[c]=gq*ev+std::abs(gq-g)*v+(g==1?0:q)+(t.black>0?gq*q+std::abs(gq-g)/g*t.black:0)+1e-6;
     }return bound;
 }
 

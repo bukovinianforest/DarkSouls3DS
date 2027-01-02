@@ -308,15 +308,20 @@ float updateActors(Actors* A, float dt, const VisParams& vp, const Config& cfg) 
     if (!A->world.initialized()) return msSince(t0);
     // A placed enemy is drawn with its placement room (MSB draw_parent) while it is quiet there. The groups do not
     // follow it, so away from its place or in a fight it is always drawn.
-    if(map_encounter::active())for(int i=0;i<A->actor_count;++i) {
+    for(int i=0;i<A->actor_count;++i) {
         Actor& a=A->actors[i];
-        if(a.dormant || !a.visit_enabled)continue;
+        // The talk NPC that the Asylum module adds has no MSB instance.
+        if(a.dormant || !a.visit_enabled || a.instance<0)continue;
+        const uint32_t* room=A->models[a.model].data.instances[a.instance].draw_groups;
+        // On a hand-written map an enemy placed in no room is hidden by none: there is nothing to lift. (On a roster
+        // map roams also steers parking and the wall test, so there it is kept for everybody.)
+        if(!map_encounter::active() && !(room[0]|room[1]|room[2]|room[3]))continue;
         const Vec3 d=actorFeet(A,i)-a.home;
         const bool roams=d.x*d.x+d.y*d.y+d.z*d.z>4.f || residencyPinned(A,i,false);
         if(roams==a.roams)continue;
         a.roams=roams;
         constexpr uint32_t kEverywhere[4]={};
-        A->world.setDrawGroups(a.ch,roams?kEverywhere:A->models[a.model].data.instances[a.instance].draw_groups);
+        A->world.setDrawGroups(a.ch,roams?kEverywhere:room);
     }
     A->boss_health_feedback.advance(dt,A->asylum_boss_controller.hp());
     A->taurus_health_feedback.advance(dt,A->taurus_controller.hp());

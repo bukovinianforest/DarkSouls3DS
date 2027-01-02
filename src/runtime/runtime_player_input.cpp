@@ -254,6 +254,12 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
             bodies[body_count].height = 1.7f;
             body_count++;
         }
+        // The rim of the Firelink well. The game walks characters on the l collision bank, where the rim is 0.2 m higher (top y -58.12)
+        // than in the h bank this map is converted from (-58.32, in reach of a runner over the rubble, who then falls in):
+        // m10_02_00_00 h0008B2/l0008B2. Nobody gets in from above either: once the feet are below the top, the body is moved
+        // out sideways in one tick, 1.37 m from the well's axis, and stands on the ground outside.
+        if(world_maps::is(cfg.map,world_maps::Firelink) && body_count<kMaxActors+1)
+            bodies[body_count++]={Vec3(-40.38f,-60.f,-53.08f),1.05f,1.88f};
         if(map_.actors.taurus_boss.active() && map_.actors.taurus_controller.hp()>0 && body_count<kMaxActors+1) {
             bodies[body_count++]={map_.actors.taurus_boss.feet(),taurus_source::kRadius,taurus_source::kHeight};
         }
@@ -654,6 +660,8 @@ bool GameRuntime::updatePlayer(Frame& frame_state) {
                 startPlayerBackstep(&map_.actors,player,persistent_.progression.weapon(),persistent_.progression.shield(),persistent_.progression.stats());
             if(backstepped)combat_input.clear();
             pi.roll=command==Command::Roll && (!neutral || !source_step);pi.jump=command==Command::Jump;
+            pi.attack=combat_input.command()==Command::Light || combat_input.command()==Command::Heavy ||
+                      combat_input.command()==Command::LeftLight;
             const auto previous_state=player.state();const float previous_time=player.stateTime();
             const float stamina_before=player.stamina();
             const bool grounded_before=player.grounded();

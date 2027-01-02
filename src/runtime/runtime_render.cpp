@@ -7,7 +7,7 @@ using namespace ds::app;
 static Vec3 playerPoint(const CharacterController& player,const Mat34& bone,const float (&at)[3]) {
     const Vec3 q=applyMat34(bone,vec3(at));
     const float yaw=player.yaw()+float(M_PI),c=std::cos(yaw),s=std::sin(yaw);
-    return player.position()+Vec3(c*q.x+s*q.z,q.y,-s*q.x+c*q.z);
+    return player.drawnFeet()+Vec3(c*q.x+s*q.z,q.y,-s*q.x+c*q.z);
 }
 void GameRuntime::render(Frame& frame_state) {
     // --- render ---------------------------------------------------------------------------
@@ -27,7 +27,10 @@ void GameRuntime::render(Frame& frame_state) {
         renderer.setMapLamp(light?&on_map:nullptr);
         renderer.setFogOverride(map_.lighting.worldFog(), map_.lighting.characterFog());
         renderer.setSourceTone(map_.lighting.sourceTone());
-    } else renderer.setMapLamp(nullptr);
+    } else {
+        renderer.setMapLamp(nullptr);
+        renderer.setSourceTone(SourceTone());   // no tone of the place, but still the player's contrast
+    }
     // A texture read that this frame's streaming update saw finish is imported here
     // (StreamConfig::defer_texture_imports): its copy waits for the GPU's previous frame, as
     // beginFrame does, instead of holding up the frame's CPU work after the update. The GPU wait
@@ -254,6 +257,8 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         CharDrawItem items[kMaxWorldInstances];
         // Map props remain drawable even in camera-only playback or if REMO actor loading fails.
         uint32_t n = map_.actors.world.buildDrawList(items, kMaxWorldInstances);
+        const AnimHandle lift = map_.actors.world.animation(map_.actors.lift);  // invalid without a Firelink lift
+        constexpr float kLiftClip[4] = {0, -1, 0, gameplay::firelink_lift::kShaftCeiling};
         for (uint32_t k = 0; k < n; k++) {
             for (int mi = 0; mi < map_.actors.model_count; mi++)
                 if (map_.actors.models[mi].world_model == items[k].model) {
@@ -291,6 +296,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                         sh = ghost_sh;
                     }
                     renderer.setCharacterOpacity(ghost ? kPhantomOpacity * shown : shown);
+                    renderer.setCharacterClip(lift && items[k].anim == lift ? kLiftClip : nullptr);
                     if (frame_state.active_camera)
                         renderer.drawCharacter(map_.actors.models[mi].gpu, items[k].skin, items[k].world, frame_state.eye,
                                                frame_state.camera_view, sh, display_mask, &rstats);
@@ -300,6 +306,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                 }
         }
         renderer.setCharacterOpacity(1);
+        renderer.setCharacterClip(nullptr);
     }
     if(game_mode && !island)drawBreakables(frame_state);
     if(map_.crow_transfer.active())drawCrowTransfer(frame_state);
@@ -309,10 +316,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
     if (game_mode && !map_.crow_transfer.active() && draw_local_player && in_disguise) {
         const float(*sh)[4] = charSh(player.position(), false);
         if (frame_state.active_camera)
-            renderer.drawCharacter(disguise.gpu, map_.actors.disguise_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+            renderer.drawCharacter(disguise.gpu, map_.actors.disguise_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                    frame_state.camera_view, sh, kCharacterMaskEnabled, &rstats);
         else
-            renderer.drawCharacter(disguise.gpu, map_.actors.disguise_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+            renderer.drawCharacter(disguise.gpu, map_.actors.disguise_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                    frame_state.view_yaw, frame_state.view_pitch, sh, kCharacterMaskEnabled, &rstats);
     }
     if (game_mode && !map_.crow_transfer.active() && draw_local_player && !in_disguise) {
@@ -349,10 +356,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         const float(*sh)[4] = charSh(player.position(), false);
         // c2500 and c0000 forward locomotion is game -Z (runtime +Z); gameplay headings use runtime -Z.
         if (frame_state.active_camera)
-            renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+            renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                    frame_state.camera_view, sh, equipment_mask, &rstats);
         else
-            renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+            renderer.drawCharacter(m.gpu, map_.actors.player_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                    frame_state.view_yaw, frame_state.view_pitch, sh, equipment_mask, &rstats);
         // Weapons whose mesh lives in a class pack: one draw per resident pack holding an equipped item,
         // with the player's skin, pose and transform and the pack's own mask (none for baked items).
@@ -364,10 +371,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
                              updatePlayerLeftSkin(&map_.actors);
         if (left_skin && left_baked) {
             if (frame_state.active_camera)
-                renderer.drawCharacter(m.gpu, map_.actors.player_left_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                renderer.drawCharacter(m.gpu, map_.actors.player_left_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                        frame_state.camera_view, sh, left_baked, &rstats);
             else
-                renderer.drawCharacter(m.gpu, map_.actors.player_left_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                renderer.drawCharacter(m.gpu, map_.actors.player_left_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                        frame_state.view_yaw, frame_state.view_pitch, sh, left_baked, &rstats);
         }
         // Worn pack armor (ar_<id>.dsa): its own mesh on the player's skin; the body groups above
@@ -376,20 +383,20 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         for (const auto& armor : map_.actors.armor_packs) {
             if (!armor.armor || !armor.gpu.data) continue;
             if (frame_state.active_camera)
-                renderer.drawCharacter(armor.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                renderer.drawCharacter(armor.gpu, map_.actors.player_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                        frame_state.camera_view, sh, armor_mask, &rstats);
             else
-                renderer.drawCharacter(armor.gpu, map_.actors.player_skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                renderer.drawCharacter(armor.gpu, map_.actors.player_skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                        frame_state.view_yaw, frame_state.view_pitch, sh, armor_mask, &rstats);
         }
         // Bows, crossbows and whips: their own model, already posed on the hand bone.
         for (unsigned hand = 0; hand < (hide_left ? 1u : 2u); ++hand) {
             if (!rigs[hand].posed || !rigs[hand].gpu.data || (!hand && bare_hand)) continue;
             if (frame_state.active_camera)
-                renderer.drawCharacter(rigs[hand].gpu, rigs[hand].skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                renderer.drawCharacter(rigs[hand].gpu, rigs[hand].skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                        frame_state.camera_view, sh, kCharacterMaskEnabled, &rstats);
             else
-                renderer.drawCharacter(rigs[hand].gpu, rigs[hand].skin, player.position(), player.yaw() + float(M_PI), frame_state.eye,
+                renderer.drawCharacter(rigs[hand].gpu, rigs[hand].skin, player.drawnFeet(), player.yaw() + float(M_PI), frame_state.eye,
                                        frame_state.view_yaw, frame_state.view_pitch, sh, kCharacterMaskEnabled, &rstats);
         }
         PlayerPackDraw pack_draws[WeaponPackResidency::kMaxPacks+1];
@@ -399,10 +406,10 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
             if (pack_draws[i].left_hand && !left_skin) continue;
             const Mat34* skin = pack_draws[i].left_hand ? map_.actors.player_left_skin : map_.actors.player_skin;
             if (frame_state.active_camera)
-                renderer.drawCharacter(*pack_draws[i].gpu, skin, player.position(), player.yaw() + float(M_PI),
+                renderer.drawCharacter(*pack_draws[i].gpu, skin, player.drawnFeet(), player.yaw() + float(M_PI),
                                        frame_state.eye, frame_state.camera_view, sh, pack_draws[i].mask, &rstats);
             else
-                renderer.drawCharacter(*pack_draws[i].gpu, skin, player.position(), player.yaw() + float(M_PI),
+                renderer.drawCharacter(*pack_draws[i].gpu, skin, player.drawnFeet(), player.yaw() + float(M_PI),
                                        frame_state.eye, frame_state.view_yaw, frame_state.view_pitch, sh, pack_draws[i].mask, &rstats);
         }
         renderer.setCharacterOpacity(1);
@@ -445,7 +452,7 @@ void GameRuntime::renderEye(Frame& frame_state,bool draw_local_player,bool prima
         Mat34 hand{};const Mat34* held=nullptr;auto& a=map_.actors;
         if(bomb_use.active() && bomb_use.style()==0 && bomb_use.goods()!=296 && a.player_model>=0 && a.scratch_model) { // Lob items only: no skull model, and the talisman is no bomb
             const auto& cd=playerView(&a);
-            CharTransform t;t.position=player.position();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
+            CharTransform t;t.position=player.drawnFeet();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
             const Mat34 world=transformMatrix(t);const PoseSource pose{nullptr,{},a.scratch_model};
             for(unsigned i=0;i<cd.dummy_count;++i)if(cd.dummies[i].ref_id==17) {
                 Vec3 point;Mat34 bone;

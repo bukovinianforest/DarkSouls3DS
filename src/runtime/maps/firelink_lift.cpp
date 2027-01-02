@@ -12,6 +12,7 @@ using namespace ds::app;
 namespace fs = gameplay::firelink_lift_source;
 namespace fl = gameplay::firelink_lift;
 namespace {
+constexpr float kShaftView = 24.f;  // m from the shaft, level: the camera sees the lift up to here (full fog: 22.5 m)
 constexpr uint32_t kReferencePose = UINT32_MAX;  // FirelinkLift::clip before the first activation (bind pose)
 
 bool isRide(uint32_t clip) {
@@ -208,6 +209,13 @@ void FirelinkModule::restoreLift(GameRuntime& rt, bool log) {
 
 void FirelinkModule::beforePlayerSteps(GameRuntime& rt, RuntimeFrame&, float dt) {
     auto& m = session(rt); auto& L = m.firelink_lift; auto& a = m.actors;
+    if (a.world.valid(a.lift)) {
+        // Its chains are rigid and stand 77 m above each platform, through the shaft's ceiling (renderEye cuts them off there),
+        // and their box alone keeps the object in view of the whole shrine. Past the full fog the shaft shows nothing, so the
+        // lift is not drawn either.
+        const float x = a.view_eye.x - fs::kPlatformX, z = a.view_eye.z - .5f * (fs::kPlatformZ[0] + fs::kPlatformZ[1]);
+        a.world.setOccluded(a.lift, x * x + z * z > kShaftView * kShaftView);
+    }
     if (!L.present || !a.world.valid(L.object)) return;
     if (!ds::isFinite(dt) || dt < 0) dt = 0;
     auto& player = playerCharacter(rt);

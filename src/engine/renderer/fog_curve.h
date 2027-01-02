@@ -33,6 +33,30 @@ inline float fogDepthScale(FogDepthMode mode,float znear) {
     return mode==FogDepthMode::Linear ? -1.0f/znear : -1.0f;
 }
 
+// C3D_DepthMap's numbers: mapped depth = z/w * scale + offset, times w in Linear mode.
+struct DepthMapping { float scale, offset; };
+
+// The mapping of map decals. They lie exactly on the surface below them, where the rounding of the GPU's 16-bit mantissas
+// picks another winner on every frame, so the see-through and the alpha-tested batches are compared as if they were a few
+// millimetres nearer. What stands further in front of them still hides them. At view depth z and far = 52 m:
+// Linear: 2 mm + 0.5 mm per metre (3 mm at 2 m, 12 mm at 20 m). Its rounding costs up to 3 mm at any distance, hence the
+// constant part: (far - z + lift + share * z) / (far - near) takes the scale as well as the offset. The rounding is a part of
+// the whole range: past a far plane of 52 m (cutscenes) the 3 mm grow in proportion to it, and with them the constant part:
+// 5 mm at 100 m, 16 mm at 300 m.
+// Perspective: 0.75 mm per metre (1.5 mm at 2 m, 15 mm at 20 m), the depth of z * (1 - share). The offset alone would grow
+// with z squared there: 15 mm at 20 m is then 0.15 mm at 2 m.
+// The fog table is read at this same depth: the fog moves by those millimetres, less than one step of 255 (checked to 300 m).
+inline DepthMapping decalDepthMapping(FogDepthMode mode, float znear, float zfar) {
+    const float plain = fogDepthScale(mode, znear), range = zfar - znear;
+    if (mode == FogDepthMode::Linear) {
+        constexpr float kLift = 0.002f, kShare = 0.0005f, kFar = 52.0f, kRounding = 0.003f;  // at that far plane
+        const float lift = zfar > kFar ? kRounding * (zfar / kFar) - (kRounding - kLift) : kLift;
+        return {plain * (1.0f + lift / zfar), (kShare + lift / zfar) / range};
+    }
+    constexpr float kShare = 0.00075f;
+    return {plain / (1.0f - kShare), kShare / (1.0f - kShare) * (znear / range)};
+}
+
 float fogAmount(const FogCurve& c, float z);  // 0 = no fog, 1 = fog colour
 
 // Visibility (1 - fog) per LUT position for the projection AND depth-map mode.

@@ -26,7 +26,7 @@ struct Config {
     int dev_burg_input = 0;           // isolated input: 1-14 route/combat, 15/16/18 Black Knight, 17 ring, 20..26 Taurus, 27..32 Oscar, 34 first-Oscar UI fixture, 35 Black Knight recovery input, 36 alley sprint/drop route, 37 rest, 38 ambush/rest, 40 M7.5 ordinary bonfire->Taurus HID
     bool title_screen = true;         // ordinary startup; diagnostic/test configurations skip the menu
     bool sound = true;                // sounds.dsb on the DSP (needs sdmc:/3ds/dspfirm.cdc)
-    float camera_sensitivity = 1.0f;  // right stick orbit rate, 0.5 .. 5 (System > Camera speed)
+    float camera_sensitivity = 1.0f;  // right stick orbit rate, 0.5 .. 10 (System > Camera speed)
     uint8_t controls = 0;             // app::ControlLayout: auto (Remastered on a New 3DS), classic, remastered
     float ambience_gain = 1.0f;       // multiplies the ambience's levels (AmbienceConfig::master, 6.4)
     bool ambience_log = false;        // every 2 s: each playing ambience stream's gains and DSP position

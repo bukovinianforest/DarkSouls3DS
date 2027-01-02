@@ -434,6 +434,14 @@ target_compile_options(taurus_fog_runtime_tests PRIVATE -O1 -g -Wall -Wextra -fn
 target_link_options(taurus_fog_runtime_tests PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
 target_link_libraries(taurus_fog_runtime_tests PRIVATE Threads::Threads ds_lua50)
 
+# The fog-wall walk over single steps up and down, on collision built in memory.
+add_executable(grounded_passage_tests test_grounded_passage.cpp ../../src/gameplay/character/character_controller.cpp
+    ../../src/gameplay/core/world_collision.cpp ../../src/engine/assets/scene_file.cpp
+    ../../src/engine/collision/collision_world.cpp ../../src/engine/collision/collision_query.cpp)
+target_include_directories(grounded_passage_tests PRIVATE ../../src)
+target_compile_options(grounded_passage_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
+target_link_options(grounded_passage_tests PRIVATE -fsanitize=address,undefined)
 add_executable(line_action_tests test_line_action.cpp)
 target_include_directories(line_action_tests PRIVATE ../../src)
 target_compile_options(line_action_tests PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
@@ -736,16 +744,17 @@ add_executable(fortress_runtime_tests test_fortress.cpp $<TARGET_OBJECTS:scripte
 add_executable(anor_londo_runtime_tests test_anor_londo.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(spell_runtime_tests test_spells.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(player_feel_runtime_tests test_player_feel.cpp $<TARGET_OBJECTS:scripted_map_objects>)
+add_executable(player_feedback_runtime_tests test_player_feedback.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 add_executable(map_ways_tests test_map_ways.cpp $<TARGET_OBJECTS:scripted_map_objects>)
 target_include_directories(scripted_map_objects PRIVATE $<TARGET_PROPERTY:ds_lua50,INTERFACE_INCLUDE_DIRECTORIES>)
-foreach(program scripted_map_objects scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests player_feel_runtime_tests map_ways_tests)
+foreach(program scripted_map_objects scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests player_feel_runtime_tests player_feedback_runtime_tests map_ways_tests)
     target_include_directories(${program} PRIVATE fake_3ds ../../src)
     target_compile_definitions(${program} PRIVATE DS_RUNTIME_INPUT_HOST=1)
     target_compile_options(${program} PRIVATE -O1 -g -Wall -Wextra -fno-fast-math -UNDEBUG
         -ffunction-sections -fdata-sections -fsanitize=address,undefined
         -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 endforeach()
-foreach(program scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests player_feel_runtime_tests map_ways_tests)
+foreach(program scripted_map_runtime_tests fortress_runtime_tests anor_londo_runtime_tests spell_runtime_tests player_feel_runtime_tests player_feedback_runtime_tests map_ways_tests)
     target_link_options(${program} PRIVATE -fsanitize=address,undefined -Wl,--gc-sections)
     target_link_libraries(${program} PRIVATE Threads::Threads ds_lua50)
 endforeach()

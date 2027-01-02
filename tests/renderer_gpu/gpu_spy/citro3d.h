@@ -34,6 +34,7 @@ struct State {
     bool alpha=false;int filter[3]{GPU_LINEAR,GPU_LINEAR,GPU_LINEAR};
     int blend[6]{};uint32_t blend_color=0;
     bool depth=false;int depth_function=0,depth_write=0;
+    bool z_buffer=true;float depth_scale=0,depth_offset=0;
 };
 inline State state;inline C3D_Tex* bound[3]{};inline std::vector<State> draws;
 struct ArrayDraw {State state;int first,count;};
@@ -66,6 +67,11 @@ template<class... T>inline void C3D_RenderTargetClear(T...){}
 // Spy draws write no words; a test adds gpuCmdBufOffset to model a list's size.
 namespace spy {constexpr u32 kCmdBufWords=0x40000;inline u32 cmdbuf[kCmdBufWords];}
 inline u32* gpuCmdBuf=nullptr;inline u32 gpuCmdBufSize=0,gpuCmdBufOffset=0;
+// The renderer's own register writes (the clip plane of the lift): not recorded.
+enum {GPUREG_FRAGOP_CLIP=0x47};
+inline u32 f32tof24(float){return 0;}
+inline void GPUCMD_AddIncrementalWrites(u32,const u32*,u32){}
+inline void GPUCMD_AddWrite(u32,u32){}
 inline float C3D_GetCmdBufUsage(){return gpuCmdBufSize?float(gpuCmdBufOffset)/float(gpuCmdBufSize):0.0f;}
 inline void C3D_FrameBegin(int){++spy::frames;spy::in_frame=true;gpuCmdBuf=spy::cmdbuf;gpuCmdBufSize=spy::kCmdBufWords;gpuCmdBufOffset=0;}
 inline void C3D_FrameEnd(int flags){spy::events.push_back({'E',flags});spy::in_frame=false;spy::runCopies();}
@@ -107,7 +113,8 @@ template<class... T>inline void BufInfo_Init(T...){}
 template<class... T>inline void BufInfo_Add(T...){}
 template<class... T>inline void C3D_FixedAttribSet(T...){}
 inline void C3D_DepthTest(bool enabled,int function,int write){spy::state.depth=enabled;spy::state.depth_function=function;spy::state.depth_write=write;}
-template<class... T>inline void C3D_DepthMap(T...){}
+namespace spy {inline unsigned depth_maps=0;}
+inline void C3D_DepthMap(bool z_buffer,float scale,float offset){++spy::depth_maps;spy::state.z_buffer=z_buffer;spy::state.depth_scale=scale;spy::state.depth_offset=offset;}
 inline void C3D_AlphaBlend(int a,int b,int c,int d,int e,int f){const int v[]={a,b,c,d,e,f};std::memcpy(spy::state.blend,v,sizeof(v));}
 inline void C3D_BlendingColor(u32 c){spy::state.blend_color=c;}
 inline void C3D_AlphaTest(bool on,int,int cutoff){spy::state.alpha=on;spy::state.cutoff=cutoff;}

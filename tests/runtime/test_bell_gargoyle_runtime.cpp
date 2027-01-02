@@ -53,14 +53,17 @@ class RuntimeInputHarness {
         Vec3 prev = origin;
         for (int i = 0; i < clip.count; ++i) {
             Vec3 next = origin + fwd * clip.distance[i]; next.y = prev.y; SurfaceHit g, e;
-            const Vec3 above(0, s.step_height + .04f, 0), lead = fwd * s.radius; const float reach = 2 * s.step_height + .08f;
+            const Vec3 above(0, s.step_height + .04f, 0), lead = fwd * s.radius; const float reach = s.step_height + s.step_down + .08f;
             const bool centre = view.groundSupport(next + above, reach, s.radius, &g) && g.normal.y >= .65f;
             const bool leading = view.groundSupport(next + lead + above, reach, s.radius, &e) && e.normal.y >= .65f;
             const bool ground = centre || leading;
             if (leading && (!centre || e.point.y > g.point.y)) g = e;
             if (ground) next.y = g.point.y;
             const float support_y = next.y;
-            const Vec3 before = next; view.resolveCapsule(&next, s.radius, s.height);
+            const Vec3 before = next, held(next.x, prev.y, next.z); view.resolveCapsule(&next, s.radius, s.height);
+            if (support_y < prev.y - 1e-3f && length(Vec3(next.x - held.x, 0, next.z - held.z)) > .01f) {  // stays up on the ledge
+                Vec3 clear = held; if (view.resolveCapsule(&clear, s.radius, s.height) == 0) next = held;
+            }
             SurfaceHit g2; bool ground2 = view.groundSupport(next + Vec3(0, .04f, 0), .08f, s.radius, &g2) && g2.normal.y >= .65f &&
                 std::fabs(g2.point.y - next.y) <= .04f;
             if (!ground2) ground2 = view.groundSupport(next + lead + Vec3(0, .04f, 0), .08f, s.radius, &g2) && g2.normal.y >= .65f &&
@@ -71,8 +74,8 @@ class RuntimeInputHarness {
                 return m.col_query.sweepCapsule(from + Vec3(0, s.radius, 0), from + Vec3(0, s.height - s.radius, 0), s.radius,
                                                 next - prev, filter, nullptr); };
             const bool plain = sweep(0), lifted = sweep(.01f);
-            if (!ground2) { SurfaceHit low; ground2 = view.groundSupport(next + Vec3(0, .04f, 0), s.step_height + .08f, s.radius, &low) &&
-                low.normal.y >= .65f && next.y - low.point.y <= s.step_height + .01f; if (ground2) g2 = low; }
+            if (!ground2) { SurfaceHit low; ground2 = view.groundSupport(next + Vec3(0, .04f, 0), s.step_down + .08f, s.radius, &low) &&
+                low.normal.y >= .65f && next.y - low.point.y <= s.step_down + .01f; if (ground2) g2 = low; }
             const unsigned swept = unsigned(plain) | unsigned(lifted) << 1;
             std::printf("  i=%02d strict=%u descending=%u support_y=%.4f previous_y=%.4f lift_support=%u sweep_plain=%u sweep_lift=%u\n",
                         i, unsigned(strict), unsigned(descending), support_y, prev.y, unsigned(ground2), unsigned(plain), unsigned(lifted));

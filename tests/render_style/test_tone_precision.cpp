@@ -34,6 +34,26 @@ int main(int argc,char**argv){
    for(int c=0;c<3;++c)check(std::abs(out[c]-want[c])<=bound[c]);
   }
  }
+ // The player's contrast over the tones of the game's places: the combiners follow the reference, black stays black,
+ // the order of greys stays, light gains and colours leave grey.
+ for(unsigned grade=1;grade<ds::kToneGradeCount;++grade)for(float sat:{.8f,.9f,1.f,1.2f}){
+  ds::SourceTone base;base.saturation=sat;for(float& b:base.brightness)b=1.05f;
+  const auto t=ds::gradeTone(base,grade);check(t.supported() && !t.neutral());
+  mock_gpu::binds.clear();pass.begin(0);assert(pass.present(&display,&t));
+  double before=0;
+  for(int n=0;n<=255;++n){const RGB in{n/255.,n/255.,n/255.};const auto out=evaluate(in),want=ideal(t,in),bound=errorBound(t,in);
+   for(int c=0;c<3;++c)check(std::abs(out[c]-want[c])<=bound[c]);
+   check(out[0]>=before);before=out[0];
+   if(n==0)check(out==RGB{});
+   if(n==24)check(out[0]>0);                 // a dark corner of 24/255 keeps something
+   if(n==128)check(out[0]>1.1*ideal(base,in)[0]);
+  }
+  for(int r:{0,8,32,128,255})for(int g:{0,8,32,128,255})for(int b:{0,16,32,128,255}){
+   const RGB in{r/255.,g/255.,b/255.};const auto out=evaluate(in),want=ideal(t,in),bound=errorBound(t,in);
+   for(int c=0;c<3;++c)check(std::abs(out[c]-want[c])<=bound[c]);
+  }
+ }
+ {const ds::SourceTone plain;check(ds::gradeTone(plain,0).neutral() && ds::gradeTone(plain,9).neutral());}
  pass.shutdown();check(!mock_gpu::live);std::fprintf(stderr,"precision: %u checks, %u failures\n",checks,failures);
  return strict && failures?1:0;
 }

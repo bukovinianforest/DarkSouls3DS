@@ -161,6 +161,7 @@ enum class UIActionType : uint8_t {
     DialogueAdvance, DialogueChoice, DialogueCancel, DialogueLess, DialogueMore, SelectAmmo, LevelIncrease, LevelDecrease, LevelConfirm, LevelCancel, ActivateHandSlot, QuitGame,
     SetUpscaler,    // slot = GraphicsUpscaler value
     SetResolution,  // slot = GraphicsResolution value
+    SetContrast,    // slot = 0 low, 1 medium, 2 high
     SetCameraSpeed, // slot = camera speed step (cameraSpeedScale)
     SetControls,    // slot = control layout: 0 auto, 1 classic, 2 Remastered (app::ControlLayout)
     SwitchGrip,     // one hand <-> two hands
@@ -171,18 +172,19 @@ enum class UIActionType : uint8_t {
 };
 
 // Camera speed of the System page: right stick (C-Stick / Circle Pad Pro) orbit rate, 50 % .. 200 % in
-// 25 % steps, then 50 % steps to 500 %.
-constexpr uint8_t kCameraSpeedCount = 13, kCameraSpeedDefault = 2;
+// 25 % steps, then 50 % steps to 500 % and 100 % steps to 1000 %.
+constexpr uint8_t kCameraSpeedCount = 18, kCameraSpeedDefault = 2;
 inline float cameraSpeedScale(uint8_t step) {
     if (step >= kCameraSpeedCount) step = kCameraSpeedDefault;
-    return step <= 6 ? 0.5f + 0.25f * float(step) : 2.0f + 0.5f * float(step - 6);
+    return step <= 6 ? 0.5f + 0.25f * float(step) : step <= 12 ? 2.0f + 0.5f * float(step - 6) : 5.0f + float(step - 12);
 }
 inline uint8_t cameraSpeedStep(float scale) {  // nearest step; out of range or non-finite: 100 %
-    if (!(scale >= 0.5f && scale <= 5.0f)) return kCameraSpeedDefault;
-    return scale <= 2.0f ? uint8_t((scale - 0.5f) / 0.25f + 0.5f) : uint8_t(6.5f + (scale - 2.0f) / 0.5f);
+    if (!(scale >= 0.5f && scale <= 10.0f)) return kCameraSpeedDefault;
+    return scale <= 2.0f ? uint8_t((scale - 0.5f) / 0.25f + 0.5f)
+         : scale <= 5.0f ? uint8_t(6.5f + (scale - 2.0f) / 0.5f) : uint8_t(12.5f + (scale - 5.0f));
 }
 
-constexpr uint8_t kControlLayoutCount = 3;
+constexpr uint8_t kControlLayoutCount = 3, kContrastCount = 3;
 
 // Graphics options of the System page (the runtime maps them onto the renderer's upscaler).
 enum GraphicsUpscaler : uint8_t { kUpscalerOff, kUpscalerNearest, kUpscalerBilinear, kUpscalerSharpen, kUpscalerCount };
@@ -196,10 +198,11 @@ struct GraphicsSnapshot {
     bool supported = false;   // false: the System page shows only Quit Game
     uint8_t upscaler = kUpscalerOff;
     uint8_t resolution = kResolution80;  // kept while the upscaler is off
+    uint8_t contrast = 1;     // 0 low, 1 medium, 2 high (ToneGrade)
     bool unavailable = false; // the last change could not be applied (e.g. not enough VRAM)
     uint16_t world_width = 400, world_height = 240;  // what the world renders at this frame
     bool operator==(const GraphicsSnapshot& o) const {
-        return supported == o.supported && upscaler == o.upscaler && resolution == o.resolution &&
+        return supported == o.supported && upscaler == o.upscaler && resolution == o.resolution && contrast == o.contrast &&
                unavailable == o.unavailable && world_width == o.world_width && world_height == o.world_height;
     }
 };

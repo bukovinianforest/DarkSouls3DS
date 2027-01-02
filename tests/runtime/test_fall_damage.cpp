@@ -156,4 +156,28 @@ static void surfaceSpeed() {
     assert(slope_h<flat_h*0.995f && std::fabs(slope_path-flat_h)<flat_h*0.02f);
     assert(stairs_h<flat_h*0.995f && std::fabs(stairs_path-flat_h)<flat_h*0.03f);
 }
-int main(){formula();histories();resets();bottomless();surfaceSpeed();std::puts("fall damage component PASS");}
+static void surfaceCadence() {
+    // With source clips the slope slows the clip's clock, not only the distance: a planted foot stays on the spot.
+    CharacterController::LocomotionClip clips[4];
+    for(unsigned k=0;k<4;++k) {
+        clips[k].id=200+k;clips[k].duration=1.5f;
+        for(int i=0;i<CharacterController::LocomotionClip::kMaxSamples;++i)
+            clips[k].distance[i]=2.4f*float(i)/float(CharacterController::LocomotionClip::kMaxSamples-1);
+    }
+    for(auto shape:{Terrain::Flat,Terrain::Slope}) {
+        Terrain world;world.shape=shape;world.top=20;CharacterController p;
+        assert(p.setLocomotionClips(clips,4,.98f,.96f,.1f));p.setStart({0.05f,shape==Terrain::Flat?0.f:20.f,0},0,&world);
+        PlayerInput in;in.move_x=1;
+        for(unsigned i=0;i<30;++i)p.update(in,0,1.f/60,&world);   // grade warm-up
+        const float from=p.position().x;float clock=0,last=p.locomotionTime();
+        for(unsigned i=0;i<120;++i) {
+            p.update(in,0,1.f/60,&world);assert(p.grounded());
+            clock+=p.locomotionTime()-last+(p.locomotionTime()<last?1.5f:0);last=p.locomotionTime();
+        }
+        const float walked=p.position().x-from;
+        std::fprintf(stderr,"surface cadence: clip ran %.3f s of 2 s, walked %.3f m, the clip's feet %.3f m\n",clock,walked,clock*1.6f);
+        assert(shape==Terrain::Flat?std::fabs(clock-2)<1e-3f:clock<1.97f);
+        assert(std::fabs(walked-clock*1.6f)<2e-3f);
+    }
+}
+int main(){formula();histories();resets();bottomless();surfaceSpeed();surfaceCadence();std::puts("fall damage component PASS");}

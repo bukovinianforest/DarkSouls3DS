@@ -15,7 +15,8 @@ struct CameraSettings {
     float close_pitch = 0.45f;        // rad added downwards when walls press the eye fully in (looks over the head)
     float follow_smoothing = 0.2f;    // s: time constant of the focus following the feet, of turns
                                       // towards a lock-on target and of a recentre
-    float recenter_delay = 0.3f;      // s of steady walking (or standing) before automatic turns start
+    float recenter_delay = 0.3f;      // s of steady walking before automatic turns start
+    float recenter_distance = 1.0f;   // m from where the walk began before they start: turning on the spot is no walk
     float max_turn_rate = 4.18879f;   // rad/s (240 deg/s): cap of every automatic turn
     float align_time = 1.2f;          // s: time constant of the automatic turn behind the character
     float back_angle = 2.62f;         // rad (150 deg): walking this far from the view direction (towards
@@ -30,8 +31,10 @@ struct CameraSettings {
     float lock_min_distance = 0.6f;   // m: closer (horizontally) than this the target no longer turns the camera
 };
 
+constexpr float kMaxOrbitInput = 12.0f;  // above the greatest camera speed of the System page (ui_types.h)
 struct OrbitInput {
-    float turn = 0;   // orbit buttons: +1 turns left, -1 right
+    float turn = 0;   // +1: the orbit buttons or a full stick turn left at manual_turn_rate, -1 right; the camera speed
+                      // of the player multiplies it, up to kMaxOrbitInput
     float look = 0;   // pitch (manual orbit only)
 };
 
@@ -48,8 +51,8 @@ enum class CameraMode : uint8_t { Follow, LockOn };
 // The game camera: orbits the character at `distance`, aims at the focus above its feet, and comes
 // closer when a wall is between them (a bundle of five rays from the focus; never through geometry).
 // Follow mode turns behind the character on its own: behind the walking direction after
-// recenter_delay (not when walking towards the camera), behind its facing while it stands, never
-// during evades, actions or jumps. LockOn mode (setLockTarget) turns to look past the character at
+// recenter_delay and recenter_distance (not when walking towards the camera), never while it stands or turns on the
+// spot (unless walls press the eye into its back) nor during evades, actions or jumps. LockOn mode (setLockTarget) turns to look past the character at
 // the target and aims between the two, from higher up (lock_pitch) so that the target shows above the
 // character's head. While walls press the eye in, it also rises to look down over the head
 // (close_pitch). Follow mode releases that lift under a ceiling and uses the
@@ -104,7 +107,9 @@ private:
     float squeeze_ = 0;         // 1 - distance_ / settings_.distance after the last update
     float pitch_bias_ = 0;      // OrbitInput::look in the automatic update
     float auto_time_ = 0;       // seconds the character has walked (or stood) without a pause
+    Vec3 walk_start_, last_feet_;
     bool was_moving_ = false;
+    bool walked_ = false;       // this walk has led recenter_distance away from its start
     bool manual_hold_ = false;  // orbit buttons used: no automatic turns until the character moves
     bool recenter_ = false;
     bool target_set_ = false;   // target_ holds a smoothed target point

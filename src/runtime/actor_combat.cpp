@@ -84,7 +84,7 @@ int nearestTarget(const Actors* A, const Vec3& p, float* dist) {
 bool actorActive(const Actors* A, int i) {
     const Actor& a = A->actors[i];
     if (!a.aliveForGameplay() || a.shut || a.combat < 0) return false;
-    if (A->use_view_groups && !a.roams) {  // the groups turn most away
+    if (A->use_view_groups && !a.roams && a.instance >= 0) {  // the groups turn most away
         const uint32_t* g = A->models[a.model].data.instances[a.instance].draw_groups;
         if ((g[0] | g[1] | g[2] | g[3]) && !((g[0] & A->view_groups[0]) | (g[1] & A->view_groups[1]) |
                                              (g[2] & A->view_groups[2]) | (g[3] & A->view_groups[3])))

@@ -1487,20 +1487,37 @@ static void follow_camera() {
     CHECK(std::fabs(std::remainder(r.p.yaw() - pi, 2 * pi)) < 0.05f);      // walks towards the camera
     CHECK(std::fabs(r.c.orbitYaw()) < 0.35f);                                // camera still looks along -z
     CHECK(r.p.position().z > 4.0f && r.blocked == 0);
-    // standing: within recenter_delay nothing moves, then it turns behind the facing, smoothly
+    // standing, and turning on the spot by short pushes of the stick: the camera stays
     const float before = r.c.orbitYaw();
-    r.run({}, 0.25f, dt);
-    CHECK(std::fabs(r.c.orbitYaw() - before) < 1e-5f && r.p.state() == CharacterState::Idle);
-    r.max_turn = 0;
     r.run({}, 5.0f, dt);
-    CHECK(r.behind() < 0.1f && r.max_turn <= cap);
+    CHECK(std::fabs(r.c.orbitYaw() - before) < 1e-5f && r.p.state() == CharacterState::Idle);
+    for (int i = 0; i < 6; i++) {
+        r.steer(forwardFromAngles(1.1f * float(i), 0), 0.1f, dt);
+        r.run({}, 0.6f, dt);
+    }
+    CHECK(std::fabs(r.c.orbitYaw() - before) < 1e-5f && r.behind() > 0.5f);
+    // ... and it stops with the character in the middle of its turn
+    r.start(w.col(), {0, 0, 0}, 0);
+    r.steer({1, 0, 0}, 1.2f, dt);
+    const float turning = r.c.orbitYaw();
+    CHECK(std::fabs(turning) > 0.1f && r.behind() > 0.2f);
+    r.run({}, 2.0f, dt);
+    CHECK(std::fabs(std::remainder(r.c.orbitYaw() - turning, 2 * pi)) < 0.06f);
+    // the camera speed of the player works above a full stick too: five times the speed, five times the turn
+    for (float speed : {1.0f, 5.0f, 10.0f}) {
+        r.start(w.col(), {0, 0, 0}, 0);
+        r.run({}, 0.1f, dt, OrbitInput{speed, 0});
+        CHECK(std::fabs(r.c.orbitYaw() - speed * cs.manual_turn_rate * 0.1f) < 1e-3f);
+    }
     // the orbit buttons turn it; standing still afterwards it stays where it was put
+    r.start(w.col(), {0, 0, 0}, 0);
     r.run({}, 0.5f, dt, OrbitInput{1, 0});
     const float put = r.c.orbitYaw();
     r.run({}, 2.0f, dt);
     CHECK(std::fabs(std::remainder(put - r.c.orbitYaw(), 2 * pi)) < 1e-5f && r.behind() > 0.8f);
     // ... until the character walks: then it comes back behind
     r.steer(forwardFromAngles(r.p.yaw(), 0), 4.0f, dt);
+    if (r.behind() >= 0.1f) printf("camera after the walk: %.3f rad off\n", double(r.behind()));
     CHECK(r.behind() < 0.1f);
     // running with turns every 1.5 s: smooth, never behind a wall
     r.start(w.col(), {0, 0, 0}, 0);

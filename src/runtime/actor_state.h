@@ -257,7 +257,7 @@ struct Actor : AnimationSets { // one MSB instance; variant_offset is an explici
     // Far from the player and quiet: its AI does not run (instance, pose clock and state kept).
     // The source's backread analogue, see updateHollowAi; Actors::ai_backread_m sets the radius.
     bool ai_parked = false;
-    // Roster maps (map_encounters): busy or off its placement, so its placement room's draw groups do not hide it.
+    // Busy or off its placement, so its placement room's draw groups do not hide it.
     bool roams = false;
     bool walled = false; // not drawn: walls hide it from the camera (hollow_integration.cpp, updateWalled)
     uint32_t wall = ~0u; // the collision triangle that hid it last, asked first the next time

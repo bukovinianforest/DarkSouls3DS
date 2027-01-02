@@ -114,3 +114,13 @@ add_executable(frame_pacing_tests test_frame_pacing.cpp)
 target_include_directories(frame_pacing_tests PRIVATE ../../src)
 target_compile_options(frame_pacing_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(frame_pacing_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(clip_plane_tests test_clip_plane.cpp)
+target_include_directories(clip_plane_tests PRIVATE ../../src)
+target_compile_options(clip_plane_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(clip_plane_tests PRIVATE -fsanitize=address,undefined)
+
+add_executable(decal_depth_tests test_decal_depth.cpp ../../src/engine/renderer/fog_curve.cpp)
+target_include_directories(decal_depth_tests PRIVATE ../../src)
+target_compile_options(decal_depth_tests PRIVATE -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(decal_depth_tests PRIVATE -fsanitize=address,undefined)

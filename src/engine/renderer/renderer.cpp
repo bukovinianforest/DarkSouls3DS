@@ -2,6 +2,7 @@
 #include "character_lod.h"
 #include "character_material.h"
 #include "chunk_view.h"
+#include "clip_plane.h"
 #include "draw_ranges.h"
 #include "world_projection_3ds.h"
 #include "lighting/lighting_system.h"
@@ -66,6 +67,16 @@ void toC3D(const Mat4& m, C3D_Mtx* out) {
         out->r[i].w = m.m[i][3];
     }
 }
+
+// Turns the user clipping plane on. citro3d never writes its registers (0x47-0x4B), so neither its context nor the
+// shortcut's copy of it knows of them: they go straight into the command buffer, in order with the draws round them.
+// The GPU keeps the points whose clip position c has dot(plane, c) >= 0.
+void beginClip(const float plane[4]) {
+    u32 words[5] = {1};  // enable, then the coefficients of x, y, z, w
+    for (int i = 0; i < 4; i++) words[1 + i] = f32tof24(plane[i]);
+    GPUCMD_AddIncrementalWrites(GPUREG_FRAGOP_CLIP, words, 5);
+}
+void endClip() { GPUCMD_AddWrite(GPUREG_FRAGOP_CLIP, 0); }
 
 }  // namespace
 
@@ -243,6 +254,11 @@ void Renderer::setCharacterKeyLight(const float dir[3], const float color[3]) {
         key_dir_[k] = has_key_ ? dir[k] : 0.0f;
         key_color_[k] = has_key_ ? color[k] : 0.0f;
     }
+}
+
+void Renderer::setCharacterClip(const float plane[4]) {
+    has_clip_ = plane != nullptr;
+    if (plane) std::memcpy(clip_plane_, plane, sizeof(clip_plane_));
 }
 
 void Renderer::clearCharacterKeyLight() { setCharacterKeyLight(nullptr, nullptr); }
@@ -817,6 +833,12 @@ void Renderer::submitPass(bool replayable, uint32_t bone_rows, RenderStats* stat
     Citro3dFastDraw::moveCommands(middle, start, b);
 }
 
+void Renderer::mapWorldDepth(bool decal) {
+    const DepthMapping map = decal ? decalDepthMapping(settings_.fog_depth, settings_.znear, settings_.zfar)
+                                   : DepthMapping{fogDepthScale(settings_.fog_depth, settings_.znear), 0.0f};
+    C3D_DepthMap(settings_.fog_depth == FogDepthMode::Perspective, map.scale, map.offset);
+}
+
 void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat4& view,
                              const float sh[3][4], RenderStats* stats, SceneDrawPass pass, bool fast) {
     if(pass!=SceneDrawPass::Transparent){last_world_view_=view;last_world_fov_=settings_.fovy_deg;}
@@ -827,7 +849,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
     worldProjection(&proj,settings_,settings_.znear,settings_.zfar);
     worldProjection(&proj_bg,settings_,1.0f,settings_.background_far);
     int cur_pass = -1, cur_env = -1, cur_blend = -1, cur_cull = -1, cur_vf = -1, cur_unlit = -1;
-    int cur_vertex_opacity = -1;
+    int cur_vertex_opacity = -1, cur_decal = -1;
     float cur_unlit_gain = -1;
     uint32_t cur_tint = 0;
     uint32_t cur_chunk = 0xFFFFFFFF;
@@ -878,8 +900,6 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
                 C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_COLOR);
                 C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
             } else {
-                C3D_DepthMap(settings_.fog_depth==FogDepthMode::Perspective,
-                              fogDepthScale(settings_.fog_depth,settings_.znear),0.0f);
                 C3D_DepthTest(true, GPU_GREATER, m.pass == dsf::kPassTransparent ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
                 if (settings_.fog
 #if DS_RENDER_DIAGNOSTICS
@@ -900,7 +920,14 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
             }
             cur_chunk = 0xFFFFFFFF;  // projection changes between passes
             cur_part_fog=-2;
+            cur_decal = -1;
             st.state_changes++;
+        }
+        // Changes only together with the pass or the blend mode, which are written in the same block of registers.
+        const int decal = m.pass == dsf::kPassTransparent || m.blend == dsf::kBlendAlphaTest ? 1 : 0;
+        if (m.pass != dsf::kPassBackground && decal != cur_decal) {
+            cur_decal = decal;
+            mapWorldDepth(decal);
         }
         // A map piece's FogBank is not the player's character fog. LUTs were
         // prepared once at binding; switching a visible part does no allocation
@@ -1183,6 +1210,7 @@ void Renderer::drawSceneList(const Scene& scene, const DrawList& list, const Mat
     }
     // Leave a neutral state for anything drawn afterwards.
     if (cur_flow[0] != 0 || cur_flow[1] != 0) C3D_FVUnifSet(GPU_VERTEX_SHADER, loc_flow_, 0, 0, 0, 0);
+    if (cur_decal == 1) mapWorldDepth(false);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
     if (stats) *stats = st;
@@ -1427,6 +1455,18 @@ void Renderer::drawCharacterBatches(const CharacterGpu& g, uint32_t level, const
     worldProjection(&proj,settings_,settings_.znear,settings_.zfar);
     toC3D(view * world, &vw);
     Mtx_Multiply(&mvp, &proj, &vw);
+    float clip[4] = {};
+    bool clipped = false;
+    if (has_clip_) {  // with this eye's projection, as the vertices
+        Mat4 p;
+        for (int r = 0; r < 4; r++) {
+            p.m[r][0] = proj.r[r].x;
+            p.m[r][1] = proj.r[r].y;
+            p.m[r][2] = proj.r[r].z;
+            p.m[r][3] = proj.r[r].w;
+        }
+        clipped = clipSpacePlane(p * view, clip_plane_, clip);
+    }
     // Ambient SH evaluated with model-space normals: rotate the linear term by R^T (R = rotation
     // part of the world matrix with the uniform scale removed).
     float sc = std::sqrt(world3.m[0][0] * world3.m[0][0] + world3.m[1][0] * world3.m[1][0] + world3.m[2][0] * world3.m[2][0]);
@@ -1455,6 +1495,7 @@ void Renderer::drawCharacterBatches(const CharacterGpu& g, uint32_t level, const
     fast = fast && Citro3dFastDraw::physical(g.vdat) >= Citro3dFastDraw::kBufferBase;  // as in drawSceneList
     // A see-through character first takes its place in the depth buffer, or its far side would show through the near one.
     const uint32_t passes = character_opacity_ < 1 ? 2 : 1;
+    if (clipped) beginClip(clip);  // no return and no command list split before endClip
     for (uint32_t draw = 0; draw < passes * c.batch_count; draw++) {
         const uint32_t bi = draw % c.batch_count;
         if (passes == 2 && bi == 0) {
@@ -1542,6 +1583,7 @@ void Renderer::drawCharacterBatches(const CharacterGpu& g, uint32_t level, const
             stats->char_triangles += indices.count / 3;
         }
     }
+    if (clipped) endClip();
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     if (passes == 2) C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
 }

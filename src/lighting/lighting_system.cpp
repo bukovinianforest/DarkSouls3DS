@@ -158,7 +158,7 @@ void LightingSystem::update(int part, float dt) {
         zone_ = z;
         tone_from_=tone_;tone_to_=SourceTone();
         for(uint32_t i=0;i<data_->tone_count;++i)
-            if(!strncmp(zr.part_name,data_->tones[i].part_name,16) && data_->tones[i].tone.supported()) {
+            if(!strncmp(zr.part_name,data_->tones[i].part_name,16) && SourceTone(data_->tones[i].tone).supported()) {
                 tone_to_=data_->tones[i].tone;break;
             }
         if(first)tone_=tone_from_=tone_to_;

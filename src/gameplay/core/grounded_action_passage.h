@@ -115,7 +115,8 @@ public:
         const Vec3 lead=Vec3(-std::sin(player.yaw()),0,-std::cos(player.yaw()))*player.settings().radius;
         const bool supported_now=player.grounded() && supportedMoving(player.position(),lead,player.settings(),view_,true);
         if(exempt() && supported_now) {
-            if(outside(player.position(),player.settings()))safe_=player.position();
+            // Only a place recoverSupportedPosition accepts: not one where the capsule rests on an edge above the floor.
+            if(outside(player.position(),player.settings()) && supported(player.position(),player.settings(),view_))safe_=player.position();
             return End::None;
         }
         const bool finished=player.health()>0 && player.state()!=CharacterState::Acting &&
@@ -152,17 +153,17 @@ private:
         Vec3 checked=feet;world.resolveCapsule(&checked,settings.radius,settings.height);
         return length(checked-feet)<=.01f; // existing controller separation tolerance
     }
-    // CharacterController::move keeps a grounded capsule on the higher walkable support under its
-    // centre or its leading edge, and keeps a collision lift of at most one step while the capsule
-    // slides off a walkable edge. A walk follows the same rule, so it crosses a walkable sill (m10_01
-    // o1403 doorway: 0.27 m up, 0.21 m down). The centre alone stays the first test.
+    // CharacterController::move keeps a grounded capsule on the higher walkable support under its centre or its leading
+    // edge, and lets it rest on an edge above the floor under its centre: on a sill it climbs (step_height at most), and
+    // on a ledge it leaves until it is clear of it (step_down at most). A walk follows the same rule, so it crosses a
+    // walkable sill (m10_01 o1403 doorway: 0.27 m up, 0.21 m down). The centre alone stays the first test.
     static bool supportedMoving(const Vec3& feet,const Vec3& lead,const MovementSettings& settings,
                                 const WorldCollision& world,bool lift) {
         if(supported(feet,settings,world) || supported(feet,settings,world,lead))return true;
         if(!lift)return false;
         SurfaceHit ground;
-        if(!world.valid() || !world.groundSupport(feet+Vec3(0,.04f,0),settings.step_height+.08f,settings.radius,&ground) ||
-           ground.normal.y<.65f || feet.y-ground.point.y>settings.step_height+.01f)return false;
+        if(!world.valid() || !world.groundSupport(feet+Vec3(0,.04f,0),settings.step_down+.08f,settings.radius,&ground) ||
+           ground.normal.y<.65f || feet.y-ground.point.y>settings.step_down+.01f)return false;
         Vec3 checked=feet;world.resolveCapsule(&checked,settings.radius,settings.height);
         return length(checked-feet)<=.01f;
     }
@@ -174,18 +175,22 @@ private:
         const Vec3 lead=forward*settings.radius;
         CollisionFilter filter;filter.accept=accept;filter.user=const_cast<GroundedActionPassage*>(this);
         filter.non_walkable_only=true;
-        bool crossing=false;
+        bool crossing=false,climbing=false;
         for(int i=0;i<clip.count;++i) {
             refusal_sample_=i;refusal_=Refusal::Samples;
             if(!isFinite(clip.distance[i]))return false;
             Vec3 next=origin+forward*clip.distance[i];next.y=previous.y;
             // The controller's support rule: the higher walkable hit under the
-            // capsule centre or its leading edge (CharacterController::move).
-            const Vec3 above(0,settings.step_height+.04f,0);const float reach=2*settings.step_height+.08f;
+            // capsule centre or its leading edge (CharacterController::move), a step_height above
+            // the previous feet at most and a step_down below them.
+            const Vec3 above(0,settings.step_height+.04f,0);const float reach=settings.step_height+settings.step_down+.08f;
+            const float highest=previous.y+settings.step_height+.01f;
             SurfaceHit ground,edge;
             const bool centre=view_.groundSupport(next+above,reach,settings.radius,&ground) && ground.normal.y>=.65f;
-            const bool leading=view_.groundSupport(next+lead+above,reach,settings.radius,&edge) && edge.normal.y>=.65f;
+            const bool leading=view_.groundSupport(next+lead+above,reach,settings.radius,&edge) && edge.normal.y>=.65f &&
+                edge.point.y<=highest;
             refusal_=Refusal::Ground;
+            if(centre && ground.point.y>highest)return false;
             if(!centre && !leading) {
                 // Past the wall the source walk may carry the capsule off the landing (m10_01
                 // o1403 from the wall side of 1012998: 0.6 m onto the roof). The checked route
@@ -194,26 +199,38 @@ private:
                 return false;
             }
             const float support_y=centre && (!leading || edge.point.y<=ground.point.y)?ground.point.y:edge.point.y;
+            const bool descending=support_y<previous.y-1e-3f;
+            const Vec3 planned(next.x,previous.y,next.z);
             next.y=support_y;
             view_.resolveCapsule(&next,settings.radius,settings.height);
             // Walkable stair edges may correct XZ as well as height. Validate
             // the resolved support and swept clearance, not an arbitrary drift.
-            // The one-step collision lift is the controller's step down: only where the
+            // Resting above the floor is the controller's step down: only where the
             // support chosen for this sample lies below the previous feet, never on a
             // level route or a rise.
             refusal_=Refusal::Support;
-            const bool descending=support_y<previous.y-1e-3f;
+            if(descending) {
+                // The ledge the capsule leaves pushes it aside as long as it is not clear of it. The
+                // controller does not follow that push: it stays up, no higher than it came from.
+                const float x=next.x-planned.x,z=next.z-planned.z;Vec3 held=planned;
+                if(x*x+z*z>1e-4f && view_.resolveCapsule(&held,settings.radius,settings.height)==0 &&
+                   supportedMoving(held,lead,settings,view_,true))next=planned;
+            }
             if(!supportedMoving(next,lead,settings,view_,descending))return false;
-            // Stepping down, the resolved capsule rests on the edge it leaves and
-            // grazes that edge's riser: there a 1 cm lifted capsule (inside the
-            // support probes' 4 cm skin) must be clear instead.
+            // On a step the capsule passes right over the edge and grazes its riser: there a 1 cm
+            // lifted capsule (inside the support probes' 4 cm skin) must be clear instead. Off a
+            // ledge it goes over the edge first and down behind it, not through the edge.
+            // `climbing`: the leading edge carries the capsule, until its centre is over the step too.
+            const bool climbs=leading && (!centre || edge.point.y>ground.point.y+.02f),step=descending || climbs || climbing;
+            climbing=climbs;
             refusal_=Refusal::Sweep;
-            const auto blocked=[&](float lift) {
-                const Vec3 from=previous+Vec3(0,lift,0);
+            const auto blocked=[&](const Vec3& from,const Vec3& to) {
                 return query_->sweepCapsule(from+Vec3(0,settings.radius,0),from+Vec3(0,settings.height-settings.radius,0),
-                    settings.radius,next-previous,filter,nullptr);
+                    settings.radius,to-from,filter,nullptr);
             };
-            if(blocked(0) && (!descending || blocked(.01f)))return false;
+            const Vec3 skin(0,.01f,0),over(next.x,previous.y+.01f,next.z);
+            if(blocked(previous,next) && (!step || blocked(previous+skin,next+skin)) &&
+               (!descending || blocked(previous+skin,over) || blocked(over,next+skin)))return false;
             if(!crossing && !outside(next,settings))crossing=true;
             previous=next;
         }

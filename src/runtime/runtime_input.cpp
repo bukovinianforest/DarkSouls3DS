@@ -20,6 +20,7 @@ ds::ui::GraphicsSnapshot graphicsOptions(const Renderer& renderer) {
     uint32_t profile = nearestProfile(c.renderScale);  // kProfiles[1..5] = 90 % .. 50 %
     if (profile == 0) profile = ds::ui::kResolution80;
     g.resolution = c.resolutionMode == ResolutionMode::Dynamic ? uint8_t(ds::ui::kResolutionDynamic) : uint8_t(profile);
+    g.contrast = uint8_t(renderer.toneGrade());
     g.unavailable = c.enabled() && !t.active;
     g.world_width = t.viewport.screenWidth();
     g.world_height = t.viewport.screenHeight();
@@ -803,6 +804,11 @@ bool GameRuntime::pollInput(Frame& frame_state) {
             if(action.type==ds::ui::UIActionType::QuitGame){logf("exit requested: System / Quit Game");return false;}
             if(action.type==ds::ui::UIActionType::SetUpscaler || action.type==ds::ui::UIActionType::SetResolution) {
                 applyGraphicsOption(renderer,action);
+                continue;
+            }
+            if(action.type==ds::ui::UIActionType::SetContrast) {
+                renderer.setToneGrade(action.slot);
+                logf("contrast: %u (System menu)",renderer.toneGrade());
                 continue;
             }
             if(action.type==ds::ui::UIActionType::SetCameraSpeed) {

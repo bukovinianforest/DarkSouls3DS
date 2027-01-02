@@ -391,6 +391,7 @@ void DualScreenUI::setGraphics(const GraphicsSnapshot& in) {
     GraphicsSnapshot g = in;
     if (g.upscaler >= kUpscalerCount) g.upscaler = kUpscalerOff;
     if (g.resolution >= kResolutionCount) g.resolution = kResolution80;
+    if (g.contrast >= kContrastCount) g.contrast = 1;
     if (g == model_.graphics) return;
     model_.graphics = g;
     if (!g.supported) model_.system_cursor = kSystemQuit;
@@ -416,6 +417,8 @@ void DualScreenUI::changeOption(int delta) {
     } else if (model_.system_cursor == kSystemResolution && g.upscaler != kUpscalerOff) {
         emit(UIActionType::SetResolution, ItemRef(),
              uint8_t((g.resolution + delta + kResolutionCount) % kResolutionCount));
+    } else if (model_.system_cursor == kSystemContrast) {
+        emit(UIActionType::SetContrast, ItemRef(), uint8_t((g.contrast + delta + kContrastCount) % kContrastCount));
     } else if (model_.system_cursor == kSystemCamera) {
         emit(UIActionType::SetCameraSpeed, ItemRef(),
              uint8_t((model_.camera_speed + (delta > 0 ? 1 : kCameraSpeedCount - 1)) % kCameraSpeedCount));

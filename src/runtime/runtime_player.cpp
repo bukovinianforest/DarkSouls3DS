@@ -488,7 +488,7 @@ visuals::CoatingFrame GameRuntime::playerCoatingFrame() {
     const auto& cd=playerView(&a);const int blade=playerWeaponBlade(cd,effect.weapon);
     Mat34 bone;const PoseSource pose{nullptr,{},a.scratch_model};
     if(blade<0 || !pose.bone(cd.hit_volumes[blade].bone,&bone))return {};
-    CharTransform t;t.position=player.position();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
+    CharTransform t;t.position=player.drawnFeet();quatFromYaw(player.yaw()+float(M_PI),t.rotation);
     return visuals::coatingPresentation(effect,mul34(transformMatrix(t),bone));
 }
 

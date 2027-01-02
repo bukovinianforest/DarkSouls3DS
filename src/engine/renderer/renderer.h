@@ -74,7 +74,9 @@ public:
     // allocates it (1 MiB VRAM) only when that much VRAM is free, otherwise picaScale() reports why.
     void setPicaScale(const picascale::UpscaleConfig& config) { ps_pending_ = config; ps_pending_set_ = true; }
     const picascale::DynamicResolution& dynamicResolution() const { return drs_; }
-    void setSourceTone(const SourceTone& tone){tone_=tone.supported()?tone:SourceTone();}
+    void setSourceTone(const SourceTone& tone){tone_=gradeTone(tone.supported()?tone:SourceTone(),tone_grade_);}
+    void setToneGrade(unsigned grade){if(grade<kToneGradeCount)tone_grade_=uint8_t(grade);}   // the player's contrast, from the next setSourceTone()
+    unsigned toneGrade()const{return tone_grade_;}
     void shutdown();
 
     bool bindScene(const SceneData* scene, const char* texture_dir, const RenderSettings& settings);
@@ -169,6 +171,9 @@ public:
     void clearCharacterKeyLight();
     // How opaque the following drawCharacter calls are; 1 by default. Below 1 a character shows what is drawn before it.
     void setCharacterOpacity(float opacity) { character_opacity_ = opacity; }
+    // The following drawCharacter calls show only the points p of the world with dot(plane.xyz, p) + plane.w >= 0, cut by
+    // the GPU (its one user clipping plane, on for these draws alone). Holds until the next call; nullptr = none.
+    void setCharacterClip(const float plane[4]);
     // Optional fog overrides (src/lighting): the world's (drawScene) and the characters' (drawCharacter;
     // nullptr: the world's). The pointers are read during the draws of this frame; the LUT is rebuilt only
     // when an override's revision changes. nullptr, nullptr = the renderer's own fog (RenderSettings).
@@ -286,6 +291,7 @@ private:
                                const CharacterGpu* texture_donor, const char* donor_dir);
     void setupTexEnv(int type);
     void setupAttribs(int vertex_format);
+    void mapWorldDepth(bool decal);
     void drawSceneList(const Scene& scene, const DrawList& list, const Mat4& view, const float sh[3][4], RenderStats* stats,
                        SceneDrawPass pass, bool fast);
     void drawCharacterBatches(const CharacterGpu& g, uint32_t level, const Mat34* skin, const Mat34& world, const Mat4& view,
@@ -339,6 +345,8 @@ private:
     bool has_key_ = false;
     float key_dir_[3] = {0, 0, 0}, key_color_[3] = {0, 0, 0};
     float character_opacity_ = 1;
+    bool has_clip_ = false;
+    float clip_plane_[4] = {};  // world space
     const FogOverride* fog_world_ = nullptr;
     const FogOverride* fog_chars_ = nullptr;
     C3D_FogLut fog_world_lut_, fog_chars_lut_;
@@ -380,6 +388,7 @@ private:
     ScreenImage screen_image_;
     bool screen_image_drawn_ = false;  // this eye shows a pre-rendered image: present it without tone
     SourceTone tone_;
+    uint8_t tone_grade_ = kToneGradeDefault;
     bool tone_pass_ = false;           // the source-tone resolve was requested and is available
     // PicaScale (all inactive unless init received an enabled UpscaleConfig)
     picascale::UpscaleConfig ps_cfg_;

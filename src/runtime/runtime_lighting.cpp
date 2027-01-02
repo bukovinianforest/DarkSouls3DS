@@ -68,7 +68,7 @@ bool GameRuntime::initializeLighting() {
     }
     unsigned unsupported_tones=0,deferred_contrast=0;
     for(uint32_t i=0;i<map_.light_data.tone_count;++i) {
-        const auto& tone=map_.light_data.tones[i].tone;
+        const SourceTone tone=map_.light_data.tones[i].tone;
         if(!tone.supported())++unsupported_tones;
         else if(tone.deferredContrast())++deferred_contrast;
     }

@@ -92,7 +92,11 @@ private:
         landing_ = -1.0f;
         request_ = {};
         const bool upright = state_ == CharacterState::Idle || state_ == CharacterState::Moving || state_ == CharacterState::Running;
-        air_time_ = upright && !player.grounded() ? air_time_ + dt : 0.0f;
+        // c0000.esd machine 0: the falling states (13-15) do not ask for HP. Who dies in the air goes on falling, and the
+        // death (6000 and its kin) begins on the floor.
+        const bool falls_dead = player.fallsDead();
+        air_time_ = (upright || falls_dead) && !player.grounded() ? air_time_ + dt : 0.0f;
+        if (falls_dead && air_time_ <= kFallDelay) air_time_ = kFallDelay + fall_seconds_;  // out of a leap or off a ladder
         if (fall_start_ && air_time_ > kFallDelay) {
             const float t = air_time_ - kFallDelay;
             request_ = t < fall_seconds_ ? AnimationRequest{fall_start_, t / fall_seconds_, true}

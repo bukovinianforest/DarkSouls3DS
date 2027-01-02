@@ -116,6 +116,7 @@ namespace {
 // One line of help for the selected System row (the original's menu shows such a line under the list).
 const char* systemHelp(const GraphicsSnapshot& g, uint8_t row) {
     if (row == kSystemQuit) return "Save progress and close the game.";
+    if (row == kSystemContrast) return "Contrast and colour of the world (this session).";
     if (row == kSystemCamera) return "Right stick camera turn speed (this session).";
     if (row == kSystemControls) return "Remastered needs ZR and a second stick.";
     if (g.unavailable) return "Not enough video memory. Rendering stays native.";
@@ -179,7 +180,7 @@ void buildSystem(const UiModel& m,UiDrawList& out) {
         label(20,214,280,"A: Select     B: Back");
         return;
     }
-    constexpr int kRowX=14,kRowW=292,kRowH=24,kValueX=170,kValueW=124;
+    constexpr int kRowX=14,kRowW=292,kRowH=21,kValueX=170,kValueW=124;
     auto row=[&](int y,uint8_t index,const char* name,const char* value,bool enabled) {
         const bool selected=m.system_cursor==index;
         if(skin){
@@ -189,16 +190,16 @@ void buildSystem(const UiModel& m,UiDrawList& out) {
             out.rect(kRowX,y,kRowW,kRowH,selected?kPanelLight:kPanel);
             if(selected)out.frame(kRowX,y,kRowW,kRowH,kAccent);
         }
-        text(SkinFont::Body,kRowX+10,y+6,kValueX-kRowX-14,name,ink,false);
+        text(SkinFont::Body,kRowX+10,y+4,kValueX-kRowX-14,name,ink,false);
         if(value) {
             if(enabled){
                 if(skin){  // the original's arrows, in the menu text colour (their own tint is faint here)
-                    out.sprite(kValueX,y+7,12,12,skin->spriteIndex(SkinSprite::MenuArrowBack),ink);
-                    out.sprite(kValueX+kValueW-12,y+7,12,12,skin->spriteIndex(SkinSprite::MenuArrow),ink);
+                    out.sprite(kValueX,y+5,12,12,skin->spriteIndex(SkinSprite::MenuArrowBack),ink);
+                    out.sprite(kValueX+kValueW-12,y+5,12,12,skin->spriteIndex(SkinSprite::MenuArrow),ink);
                 }
-                else {out.text(kValueX+2,y+6,"<",ink);out.text(kValueX+kValueW-8,y+6,">",ink);}
+                else {out.text(kValueX+2,y+4,"<",ink);out.text(kValueX+kValueW-8,y+4,">",ink);}
             }
-            text(SkinFont::Body,kValueX+14,y+6,kValueW-28,value,enabled?ink:dim,true);
+            text(SkinFont::Body,kValueX+14,y+4,kValueW-28,value,enabled?ink:dim,true);
             out.hit(kRowX,y,kValueX-kRowX,kRowH,HitKind::SystemRow,index);
             out.hit(kValueX,y,kValueW/2,kRowH,HitKind::OptionPrev,index);
             out.hit(kValueX+kValueW/2,y,kRowX+kRowW-kValueX-kValueW/2,kRowH,HitKind::OptionNext,index);
@@ -206,16 +207,18 @@ void buildSystem(const UiModel& m,UiDrawList& out) {
             out.hit(kRowX,y,kRowW,kRowH,HitKind::QuitGame,0);
         }
     };
-    text(SkinFont::Small,kRowX+10,32,200,"Graphics",dim,false);
+    text(SkinFont::Small,kRowX+10,30,200,"Graphics",dim,false);
     const bool on=g.upscaler!=kUpscalerOff && !g.unavailable;
-    row(42,kSystemUpscaler,"Upscaler",upscalerLabel(g.upscaler),true);
-    row(66,kSystemResolution,"Resolution",on?resolutionLabel(g.resolution):"Native",on);
-    text(SkinFont::Small,kRowX+10,92,200,"Game",dim,false);
+    row(40,kSystemUpscaler,"Upscaler",upscalerLabel(g.upscaler),true);
+    row(61,kSystemResolution,"Resolution",on?resolutionLabel(g.resolution):"Native",on);
+    static const char* const kContrasts[kContrastCount]={"Low","Medium","High"};
+    row(82,kSystemContrast,"Contrast",kContrasts[g.contrast],true);
+    text(SkinFont::Small,kRowX+10,104,200,"Game",dim,false);
     Line speed;speed.num(unsigned(cameraSpeedScale(m.camera_speed)*100+.5f)).add('%');
-    row(104,kSystemCamera,"Camera speed",speed.c_str(),true);
+    row(113,kSystemCamera,"Camera speed",speed.c_str(),true);
     static const char* const kLayouts[kControlLayoutCount]={"Auto","Classic","Remastered"};
-    row(128,kSystemControls,"Controls",kLayouts[m.control_layout],true);
-    row(152,kSystemQuit,"Quit Game",nullptr,true);
+    row(134,kSystemControls,"Controls",kLayouts[m.control_layout],true);
+    row(155,kSystemQuit,"Quit Game",nullptr,true);
     // Help line between the original's title rules, plus what the world renders at now (Dynamic
     // changes it as the controller steps).
     if(skin)sprite(SkinSprite::MenuTitleLine,kRowX,177,kRowW,3);
